@@ -20,6 +20,10 @@
    "head": "e87b8b503df03fd7430c60e8d3f91e334ae6265e",
    "sig": "pr-3132:fixed:FIXED"
   },
+  "3134": {
+   "head": "c32f0c0bcfe9ace629746ec83567cdb6fc5b3832",
+   "sig": ""
+  },
   "3206": {
    "head": "44588f826dfefac65a284c46fa0c73285507ea1e",
    "sig": "pr-3206:fixed:FIXED"
@@ -40,6 +44,10 @@
    "head": "28ed93d8ac727da4265d794586147314bcaf990d",
    "sig": ""
   },
+  "3376": {
+   "head": "823dd51ecd8b8451af465e63d4075c7e2293a229",
+   "sig": ""
+  },
   "3427": {
    "head": "34ff5237ae949995681581d81f81cbdd3998cfdc",
    "sig": "issue-3422:fixed:FIXED"
@@ -52,6 +60,10 @@
    "head": "d65a8376fd47df6fd9ab1dfc28599f7e0b725c05",
    "sig": "issue-3429:fixed:FIXED"
   },
+  "3439": {
+   "head": "dc010e8e7526dfa4339b32f386e054866d288262",
+   "sig": ""
+  },
   "3479": {
    "head": "cfa8812a3da172436454cebbc93ec29170d63a90",
    "sig": "issue-3473:fixed:FIXED"
@@ -63,6 +75,10 @@
   "3481": {
    "head": "bdb46fdaf776a299a3bd4ff80cc3d8f0a5070897",
    "sig": "issue-3448:fixed:FIXED"
+  },
+  "3486": {
+   "head": "421d1fcb36bd8a0d63a289c40b1fd284db5faea0",
+   "sig": ""
   },
   "3487": {
    "head": "b15826456acedb3c85a94b62daa15b22339c8e39",
@@ -85,11 +101,11 @@
    "sig": "issue-3443:changed:CHANGED:missing destructured -calls-> scene.ts:Scene::mutateElement; plain -calls-> scene.ts:Scene::mutateElement"
   },
   "3509": {
-   "head": "99260c9b405624e2c443e45809a1e31d123eeaa2",
+   "head": "8c7773b3ff33242f32d9b1ee89cff816e9faf985",
    "sig": ""
   },
   "3510": {
-   "head": "f9ad02feb0890318953a4729adeb89085bdec1c7",
+   "head": "11d3061d6ce5f4653ed22812bb1084f7ff00438f",
    "sig": ""
   }
  }
