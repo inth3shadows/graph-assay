@@ -1,6 +1,6 @@
 {
- "codegraph": "aedff9ab7515656b0dc7e21e500f0a28a6c68fe5",
- "recordedAt": "2026-11-28",
+ "codegraph": "a60b4120864ba7c9be145725dc73425e867194bf",
+ "recordedAt": "2026-11-29",
  "graphAssay": "064e4ec885450083944eab283c414810c10c0359",
  "erroring": [],
  "results": [
@@ -157,44 +157,44 @@
   {
    "name": "issue-3422",
    "issue": 3422,
-   "verdict": "BROKEN",
-   "detail": "missing viaClass -calls-> src/shapes.ts:Shape::area; viaInterface -calls-> src/shapes.ts:Shape::area; viaProperty -calls-> src/shapes.ts:Shape::area"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3429",
    "issue": 3429,
-   "verdict": "BROKEN",
-   "detail": "selfImport -calls-> src/core.ts:Ky::create; dynamicImport -calls-> src/core.ts:Ky::create"
+   "verdict": "CHANGED",
+   "detail": "missing selfImport -calls-> src/index.ts:KyInstance::create; dynamicImport -calls-> src/index.ts:KyInstance::create"
   },
   {
    "name": "issue-3430",
    "issue": 3430,
-   "verdict": "BROKEN",
-   "detail": "Option::__init__ -references-> pkg/termui.py:prompt"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3443",
    "issue": 3443,
-   "verdict": "BROKEN",
-   "detail": "destructured -calls-> app.tsx:App::mutateElement; plain -calls-> app.tsx:App::mutateElement"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3444",
    "issue": 3444,
-   "verdict": "BROKEN",
-   "detail": "chained -calls-> a.ts:Viewport::translate; twoSteps -calls-> a.ts:Viewport::translate; fromFactory -calls-> a.ts:Viewport::translate"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3445",
    "issue": 3445,
-   "verdict": "BROKEN",
-   "detail": "loop_annotated -calls-> models.py:Widget::describe; loop_returned -calls-> models.py:Widget::describe; comprehension -calls-> models.py:Widget::describe; run -calls-> cmd.py:CliRunner::invoke"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3446",
    "issue": 3446,
-   "verdict": "BROKEN",
-   "detail": "with_tuple -calls-> formatting.py:HelpFormatter::getvalue; loop_threads -calls-> formatting.py:Capture::start"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3447",
@@ -205,8 +205,8 @@
   {
    "name": "issue-3448",
    "issue": 3448,
-   "verdict": "BROKEN",
-   "detail": "closureSameName -calls-> route.go:Route::Path"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3470",
