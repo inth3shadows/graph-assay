@@ -1,6 +1,6 @@
 {
- "codegraph": "a60b4120864ba7c9be145725dc73425e867194bf",
- "recordedAt": "2026-11-29",
+ "codegraph": "1dd70eb2f9987e2110f8962557f467f6107a94ae",
+ "recordedAt": "2026-11-30",
  "graphAssay": "064e4ec885450083944eab283c414810c10c0359",
  "erroring": [],
  "results": [
@@ -211,14 +211,14 @@
   {
    "name": "issue-3470",
    "issue": 3470,
-   "verdict": "BROKEN",
-   "detail": "missing test_attr -calls-> server/helpers.py:check; test_name -calls-> server/helpers.py:check"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "issue-3473",
    "issue": 3473,
-   "verdict": "BROKEN",
-   "detail": "missing app.ts::GET:/health -references-> app.ts:health; orders.ts::GET:/ -references-> orders.ts:listOrders"
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "j1-java-overload",
