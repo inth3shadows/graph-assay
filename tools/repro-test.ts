@@ -171,6 +171,13 @@ try{
   // #58: a bare flag never stands in for a value, so `--split --publish heldout` is refused, not read as a held-out publish run.
   {const o=path.join(tmp,'flag-as-value');const r=go(['--split','--publish','heldout','--repo','httpx','--out',o]);
    assert.notEqual(r.status,0);assert.match(r.stderr,/usage: tools\/repro\.ts/);assert(!fs.existsSync(o),'a refused run must not create its output');}
+  // #109: --subjects defaults to the canonical two; held-out takes no other set, and a bad set is refused before anything is created.
+  for(const [argv,why]of [[['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag,codebase-memory-mcp'],/canonical subjects only/],[['--split','heldout','--publish','--subjects','codegraph'],/canonical subjects only/],
+   [['--repo','mux','--subjects','codegraph,nope'],/unknown nope/],[['--repo','mux','--subjects','codegraph,codegraph'],/empty or repeated/],[['--repo','mux','--subjects',','],/empty or repeated/]] as [string[],RegExp][]){
+   const o=path.join(tmp,'subj-refused');const r=go([...argv,'--out',o]);assert.notEqual(r.status,0,argv.join(' '));assert.match(r.stderr,why,argv.join(' '));assert(!fs.existsSync(o),'a refused run must not create its output');}
+  assert.deepEqual(Object.keys(dm.adapters),['codegraph','code-graph-rag']);assert.equal(dm.canonical,true);
+  {const o=path.join(tmp,'four');go(['--repo','mux','--subjects','codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph','--out',o]);const m4=read(path.join(o,'manifest.json'));
+   assert.equal(m4.canonical,false);assert.deepEqual(Object.keys(m4.adapters),['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']);for(const h of Object.values(m4.adapters))assert.match(String(h),/^[0-9a-f]{64}$/);}
   // Every npm corpus entry has the frozen lock the image installs from, and a missing one fails before anything is fetched (#53 review H1).
   for(const r of readRepos(CORPUS).filter(r=>r.setup==='npm'))assert(fs.existsSync(path.join(qa,'docker',`${r.name}-package-lock.json`)),`docker/${r.name}-package-lock.json missing`);
     const help=go(['--help']);assert.equal(help.status,0);for(const name of ['mux','requests','httpx','cobra','got'])assert.match(help.stdout,new RegExp(name),`usage lacks ${name}`);
@@ -181,7 +188,7 @@ try{
  shim('unshare','process.exit(0);');
  shim('git',`const fs=require('node:fs');if(process.argv[2]==='init')fs.mkdirSync('.git',{recursive:true});`);
  shim('bash',`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);if(args[0]!=='oracle/run.sh')process.exit(9);
- const subject=process.env.CGQA_SUBJECT;const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-code-graph-rag'));fs.mkdirSync(work,{recursive:true});
+ const subject=process.env.CGQA_SUBJECT;const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-'+subject));fs.mkdirSync(work,{recursive:true});
  for(const [name,buckets]of[['out.json',{'ok|calls':1}],['out-missing.json',{'missing|found|go':1}]])fs.writeFileSync(path.join(work,name),JSON.stringify({total:1,buckets,groups:{},sites:[],adapterSha256:'a'.repeat(64),spec:process.env.CGQA_TEST_SPEC}));`);
  shim('node',`const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const a=process.argv.slice(2),script=a[0];
  if(script==='-e'){console.log(JSON.stringify({codegraph:'test',cgr:'test',tools:{}}));process.exit(0);}
@@ -235,6 +242,14 @@ try{
   const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'complete');assert(m.files['differential/modes.ts']);
   assert.doesNotMatch(m.noise,/drawn from the dev split/);assert.doesNotMatch(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/drawn from the dev split/); // #58: only a held-out run says it
   const t=read(path.join(out,'tables.json'));assert.equal(t.t3Comparison.matched.length,3);assert.equal(t.subjects.codegraph.robustness.relations.decoy.changed,1);assert.equal(t.missingRuns.length,0);
+ });
+ check('#109: a four-subject dev run indexes and scores all four, and its tables say they are not canonical',()=>{
+  const four=['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph'];const out=path.join(tmp,'four-run');
+  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--subjects',four.join(','),'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
+  assert.equal(r.status,0,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'complete');assert.equal(m.canonical,false);
+  for(const tag of ['cg','cgr','cbm','crg'])for(const f of [`t1/replay-${tag}.json`,`t1/pycg-${tag}.json`,`t3/meta-${tag}.json`])assert(fs.existsSync(path.join(out,f)),f);
+  const t=read(path.join(out,'tables.json'));assert.deepEqual(Object.keys(t.subjects),four);assert.equal(t.missingRuns.length,0);
+  assert.doesNotMatch(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/Canonical: reproduced/);
  });
  check('canonical index error exit2 retains failed manifest and logs, without success table',()=>{
   const out=path.join(tmp,'error');const r=run(context,out,{CGQA_T3_REPRO_STATUS:'2'});assert.equal(r.status,1,r.stdout+r.stderr);
