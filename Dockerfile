@@ -34,6 +34,17 @@ RUN git init -q /opt/codegraph && \
     git -C /opt/codegraph checkout -q --detach FETCH_HEAD && \
     cd /opt/codegraph && npm ci --no-audit --no-fund && npm run build
 
+# codebase-memory-mcp and code-review-graph at tools/setup.sh's versions (TECHNICAL.md; codebase-memory-mcp's
+# portable build, as the plain one needs glibc 2.38 and this image has 2.36); after the canonical
+# subjects, so their layers never rebuild for these.
+RUN mkdir -p /opt/subjects/codebase-memory-mcp && \
+    curl -fsSL https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz -o /tmp/cbm.tgz && \
+    echo '8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1  /tmp/cbm.tgz' | sha256sum -c - && \
+    tar -xzf /tmp/cbm.tgz -C /opt/subjects/codebase-memory-mcp codebase-memory-mcp LICENSE && rm /tmp/cbm.tgz
+COPY docker/crg-requirements.lock /opt/crg-requirements.lock
+RUN python3 -m venv /opt/subjects/code-review-graph/venv && \
+    /opt/subjects/code-review-graph/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /opt/crg-requirements.lock
+
 WORKDIR /opt/graph-assay
 COPY . .
 ENTRYPOINT ["node", "tools/repro.ts"]

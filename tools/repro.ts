@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import * as fs from 'node:fs';
 import { adapterHash } from '../lib/provenance.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
+import { SUBJECT_NAMES, TAG } from '../lib/subjects/names.ts';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -16,22 +17,33 @@ const args = process.argv.slice(2);
 const corpusRepos = readRepos(CORPUS);
 // --help says which split each repo is in (#58).
 const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === sp).map((r) => r.name))].join('|');
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--out /results]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run)`;
+// Canonical tables cover these two (bench/tables.ts --canonical); a --subjects set with others added is a development run.
+const CANONICAL = ['codegraph', 'code-graph-rag'];
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')} and must include both; with others added it gives development tables, dev split only`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
-const opts = { '--split': 'dev', '--out': '/results' };
+const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
 let publish = false;
 while (args.length) {
   const k = args.shift();
   if (k === '--publish') { publish = true; continue; }
   const v = args.shift();
-  if (!['--split', '--repo', '--out'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
+  if (!['--split', '--repo', '--out', '--subjects'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
   opts[k] = v;
 }
 const split = opts['--split'];
 if (!['dev', 'heldout'].includes(split)) throw new Error(`Unknown split: ${split} (use dev or heldout)`);
 if (split === 'heldout' && !publish) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
 if (publish && split !== 'heldout') throw new Error('--publish applies only to --split heldout: a dev run is never a publication run.');
+const subjects = opts['--subjects'].split(',').map((s) => s.trim()).filter(Boolean);
+const unknown = subjects.filter((s) => !SUBJECT_NAMES.includes(s));
+if (unknown.length || !subjects.length || new Set(subjects).size !== subjects.length) throw new Error(`--subjects: ${unknown.length ? `unknown ${unknown.join(', ')}` : 'empty or repeated'} (use ${SUBJECT_NAMES.join(', ')})`);
+// The tables' noise gate counts strata over both canonical runs (bench/tables.ts): without one of them the tables step would fail, after every index.
+const lacking = CANONICAL.filter((s) => !subjects.includes(s));
+if (lacking.length && split === 'dev') throw new Error(`--subjects must include ${lacking.join(', ')}: the tables' noise gate reads the runs of ${CANONICAL.join(' and ')}`);
+const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
+// Held-out repos are indexed only for published tables (SPEC §9); a non-canonical set publishes none.
+if (split === 'heldout' && !canonical) throw new Error(`--split heldout runs the canonical subjects only (${CANONICAL.join(', ')}); got: ${subjects.join(', ')}`);
 const repos = corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
 if (!repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
 // An npm entry installs from its frozen lock (docker/<name>-package-lock.json); fail before fetching or indexing anything.
@@ -80,7 +92,7 @@ const note = `Oracle noise is recomputed from the committed labels snapshot (lab
 const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPEC_VERSION, snapshotSchema: 'graph-assay/snapshot@1', expectationSchema: 'graph-assay/expect@1',
   corpus: { file: path.relative(qa, CORPUS), sha256: hash(CORPUS) }, split, publish, subjectTimeoutMs: 600_000,
   labellingProtocol: hash(path.join(qa, 'labels', 'protocol.json')),
-  adapters: Object.fromEntries(['codegraph', 'code-graph-rag'].map((name) => [name, adapterHash(name)])),
+  adapters: Object.fromEntries(subjects.map((name) => [name, adapterHash(name)])), canonical,
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
   repos, pycg: '8d5dc40837803beef1d8d379fbf2cdad6cd94641', noise: note, files: {}, status: 'running' };
 // Include actual scorer/input bytes: Docker context intentionally excludes the host's .git.
@@ -100,7 +112,7 @@ save();
 try {
   // Fail early with the exact Docker namespace requirement, before fetching the corpus.
   run('unshare', ['-rn', 'true'], 'namespace-check');
-  run('node', ['-e', `console.log(JSON.stringify({codegraph:await (await import('./lib/subjects/codegraph.ts')).version(process.env.CODEGRAPH_BUILD),cgr:(await import('./lib/subjects/code-graph-rag.ts')).version(),tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions');
+  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');console.log(JSON.stringify({...Object.fromEntries(await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].version(n==='codegraph'?process.env.CODEGRAPH_BUILD:undefined)]))),tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions');
   manifest.versions = JSON.parse(fs.readFileSync(path.join(out, 'logs/versions.log'), 'utf8'));
   console.log(`repro: fetch pinned ${split} corpus`);
   const dirs = fetchRepos(path.join(out, 'repos'), repos);
@@ -111,13 +123,13 @@ try {
     run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
   }
   for (const [i, r] of repos.entries()) {
-    for (const subj of ['codegraph', 'code-graph-rag']) {
+    for (const subj of subjects) {
       run('bash', ['oracle/run.sh', r.name, dirs[i], { python: 'python', go: 'go', typescript: 'ts', javascript: 'ts' }[r.language]],
         `oracle-${r.name}-${subj}`, { extra: { CGQA_SUBJECT: subj, ORACLE_EXCLUDE: r.exclude.join(',') } });
     }
   }
   fetchRepos(out, [{ name: 'pycg', url: 'https://github.com/vitsalis/PyCG.git', sha: manifest.pycg }]);
-  for (const [subj, tag] of [['codegraph', 'cg'], ['code-graph-rag', 'cgr']]) {
+  for (const [subj, tag] of subjects.map((s) => [s, TAG[s]])) {
     for (const [stage, script] of [['replay', 'fixtures/replay.mts'], ['pycg', 'benchmarks/pycg.ts']]) {
       const json = path.join(out, 't1', `${stage}-${tag}.json`);
       run('node', [script, '--subject', subj, 'default', ...(stage === 'replay' && subj === 'codegraph' ? ['--canary'] : []), '--json', json], `${stage}-${tag}`);
@@ -126,7 +138,7 @@ try {
       if (!data.results.length || data.results.some((r) => r.error || r.verdict === 'ERROR')) throw new Error(`${stage}-${tag}: incomplete T1 results`);
     }
   }
-  for (const [subj, tag] of [['codegraph', 'cg'], ['code-graph-rag', 'cgr']]) {
+  for (const [subj, tag] of subjects.map((s) => [s, TAG[s]])) {
     run('node', ['metamorphic/run.ts', '--subject', subj, 'default', 'fixtures', '--relations', 'decoy,shift,repeat', '--json', path.join(out, 't3', `meta-${tag}.json`)],
       `t3-${tag}`, { allowedExitCodes: [0, 1] });
   }
@@ -136,13 +148,13 @@ try {
   const data = path.join(qa, 'labels', 'data');
   const samples = fs.readdirSync(data).sort().flatMap((d) => [path.join(data, d, 'items.jsonl'), path.join(data, d)]);
   run('node', ['labels/noise.ts', ...samples, '--protocol', path.join(qa, 'labels', 'protocol.json'), '--json', path.join(out, 'noise.json')], 'noise');
-  run('node', ['bench/tables.ts', '--canonical', '--corpus', corpus, '--split', split, '--t1', path.join(out, 't1'), '--t3', path.join(out, 't3'), '--seed', '1',
+  run('node', ['bench/tables.ts', ...(canonical ? ['--canonical'] : ['--strict', '--subjects', subjects.join(',')]), '--corpus', corpus, '--split', split, '--t1', path.join(out, 't1'), '--t3', path.join(out, 't3'), '--seed', '1',
     '--noise', path.join(out, 'noise.json'), '--md', path.join(out, 'tables.md'), '--json', path.join(out, 'tables.json')], 'tables');
   const table = JSON.parse(fs.readFileSync(path.join(out, 'tables.json'), 'utf8'));
   if (table.missingRuns.length) throw new Error(`Missing oracle runs: ${table.missingRuns.join(', ')}`);
   fs.appendFileSync(path.join(out, 'tables.md'), `\n${note}\n`);
   manifest.status = 'complete'; save();
-  console.log(`repro: complete — ${repos.length} ${split} repo(s), both subjects, T1 replay + PyCG + T3 robustness`);
+  console.log(`repro: complete — ${repos.length} ${split} repo(s), ${subjects.join(' + ')}, T1 replay + PyCG + T3 robustness`);
   console.log(`repro: ${note}`);
   console.log(`repro: tables written to ${out}/tables.md and ${out}/tables.json`);
 } catch (error) {
