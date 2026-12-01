@@ -172,6 +172,16 @@ try {
     const noSource = path.join(tmp, 'no-source'); write(path.join(noSource, 'data.txt'), 'text');
     assert.throws(() => copyFixture(noSource, path.join(tmp, 'no-source-out'), { canary: true }), /no supported source/);
   });
+  check('every committed fixture has a source the canary can annotate (the reproduction replays them all)', () => {
+    const sets = ['oracle-candidates', 'cgr-candidates', 'cbm-candidates'];
+    const bad = [];
+    for (const set of sets) for (const name of fs.readdirSync(path.join(qa, 'fixtures', set))) {
+      const dir = path.join(qa, 'fixtures', set, name);
+      if (!fs.existsSync(path.join(dir, 'expect.json'))) continue;
+      try { copyFixture(dir, path.join(tmp, `every-${set}-${name}`), { canary: true }); } catch (e) { bad.push(`${set}/${name}: ${e.message}`); }
+    }
+    assert.deepEqual(bad, []);
+  });
   check('symlink input cannot bypass expectation isolation', () => {
     const linked = path.join(tmp, 'linked'); write(path.join(linked, 'ok.js'), 'f()');
     fs.symlinkSync(path.join(seed, 'expect.json'), path.join(linked, 'answers.json'));

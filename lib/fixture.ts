@@ -9,7 +9,7 @@ import { placeFixtureInstall } from './fixture-install.ts';
 export { FIXTURE_INSTALL, placeFixtureInstall } from './fixture-install.ts';
 
 const HIDDEN = new Set(['expect.json', '.git', '.claude', '.codex', '.agents', 'AGENTS.md', 'CLAUDE.md', '.mcp.json']);
-const comment = (file) => /\.pyi?$/.test(file) ? '#' : /\.(?:[cm]?[jt]sx?|go|java|rs|c|h|cpp|hpp|cs|php)$/.test(file) ? '//' : null;
+const comment = (file) => /\.pyi?$/.test(file) ? '#' : /\.(?:[cm]?[jt]sx?|go|java|rs|c|h|cpp|hpp|cs|php|kts?|swift)$/.test(file) ? '//' : null;
 
 /** Copies source only. Canary comments append after the original source, preserving its coordinates. */
 export function copyFixture(source, target, { canary = false } = {}) {

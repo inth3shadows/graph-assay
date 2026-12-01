@@ -263,6 +263,8 @@ All notable changes to this project are recorded here. The format follows
   Dependabot advisories cover. The case is only indexed, never installed or run; nothing else reads the version.
 
 ### Fixed
+- The canary annotates Kotlin and Swift sources. The reproduction's codegraph replay failed on `pr-3132` and `pr-3206`,
+  which hold nothing else. A test now checks that every committed fixture can be annotated.
 - Reproduction (#58): `tools/repro.ts` sets up every npm repo before it indexes any, so a failed `npm ci`
   no longer stops a run after earlier repos were indexed. An empty, truncated or otherwise invalid frozen
   lock is refused before anything runs. `--publish` is read in place, so `--split --publish heldout` is
