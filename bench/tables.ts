@@ -4,7 +4,7 @@
 // to its coverage waterfall and resource use.
 //
 // Usage: node bench/tables.ts [--corpus corpus/v1.txt] [--split dev] [--t1 <dir>] [--noise <noise.json>] [--t3 <dir>]
-//                              [--subjects a,b,...] [--md out.md] [--json out.json] [--seed 1] [--canonical]
+//                              [--subjects a,b,...] [--md out.md] [--json out.json] [--seed 1] [--canonical | --strict]
 //   --subjects: which subjects to table (lib/subjects/names.ts). Default: every subject with a work dir
 //   for the split; with none, every subject with a T1 or T3 file; with neither, every subject. With
 //   --canonical the subjects are codegraph and code-graph-rag, the reproduction's (SPEC §10); any other
@@ -13,6 +13,8 @@
 //   narrows them; a default selection that narrows them says so on stderr.
 //   --canonical: tools/repro.ts passes it inside the Docker image; only those tables are canonical
 //   (SPEC §10). Without it the banner marks a development run.
+//   --strict: refuse the incomplete evidence --canonical refuses (a missing run, another spec's results, a noise
+//   file without the protocol, incomplete or mismatched T3), for any subjects. The tables stay a development run's.
 //   Oracle results are read from the work dirs run.sh leaves: w-pub-<name> (or w-<name>), plus
 //   w-…-<subject> for the others. --t1 <dir>: replay-<tag>.json and pycg-<tag>.json (tags in names.ts).
 //
@@ -48,6 +50,8 @@ const corpus = opt('--corpus', CORPUS); const split = opt('--split', 'dev');
 const t3Dir = opt('--t3', null);
 const t1Dir = opt('--t1', null); const noiseFile = opt('--noise', null);
 const canonical = (() => { const i = args.indexOf('--canonical'); if (i < 0) return false; args.splice(i, 1); return true; })();
+const strict = (() => { const i = args.indexOf('--strict'); if (i >= 0) args.splice(i, 1); return canonical || i >= 0; })();
+const evidence = canonical ? 'canonical' : 'strict';
 const mdOut = opt('--md', null); const jsonOut = opt('--json', null); const seed = Number(opt('--seed', '1'));
 const subjectsOpt = opt('--subjects', null);
 
@@ -109,11 +113,11 @@ for (const [subj, { sfx }] of Object.entries<any>(SUBJECTS)) {
 }
 // SPEC §8: subjects are averaged over the same repositories. A repo with no run for some subject (never
 // attempted, or an oracle failure) is left out for every subject and listed; canonical tables refuse it.
-if (canonical && result.missingRuns.length) { console.error(`canonical tables need every run; missing: ${result.missingRuns.join(', ')}`); process.exit(2); }
+if (strict && result.missingRuns.length) { console.error(`${evidence} tables need every run; missing: ${result.missingRuns.join(', ')}`); process.exit(2); }
 const notRun = new Set(result.missingRuns.map((m) => m.replace(/ \(.*\)$/, '')));
 // SPEC §12: results scored under another spec version never mix into these tables' averages silently.
 result.otherSpec = Object.entries<any>(result.subjects).flatMap(([s, v]) => v.rows.filter((x) => x.spec.some((y) => y !== SPEC_VERSION)).map((x) => `${x.repo} (${s}: ${[...new Set(x.spec)].map((y) => y ?? 'unrecorded').join(', ')})`));
-if (canonical && result.otherSpec.length) { console.error(`canonical tables need ${SPEC_VERSION} results; got: ${result.otherSpec.join(', ')}`); process.exit(2); }
+if (strict && result.otherSpec.length) { console.error(`${evidence} tables need ${SPEC_VERSION} results; got: ${result.otherSpec.join(', ')}`); process.exit(2); }
 const averaged = repos.filter((r) => !notRun.has(r.name));
 result.averagedRepos = averaged.map((r) => r.name);
 // SPEC §9: a language whose oracle is too noisy to score against is diagnostic. Its repos are shown
@@ -257,7 +261,7 @@ if (noiseFile) {
   const n = readJson(noiseFile);
   // SPEC §9: the labelling protocol is pinned and named by its hash in every table that uses the sample.
   result.noiseProtocol = n.protocol?.sha256 ?? null;
-  if (canonical && !n.protocol) { console.error('canonical tables need a noise file made with --protocol (labels/protocol.json)'); process.exit(2); }
+  if (strict && !n.protocol) { console.error(`${evidence} tables need a noise file made with --protocol (labels/protocol.json)`); process.exit(2); }
   md.push('', '## Oracle noise (blind labelled sample, truth = 2 of 3 with a tie-breaker)', '',
     n.protocol ? `Labelling protocol \`${n.protocol.sha256.slice(0, 16)}\` (sha256 of \`labels/protocol.json\`, which pins every labelling file, the prompt template \`${n.protocol.promptTemplateSha256.slice(0, 16)}\` and the models).` : 'Labelling protocol: not pinned (noise file made without --protocol; development only).', '',
     ...(n.protocol ? ['| labeller | model | role | qualification (known-answer items) |', '|---|---|---|---|',
@@ -282,8 +286,8 @@ for (const [name, { tag }] of Object.entries<any>(SUBJECTS)) {
   if (robustness[name].status === 'NOT RUN') result.missingT3Runs.push(name);
 }
 result.t3Comparison = compareAll(Object.values(robustness));
-if (canonical && (Object.values<any>(robustness).some((s) => !s.complete || Object.values<any>(s.relations).some((r) => r.errors || r.unverified))
-  || result.t3Comparison.mismatched.length || result.t3Comparison.unknown.length || result.t3Comparison.unpaired.length)) throw new Error('incomplete or mismatched canonical T3 evidence');
+if (strict && (Object.values<any>(robustness).some((s) => !s.complete || Object.values<any>(s.relations).some((r) => r.errors || r.unverified))
+  || result.t3Comparison.mismatched.length || result.t3Comparison.unknown.length || result.t3Comparison.unpaired.length)) throw new Error(`incomplete or mismatched ${canonical ? 'canonical ' : ''}T3 evidence`);
 md.push('', ...robustnessMarkdown(robustness, result.t3Comparison), '');
 const text = `${md.join('\n')}\n`;
 if (mdOut) fs.writeFileSync(mdOut, text); else process.stdout.write(text);

@@ -10,7 +10,7 @@ All notable changes to this project are recorded here. The format follows
 - The Docker image installs codebase-memory-mcp 0.12.1 and code-review-graph 2.4.0 at `tools/setup.sh`'s pins, and
   `tools/repro.ts --subjects` adds them to a dev run (#109, wiring). The default and every canonical table stay
   codegraph and code-graph-rag. A set must include both; with others added it gives development tables, and the
-  held-out split refuses it.
+  held-out split refuses it. `bench/tables.ts --strict` holds those tables to the evidence canonical ones need.
 - Four more fixtures from open colbymchenry/codegraph PRs with a wrong or missing edge, each BROKEN on main
   73c6cff6 and FIXED on the PR's head: `issue-3473` (Express routes on a custom receiver name are not
   indexed; #3479), `pr-3132` (a Kotlin call lands on an overload its argument count rules out), `pr-3206`

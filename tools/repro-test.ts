@@ -198,7 +198,7 @@ try{
  const output=a[a.indexOf('--json')+1],subject=a.includes('--subject')?a[a.indexOf('--subject')+1]:'codegraph';let data;
  if(script==='fixtures/replay.mts')data={subject,adapterSha256:'a'.repeat(64),results:[{name:'f',verdict:'FIXED'}]};
  else if(script==='benchmarks/pycg.ts')data={subject,adapterSha256:'a'.repeat(64),results:[{name:'x',hit:1}],categories:{x:{expected:1,hit:1,extra:0}}};
- else if(script==='metamorphic/run.ts'){const status=Number(process.env.CGQA_T3_REPRO_STATUS??1);data=['decoy','shift','repeat'].map(relation=>({seed:'f',relation,subject,adapterSha256:'a'.repeat(64),challengeSha256:'b'.repeat(64),byteIdentical:relation==='repeat'?true:undefined,diffs:{LOST:status===1&&relation==='decoy'?['changed']:[]},...(status===2?{error:'synthetic index failure'}:{})}));fs.writeFileSync(output,JSON.stringify(data));process.exit(status);}
+ else if(script==='metamorphic/run.ts'){const status=Number(process.env.CGQA_T3_REPRO_STATUS??1);data=['decoy','shift','repeat'].map(relation=>({seed:'f',relation,subject,adapterSha256:'a'.repeat(64),challengeSha256:'b'.repeat(64),byteIdentical:relation==='repeat'?true:undefined,diffs:{LOST:status===1&&relation==='decoy'?['changed']:[]},...(status===2?{error:'synthetic index failure'}:{})}));const bad=process.env.CGQA_T3_BAD;if(bad==='drop:'+subject)data.pop();if(bad==='challenge:'+subject)data[0].challengeSha256='c'.repeat(64);fs.writeFileSync(output,JSON.stringify(data));process.exit(status);}
  else if(script==='labels/noise.ts')data={table:{},labellers:[],protocol:a.includes('--protocol')?{sha256:'0'.repeat(64),name:'test',promptTemplateSha256:'0'.repeat(64),labellers:{}}:null};else process.exit(9);
  fs.writeFileSync(output,JSON.stringify(data));`);
  // #58: npm ci gets exactly the frozen lock for its repo; CGQA_NPM_FAIL makes it fail.
@@ -252,6 +252,13 @@ try{
   for(const tag of ['cg','cgr','cbm','crg'])for(const f of [`t1/replay-${tag}.json`,`t1/pycg-${tag}.json`,`t3/meta-${tag}.json`])assert(fs.existsSync(path.join(out,f)),f);
   const t=read(path.join(out,'tables.json'));assert.deepEqual(Object.keys(t.subjects),four);assert.equal(t.missingRuns.length,0);
   assert.doesNotMatch(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/Canonical: reproduced/);
+ });
+ check('#109: a development run with incomplete or mismatched T3 evidence is failed, without tables',()=>{
+  const four='codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph';
+  for(const bad of ['drop:code-review-graph','challenge:codebase-memory-mcp']){const out=path.join(tmp,'t3-'+bad.replace(':','-'));
+   const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--subjects',four,'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_T3_BAD:bad}});
+   const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'failed',bad);assert.match(m.error,/^tables: exit 1/);assert.equal(r.status,1,bad);
+   assert.match(fs.readFileSync(path.join(out,'logs/tables.log'),'utf8'),/incomplete or mismatched T3 evidence/);assert(!fs.existsSync(path.join(out,'tables.json')),bad);}
  });
  check('canonical index error exit2 retains failed manifest and logs, without success table',()=>{
   const out=path.join(tmp,'error');const r=run(context,out,{CGQA_T3_REPRO_STATUS:'2'});assert.equal(r.status,1,r.stdout+r.stderr);
