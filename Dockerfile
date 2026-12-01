@@ -37,7 +37,7 @@ RUN cd /opt/subjects/cgr/venv/lib/python3.12/site-packages/codebase_rag/parsers/
     GOMODCACHE=$CGQA_CGR_GOMODCACHE /opt/subjects/cgr/go/bin/go mod download all
 
 RUN git init -q /opt/codegraph && \
-    git -C /opt/codegraph fetch -q --depth 1 https://github.com/colbymchenry/codegraph.git 147fe290bf944d8ce380d85bdeb55e90142723c0 && \
+    git -C /opt/codegraph fetch -q --depth 1 https://github.com/colbymchenry/codegraph.git 1dd70eb2f9987e2110f8962557f467f6107a94ae && \
     git -C /opt/codegraph checkout -q --detach FETCH_HEAD && \
     cd /opt/codegraph && npm ci --no-audit --no-fund && npm run build
 

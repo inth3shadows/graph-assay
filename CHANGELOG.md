@@ -135,6 +135,13 @@ All notable changes to this project are recorded here. The format follows
   step shows its last 40 lines, not 8, and says how many earlier lines it left out.
 
 ### Changed
+- The reproduction measures codegraph `v1.6.7` (`1dd70eb2`, was `147fe290`) and code-graph-rag 0.7.180 (was 0.7.1),
+  in `Dockerfile` and `tools/setup.sh`; everything else is as on `main` at `fd05dcd` (SPEC v7.0), so the Nov 17 builds
+  and these are scored by the same scorer and image recipe.
+  `docker/requirements.lock` is re-resolved for 0.7.180 in the image's Python (wheels only, PyPI SHA256s; its
+  `tree-sitter` moves 0.26.0 to 0.27.0). The code-graph-rag adapter's logic needed no change: same `cgr start` flags,
+  same export shape (new edge property `import_scope` and node property `object_binding`, not read); its install comment
+  names 0.7.180, so its `adapterSha256` changes. The tables' determinism note carries 0.7.180's spread (none seen).
 - SPEC v6.0 (#78): the `DEF_SLACK` exception (a node may start up to 2 lines below the definition, for
   `const x =\n (…) =>`) no longer applies when another subject node of the callee's name and a definition
   kind holds the definition: it starts there, or spans it from a decorator above (rule
