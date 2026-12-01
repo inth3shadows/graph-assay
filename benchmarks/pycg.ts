@@ -105,9 +105,9 @@ try {
       const { file, rest } = m;
       if (rest.length === 0) return nodes.find((n) => n.file === file && n.kind === 'file')?.id ?? `missing-node:${dotted}`;
       const same = (p) => p.length === rest.length && p.every((x, k) => x === rest[k]);
-      const tail = (p) => p.length > rest.length && rest.every((x, k) => p[p.length - rest.length + k] === x);
       const inFile = nodes.filter((n) => n.file === file && paths.has(n.id));
-      return (inFile.find((n) => same(paths.get(n.id))) ?? inFile.find((n) => tail(paths.get(n.id))))?.id ?? `missing-node:${dotted}`;
+      // exact path only: a longer path ending in the name is another definition (`m.f` is not `m.C.f`, #5)
+      return inFile.find((n) => same(paths.get(n.id)))?.id ?? `missing-node:${dotted}`;
     };
     const byId = new Map<any, any>(nodes.map((n) => [n.id, n]));
     const label = (id) => { const n = byId.get(id); return n ? (n.kind === 'file' ? n.file.replace(/\.py$/, '') : `${n.file.replace(/\.py$/, '')}:${(paths.get(n.id) ?? [n.name]).join('.')}`) : id; };
