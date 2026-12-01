@@ -84,7 +84,19 @@ if [ "$lang" = ts ] && [ $# -eq 0 ] && [ -f tsconfig.json ]; then
   cover=tracked-files-2
   projects=("$(node "$qa/oracle/ts-cover.ts" . 2> "$w/ts-cover.log")")
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover | sha256 | cut -c1-16)
+# A Python repo is indexed against the source checkout's .venv, when it has one (#4): the clone never
+# holds it, so third-party imports would not resolve. What it holds is part of the cache key: the
+# interpreter version, the names in site-packages (with each distribution's version) and the path files.
+venv='' venv_state=''
+if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
+  venv=$src/.venv
+  venv_state=venv-$({ grep -i '^version' "$venv/pyvenv.cfg" || true
+    for d in "$venv"/lib*/python*/site-packages; do
+      [ -d "$d" ] || continue
+      (cd "$d" && printf '%s\n' "$(basename "$(dirname "$d")")" && LC_ALL=C ls -1A | LC_ALL=C sort && for f in *.pth; do [ ! -f "$f" ] || cat "$f"; done)
+    done; } 2>/dev/null | sha256 | cut -c1-16)
+fi
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $venv_state | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
@@ -105,7 +117,7 @@ elif [ "$lang" = jvm ]; then
     || { echo "$name: scip-java FAILED"; logtail "$w/scip.log"; exit 1; }
   mv "$w/jvm-build/index.scip" "$scip"; rm -rf "$w/jvm-build"
 else
-  bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" > "$w/scip.log" 2>&1 \
+  bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" ${venv:+"$venv"} > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-python FAILED"; logtail "$w/scip.log"; rm -f "$scip.tmp"; exit 1; }
   mv "$scip.tmp" "$scip"
 fi

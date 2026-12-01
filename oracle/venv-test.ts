@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// Hermetic check that oracle/run.sh indexes a Python repo against the source checkout's .venv (#4): the
+// clone it indexes never holds one. Stand-ins for scip-python and scip; the subject has no build that
+// runs, so the oracle scores an empty snapshot (SPEC §8) and only the indexing step matters.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-venv-')));
+try {
+  const put = (f: string, t = '', mode = 0o644) => { const p = path.join(tmp, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, { mode }); return p; };
+  const configs = path.join(tmp, 'configs'); fs.mkdirSync(configs);
+  put('tools/node_modules/@sourcegraph/scip-python/package.json', '{"version":"0.0.0"}');
+  // Records the project it was given and each run.
+  put('tools/node_modules/.bin/scip-python', `#!/usr/bin/env node
+const fs=require('node:fs');const a=process.argv;fs.writeFileSync(a[a.indexOf('--output')+1],'index');
+const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).length+'.json',JSON.stringify({cfg:JSON.parse(fs.readFileSync('pyrightconfig.json','utf8')),files:fs.readdirSync('.')}));
+`, 0o755);
+  const scip = put('scip', '#!/bin/sh\necho \'{"documents":[]}\'\n', 0o755);
+  const build = put('codegraph.js', 'process.exit(1);\n');
+  const src = path.join(tmp, 'src');
+  put('src/a.py', 'import dep\n');
+  const git = (...a: string[]) => assert.equal(spawnSync('git', ['-C', src, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).status, 0, `git ${a.join(' ')}`);
+  git('init', '-q'); git('add', 'a.py'); git('commit', '-qm', 'x');
+  const runs = () => fs.readdirSync(configs).length;
+  const run = () => {
+    const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1',
+      CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return JSON.parse(fs.readFileSync(path.join(configs, `${runs() - 1}.json`), 'utf8'));
+  };
+  const without = run();
+  assert.deepEqual([without.cfg.venvPath, without.cfg.venv], [undefined, undefined], 'no .venv: none is named');
+  run(); assert.equal(runs(), 1, 'a second run without a .venv is a cache hit');
+
+  const site = 'src/.venv/lib/python3.12/site-packages';
+  put('src/.venv/pyvenv.cfg', 'version = 3.12.1\n'); put(`${site}/dep-1.0.dist-info/METADATA`);
+  const withVenv = run();
+  assert.equal(runs(), 2, 'a .venv is another cache key');
+  assert.deepEqual([withVenv.cfg.venvPath, withVenv.cfg.venv], [src, '.venv'], 'the source checkout\'s .venv is named');
+  assert.ok(!withVenv.files.includes('.venv'), 'the venv is never copied among the indexed files');
+  assert.ok(!fs.existsSync(path.join(tmp, 'work/w-t/repo/.venv')), 'nor put in the clone the subject indexes');
+  run(); assert.equal(runs(), 2, 'the same .venv is a cache hit');
+
+  fs.renameSync(path.join(tmp, `${site}/dep-1.0.dist-info`), path.join(tmp, `${site}/dep-1.1.dist-info`));
+  run(); assert.equal(runs(), 3, 'another version of a package is another cache key');
+  put(`${site}/editable.pth`, '/one\n');
+  run(); put(`${site}/editable.pth`, '/two\n');
+  run(); assert.equal(runs(), 5, 'a path file and its contents are part of the cache key');
+  put('src/.venv/pyvenv.cfg', 'version = 3.13.0\n');
+  run(); assert.equal(runs(), 6, 'the interpreter version is part of the cache key');
+  console.log('ok    venv: run.sh indexes Python against the source checkout\'s .venv, and keys the SCIP cache on it');
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
