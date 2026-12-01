@@ -1,0 +1,7 @@
+{
+ "lang": "go",
+ "mode": "forward",
+ "expect": [
+  { "at": "m.go:6", "name": "helper", "key": "ok|" }
+ ]
+}

@@ -87,7 +87,9 @@ Design decisions:
   disagreements are codegraph conventions, not bugs, so a raw mismatch count is useless.
 - **Index Python from a copy.** `scip-python.sh` indexes a copy of the tracked files with a
   `pyrightconfig.json` that puts `src/` on the path and points at the repo's `.venv`. Without it, a
-  src-layout package's imports resolve to nothing and every project call looks unresolved.
+  src-layout package's imports resolve to nothing and every project call looks unresolved. `run.sh` indexes a
+  clone, which has no `.venv`, so it names the source checkout's; the SCIP cache key covers what that holds.
+  With no `.venv`, scip-python reads the packages of the Python it finds on `PATH`, which the key does not cover.
 
 ## Adding a subject
 
@@ -115,6 +117,7 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `oracle/oracle.ts` | Reads `scip print --json` output and codegraph's DB (non-heuristic `calls`/`instantiates` edges). It joins them per call site and prints bucket counts, with every disagreement (grouped by cause) in an optional JSON file. The file is the command line only: it turns argv and `ORACLE_*` into options and runs one of the tracks below (#7). |
 | `oracle/context.ts` | `optionsFromEnv` (argv and `ORACLE_*` as typed options) and `createContext`: loads the SCIP index and the subject's snapshot and holds what every track shares (definitions and references, source lines, the `on(rule)` switch, skip counts, the coverage waterfall). Nothing runs at import time. |
 | `oracle/forward.ts`, `oracle/missing.ts` | The forward check (verdicts and refinements, per subject edge) and the missing check (`ORACLE_MODE=missing`, per SCIP call-site reference). Each returns a tally for `report.ts`; `missing.ts` also runs the function-pair track. |
+| `oracle/go-types.ts` | Go types read from source for `skip-composite-literal`: the type expressions of composite literals, the signatures' spans, and where named types are declared. |
 | `oracle/pairs.ts`, `oracle/braces.ts` | The SPEC §3 function-pair track, and the brace matching that gives it caller ranges where SCIP records no `enclosing_range` (Go/JVM methods, TS/JS `function` expressions). |
 | `oracle/report.ts`, `oracle/symbols.ts` | `out.json` and stdout from a tally (grouping, `ORACLE_REDACT`, `ORACLE_SHOW`), and the pure SCIP symbol helpers (`scipKind`, `defName`, `rangeOf`, ...). |
 | `oracle/tracks-test.ts` | Drives self-test cases through `createContext` and the tracks in-process, with no child process, and switches a rule off through the options. Part of `graph-assay check`. |
@@ -178,7 +181,9 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `outside-scip` | the source file isn't in the SCIP index (outside the tsconfig `include`) | excluded |
 | `cross-file-unimported` | Python: a bare-name call linked into another file that the caller never imports (checked by import text, including function-local imports and packages) | **bug candidate**; the shape of #3230–#3232 and #2958 |
 | `ok-other-column` | the name appears twice on the line and the other occurrence agrees | agreement (column alignment) |
-| `ok-overload-set` | Python: every SCIP definition of the symbol is an `@overload` stub above the target, same file and name (scip-python defines at the first stub; code-graph-rag keeps only the implementation) | agreement (SPEC §4 overload set) |
+| `ok-overload-set` | Python: the target is the implementation of the `@overload` stub SCIP defines the symbol at (the first later `def` of the name in the stub's block, with no `@overload`); applied in precision, recall (`found`) and on the pair track (scip-python defines at the first stub; code-graph-rag keeps only the implementation) | agreement (SPEC §4 overload set) |
+| `skip-property-read` | Python, precision and pairs: the edge's target is a property and its line never calls that name, so it is a read (code-graph-rag links them, codegraph does not) | skipped |
+| `skip-def-name` | Python, recall: the name sits right after `def`, so it is a definition (scip-python references the first stub from each later `def` of an overloaded function) | skipped, no unit of either track |
 | `noise:pytest-fixture-param` | Python: SCIP sees a parameter, codegraph links the `@pytest.fixture` it receives | deliberate (`isFixtureInReach`) |
 | `noise:scip-unresolved-module` | SCIP points at a module symbol (`pkg.mod/__init__:`) because pyright couldn't resolve the import | SCIP gap |
 | `noise:scip-shorthand-property` | SCIP defines the name at an object literal's shorthand property (`return { buildMember }`); codegraph links the function itself | SCIP artifact |

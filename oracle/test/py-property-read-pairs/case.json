@@ -1,0 +1,19 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "inputs": "py-property-read",
+ "patch": [
+  { "op": "add", "from": { "name": "reads" }, "to": { "name": "text", "start": 7 }, "line": 5 },
+  { "op": "add", "from": { "name": "reads_cached" }, "to": { "name": "body", "kind": "method" }, "line": 9 },
+  { "op": "add", "from": { "name": "calls_hook" }, "to": { "name": "hook", "kind": "method" }, "line": 13 }
+ ],
+ "expect": [
+  { "at": "use.py:13", "name": "hook", "key": "missing|found|" },
+  { "at": "use.py:17", "name": "plain", "key": "missing|found|" }
+ ],
+ "pairs": {
+  "matched": ["calls_hook -> hook", "calls_plain -> plain"],
+  "subject": ["!reads -> text", "!reads_cached -> body"],
+  "disagrees": ["!reads -> text", "!reads_cached -> body"]
+ }
+}

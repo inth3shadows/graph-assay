@@ -6,6 +6,7 @@ import { loadScip } from '../lib/scip.ts';
 import { loadSnapshot, joinedEdges } from '../lib/snapshot.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import { braces } from './braces.ts';
+import { goTypes } from './go-types.ts';
 import { SOURCES } from './sources.ts';
 import { CTOR, defName, rangeOf, reLit, scipKind, segs } from './symbols.ts';
 import { spawnSync } from 'node:child_process';
@@ -76,18 +77,58 @@ export function createContext(opts: Options) {
   const classAround = (file, line) => snap.nodes.filter((n) => n.kind === 'class' && n.file === file && n.start <= line && line <= n.end)
     .sort((a, b) => b.start - a.start)[0] ?? null;
 
+  const fileTexts = new Map<string, string>();
+  const fileText = (file: string) => {
+    if (!fileTexts.has(file)) {
+      try { fileTexts.set(file, fs.readFileSync(path.join(repo, file), 'utf8')); } catch { fileTexts.set(file, ''); }
+    }
+    return fileTexts.get(file);
+  };
+  const sources = new Map<string, string[]>();
+  const lineOf = (file: string, line: number) => {
+    if (!sources.has(file)) {
+      try { sources.set(file, fs.readFileSync(path.join(repo, file), 'utf8').split(/\r?\n/)); } catch { sources.set(file, []); }
+    }
+    return sources.get(file)[line - 1] ?? '';
+  };
+
   // symbol -> definition sites, and file:line -> references on that line
   const defs = new Map<string, { file: string; line: number }[]>();
   const refsAt = new Map<string, { start: number; end: number; symbol: string }[]>();
   const scipFiles = new Set<string>();
   const docEncoding = new Map<string, string>();
   const subjectEncoding = snap.capabilities?.columnEncoding ?? 'unknown';
+  const ASCII = /^[\x00-\x7f]*$/;
+  // Every column the oracle uses is in UTF-16 code units, as its source lines are: a SCIP document's are
+  // converted when it records UTF-8 or UTF-32 ones (scip-go, scip-java), so a token after non-ASCII text
+  // is read where it is (#3). An ASCII line needs no conversion, and an unknown encoding has none.
+  const utf16 = (file: string, line: number, n: number, encoding: string | undefined): number => {
+    if (encoding !== 'utf8' && encoding !== 'utf32') return n;
+    const text = lineOf(file, line);
+    if (ASCII.test(text)) return n;
+    return encoding === 'utf8' ? Buffer.from(text, 'utf8').subarray(0, n).toString('utf8').length : [...text].slice(0, n).join('').length;
+  };
+  const range16 = (file: string, o): number[] => {
+    const r = rangeOf(o); const enc = docEncoding.get(file);
+    return r.length === 4 ? [r[0], utf16(file, r[0] + 1, r[1], enc), r[2], utf16(file, r[2] + 1, r[3], enc)]
+      : [r[0], utf16(file, r[0] + 1, r[1], enc), utf16(file, r[0] + 1, r[2], enc)];
+  };
+  // SPEC §2: a subject edge's column, in UTF-16 code units, or null when it cannot be compared: an
+  // ASCII line reads the same in every encoding, any other needs the subject's and the document's known (#73).
+  const columnOf = (e): number | null => {
+    if (e.col == null) return null;
+    if (ASCII.test(lineOf(e.sfile, e.line))) return e.col;
+    if (!['utf8', 'utf16', 'utf32'].includes(docEncoding.get(e.sfile) ?? '')) return null;
+    if (subjectEncoding === 'utf16') return e.col;
+    if (subjectEncoding === 'utf8') return utf16(e.sfile, e.line, e.col, 'utf8');
+    return subjectEncoding === 'codepoint' ? utf16(e.sfile, e.line, e.col, 'utf32') : null;
+  };
   for (const doc of index.documents) {
     const file = doc.relative_path;
     scipFiles.add(file);
     docEncoding.set(file, { 1: 'utf8', 2: 'utf16', 3: 'utf32' }[doc.position_encoding] ?? TOOL_ENCODING[index.metadata?.tool_info?.name] ?? 'unknown');
     for (const o of doc.occurrences ?? []) {
-      const [line, start, a, b] = rangeOf(o);
+      const [line, start, a, b] = range16(file, o);
       const end = b === undefined ? a : b;
       if ((o.symbol_roles ?? 0) & 1) {
         // `local N` symbols are numbered per document
@@ -103,21 +144,6 @@ export function createContext(opts: Options) {
       }
     }
   }
-
-  const fileTexts = new Map<string, string>();
-  const fileText = (file: string) => {
-    if (!fileTexts.has(file)) {
-      try { fileTexts.set(file, fs.readFileSync(path.join(repo, file), 'utf8')); } catch { fileTexts.set(file, ''); }
-    }
-    return fileTexts.get(file);
-  };
-  const sources = new Map<string, string[]>();
-  const lineOf = (file: string, line: number) => {
-    if (!sources.has(file)) {
-      try { sources.set(file, fs.readFileSync(path.join(repo, file), 'utf8').split(/\r?\n/)); } catch { sources.set(file, []); }
-    }
-    return sources.get(file)[line - 1] ?? '';
-  };
 
   // ORACLE_LANG=python / go / jvm for a scip-python / scip-go / scip-java index; TS/JS otherwise.
   const LANGS = new Set({ python: ['python'], jvm: ['java', 'kotlin'], go: ['go'] }[lang] ?? ['typescript', 'tsx', 'javascript', 'jsx']);
@@ -182,6 +208,57 @@ export function createContext(opts: Options) {
     && !slackHeldElsewhere(e.tfile, e.tname, x.line, e.tstart, e.tend);
   const inTarget = (d, e, name, sym) => d && (!on('callee-name') || sameCallee(e, name, sym))
     && d.some((x) => x.file === e.tfile && x.line <= e.tend && (x.line >= e.tstart || inSlack(x, e, name)));
+  // SPEC §4 overload set, Python: scip-python defines an `@overload`ed function at its first stub, and
+  // a subject may keep only the implementation. From a stub's line, the line of its implementation: the
+  // first `def` of that name at the stub's indentation with no `@overload` above it, before the
+  // enclosing block ends (so never another class's method of the name). Null when there is none.
+  const overloads = new Map<string, number | null>();
+  const overloadImpl = (file: string, line: number, name: string): number | null => {
+    const key = `${file}\0${line}\0${name}`;
+    const known = overloads.get(key);
+    if (known !== undefined) return known;
+    const isDef = new RegExp(`^(\\s*)(?:async\\s+)?def\\s+${reLit(name)}\\b`);
+    // the decorators right above a def, one per line
+    const decorated = (l: number) => { for (let k = l - 1; k > 0 && /^\s*@/.test(lineOf(file, k)); k--) if (/^\s*@(?:[\w.]+\.)?overload\b/.test(lineOf(file, k))) return true; return false; };
+    const m = isDef.exec(lineOf(file, line));
+    let impl: number | null = null;
+    if (m && decorated(line)) {
+      const last = fileText(file).split('\n').length;
+      for (let l = line + 1; l <= last; l++) {
+        const t = lineOf(file, l);
+        if (/^\s*(#|$)/.test(t)) continue;
+        if (/^\s*/.exec(t)![0].length < m[1].length) break;
+        const n = isDef.exec(t);
+        if (n && n[1] === m[1] && !decorated(l)) { impl = l; break; }
+      }
+    }
+    overloads.set(key, impl);
+    return impl;
+  };
+  // SPEC §5 `skip-property-read`, Python: an edge to a property (`@property`, `@cached_property`, or a
+  // `.getter` / `.setter` / `.deleter` of one) at a line that never calls its name. The oracle's call
+  // sites hold no reads, so it does not say whether a read is a call. Without a site line, every such edge.
+  const propertyDefs = new Map<string, boolean>();
+  const isProperty = (file: string, start: number, name: string): boolean => {
+    const key = `${file}\0${start}\0${name}`;
+    const known = propertyDefs.get(key);
+    if (known !== undefined) return known;
+    const isDef = new RegExp(`^\\s*(?:async\\s+)?def\\s+${reLit(name)}\\b`);
+    // a subject may start the definition at its decorators: the first `def` of the name from there
+    let l = start;
+    while (/^\s*(@|#|$)/.test(lineOf(file, l)) && l < start + 20) l++;
+    let found = false;
+    if (isDef.test(lineOf(file, l))) for (let k = l - 1; k > 0 && /^\s*@/.test(lineOf(file, k)); k--) if (/^\s*@(?:[\w.]+\.)?(?:property|cached_property|getter|setter|deleter)\b/.test(lineOf(file, k))) found = true;
+    propertyDefs.set(key, found);
+    return found;
+  };
+  const propertyRead = (e) => on('skip-property-read') && PY && isProperty(e.tfile, e.tstart, e.tname)
+    && (e.line == null || !new RegExp(`(?<![\\w])${reLit(e.tname)}\\s*\\(`).test(lineOf(e.sfile, e.line)));
+  /** Whether target `e` holds the implementation of every definition in `d`, all `@overload` stubs (rule `ok-overload-set`). */
+  const holdsOverloadImpl = (d, e, name) => on('ok-overload-set') && PY && !!d?.length && name === e.tname && d.every((x) => {
+    const l = x.file === e.tfile ? overloadImpl(x.file, x.line, name) : null;
+    return l !== null && l >= e.tstart && l <= e.tend;
+  });
 
   // SPEC §5 `scip-name-mismatch`, Python: the oracle's symbol for a function, method or class the
   // project defines names another definition than the identifier it sits on, so it gives no answer
@@ -227,145 +304,25 @@ export function createContext(opts: Options) {
   // (`func f(\n\ta int,\n) T {`, `fn := func(v interface{}) T {`). A func type inside another type
   // (`[]func() T{...}`, `map[K]func() T{}`, `chan func() T`) has no body. Signatures are read from the
   // file's own source, lexed whole (comments, strings, raw strings), never from the subject's caller.
-  // scip-go writes UTF-8 byte columns, so a non-ASCII line's offsets are converted.
-  const ASCII = /^[\x00-\x7f]*$/;
-  const WORD = /[\p{L}_][\p{L}\p{N}_]*/uy;
-  let lexer: ReturnType<typeof braces> | null = null;
-  const lex = () => (lexer ??= braces(fileText, true));
-  // t[i] is `(` or `[`: the index just after its match, or -1.
-  const skipGroup = (t: string, i: number) => {
-    let d = 0;
-    for (let j = i; j < t.length;) {
-      const k = lex().skipLex(t, j, 'x'); if (k !== j) { j = k; continue; }
-      const c = t[j];
-      if (c === '(' || c === '[') d++; else if ((c === ')' || c === ']') && --d === 0) return j + 1;
-      j++;
-    }
-    return -1;
-  };
-  // From just after a `func`: the offset of its body's `{`, or -1 when it has none (a func type in a
-  // parameter, a field, `var f func() T = g`, a type declaration).
-  const bodyOpen = (t: string, i: number) => {
-    while (i < t.length) {
-      const k = lex().skipLex(t, i, 'x'); if (k !== i) { i = k; continue; }
-      const c = t[i];
-      if (c === '(' || c === '[') { i = skipGroup(t, i); if (i < 0) return -1; continue; }
-      // The first `{` outside the lists. A `struct{`/`interface{` result type's brace ends the span early,
-      // which changes no verdict: a type inside one is never followed by `{`.
-      if (c === '{') return i;
-      if ('\n)],;=:}'.includes(c)) return -1;
-      i++;
-    }
-    return -1;
-  };
-  // Each signature in a file, as [offset of `func`, offset of the body's `{`).
-  const sigSpans = new Map<string, [number, number][]>();
-  const signatures = (file: string) => {
-    let spans = sigSpans.get(file);
-    if (spans) return spans;
-    spans = [];
-    const t = fileText(file);
-    let prev = '\n'; let prevWord = '';
-    for (let j = 0; j < t.length;) {
-      const k = lex().skipLex(t, j, 'x'); if (k !== j) { j = k; prev = 'x'; prevWord = ''; continue; }
-      WORD.lastIndex = j;
-      const m = WORD.exec(t);
-      if (m) {
-        // A `func` right after `[`, `]`, `*`, `.` (`...func`) or `chan` is a func type inside another type.
-        if (m[0] === 'func' && !['[', ']', '*', '.'].includes(prev) && prevWord !== 'chan') {
-          const open = bodyOpen(t, j + 4);
-          if (open >= 0) spans.push([j, open]);
-        }
-        prev = 'w'; prevWord = m[0]; j += m[0].length; continue;
-      }
-      // A line break ends a type: Go inserts a semicolon after `]`, so `x[0]\nfunc f() T {` is a declaration.
-      if (t[j] === '\n') { prev = '\n'; prevWord = ''; } else if (!/\s/.test(t[j])) { prev = t[j]; prevWord = ''; }
-      j++;
-    }
-    sigSpans.set(file, spans);
-    return spans;
-  };
-  const inSignature = (file: string, line: number, col: number) => {
-    const off = lex().lineStarts(file)[line - 1] + col;
-    return signatures(file).some(([a, b]) => a <= off && off < b);
-  };
-  // The `(` and `[` still open before column i of a line, innermost last: `f` for a func's parameter or
-  // result list, `p` for any other `(`, `b` for `[`. Braces are not groups here (`func(interface{}, T)`).
-  const groupsBefore = (text: string, i: number) => {
-    const st: string[] = [];
-    for (let k = 0; k < i;) {
-      const n = lex().skipLex(text, k, 'x'); if (n !== k) { k = n; continue; }
-      const c = text[k];
-      if (c === '(') st.push(/(?:\bfunc|\))\s*$/.test(text.slice(0, k)) ? 'f' : 'p');
-      else if (c === '[') st.push('b');
-      else if (c === ')' || c === ']') st.pop();
-      k++;
-    }
-    return st;
-  };
-  // From just after the type name, the rest of the literal's type to its `{`: `]int`, `[K]`, `.Inner`,
-  // `*T`, `]struct{ a int }`, and out of a func type's lists (`func(T) error`, `func(a, T) (T, error)`).
-  const literalAfter = (text: string, i: number) => {
-    const outer = groupsBefore(text, i);
-    const st: string[] = [];
-    let funcNext = false; // a `(` here opens a func's parameter or result list
-    for (let k = i; k < text.length;) {
-      const c = text[k];
-      if (/\s/.test(c) || c === '*' || c === '.') { k++; continue; }
-      if (c === '{') return true;
-      if (c === '[' || (c === '(' && funcNext)) { st.push(c === '[' ? 'b' : 'f'); funcNext = false; k++; continue; }
-      if (c === ')' || c === ']') {
-        const g = st.length ? st.pop() : outer.pop();
-        if (c === ')' ? g !== 'f' : g === 'f' || g === 'p') return false;
-        funcNext = c === ')'; k++; continue;
-      }
-      // Inside a group (a func's list, type arguments): its `)` is still checked above.
-      if (c === ',') { funcNext = false; k++; continue; }
-      WORD.lastIndex = k;
-      const w = WORD.exec(text);
-      if (!w) return false;
-      k += w[0].length; funcNext = w[0] === 'func';
-      if (w[0] === 'struct' || w[0] === 'interface') {
-        while (/\s/.test(text[k] ?? '')) k++;
-        if (text[k] !== '{') return false;
-        k = lex().skipBlock(text, k); if (k < 0) return false;
-      }
-    }
-    return false;
-  };
+  const lex = braces(fileText, GO_LIKE);
+  const go = goTypes(fileText, lex);
   const siteRefs = new Map<string, { start: number; end: number; symbol: string; s: number; t: number }[]>();
   const refsOn = (file: string, line: number) => {
     const key = `${file}:${line}`;
     let list = siteRefs.get(key);
     if (!list) {
       const text = lineOf(file, line);
-      const bytes = docEncoding.get(file) === 'utf8' && !ASCII.test(text) ? Buffer.from(text, 'utf8') : null;
-      const at = (n: number) => (bytes ? bytes.subarray(0, n).toString('utf8').length : n);
-      list = (refsAt.get(key) ?? []).map((r) => ({ ...r, s: at(r.start), t: at(r.end) }));
+      list = (refsAt.get(key) ?? []).map((r) => ({ ...r, s: r.start, t: r.end }));
       siteRefs.set(key, list);
     }
     return list;
-  };
-  // A function-local type's definition line: `type key struct{...}`, or `key struct{...}` in a
-  // `type (` group.
-  const localTypeDef = (file: string, line: number, name: string) => {
-    const text = lineOf(file, line);
-    if (new RegExp(`\\btype\\s+${reLit(name)}\\b`).test(text)) return true;
-    if (!new RegExp(`^\\s*${reLit(name)}\\b`).test(text)) return false;
-    for (let l = line - 1; l > 0 && l > line - 200; l--) {
-      const t = lineOf(file, l);
-      if (/^\s*\)/.test(t)) return false;
-      const g = /\b(type|var|const)\s*\(\s*(?:\/\/.*)?$/.exec(t);
-      if (g) return g[1] === 'type';
-    }
-    return false;
   };
   const localType = new Map<string, boolean>();
   const typeSymbol = (r: { symbol: string }, name: string) => {
     if (scipKind(r.symbol) === 'type') return true;
     if (!r.symbol.includes('#local ')) return false;
     let v = localType.get(r.symbol);
-    if (v == null) localType.set(r.symbol, v = (defs.get(r.symbol) ?? []).some((d) => localTypeDef(d.file, d.line, name)));
+    if (v == null) localType.set(r.symbol, v = (defs.get(r.symbol) ?? []).some((d) => go.declaresType(d.file, d.line, name)));
     return v;
   };
   const compositeLiteral = (e: { kind: string; sfile: string; line?: number | null; col?: number | null; ref?: string | null; tname: string; tkind?: string }) => {
@@ -376,15 +333,16 @@ export function createContext(opts: Options) {
     const name = parts[parts.length - 1];
     const text = lineOf(e.sfile, e.line);
     let refs = refsOn(e.sfile, e.line).filter((r) => text.slice(r.s, r.t) === name);
-    if (e.col != null && refs.length > 1 && (subjectEncoding === docEncoding.get(e.sfile) || ASCII.test(text))) {
-      refs = [refs.sort((x, y) => Math.abs(x.start - e.col) - Math.abs(y.start - e.col))[0]];
+    const col = columnOf(e);
+    if (col != null && refs.length > 1) {
+      refs = [refs.sort((x, y) => Math.abs(x.start - col) - Math.abs(y.start - col))[0]];
     }
-    return refs.some((r) => typeSymbol(r, name) && literalAfter(text, r.t) && !inSignature(e.sfile, e.line, r.s));
+    return refs.some((r) => typeSymbol(r, name) && go.inLiteralType(e.sfile, e.line, r.s) && !go.inSignature(e.sfile, e.line, r.s));
   };
 
   return {
-    opts, on, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, slackHeldElsewhere, nameMismatch, compositeLiteral,
+    opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, propertyRead, slackHeldElsewhere, nameMismatch, compositeLiteral, lex,
   };
 }
 

@@ -1,0 +1,20 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "patch": [
+  { "op": "retarget", "at": "use.py:9", "to": { "name": "get", "start": 16 } },
+  { "op": "retarget", "at": "use.py:13", "to": { "name": "only", "start": 29 } }
+ ],
+ "expect": [
+  { "at": "use.py:5", "name": "get", "key": "missing|found|" },
+  { "at": "use.py:9", "name": "get", "key": "missing|wrong-edge|" },
+  { "at": "use.py:13", "name": "only", "key": "missing|wrong-edge|" },
+  { "at": "ctx.py:9", "name": "get", "absent": true },
+  { "at": "ctx.py:11", "name": "get", "absent": true },
+  { "at": "ctx.py:25", "name": "only", "absent": true }
+ ],
+ "pairs": {
+  "oracle": ["right -> get", "!First -> get", "!Stub -> only"],
+  "matched": ["right -> get", "!wrong -> get", "!no_impl -> only"]
+ }
+}

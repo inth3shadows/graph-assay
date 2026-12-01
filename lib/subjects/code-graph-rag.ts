@@ -150,7 +150,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
     subject: { name, adapterSha256: adapterHash(name), version: build ? version(build) : null, config: { extras: 'treesitter-full', embeddings: false } },
     capabilities: {
       // cgr's export lists unresolved names per module without a line, so none are exported
-      siteLines: true, siteColumns: true, columnEncoding: 'unknown', unresolved: false, provenance: true,
+      siteLines: true, siteColumns: true, columnEncoding: 'utf8', unresolved: false, provenance: true,
       edgeKinds: [...new Set(edges.map((e) => e.kind))].sort(),
     },
     files,

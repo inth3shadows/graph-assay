@@ -275,6 +275,27 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 - The canary annotates Kotlin and Swift sources. The reproduction's codegraph replay failed on `pr-3132` and `pr-3206`,
   which hold nothing else. A test now checks that every committed fixture can be annotated.
+- **SPEC v7.0** (major: it moves published numbers). Recall and the function-pair track count an edge to the
+  implementation of a Python `@overload`ed function, as SPEC §4 says and precision already did. The implementation is now
+  the one of the stub's own block: precision accepted another class's method of the name below the stub. Each later `def` of
+  an overloaded function is no longer a missed call (`skip-def-name`). On the dev split (codegraph v1.6.7, code-graph-rag
+  0.7.180): recall strict 92.2% to 94.9% and 84.6% to 87.1%; pair recall 93.7% to 95.8% and 85.3% to 87.2%; call-site
+  precision unchanged at one decimal. Only requests and click move: 68 `def` lines leave the denominator, no found site is lost, and
+  two requests edges to `_encode_params` (`@overload` above `@staticmethod`) and one wrong click edge (`Option.get_default`) change verdict.
+  Python property reads are set aside on both tracks (`skip-property-read`): precision counted code-graph-rag's as matches and the pair
+  track as disagreements. Dev: 27 edges in requests and 130 in click, code-graph-rag only; its pair precision goes 84.9% to 86.1%,
+  its call-site precision is unchanged at one decimal.
+  `ok-other-column` judges a Python constructor's other candidates against the class, as the first comparison does (#42; dev
+  unchanged). PyCG resolves a name to its exact path only, so `m.f` is no longer credited to `m.C.f` (#5; both tools' hits unchanged).
+  SCIP columns recorded in UTF-8 or UTF-32 (scip-go, scip-java) are converted to UTF-16 before a line is read, so a call after
+  non-ASCII text is no longer dropped as `no-scip-ref` (#3). The code-graph-rag adapter declares its columns as UTF-8, which
+  0.7.180 still writes, and a subject's columns are converted too, so they pick between calls on a non-ASCII line (#73).
+  `skip-composite-literal` reads a literal's type as a Go type (`oracle/go-types.ts`), so a type spread over several lines, inside a
+  struct, interface or parenthesised element, or after `chan<-` is in the literal, and a local type after a multi-line
+  group member is a type (#59; dev outputs identical). Checked against Go's own parser: no disagreement on 99,941 type references.
+  `oracle/run.sh` indexes a Python repo against the source checkout's `.venv`, which its clone never holds, and keys the SCIP cache
+  on it (#4). The reproduction's checkouts have no `.venv`, so its numbers do not move; with one, requests is unchanged and one
+  codegraph edge in click becomes `external` (was unaligned).
 - Reproduction (#58): `tools/repro.ts` sets up every npm repo before it indexes any, so a failed `npm ci`
   no longer stops a run after earlier repos were indexed. An empty, truncated or otherwise invalid frozen
   lock is refused before anything runs. `--publish` is read in place, so `--split --publish heldout` is

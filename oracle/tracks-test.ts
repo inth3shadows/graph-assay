@@ -111,6 +111,34 @@ check('a rule switched off through Options changes only its own verdict',
   check('skip-composite-literal: a signature longer than 4,000 characters is a signature (K2)',
     !at(454, 'T', { sfile: 'long.go' }) && at(455, 'T', { sfile: 'long.go' }));
 }
+// #59: the type of a literal is read as a Go type, over several lines and inside its own struct,
+// interface, func and parenthesised types; a local type is found after a multi-line group member.
+{
+  const { ctx } = run('go-composite-literal-types');
+  const dir = path.join(here, 'test', 'go-composite-literal-types');
+  const src = fs.readFileSync(path.join(dir, 'main.go'), 'utf8').split('\n');
+  const at = (line: number, tname: string, n = 0) => {
+    let col = -1;
+    for (let i = 0; i <= n; i++) col = new RegExp(`\\b${tname}\\b`).exec(src[line - 1].slice(col + 1))!.index + col + 1;
+    return ctx.compositeLiteral({ kind: 'instantiates', sfile: 'main.go', line, tname, tkind: 'struct', col });
+  };
+  check('skip-composite-literal: a literal type spread over several lines is one (#59)', at(12, 'T') && at(19, 'T') && at(20, 'T') && at(23, 'T'));
+  check('skip-composite-literal: a type inside a struct, interface or parenthesised element is inside the literal\'s type (#59)',
+    [29, 30, 31, 32, 33].every((l) => at(l, 'T')));
+  check('skip-composite-literal: a func type after `chan<-` inside a literal type opens no signature (#59)', at(34, 'T') && at(35, 'T'));
+  check('skip-composite-literal: a func literal sent on a channel keeps its signature (#59)', !at(49, 'T') && at(49, 'T', 1));
+  check('skip-composite-literal: a struct or interface result type is in the signature (#59)', !at(40, 'T') && !at(44, 'T') && at(41, 'T') && at(41, 'T', 1));
+  check('skip-composite-literal: a local type after a multi-line group member is a type (#59)', at(62, 'key'));
+  check('skip-composite-literal: a conversion in an index or a call before a block is not a literal (#59)',
+    !at(69, 'T') && at(69, 'U') && at(72, 'T') && !at(75, 'T') && at(75, 'U'));
+  check('skip-composite-literal: an embedded field and an array element are in a literal\'s type (#59)', at(77, 'T') && at(78, 'T'));
+}
+// #59: without comparable columns any reference on the line may be the edge's, not the first.
+{
+  const { ctx } = run('go-composite-literal');
+  check('skip-composite-literal: without a comparable column any literal on the line counts (#59)',
+    ctx.compositeLiteral({ kind: 'instantiates', sfile: 'main.go', line: 157, tname: 'T', tkind: 'struct' }));
+}
 // G6: a guessed literal edge is counted as guessed on the pair track, as on the call-site track, not as
 // skip-composite-literal.
 {
@@ -143,7 +171,7 @@ try {
   const { oracleRules } = await import('./test/rules.ts');
   check('--mutate rules come from the modules the oracle imports', JSON.stringify(oracleRules(path.join(tmp, 'oracle.ts'))) === '["rule-a","rule-b"]');
   const real = oracleRules(path.join(here, 'oracle.ts'));
-  check('the real oracle has 25 rules, corpus-exclude, def-slack-own-node and skip-framework-self-site among them', real.length === 25 && real.includes('corpus-exclude') && real.includes('def-slack-own-node') && real.includes('skip-framework-self-site'));
+  check('the real oracle has 27 rules, corpus-exclude, def-slack-own-node and skip-framework-self-site among them', real.length === 27 && real.includes('corpus-exclude') && real.includes('def-slack-own-node') && real.includes('skip-framework-self-site'));
 } catch (e) {
   check(`--mutate rule discovery (${e?.message})`, false);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

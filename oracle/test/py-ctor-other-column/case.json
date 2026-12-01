@@ -1,0 +1,11 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "patch": [
+  { "op": "drop", "at": "use.py:6" },
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "__init__", "file": "other.py" }, "line": 6 }
+ ],
+ "expect": [
+  { "at": "use.py:6", "name": "__init__", "key": "ok-other-column|" }
+ ]
+}

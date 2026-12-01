@@ -1,0 +1,14 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "inputs": "py-overload-scope",
+ "patch": [
+  { "op": "retarget", "at": "use.py:9", "to": { "name": "get", "start": 16 } },
+  { "op": "retarget", "at": "use.py:13", "to": { "name": "only", "start": 29 } }
+ ],
+ "expect": [
+  { "at": "use.py:5", "name": "get", "key": "ok-overload-set|" },
+  { "at": "use.py:9", "name": "get", "key": "wrong-target|" },
+  { "at": "use.py:13", "name": "only", "key": "wrong-target|" }
+ ]
+}

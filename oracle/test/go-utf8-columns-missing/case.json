@@ -1,0 +1,9 @@
+{
+ "lang": "go",
+ "mode": "missing",
+ "inputs": "go-utf8-columns",
+ "expect": [
+  { "at": "m.go:6", "name": "helper", "key": "missing|found|" }
+ ],
+ "pairs": { "matched": ["run -> helper"] }
+}

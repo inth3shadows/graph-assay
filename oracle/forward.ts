@@ -7,8 +7,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 export function forward(ctx: Context): Tally {
-  const { on, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding, fileText, lineOf, LANGS, PY,
-    CALL_KINDS, excluded, skip, allSites, inTarget, nameMismatch, compositeLiteral } = ctx;
+  const { on, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
+    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, compositeLiteral } = ctx;
   const ALLSITES = ctx.opts.allSites;
   for (const e of allEdges) {
     if (!CALL_KINDS.has(e.kind) || !LANGS.has(e.slang)) continue;
@@ -28,6 +28,8 @@ export function forward(ctx: Context): Tally {
     if (on('skip-framework-self-site') && e.sfile === e.tfile && e.line === e.tstart && skip('skip-framework-self-site')) continue;
     // SPEC §5: a Go composite literal `T{...}` is not a call.
     if (compositeLiteral(e) && skip('skip-composite-literal')) continue;
+    // SPEC §5: a read of a Python property is no call site of the oracle's.
+    if (propertyRead(e) && skip('skip-property-read')) continue;
     // A file the SCIP index didn't cover (outside the tsconfig's include).
     if (!scipFiles.has(e.sfile)) {
       buckets['outside-scip'] = (buckets['outside-scip'] ?? 0) + 1;
@@ -71,8 +73,9 @@ export function forward(ctx: Context): Tally {
     } else {
       // Nearest column, when the subject's columns are in the oracle's encoding (or the line is ASCII, where
       // every encoding agrees); otherwise the oracle's document order.
-      if (e.col != null && (subjectEncoding === docEncoding.get(e.sfile) || /^[\x00-\x7f]*$/.test(text))) {
-        cands = cands.sort((x, y) => Math.abs(x.start - e.col) - Math.abs(y.start - e.col));
+      const col = columnOf(e);
+      if (col != null) {
+        cands = cands.sort((x, y) => Math.abs(x.start - col) - Math.abs(y.start - col));
       }
       const r = cands[0];
       scip = unctor(r.symbol);
@@ -91,12 +94,10 @@ export function forward(ctx: Context): Tally {
       } else verdict = 'wrong-target';
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
       if (verdict !== 'ok' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {
-        if (on('ok-other-column') && cands.slice(1).some((c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), e, member, unctor(c.symbol)))) verdict = 'ok-other-column';
-        // SPEC §4 overload set, Python: scip-python defines an `@overload`ed function at its first stub;
-        // a subject may keep only the implementation. Same file, same name, every SCIP definition an
-        // `@overload` stub above the target.
-        else if (on('ok-overload-set') && PY && d && member === e.tname && d.every((x) => x.file === e.tfile && x.line < e.tstart
-          && /^\s*@(?:[\w.]+\.)?overload\b/.test(lineOf(x.file, x.line - 1)))) verdict = 'ok-overload-set';
+        // the same target as the first comparison: the class, after `ctor-init` (#42)
+        if (on('ok-other-column') && cands.slice(1).some((c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol)))) verdict = 'ok-other-column';
+        // SPEC §4 overload set, Python: the target is the implementation of the `@overload` stubs SCIP defines.
+        else if (holdsOverloadImpl(d, e, member)) verdict = 'ok-overload-set';
         else if (on('noise:scip-shorthand-property') && scipKind(scip) === 'meta' && d && d.some((x) => new RegExp(`^\\s*[{,]?\\s*${reLit(member)}\\s*[,}]?\\s*$`).test(lineOf(x.file, x.line)))) verdict = 'noise:scip-shorthand-property';
         else if (on('noise:scip-builtin-shadowed') && PY && verdict === 'external' && /python-stdlib .*builtins\//.test(scip) && e.tfile === e.sfile
           && new RegExp(`^(class|def)\\s+${reLit(member)}\\b`, 'm').test(fileText(e.sfile))) verdict = 'noise:scip-builtin-shadowed';

@@ -12,7 +12,7 @@
  "capabilities": {
   "siteLines": true,
   "siteColumns": true,
-  "columnEncoding": "unknown",
+  "columnEncoding": "utf8",
   "unresolved": false,
   "provenance": true,
   "edgeKinds": [
