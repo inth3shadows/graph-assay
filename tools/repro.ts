@@ -17,9 +17,9 @@ const args = process.argv.slice(2);
 const corpusRepos = readRepos(CORPUS);
 // --help says which split each repo is in (#58).
 const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === sp).map((r) => r.name))].join('|');
-// Canonical tables cover these two (bench/tables.ts --canonical); any other --subjects set is a development run.
+// Canonical tables cover these two (bench/tables.ts --canonical); a --subjects set with others added is a development run.
 const CANONICAL = ['codegraph', 'code-graph-rag'];
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}; any other set gives development tables, dev split only`;
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')} and must include both; with others added it gives development tables, dev split only`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
 const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
@@ -38,6 +38,9 @@ if (publish && split !== 'heldout') throw new Error('--publish applies only to -
 const subjects = opts['--subjects'].split(',').map((s) => s.trim()).filter(Boolean);
 const unknown = subjects.filter((s) => !SUBJECT_NAMES.includes(s));
 if (unknown.length || !subjects.length || new Set(subjects).size !== subjects.length) throw new Error(`--subjects: ${unknown.length ? `unknown ${unknown.join(', ')}` : 'empty or repeated'} (use ${SUBJECT_NAMES.join(', ')})`);
+// The tables' noise gate counts strata over both canonical runs (bench/tables.ts): without one of them the tables step would fail, after every index.
+const lacking = CANONICAL.filter((s) => !subjects.includes(s));
+if (lacking.length && split === 'dev') throw new Error(`--subjects must include ${lacking.join(', ')}: the tables' noise gate reads the runs of ${CANONICAL.join(' and ')}`);
 const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
 // Held-out repos are indexed only for published tables (SPEC §9); a non-canonical set publishes none.
 if (split === 'heldout' && !canonical) throw new Error(`--split heldout runs the canonical subjects only (${CANONICAL.join(', ')}); got: ${subjects.join(', ')}`);

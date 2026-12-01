@@ -173,7 +173,9 @@ try{
    assert.notEqual(r.status,0);assert.match(r.stderr,/usage: tools\/repro\.ts/);assert(!fs.existsSync(o),'a refused run must not create its output');}
   // #109: --subjects defaults to the canonical two; held-out takes no other set, and a bad set is refused before anything is created.
   for(const [argv,why]of [[['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag,codebase-memory-mcp'],/canonical subjects only/],[['--split','heldout','--publish','--subjects','codegraph'],/canonical subjects only/],
-   [['--repo','mux','--subjects','codegraph,nope'],/unknown nope/],[['--repo','mux','--subjects','codegraph,codegraph'],/empty or repeated/],[['--repo','mux','--subjects',','],/empty or repeated/]] as [string[],RegExp][]){
+   [['--repo','mux','--subjects','codegraph,nope'],/unknown nope/],[['--repo','mux','--subjects','codegraph,codegraph'],/empty or repeated/],[['--repo','mux','--subjects',','],/empty or repeated/],
+   // the tables' noise gate reads both canonical runs, so a set without them would fail only after every index
+   [['--repo','mux','--subjects','codebase-memory-mcp,code-review-graph'],/must include codegraph, code-graph-rag/],[['--repo','mux','--subjects','codegraph'],/must include code-graph-rag/]] as [string[],RegExp][]){
    const o=path.join(tmp,'subj-refused');const r=go([...argv,'--out',o]);assert.notEqual(r.status,0,argv.join(' '));assert.match(r.stderr,why,argv.join(' '));assert(!fs.existsSync(o),'a refused run must not create its output');}
   assert.deepEqual(Object.keys(dm.adapters),['codegraph','code-graph-rag']);assert.equal(dm.canonical,true);
   {const o=path.join(tmp,'four');go(['--repo','mux','--subjects','codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph','--out',o]);const m4=read(path.join(o,'manifest.json'));

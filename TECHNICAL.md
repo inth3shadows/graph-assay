@@ -391,7 +391,7 @@ docker run --rm --security-opt seccomp=unconfined \
 
 Add `--repo mux` (or `--repo requests`) for a smoke run: T1 replay, PyCG and T3 still run in full;
 T2 covers only that repo. `--subjects codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph` also runs the
-other two subjects the image carries: the tables are then development tables (no `--canonical`), the manifest records
+other two subjects the image carries (a set must include the first two, whose runs the noise gate reads): the tables are then development tables (no `--canonical`), the manifest records
 `canonical: false`, and `--split heldout` is refused for any set but the canonical two. The held-out publication run replaces `--split dev` with `--split heldout --publish`.
 Each run needs an empty output directory. Results land under `/results`:
 `tables.md`, `tables.json`, `t1/`, `t3/`, the oracle `work/`, `logs/` and `manifest.json`.
