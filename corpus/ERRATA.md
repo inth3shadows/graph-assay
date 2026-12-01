@@ -1,0 +1,28 @@
+# Corpus errata
+
+`corpus/v1.txt` and `corpus/v2.txt` are preregistered and stay unchanged; corrections to what they say go here.
+
+## 2026-12-01: the held-out repositories were not all unseen
+
+`v1.txt` says it was preregistered on 2026-11-05 "before any held-out repo was indexed or read". That is not true for
+httpx and cobra. No score changes; what the `heldout` label means does.
+
+- **httpx** (`b5addb64f0161ff6bfe94c124ef76f6a1fba5254`): on 2026-10-27 the maintainer of graph-assay indexed it with
+  codegraph, at this commit, and compared its call edges with go-to-definition from jedi, a Python analysis library.
+  colbymchenry/codegraph#2957, filed 2026-10-28, came from that, and its fix shipped in codegraph 1.6.4. An earlier
+  codegraph change by the same maintainer (colbymchenry/codegraph#1926) was also checked on httpx. Treat codegraph's
+  httpx rows as development results.
+- **cobra**: codegraph's own agent evaluation lists it, in a file last changed in July 2026, so it was known to that
+  project. The maintainer also ran another tool's agent evaluation on cobra in July 2026, where agents read its code.
+  No case was found of codegraph or graph-assay being tuned on it before 2026-11-05.
+- **got**: no earlier use found. It is TypeScript, which is diagnostic and left out of every average (SPEC §9).
+
+No earlier use of any of the three with code-graph-rag was found. The search covered the maintainer's issues and pull
+requests in both tools' repositories, planning notes, and codegraph's evaluation list; use that left no record there
+would not show up.
+
+Later held-out runs were not blind for the scorer either: results from earlier ones prompted `scip-name-mismatch`
+(SPEC v2.0) and `skip-composite-literal` (SPEC v3.0), each re-validated on the dev split (SPEC §9).
+
+Read `heldout` in v1 as "not used as a dev repository", not as a blind test. A blind run needs new repositories
+(inth3shadows/graph-assay#108).

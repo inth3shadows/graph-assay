@@ -135,6 +135,8 @@ All notable changes to this project are recorded here. The format follows
   step shows its last 40 lines, not 8, and says how many earlier lines it left out.
 
 ### Changed
+- `corpus/ERRATA.md`: corpus v1's claim that no held-out repository was indexed or read before 2026-11-05 is wrong for
+  httpx and cobra. No score changes, and the corpus files are unchanged.
 - The reproduction measures codegraph `v1.6.7` (`1dd70eb2`, was `147fe290`) and code-graph-rag 0.7.180 (was 0.7.1),
   in `Dockerfile` and `tools/setup.sh`; everything else is as on `main` at `fd05dcd` (SPEC v7.0), so the Nov 17 builds
   and these are scored by the same scorer and image recipe.
