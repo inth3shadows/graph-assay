@@ -7,7 +7,8 @@
 // exactly as Node saw it ({code} or {signal}, or {error} when it could not start), and the relay exits 0:
 // it never re-raises a signal on itself, so a crash leaves no second core dump and an exit code of 128+n
 // is never read as signal n. A timeout reports the signal the relay sent ({signal, timedOut}). Once the
-// command's leader exits, the rest of its group gets SIGKILL at once, so no worker outlives the relay. The relay runs without the command's NODE_*
+// command's leader exits, the rest of its process group gets SIGKILL at once. Known limit: a worker that
+// leaves the group (setsid, `set -m`) is out of reach; none of the adapters' index commands does. The relay runs without the command's NODE_*
 // variables (NODE_OPTIONS is the tool's, not the relay's: a --require or --inspect there would run here
 // too); the command gets its environment unchanged from GRAPH_ASSAY_RELAY_ENV. Known limit: Node cannot
 // name a real-time signal (34-64), so a command killed by one reads as exit 0.
@@ -55,7 +56,9 @@ child = spawn(cmd[0], cmd.slice(1), { stdio: 'inherit', detached: true, env });
 child.on('error', (e: Error & { code?: string }) => done({ error: e.message, errno: e.code ?? null }));
 child.on('exit', (code, signal) => {
   const result = timedOut ? { code: null, signal: sent, timedOut: true } : { code, signal };
-  // nothing of the command outlives its leader: a worker left running would hold the pipes until the backstop (V1)
+  // nothing in the command's group outlives its leader: a worker left running would hold the pipes until the
+  // backstop (V1). The leader is reaped by now, so in theory its pid could be reused as a new group's id in
+  // between; that needs a pid wrap within microseconds, and is accepted.
   try { process.kill(-child!.pid!, 'SIGKILL'); } catch { /* the group is gone */ }
   done(result);
 });

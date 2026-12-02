@@ -110,7 +110,8 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
  * answer with prose in it ("read_file (reads a file)") is refused, never trimmed until it passes (G2). */
 export function parseProbe(text: string): string[] {
   const tools: string[] = [];
-  for (const entry of text.split(/[,\n]/)) {
+  // a comma, newline or slash separates names (`Read/Grep/Glob`)
+  for (const entry of text.split(/[,\n/]/)) {
     const bare = entry.replace(/^\s*(?:[-+*\u2022\u00b7]|\d+[.)])\s+/u, ' ')
       // Markdown escapes and emphasis inside a name are removed, not spaced, so `**mcp**__x` and `mcp\_\_x` stay whole (V3)
       .replace(/[\\`*]/g, '').replace(/["'\u201c\u201d\u2018\u2019()[\]{}]/gu, ' ');
@@ -133,11 +134,11 @@ export async function probe(name) {
     const r = await L.ask(dir, 'List the exact names of every tool or function you can call right now, comma separated, nothing else.');
     if (!r.ok) return { ok: false, tools: [], offending: [], error: r.error };
     const tools = parseProbe(r.text);
-    // a name and its NFKC form must both pass: a full-width `ｗeb_search` is refused by a denylist, and an
-    // allow-list still sees the exact name
-    // A name outside printable ASCII (zero-width or soft-hyphen characters, Cyrillic look-alikes) is offending
-    // whatever the list: a denylist cannot see through it. A name and its NFKC form must both pass.
-    const offending = tools.filter((t) => /[^\x21-\x7e]/.test(t) || !L.allow([t]) || !L.allow([t.normalize('NFKC')]));
+    // A name holding anything but ASCII letters, digits, `_`, `.` and `-` is offending whatever the list: markup,
+    // entities, zero-width or soft-hyphen characters and look-alike letters inside a name can hide a forbidden one
+    // from a denylist, and no real tool name needs them (review rounds 2-4: S10, T5, V3, W1). A name and its NFKC
+    // form must both pass.
+    const offending = tools.filter((t) => /[^A-Za-z0-9_.-]/.test(t) || !L.allow([t]) || !L.allow([t.normalize('NFKC')]));
     // an answer naming no tool at all is no evidence of a read-only tool set
     if (!tools.length) return { ok: false, tools, offending: [], error: 'the probe answer names no tool' };
     return { ok: offending.length === 0, tools, offending };

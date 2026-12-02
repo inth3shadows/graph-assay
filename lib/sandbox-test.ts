@@ -247,6 +247,15 @@ sandbox.run(['/bin/sh', '-c', ${JSON.stringify(`sleep 30 & echo $! > ${pidFile};
       } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
     });
   });
+  check('a run stopped at the backstop is a failure even when the tool exited 0 (V2)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      // a worker that leaves the group and holds stdout keeps spawnSync waiting past the relay's result
+      const pidFile = path.join(tmp, 'w4.pid'); fs.rmSync(pidFile, { force: true });
+      const r = sandbox.run(['/bin/sh', '-c', `setsid sleep 40 & echo $! > ${pidFile}; sleep 0.3; exit 0`], { ...opts, timeoutMs: 500 });
+      try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* gone */ }
+      assert.deepEqual([r.status, (r.error as any)?.code], [null, 'ETIMEDOUT']);
+    });
+  });
   check("the tool's NODE_OPTIONS reach the tool, not the relay (T4)", () => {
     withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
       const r = sandbox.run(['/bin/sh', '-c', 'echo "[$NODE_OPTIONS]"'], { ...opts, env: { ...opts.env, NODE_OPTIONS: '--require /nonexistent-preload.js' }, timeoutMs: 5000 });
