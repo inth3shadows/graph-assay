@@ -90,6 +90,9 @@ Design decisions:
   src-layout package's imports resolve to nothing and every project call looks unresolved. `run.sh` indexes a
   clone, which has no `.venv`, so it names the source checkout's; the SCIP cache key covers what that holds.
   With no `.venv`, scip-python reads the packages of the Python it finds on `PATH`, which the key does not cover.
+  A path file naming a directory outside the checkout (an editable sibling) adds that directory's `.py`/`.pyi`
+  sources to the key; one naming a directory of the checkout itself (an editable install of the project) is resolved
+  to the indexed copy's same directory, first in `extraPaths`. An unreadable path file is a warning, noted in the key.
 
 ## Adding a subject
 

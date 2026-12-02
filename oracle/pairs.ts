@@ -23,7 +23,10 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadImpl, propertyRead, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const name = (sym) => {
-    let n = defName(sym) ?? (on('nested-callable') ? nestedCallable(sym) : null);
+    // a nested callable's name is its source token (`sha256` for `sha2560:`), never the symbol's with digits cut
+    const own = on('nested-callable') ? nestedCallable(sym) : null;
+    if (own) return own;
+    let n = defName(sym);
     if (!n) return null;
     n = n.replace(/^<(?:get|set)>/, '').replace(/^<(?:constructor|init)>$/, 'constructor');
     return sym.endsWith(':') ? n.replace(/\d+$/, '') : n;

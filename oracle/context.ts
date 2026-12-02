@@ -215,6 +215,21 @@ export function createContext(opts: Options) {
   // a subject may keep only the implementation. From a stub's line, the line of its implementation: the
   // first `def` of that name at the stub's indentation with no `@overload` above it, before the
   // enclosing block ends (so never another class's method of the name). Null when there is none.
+  // The decorators right above line `l`, each by its first line. A decorator may span lines
+  // (`@deprecated(\n  "m",\n)`): walking up, a line that closes more brackets than it opens belongs to
+  // the decorator that opened them.
+  const decoratorsAbove = (file: string, l: number): string[] => {
+    const out: string[] = [];
+    let open = 0;
+    for (let k = l - 1; k > 0; k--) {
+      const t = lineOf(file, k);
+      open += (t.match(/[)\]}]/g) ?? []).length - (t.match(/[([{]/g) ?? []).length;
+      if (open > 0) continue;
+      if (!/^\s*@/.test(t)) break;
+      out.push(t); open = 0;
+    }
+    return out;
+  };
   const overloads = new Map<string, number | null>();
   const overloadImpl = (file: string, line: number, name: string): number | null => {
     const key = `${file}\0${line}\0${name}`;
@@ -222,7 +237,7 @@ export function createContext(opts: Options) {
     if (known !== undefined) return known;
     const isDef = new RegExp(`^(\\s*)(?:async\\s+)?def\\s+${reLit(name)}\\b`);
     // the decorators right above a def, one per line
-    const decorated = (l: number) => { for (let k = l - 1; k > 0 && /^\s*@/.test(lineOf(file, k)); k--) if (/^\s*@(?:[\w.]+\.)?overload\b/.test(lineOf(file, k))) return true; return false; };
+    const decorated = (l: number) => decoratorsAbove(file, l).some((t) => /^\s*@(?:[\w.]+\.)?overload\b/.test(t));
     const m = isDef.exec(lineOf(file, line));
     let impl: number | null = null;
     if (m && decorated(line)) {
@@ -248,10 +263,15 @@ export function createContext(opts: Options) {
     if (known !== undefined) return known;
     const isDef = new RegExp(`^\\s*(?:async\\s+)?def\\s+${reLit(name)}\\b`);
     // a subject may start the definition at its decorators: the first `def` of the name from there
+    // (a decorator's continuation lines included, while its brackets are open)
     let l = start;
-    while (/^\s*(@|#|$)/.test(lineOf(file, l)) && l < start + 20) l++;
-    let found = false;
-    if (isDef.test(lineOf(file, l))) for (let k = l - 1; k > 0 && /^\s*@/.test(lineOf(file, k)); k--) if (/^\s*@(?:[\w.]+\.)?(?:property|cached_property|getter|setter|deleter)\b/.test(lineOf(file, k))) found = true;
+    for (let open = 0; l < start + 20; l++) {
+      const t = lineOf(file, l);
+      if (open <= 0 && !/^\s*(@|#|$)/.test(t)) break;
+      open += (t.match(/[([{]/g) ?? []).length - (t.match(/[)\]}]/g) ?? []).length;
+    }
+    const found = isDef.test(lineOf(file, l))
+      && decoratorsAbove(file, l).some((t) => /^\s*@(?:[\w.]+\.)?(?:property|cached_property|getter|setter|deleter)\b/.test(t));
     propertyDefs.set(key, found);
     return found;
   };
@@ -309,12 +329,17 @@ export function createContext(opts: Options) {
     if (known !== undefined) return known;
     const name = localNames.get(sym);
     const n = name ? reLit(name) : null;
+    const value = `(?:async\\s+)?(?:${GO_LIKE ? 'func' : 'function'}\\b|(?:<[^>]*>)?\\([^)]*\\)[^=]*=>|[\\w$]+\\s*=>)`;
     const re = !n ? null : PY ? new RegExp(`^\\s*(?:async\\s+)?(?:def|class)\\s+${n}\\b`)
       : new RegExp([
         `\\b${GO_LIKE ? 'func' : 'function\\s*\\*?'}\\s*${n}\\s*[<(]`,
         `\\bclass\\s+${n}\\b`,
         `^\\s*(?:(?:async|static|get|set|public|private|protected)\\s+|\\*\\s*)*${n}\\s*(?:<[^>]*>)?\\(`,
-        `(?:^|[\\s,{;(])${n}\\s*(?::[^=]*?)?(?::=|[=:])\\s*(?:async\\s+)?(?:${GO_LIKE ? 'func' : 'function'}\\b|(?:<[^>]*>)?\\([^)]*\\)[^=]*=>|[\\w$]+\\s*=>)`,
+        // bound with `=` (Go `:=`), after an optional type annotation that may hold arrows (`f: () => T = ...`);
+        // a `:` alone is a type annotation (an arrow's parameter `fn: () => T`, `let f: () => T;`), not a binding
+        `(?:^|[\\s,{;(])${n}\\s*(?::(?:[^=]|=>)*?)?(?::=|=(?![=>]))\\s*${value}`,
+        // an object literal's property (`count0:`) is bound by its `:`
+        ...(sym.endsWith(':') ? [`(?:^|[\\s,{;(])${n}\\s*:\\s*${value}`] : []),
       ].join('|'));
     const v = re && (defs.get(sym) ?? []).every((d) => re.test(lineOf(d.file, d.line))) ? name : null;
     callableDef.set(sym, v);
@@ -338,7 +363,6 @@ export function createContext(opts: Options) {
     const key = `${file}:${line}`;
     let list = siteRefs.get(key);
     if (!list) {
-      const text = lineOf(file, line);
       list = (refsAt.get(key) ?? []).map((r) => ({ ...r, s: r.start, t: r.end }));
       siteRefs.set(key, list);
     }

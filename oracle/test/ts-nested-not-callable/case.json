@@ -1,0 +1,14 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "expect": [
+  { "at": "p.ts:5", "name": "fn", "absent": true },
+  { "at": "p.ts:9", "name": "onSelect", "absent": true },
+  { "at": "p.ts:15", "name": "release", "absent": true },
+  { "at": "p.ts:20", "name": "twice", "key": "missing|found|ts|local" },
+  { "at": "p.ts:30", "name": "sha256", "key": "missing|found|ts|meta" },
+  { "at": "p.ts:30", "name": "count", "key": "missing|found|ts|meta" }
+ ],
+ "pairs": { "matched": ["useHash -> sha256", "useHash -> count", "typed -> twice"], "oracle": ["!useHash -> sha", "!withRetry -> fn", "!waiter -> release", "!onPick -> onSelect"] },
+ "pairCounts": { "oracle": 3, "matched": 3 }
+}

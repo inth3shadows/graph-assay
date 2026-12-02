@@ -1,0 +1,12 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "patch": [
+  { "op": "retarget", "at": "use.py:5", "to": { "name": "f", "start": 19 } },
+  { "op": "add", "from": { "name": "reads" }, "to": { "name": "size", "kind": "method" }, "line": 9 }
+ ],
+ "expect": [
+  { "at": "use.py:5", "name": "f", "key": "ok-overload-set|" },
+  { "at": "use.py:9", "name": "size", "absent": true }
+ ]
+}

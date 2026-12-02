@@ -87,14 +87,41 @@ fi
 # A Python repo is indexed against the source checkout's .venv, when it has one (#4): the clone never
 # holds it, so third-party imports would not resolve. What it holds is part of the cache key: the
 # interpreter version, the names in site-packages (with each distribution's version) and the path files.
+# A path file naming a directory outside the source checkout (an editable install of a sibling package)
+# adds that directory's Python sources by content: they can change while every name stays the same. One
+# inside the checkout is indexed from the copy (scip-python.sh), so the commit already keys it. A file that
+# cannot be read is named in the key and in a warning, never a silent exit.
 venv='' venv_state=''
+venv_listing() {
+  grep -i '^version' "$venv/pyvenv.cfg" 2>/dev/null || true
+  local d f p x root
+  root=$(cd "$src" && pwd -P)
+  for d in "$venv"/lib*/python*/site-packages; do
+    [ -d "$d" ] || continue
+    basename "$(dirname "$d")"
+    (cd "$d" && LC_ALL=C ls -1A | LC_ALL=C sort) || echo "unreadable $d"
+    for f in "$d"/*.pth; do
+      [ -f "$f" ] || continue
+      if ! cat "$f" 2>/dev/null; then
+        echo "unreadable $f"; echo "oracle/run.sh: warning: cannot read $f (noted in the SCIP cache key)" >&2; continue
+      fi
+      while IFS= read -r p || [ -n "$p" ]; do
+        case $p in ''|'#'*|import*) continue ;; esac
+        case $p in /*) ;; *) p=$d/$p ;; esac
+        [ -d "$p" ] || continue
+        p=$(cd "$p" && pwd -P)
+        case "$p/" in "$root/"*) continue ;; esac
+        echo "path-file directory $p"
+        (cd "$p" && find . -type f \( -name '*.py' -o -name '*.pyi' \) -print | LC_ALL=C sort | while IFS= read -r x; do
+          printf '%s ' "$x"; sha256 < "$x" || echo unreadable
+        done)
+      done < "$f"
+    done
+  done
+}
 if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
   venv=$src/.venv
-  venv_state=venv-$({ grep -i '^version' "$venv/pyvenv.cfg" || true
-    for d in "$venv"/lib*/python*/site-packages; do
-      [ -d "$d" ] || continue
-      (cd "$d" && printf '%s\n' "$(basename "$(dirname "$d")")" && LC_ALL=C ls -1A | LC_ALL=C sort && for f in *.pth; do [ ! -f "$f" ] || cat "$f"; done)
-    done; } 2>/dev/null | sha256 | cut -c1-16)
+  venv_state=venv-$(venv_listing | sha256 | cut -c1-16)
 fi
 key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $venv_state | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip

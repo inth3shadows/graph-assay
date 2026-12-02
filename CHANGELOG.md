@@ -298,14 +298,17 @@ All notable changes to this project are recorded here. The format follows
   codegraph edge in click becomes `external` (was unaligned).
   Recall and the pair track count calls to nested functions, function values bound to locals and object literal methods
   (`nested-callable`): forward already scored their edges, but recall and the pairs dropped every `local N` and `name0:`
-  callee, so the two rates were over different calls. A local that binds another value (`const max = Math.max`) is no unit.
+  callee, so the two rates were over different calls. Only a function bound to the name counts: a local that binds another
+  value (`const max = Math.max`), a function-typed parameter and a `let f: () => T;` with no initializer are no units.
   Dev (rerun indexes): call-site precision unchanged; Python unchanged. Recall strict, codegraph / code-graph-rag: express
-  100.0% to 100.0% (+27 units, all found) and 97.6% to 97.8%; ky 74.2% to 74.0% (+41, 24 found) and 51.0% to 51.1%; mux 96.0% to
-  92.7% and 72.1% to 69.6% (+46 Go closures bound with `:=`, which neither tool makes a node for: `target-not-a-node`). Pair recall
-  moves the same way (ky 84.0% to 81.8%, mux 98.7% to 97.5%). Python's `@` is a decorator only at the start of a line
+  100.0% to 100.0% (+27 units, all found) and 97.6% to 97.8%; ky 74.2% to 74.4% (+24, all found) and 51.0% to 51.4%; mux 96.0%
+  to 92.7% and 72.1% to 69.6% (+46 Go closures bound with `:=`, which neither tool makes a node for: `target-not-a-node`). Pair
+  recall: ky 84.0% to 84.4%, mux 98.7% to 97.5%. Python's `@` is a decorator only at the start of a line
   (`matmul-not-decorator`), so `w @ proj(x)` is a headline call (dev unchanged). `local-module-alias` needs the local's binding to
-  be the import (`local-module-alias-binding`): a nested function whose body calls `require()` scored as a tolerant match
-  (dev unchanged).
+  be or wrap the import (`local-module-alias-binding`): a nested function whose body calls `require()` scored as a tolerant match
+  (dev unchanged). The overload set and property reads see `@overload` and `@property` above a decorator spanning lines
+  (dev unchanged). `oracle/run.sh` keys the SCIP cache on the sources of an editable sibling package the `.venv` names, and
+  scip-python resolves an editable install of the project itself to the indexed copy, not the source checkout.
 - Reproduction (#58): `tools/repro.ts` sets up every npm repo before it indexes any, so a failed `npm ci`
   no longer stops a run after earlier repos were indexed. An empty, truncated or otherwise invalid frozen
   lock is refused before anything runs. `--publish` is read in place, so `--split --publish heldout` is

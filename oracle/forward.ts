@@ -6,6 +6,23 @@ import { reLit, scipKind, segs, unctor } from './symbols.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+/** SPEC §5 `local-module-alias-binding`: the local's own binding, read from its definition over up to 9
+ * lines, is or wraps a dynamic import or require: the initializer after the binding's `=` (not `=>`,
+ * `==`, `<=`) up to the statement's `;` holds `import(` or `require(`, and is not itself a function
+ * (`const load = (n) => require(n)` defines a function; a local function has no `=` at all). Comments
+ * are dropped first (`/** @type {T} *\/ (require('x'))`). */
+export function moduleBinding(bound: string): boolean {
+  const text = bound.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+  let at = -1;
+  for (let i = 0; i < text.length && text[i] !== ';'; i++) {
+    if (text[i] === '=' && !'=>'.includes(text[i + 1] ?? '') && !'=!<>'.includes(text[i - 1] ?? '')) { at = i; break; }
+  }
+  if (at < 0) return false;
+  const init = text.slice(at + 1).split(';')[0];
+  if (/^\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]*)?=>|[\w$]+\s*=>)/.test(init)) return false;
+  return /\b(?:import|require)\s*\(/.test(init);
+}
+
 export function forward(ctx: Context): Tally {
   const { on, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
     CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, compositeLiteral } = ctx;
@@ -91,8 +108,7 @@ export function forward(ctx: Context): Tally {
         // import's); otherwise the subject linked a name the code shadows locally. A local function whose
         // body calls require() binds nothing from it (`local-module-alias-binding`).
         const bound = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => lineOf(d[0].file, d[0].line + k)).join(' ');
-        const alias = on('local-module-alias-binding') ? /^[^;=]*=\s*(?:await\s+)?\b(?:import|require)\(/ : /^[^;]*\b(import|require)\(/;
-        verdict = on('local-module-alias') && alias.test(bound) ? 'local-module-alias' : 'local-shadow';
+        verdict = on('local-module-alias') && (on('local-module-alias-binding') ? moduleBinding(bound) : /^[^;]*\b(import|require)\(/.test(bound)) ? 'local-module-alias' : 'local-shadow';
       } else verdict = 'wrong-target';
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
       if (verdict !== 'ok' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {

@@ -1,0 +1,31 @@
+// SPEC §5 `nested-callable` needs a function bound to the name. A function-typed parameter of an
+// arrow, a destructured callback, and a `let` declared with a function type but no initializer bind
+// nothing a subject could hold: no unit. A typed const that is bound to an arrow is one.
+export const withRetry = (fn: () => number): number => {
+  return fn();
+};
+
+export const onPick = ({ onSelect }: { onSelect: (id: number) => void }): void => {
+  onSelect(1);
+};
+
+export function waiter(): void {
+  let release: () => void;
+  new Promise<void>((resolve) => { release = resolve; });
+  release!();
+}
+
+export function typed(): number {
+  const twice: (x: number) => number = (x) => x * 2;
+  return twice(2);
+}
+
+// An object literal's method whose name ends in digits keeps them (`sha2560:` is `sha256`).
+export const hash = {
+  sha256: (s: string): string => s,
+  count: (s: string): number => s.length,
+};
+
+export function useHash(): number {
+  return hash.sha256('a').length + hash.count('b');
+}

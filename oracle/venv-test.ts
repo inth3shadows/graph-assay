@@ -53,6 +53,29 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
   run(); assert.equal(runs(), 5, 'a path file and its contents are part of the cache key');
   put('src/.venv/pyvenv.cfg', 'version = 3.13.0\n');
   run(); assert.equal(runs(), 6, 'the interpreter version is part of the cache key');
+  // An editable sibling (a path file naming a directory outside the checkout): its sources are in the key.
+  put('sibling/sib/__init__.py', 'def f(): pass\n');
+  put(`${site}/_sib.pth`, `${path.join(tmp, 'sibling')}\n`);
+  run(); const sib = runs(); run();
+  assert.equal(runs(), sib, 'an unchanged editable sibling is a cache hit');
+  put('sibling/sib/__init__.py', 'def g(): pass\n');
+  run(); assert.equal(runs(), sib + 1, 'an editable sibling\'s sources are part of the cache key');
+  // An editable install of the project itself resolves to the indexed copy, never the source checkout.
+  put('src/python/mypkg/__init__.py', 'def h(): pass\n'); git('add', 'python'); git('commit', '-qm', 'pkg');
+  put(`${site}/_self.pth`, `${path.join(src, 'python')}\n`);
+  const self = run();
+  assert.deepEqual(self.cfg.extraPaths, ['python', 'src', '.'], 'the copy\'s directory an editable self-install names comes first');
+  // An unreadable path file is a warning and part of the key, not a silent exit.
+  if (process.getuid?.() !== 0) {
+    const bad = put(`${site}/zz-bad.pth`, '/x\n'); fs.chmodSync(bad, 0);
+    const before = runs();
+    const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1',
+      CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' } });
+    assert.equal(r.status, 0, `an unreadable path file stops run.sh: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /cannot read .*zz-bad\.pth/, 'and is named');
+    assert.equal(runs(), before + 1, 'and changes the cache key');
+    fs.chmodSync(bad, 0o644);
+  }
   console.log('ok    venv: run.sh indexes Python against the source checkout\'s .venv, and keys the SCIP cache on it');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

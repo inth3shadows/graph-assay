@@ -1,0 +1,18 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "patch": [
+  { "op": "add", "from": { "name": "destructured" }, "to": { "name": "helper", "file": "lib.js" }, "line": 6 },
+  { "op": "add", "from": { "name": "parenthesised" }, "to": { "name": "helper", "file": "lib.js" }, "line": 10 },
+  { "op": "add", "from": { "name": "wrapped" }, "to": { "name": "helper", "file": "lib.js" }, "line": 14 },
+  { "op": "add", "from": { "name": "cast" }, "to": { "name": "helper", "file": "lib.js" }, "line": 18 },
+  { "op": "add", "from": { "name": "chosen" }, "to": { "name": "helper", "file": "lib.js" }, "line": 22 }
+ ],
+ "expect": [
+  { "at": "app.js:6", "name": "helper", "key": "local-module-alias" },
+  { "at": "app.js:10", "name": "helper", "key": "local-module-alias" },
+  { "at": "app.js:14", "name": "helper", "key": "local-module-alias" },
+  { "at": "app.js:18", "name": "helper", "key": "local-module-alias" },
+  { "at": "app.js:22", "name": "helper", "key": "local-module-alias" }
+ ]
+}
