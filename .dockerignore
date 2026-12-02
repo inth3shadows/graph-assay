@@ -13,6 +13,8 @@
 !oracle/*.sh
 !oracle/*.ts
 !oracle/package.json
+!oracle/test/
+!oracle/test/*.ts
 !differential/
 !differential/*.ts
 !differential/package.json
@@ -51,8 +53,10 @@
 !labels/data/
 !labels/data/**
 !SPEC.md
-**/node_modules
 **/.codegraph
 **/.graph-assay
-**/.git
 **/.env*
+# tracked adapter fixtures hold .codegraph/.graph-assay state the manifest fingerprints: ship them (later rules win)
+!lib/test/adapters/**
+**/node_modules
+**/.git

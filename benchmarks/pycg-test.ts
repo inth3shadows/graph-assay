@@ -75,6 +75,12 @@ export const subject = () => ({ name: 'codegraph',
     assert.equal(run('cat/clean', '--json', part).status, 0);
     assert.equal(JSON.parse(fs.readFileSync(part, 'utf8')).snippets, 1);
   });
+  check('the JSON records the category filter: [] for a full run, the given names otherwise (F3)', () => {
+    assert.deepEqual(outJson.only, []);
+    const part = path.join(tmp, 'part2.json');
+    assert.equal(run('cat/clean', 'cat/extra', '--json', part).status, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(part, 'utf8')).only, ['cat/clean', 'cat/extra']);
+  });
   check('a mistyped category exits 2 naming it, even when another category matches', () => {
     for (const args of [['nope'], ['cat', 'nope/x'], ['cat/clean', 'cat/typo']]) {
       const bad = run(...args);

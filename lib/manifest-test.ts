@@ -97,4 +97,13 @@ check('without git, scorers() fingerprints the files present (same set and hashe
     assert.ok('lib/scratch.ts' in scorers(tmp).files); assert.ok(!('oracle/notes.txt' in scorers(tmp).files));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+check('without git, an unreadable fingerprinted file throws, as the git path does (F5c)', () => {
+  if (process.getuid?.() === 0) return; // root reads mode-000 files
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-manifest-unreadable-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'lib')); fs.writeFileSync(path.join(tmp, 'lib/a.ts'), 'x'); fs.writeFileSync(path.join(tmp, 'lib/b.ts'), 'y');
+    fs.chmodSync(path.join(tmp, 'lib/b.ts'), 0);
+    assert.throws(() => scorers(tmp), /EACCES|permission denied/i);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 console.log(`${n}/${n} manifest checks`);

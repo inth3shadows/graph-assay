@@ -294,11 +294,11 @@ try {
   });
   // SPEC §9/§12: strict T1 evidence is complete, one spec version and error-free.
   const t1 = path.join(tmp, 't1');
-  const writeT1 = ({ skip = null, pycgSpec = SPEC_VERSION, errors = 0 } = {}) => {
+  const writeT1 = ({ skip = null, pycgSpec = SPEC_VERSION, errors = 0, replay = {}, pycg = {} }: { skip?: string | null; pycgSpec?: string; errors?: number; replay?: any; pycg?: any } = {}) => {
     fs.rmSync(t1, { recursive: true, force: true });
     for (const tag of ['cg', 'cgr']) {
-      if (skip !== `replay-${tag}`) write(path.join(t1, `replay-${tag}.json`), { results: [{ verdict: 'FIXED' }] });
-      if (skip !== `pycg-${tag}`) write(path.join(t1, `pycg-${tag}.json`), { spec: pycgSpec, categories: { x: { snippets: 1 + errors, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors } }, results: [{ name: 'x/a', expected: 1, hit: 1, misses: [], guessOnly: [], extra: [] }, ...(errors ? [{ name: 'x/b', error: 'index failed' }] : [])] });
+      if (skip !== `replay-${tag}`) write(path.join(t1, `replay-${tag}.json`), { spec: SPEC_VERSION, results: [{ verdict: 'FIXED' }], ...replay });
+      if (skip !== `pycg-${tag}`) write(path.join(t1, `pycg-${tag}.json`), { spec: pycgSpec, only: [], snippets: 1 + errors, categories: { x: { snippets: 1 + errors, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors } }, results: [{ name: 'x/a', expected: 1, hit: 1, misses: [], guessOnly: [], extra: [] }, ...(errors ? [{ name: 'x/b', error: 'index failed' }] : [])], ...pycg });
     }
   };
   check('strict tables refuse a missing T1 replay or PyCG file, a PyCG file of another spec, and PyCG errors', () => {
@@ -320,6 +320,27 @@ try {
     // development tables still show them
     assert.equal(tables(work, ['--t1', t1]).status, 0);
     writeT1({ skip: 'pycg-cgr' }); assert.equal(tables(work, ['--t1', t1]).status, 0);
+  });
+  check('strict T1 refuses a replay of another spec, empty or ERROR results, and an empty, filtered or unrecorded-filter PyCG file (F2, F3)', () => {
+    fabricate(work);
+    const cases: [string, any, RegExp][] = [
+      ['replay spec', { replay: { spec: 'v0' } }, /replay-cg\.json.*SPEC v/],
+      ['replay results empty', { replay: { results: [] } }, /replay-cg\.json.*(no results|empty)/],
+      ['replay results missing', { replay: { results: undefined } }, /replay-cg\.json.*(no results|empty)/],
+      ['replay ERROR verdict', { replay: { results: [{ verdict: 'ERROR' }] } }, /replay-cg\.json.*ERROR/],
+      ['replay error field', { replay: { results: [{ verdict: 'FIXED', error: 'boom' }] } }, /replay-cg\.json.*ERROR/],
+      ['pycg results empty', { pycg: { results: [] } }, /no results in: .*pycg-cg\.json/],
+      ['pycg results missing', { pycg: { results: undefined } }, /no results in: .*pycg-cg\.json/],
+      ['pycg filtered', { pycg: { only: ['cat/clean'] } }, /category filter.*pycg-cg\.json/],
+      ['pycg filter unrecorded', { pycg: { only: undefined } }, /category filter.*pycg-cg\.json/],
+      ['pycg no snippets field', { pycg: { snippets: undefined } }, /category filter.*pycg-cg\.json/],
+    ];
+    for (const [name, o, re] of cases) {
+      writeT1(o);
+      const r = tables(work, ['--strict', '--t1', t1]);
+      assert.equal(r.status, 2, `${name}: ${r.stderr}`); assert.match(r.stderr, re, name);
+    }
+    writeT1(); assert.doesNotMatch(tables(work, ['--strict', '--t1', t1]).stderr, /need T1/);
   });
   check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
     fabricate(work);

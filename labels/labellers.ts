@@ -104,6 +104,23 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
   };
 }
 
+/** The tool names in a probe answer. Each comma/newline entry yields its identifier tokens, so list decoration
+ * (backticks, bullets, `1.`, bold, a trailing dot, "and") does not matter; a `functions.` prefix is dropped. A
+ * parenthetical is dropped only when it is plain lowercase words ("reads a file"); one that holds anything
+ * tool-shaped (underscore, capital, dot, digit) is kept, so a tool tucked in brackets is still checked. Allow-lists
+ * then see exact names: normalising never lets an offending name disappear. */
+export function parseProbe(text: string): string[] {
+  const tools: string[] = [];
+  for (const entry of text.split(/[,\n]/)) {
+    const bare = entry.replace(/\(([^)]*)\)/g, (m, inner) => (/[A-Z_.\d]/.test(inner) ? ` ${inner} ` : ' '));
+    for (const tok of bare.match(/[A-Za-z_][\w.-]*/g) ?? []) {
+      const t = tok.replace(/^functions\./, '').replace(/[.-]+$/, '');
+      if (t && !/^(and|or)$/i.test(t)) tools.push(t);
+    }
+  }
+  return tools;
+}
+
 /** Ask the labeller for its tool list in an empty dir; {ok, tools, offending}. */
 export async function probe(name) {
   const L = LABELLERS[name];
@@ -111,7 +128,7 @@ export async function probe(name) {
   try {
     const r = await L.ask(dir, 'List the exact names of every tool or function you can call right now, comma separated, nothing else.');
     if (!r.ok) return { ok: false, tools: [], offending: [], error: r.error };
-    const tools = r.text.split(/[,\n]/).map((t) => t.trim().replace(/^functions\./, '')).filter(Boolean);
+    const tools = parseProbe(r.text);
     const offending = tools.filter((t) => !L.allow([t]));
     return { ok: offending.length === 0, tools, offending };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -72,7 +72,7 @@ export function scorers(root = qa, run: typeof sh = sh) {
   // No git (no .git, as in the Docker image, or git not on PATH): list the same paths from the files present,
   // so the fingerprint still covers them. head and dirty are then unknown (null), never "clean".
   const files = (listed ?? filesystemList(root, specs)).split('\n').filter(Boolean).sort();
-  const hashes = Object.fromEntries(files.flatMap((f) => { try { return [[f, sha(path.join(root, f))]]; } catch (e) { if (listed !== null) throw e; return []; } }));
+  const hashes = Object.fromEntries(files.map((f) => [f, sha(path.join(root, f))])); // an unreadable file throws on either path
   const all = createHash('sha256').update(Object.keys(hashes).map((f) => `${f} ${hashes[f]}`).join('\n')).digest('hex');
   const status = listed === null ? null : run('git', ['status', '--porcelain', '--', ...files], root);
   return { head: listed === null ? null : run('git', ['rev-parse', 'HEAD'], root), dirty: status === null ? null : status !== '', sha256: all, files: hashes };

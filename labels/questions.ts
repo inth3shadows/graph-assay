@@ -19,9 +19,10 @@ const key = (c) => `${c.file}:${c.line}`;
 const order = (id, cands) => [...cands].sort((a, b) => createHash('sha256').update(`${id}|${key(a)}`).digest('hex')
   .localeCompare(createHash('sha256').update(`${id}|${key(b)}`).digest('hex')));
 
-/** A labeller's copy of the item's repo: cached per source dir, with HIDE removed. */
+/** A labeller's copy of the item's repo: cached per source dir and per HIDE set, with HIDE removed. */
 export function repoCopy(src) {
-  const name = createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12);
+  const hide = createHash('sha256').update([...HIDE].sort().join('\n')).digest('hex').slice(0, 8);
+  const name = `${createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12)}-${hide}`;
   const dst = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${name}`);
   if (!fs.existsSync(dst)) {
     fs.mkdirSync(path.dirname(dst), { recursive: true });

@@ -3,10 +3,12 @@
 // candidate shuffle (stable per item, independent of input order) and the Wilson interval.
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { HARNESS_TOOLS, LABELLERS, labelRow } from './labellers.ts';
+import { HARNESS_TOOLS, LABELLERS, labelRow, parseProbe } from './labellers.ts';
+import { config } from '../lib/config.ts';
 import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
 import { noiseGate, wilson } from './score.ts';
 import { stratumCounts } from './strata.ts';
@@ -107,6 +109,16 @@ check('snapshot: items have relative repos and stubs, no home paths', snap.lengt
 }
 // The probe's allowlists: whole tool names, never substrings.
 check('allow: harness labellers accept exactly its read-only repo tools', ['kimi-k3', 'glm-5.3'].every((m) => LABELLERS[m].allow(['read_file', 'list_files']) && LABELLERS[m].allow([])));
+{
+  // F6: a decorated but compliant harness answer is allowed; decoration never hides an offending tool.
+  const want = ['read_file', 'list_files'];
+  for (const text of ['`read_file`, `list_files`', '- read_file\n- list_files', 'read_file and list_files', '**read_file**, **list_files**', 'read_file (reads a file), list_files (lists a dir)',
+    '1. read_file\n2. list_files', 'read_file, list_files.', 'functions.read_file, functions.list_files', 'read_file or list_files'])
+    check(`probe parse: ${JSON.stringify(text)} is exactly read_file, list_files`, JSON.stringify(parseProbe(text)) === JSON.stringify(want) && LABELLERS['kimi-k3'].allow(parseProbe(text)));
+  for (const text of ['read_secret', '`read_secret`', 'read_file, read_secret.', 'read_file and write_file', 'read_file (also read_secret)', 'read_file, list_files_and_delete', 'read_file (Bash)'])
+    check(`probe parse: ${JSON.stringify(text)} is refused for the harness`, !parseProbe(text).every((t) => HARNESS_TOOLS.test(t)));
+  check('probe parse: a decorated `Bash` is still offending for opus, and Read/Grep/Glob are not', parseProbe('`Bash`, **Read**').filter((t) => !LABELLERS.opus.allow([t])).join() === 'Bash' && parseProbe('1. Read\n2. Grep and Glob').every((t) => LABELLERS.opus.allow([t])));
+}
 check('allow: harness labellers refuse look-alikes (read_secret, write_file, read_file2, grep, web_search)', ['read_secret', 'write_file', 'read_file2', 'readfile', 'grep', 'web_search', 'list_files_and_delete', 'xread_file'].every((t) => !LABELLERS['kimi-k3'].allow([t]) && !HARNESS_TOOLS.test(t)));
 check('allow: opus accepts Read, Grep, Glob and refuses Bash, Write, mcp tools', LABELLERS.opus.allow(['Read', 'Grep', 'Glob']) && !['Bash', 'Write', 'mcp__x__read', 'ReadSecret'].some((t) => LABELLERS.opus.allow([t])));
 // Codex is a denylist (it refuses mcp__*, web, image_gen, github and search_service names and passes everything else); pinned as it is.
@@ -119,10 +131,19 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
 {
   // Agent instruction files of the other tools are never shown to a labeller.
   const src = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-hide-')); const hidden = ['AGENTS.override.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md'];
-  for (const f of [...hidden, 'a.ts']) { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), 'x'); }
-  const copy = repoCopy(src);
-  check('hide: other tools\' instruction files are left out of the labeller\'s copy', hidden.every((f) => !fs.existsSync(path.join(copy, f))) && fs.existsSync(path.join(copy, 'a.ts')));
-  fs.rmSync(src, { recursive: true, force: true }); fs.rmSync(copy, { recursive: true, force: true });
+  // the dir the cache used before the HIDE set was part of its key (F4): a stale copy there still holds GEMINI.md
+  const oldKey = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12)}`);
+  let copy = '';
+  try {
+    for (const f of [...hidden, 'a.ts']) { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), 'x'); }
+    fs.mkdirSync(oldKey, { recursive: true }); fs.writeFileSync(path.join(oldKey, 'GEMINI.md'), 'stale'); fs.writeFileSync(path.join(oldKey, 'a.ts'), 'x');
+    copy = repoCopy(src);
+    check('hide: other tools\' instruction files are left out of the labeller\'s copy', hidden.every((f) => !fs.existsSync(path.join(copy, f))) && fs.existsSync(path.join(copy, 'a.ts')));
+    check('hide: a copy made under an older HIDE set is never reused', copy !== oldKey && !fs.existsSync(path.join(copy, 'GEMINI.md')));
+  } finally {
+    fs.rmSync(src, { recursive: true, force: true }); fs.rmSync(oldKey, { recursive: true, force: true });
+    if (copy) fs.rmSync(copy, { recursive: true, force: true });
+  }
 }
 // SPEC §9: the labelling protocol pins the prompt, the models and every committed labelling file.
 {

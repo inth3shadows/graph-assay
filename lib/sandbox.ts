@@ -77,6 +77,12 @@ function timeoutBin(): string | null {
   return null;
 }
 
+const TIMEOUT_RELAY = `tmo=$1; secs=$2; shift 2
+"$tmo" -k 10 "$secs" "$@" &
+p=$!
+trap 'kill -TERM -- -"$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null' INT TERM HUP
+while :; do wait "$p"; s=$?; kill -0 "$p" 2>/dev/null || exit "$s"; done`;
+
 /** Run `argv` (absolute executable first) under the chosen isolation. */
 export function run(argv: string[], o: RunOptions): RunResult {
   const how = backend();
@@ -93,7 +99,9 @@ export function run(argv: string[], o: RunOptions): RunResult {
     const tmo = o.timeoutMs > 0 ? timeoutBin() : null;
     if (!tmo) return spawn(cmd, env);
     const t0 = process.hrtime.bigint();
-    const full = [...nice, tmo, '-k', '10', String(Math.ceil(o.timeoutMs / 1000)), ...cmd];
+    // timeout makes itself a group leader, so a terminal's SIGINT (to node's group) would miss the tool.
+    // A small sh stays in node's group, relays INT/TERM/HUP to timeout's group, and waits for it.
+    const full = ['/bin/sh', '-c', TIMEOUT_RELAY, 'sh', tmo, String(o.timeoutMs / 1000), ...nice, ...cmd];
     const r = spawnSync(full[0], full.slice(1),
       { cwd: o.cwd, env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000 });
     const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6;

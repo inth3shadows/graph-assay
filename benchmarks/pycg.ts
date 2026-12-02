@@ -186,6 +186,6 @@ for (const [c, v] of Object.entries<any>(cats)) {
   console.log(`${c.padEnd(15)} ${String(v.snippets).padStart(8)}  ${String(v.pass).padStart(4)}  ${`${v.hit}/${v.expected}`.padStart(7)} ${v.expected ? `${Math.round((100 * v.hit) / v.expected)}%`.padStart(5) : '    -'}  ${String(v.extra).padStart(5)}  ${String(v.guessOnly).padStart(10)}${v.errors ? `  (${v.errors} errors)` : ''}`);
 }
 console.log(`${'TOTAL'.padEnd(15)} ${String(tot.snippets).padStart(8)}  ${String(tot.pass).padStart(4)}  ${`${tot.hit}/${tot.expected}`.padStart(7)} ${tot.expected ? `${Math.round((100 * tot.hit) / tot.expected)}%`.padStart(5) : '    -'}  ${String(tot.extra).padStart(5)}  ${String(tot.guessOnly).padStart(10)}`);
-if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256: adapterHash(subj.name), snippets: results.length, categories: cats, results }, null, 1));
+if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256: adapterHash(subj.name), snippets: results.length, only, categories: cats, results }, null, 1));
 // An ERROR snippet (index failed) means the run is not a measurement: exit 1, like fixtures/replay.mts. A FAIL is a score.
 if (results.some((r) => r.error)) process.exit(1);

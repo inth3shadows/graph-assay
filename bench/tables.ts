@@ -253,6 +253,17 @@ if (t1Dir) {
     if (wrongSpec.length) { console.error(`${evidence} tables need T1 PyCG results scored under ${SPEC_VERSION}; got: ${wrongSpec.join(', ')}`); process.exit(2); }
     const errored = pycgs.filter(([, d]) => (d.results ?? []).some((r) => r.error)).map(([f]) => f);
     if (errored.length) { console.error(`${evidence} tables need T1 PyCG results without ERROR snippets; errors in: ${errored.join(', ')}`); process.exit(2); }
+    // The same refusals tools/repro.ts makes: an empty or errored file is no T1 evidence, a filtered PyCG run is partial recall.
+    const replays = Object.values<any>(SUBJECTS).map(({ tag }) => [`replay-${tag}.json`, readJson(path.join(t1Dir, `replay-${tag}.json`))]);
+    const badReplay = [
+      ...replays.filter(([, d]) => d.spec !== SPEC_VERSION).map(([f, d]) => `${f} (SPEC ${d.spec ?? 'unrecorded'}, need ${SPEC_VERSION})`),
+      ...replays.filter(([, d]) => !Array.isArray(d.results) || !d.results.length).map(([f]) => `${f} (no results)`),
+      ...replays.filter(([, d]) => (d.results ?? []).some((r) => r.error || r.verdict === 'ERROR')).map(([f]) => `${f} (ERROR result)`)];
+    if (badReplay.length) { console.error(`${evidence} tables need complete T1 replay results; refused: ${badReplay.join('; ')}`); process.exit(2); }
+    const emptyPycg = pycgs.filter(([, d]) => !Array.isArray(d.results) || !d.results.length).map(([f]) => f);
+    if (emptyPycg.length) { console.error(`${evidence} tables need T1 PyCG results; no results in: ${emptyPycg.join(', ')}`); process.exit(2); }
+    const filtered = pycgs.filter(([, d]) => !Array.isArray(d.only) || d.only.length || typeof d.snippets !== 'number').map(([f]) => f);
+    if (filtered.length) { console.error(`${evidence} tables need a full T1 PyCG run (no category filter recorded); refused: ${filtered.join(', ')}`); process.exit(2); }
   }
   md.push('', '## T1 ground truth', '', '| subject | fixture replay (codegraph-derived regression set) | PyCG micro recall | PyCG extra edges | PyCG guess-only |', '|---|---|---|---|---|');
   for (const [s, { tag }] of Object.entries<any>(SUBJECTS)) {
