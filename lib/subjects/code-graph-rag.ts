@@ -20,9 +20,36 @@ const OUT = '.graph-assay';
 export const defaultBuild = () => path.join(config.subjects, 'cgr/venv/bin/cgr');
 
 /**
+ * The Go toolchain for code-graph-rag's Go type checker (`GO_FRONTEND=auto`, its default, adds
+ * `go/types` call facts when Go 1.27.2 or newer is on PATH; otherwise it falls back to tree-sitter
+ * without failing). CGQA_CGR_GO is that Go install and CGQA_CGR_GOMODCACHE a module cache holding the
+ * checker's modules and each Go repository's (tools/repro.ts fills it): the tool indexes offline.
+ * Both unset: no Go on PATH, the tree-sitter fallback (every run before this was added). One set
+ * without the other is refused. CGQA_CGR_GO_FRONTEND, when set, is passed as GO_FRONTEND (`treesitter`
+ * reproduces the fallback with the toolchain installed).
+ */
+export function goSetup(h: string) {
+  const go = process.env.CGQA_CGR_GO || null; const cache = process.env.CGQA_CGR_GOMODCACHE || null;
+  if (Boolean(go) !== Boolean(cache)) throw new Error('code-graph-rag: set both CGQA_CGR_GO and CGQA_CGR_GOMODCACHE, or neither');
+  const env: Record<string, string> = {};
+  if (process.env.CGQA_CGR_GO_FRONTEND) env.GO_FRONTEND = process.env.CGQA_CGR_GO_FRONTEND;
+  if (!go) return { path: '', env, ro: [] as string[] };
+  Object.assign(env, { GOMODCACHE: cache, GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local', GOCACHE: path.join(h, 'gocache') });
+  return { path: `${path.join(go, 'bin')}:`, env, ro: [go, cache] };
+}
+
+/** `go version` of the CGQA_CGR_GO toolchain, or null when none is configured. */
+export function goVersion() {
+  const go = process.env.CGQA_CGR_GO;
+  if (!go) return null;
+  const r = spawnSync(path.join(go, 'bin', 'go'), ['version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', GOTOOLCHAIN: 'local' } });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+/**
  * Index `dir` with the cgr binary `build`: one `start --update-graph` (parse, sync into the
  * embedded store under HOME/.cgr, export the project), isolated (lib/sandbox.ts; never with network), with
- * an empty environment apart from PATH and the sandbox HOME. `home` keeps a HOME across calls.
+ * an empty environment apart from PATH, the sandbox HOME and the Go settings of goSetup(). `home` keeps a HOME across calls.
  * `args` other than the default are run as `cgr <args>` in the same sandbox (queries).
  * Returns {ok, status, signal, output, stdout, ms}.
  */
@@ -32,7 +59,8 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   const h = home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
   fs.mkdirSync(h, { recursive: true });
   const out = path.join(dir, OUT);
-  const env = { PATH: `${path.dirname(build)}:/usr/bin:/bin`, HOME: h, LANG: 'C.UTF-8', NO_COLOR: '1', ...extra };
+  const go = goSetup(h);
+  const env = { PATH: `${path.dirname(build)}:${go.path}/usr/bin:/bin`, HOME: h, LANG: 'C.UTF-8', NO_COLOR: '1', ...go.env, ...extra };
   const argv = args ?? ['-q', 'start', '--repo-path', '.', '--update-graph', '-o', path.join(out, 'export.json'),
     '--no-start-stack', '--no-embeddings', '--exclude', OUT];
   const t0 = Date.now();
@@ -43,7 +71,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     const prep = sandbox.isolated() ? sandbox.outputDir(out, args === null) : null;
     if (prep) return { ok: false, status: null, signal: null, output: prep, stdout: '', ms: Date.now() - t0 };
     // Fail closed: code-graph-rag never indexes with network access (lib/sandbox.ts `require`).
-    const r = sandbox.run([path.resolve(build), ...argv], { cwd: dir, env, timeoutMs, nice, maxBuffer: 256 << 20, rw: [out, h], ro: [dir], venv: true, require: true });
+    const r = sandbox.run([path.resolve(build), ...argv], { cwd: dir, env, timeoutMs, nice, maxBuffer: 256 << 20, rw: [out, h], ro: [dir, ...go.ro], venv: true, require: true });
     let output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     // the tool could write its output dir: nothing in it may be a link or a special file
     const bad = sandbox.vet(out);
