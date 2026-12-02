@@ -127,6 +127,32 @@ try {
     });
   });
 
+  check('a timeout kills the whole process group, not only the direct child (none backend)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const pidFile = path.join(tmp, 'sleep.pid'); fs.rmSync(pidFile, { force: true });
+      const t0 = Date.now();
+      const r = sandbox.run(['/bin/sh', '-c', `sleep 30 & echo $! > ${pidFile}; wait`], { ...opts, timeoutMs: 1000 });
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      try {
+        assert.ok(r.signal, `no signal reported: status ${r.status}`); assert.equal(r.status, null);
+        assert.ok(Date.now() - t0 < 20_000, 'returned long after the timeout');
+        for (let i = 0; i < 50 && alive(); i++) spawnSync('sleep', ['0.1']);
+        assert.ok(!alive(), 'the grandchild survived the timeout');
+      } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
+    });
+  });
+  check('a command that finishes in time, or exits 124 by itself, is not reported as killed', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const ok = sandbox.run(['/bin/sh', '-c', 'echo hi'], { ...opts, timeoutMs: 5000 });
+      assert.equal(ok.status, 0); assert.equal(ok.signal, null); assert.equal(ok.stdout.trim(), 'hi');
+      const own = sandbox.run(['/bin/sh', '-c', 'exit 124'], { ...opts, timeoutMs: 5000 });
+      assert.equal(own.status, 124); assert.equal(own.signal, null);
+      const none = sandbox.run(['/bin/sh', '-c', 'echo free'], { ...opts, timeoutMs: 0 });
+      assert.equal(none.status, 0); assert.equal(none.stdout.trim(), 'free');
+    });
+  });
+
   check('venv: the interpreter must be exactly the image Python or under a GRAPH_ASSAY_SANDBOX_RO prefix (K4/A7/K8)', () => {
     const venv = path.join(tmp, 'venv'); fs.mkdirSync(path.join(venv, 'bin'), { recursive: true });
     fs.writeFileSync(path.join(venv, 'pyvenv.cfg'), 'home = /usr/bin\n');

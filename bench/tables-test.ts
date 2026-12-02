@@ -182,7 +182,7 @@ try {
   });
   check('confidence bounds print to one decimal place (SPEC §9)', () => {
     fabricate(work);
-    assert.match(tables(work).md, /\| codegraph \| 90\.0%( \[\d+\.\d-\d+\.\d\])? \|/);
+    assert.match(tables(work).md, /\| codegraph \| 90\.0%( \[\d+\.\d-\d+\.\d\])? n=\d+ \|/);
   });
   // SPEC §9 #2: the noise gate weights the labelled strata by the run's sites where SCIP answers.
   const noise = path.join(tmp, 'noise.json');
@@ -286,6 +286,48 @@ try {
     assert.equal(tables(work, ['--noise', noise]).status, 0);
     fabricate(work, { sites: true, failed: 'mux', bareSites: 'mux-code-graph-rag' }); // the survivor has none: refused
     assert.equal(tables(work, ['--noise', noise]).status, 2);
+  });
+  check('a noise file made without --protocol is refused under --strict, not only --canonical', () => {
+    fabricate(work, { sites: true });
+    const r = tables(work, ['--strict', '--noise', noise]);
+    assert.equal(r.status, 2); assert.match(r.stderr, /strict tables need a noise file made with --protocol/);
+  });
+  // SPEC §9/§12: strict T1 evidence is complete, one spec version and error-free.
+  const t1 = path.join(tmp, 't1');
+  const writeT1 = ({ skip = null, pycgSpec = SPEC_VERSION, errors = 0 } = {}) => {
+    fs.rmSync(t1, { recursive: true, force: true });
+    for (const tag of ['cg', 'cgr']) {
+      if (skip !== `replay-${tag}`) write(path.join(t1, `replay-${tag}.json`), { results: [{ verdict: 'FIXED' }] });
+      if (skip !== `pycg-${tag}`) write(path.join(t1, `pycg-${tag}.json`), { spec: pycgSpec, categories: { x: { snippets: 1 + errors, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors } }, results: [{ name: 'x/a', expected: 1, hit: 1, misses: [], guessOnly: [], extra: [] }, ...(errors ? [{ name: 'x/b', error: 'index failed' }] : [])] });
+    }
+  };
+  check('strict tables refuse a missing T1 replay or PyCG file, a PyCG file of another spec, and PyCG errors', () => {
+    fabricate(work);
+    writeT1();
+    assert.doesNotMatch(tables(work, ['--strict', '--t1', t1]).stderr, /need T1/);
+    writeT1({ skip: 'pycg-cgr' });
+    let r = tables(work, ['--strict', '--t1', t1]);
+    assert.equal(r.status, 2); assert.match(r.stderr, /strict tables need T1 results; missing: .*pycg-cgr\.json/);
+    writeT1({ skip: 'replay-cg' });
+    r = tables(work, ['--canonical', '--t1', t1]);
+    assert.equal(r.status, 2); assert.match(r.stderr, /canonical tables need T1 results; missing: .*replay-cg\.json/);
+    writeT1({ pycgSpec: 'v0' });
+    r = tables(work, ['--strict', '--t1', t1]);
+    assert.equal(r.status, 2); assert.match(r.stderr, /strict tables need T1 PyCG results scored under SPEC v/);
+    writeT1({ errors: 1 });
+    r = tables(work, ['--strict', '--t1', t1]);
+    assert.equal(r.status, 2); assert.match(r.stderr, /strict tables need T1 PyCG results without ERROR snippets/);
+    // development tables still show them
+    assert.equal(tables(work, ['--t1', t1]).status, 0);
+    writeT1({ skip: 'pycg-cgr' }); assert.equal(tables(work, ['--t1', t1]).status, 0);
+  });
+  check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
+    fabricate(work);
+    const { json, md } = tables(work);
+    assert.equal(json.subjects.codegraph.agg['recall strict'].n, repos.length);
+    assert.match(md, new RegExp(`80\\.0%( \\[[\\d.]+-[\\d.]+\\])? n=${repos.length} \\|`));
+    assert.match(md, /CIs over few repos are wide and undercover/);
+    assert.equal(json.subjects.codegraph.agg['recall strict'].macro, 0.8);
   });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

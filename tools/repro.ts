@@ -133,7 +133,7 @@ try {
     for (const [stage, script] of [['replay', 'fixtures/replay.mts'], ['pycg', 'benchmarks/pycg.ts']]) {
       const json = path.join(out, 't1', `${stage}-${tag}.json`);
       run('node', [script, '--subject', subj, 'default', ...(stage === 'replay' && subj === 'codegraph' ? ['--canary'] : []), '--json', json], `${stage}-${tag}`);
-      // PyCG reports indexing errors in JSON but currently exits zero; never publish partial T1.
+      // PyCG exits 1 on an ERROR snippet (the run then fails above); this re-check also refuses an empty or errored JSON, so no partial T1 is published.
       const data = JSON.parse(fs.readFileSync(json, 'utf8'));
       if (!data.results.length || data.results.some((r) => r.error || r.verdict === 'ERROR')) throw new Error(`${stage}-${tag}: incomplete T1 results`);
     }

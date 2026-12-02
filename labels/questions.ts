@@ -12,7 +12,8 @@ import { FIXTURE_INSTALL } from '../lib/fixture-install.ts';
 export const FIXED = { W: 'other-in-repo', X: 'external', Y: 'local', Z: 'cannot-tell' };
 // Never shown to a labeller: subject outputs, answer keys, and agent instructions or tool configs.
 const HIDE = new Set(['.git', '.codegraph', '.graph-assay', 'node_modules', FIXTURE_INSTALL, 'expect.json', 'case.json', 'snapshot.json', 'index.scip.json',
-  'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.cursor']);
+  'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.cursor',
+  'AGENTS.override.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', 'copilot-instructions.md']);
 
 const key = (c) => `${c.file}:${c.line}`;
 const order = (id, cands) => [...cands].sort((a, b) => createHash('sha256').update(`${id}|${key(a)}`).digest('hex')

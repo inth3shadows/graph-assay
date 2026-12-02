@@ -71,4 +71,30 @@ check('scorers() hashes the oracle\'s shell steps, which no import reaches', () 
   assert.ok(tracked.includes('oracle/run.sh'), 'git ls-files lists oracle/run.sh');
   for (const f of tracked) assert.ok(f in hashed, f);
 });
+check('without git, scorers() fingerprints the files present (same set and hashes as git) and records head and dirty as unknown', () => {
+  const git = scorers();
+  assert.equal(typeof git.dirty, 'boolean'); assert.match(git.head ?? '', /^[0-9a-f]{40}$/);
+  // A copy of the tracked tree with no .git: what the Docker image holds (.dockerignore excludes .git).
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-manifest-nogit-'));
+  try {
+    const tracked = spawnSync('git', ['ls-files', '-z'], { cwd: qa, encoding: 'utf8' }).stdout.split('\0').filter((f) => f && fs.existsSync(path.join(qa, f)));
+    for (const f of tracked) { fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }); fs.copyFileSync(path.join(qa, f), path.join(tmp, f)); }
+    assert.ok(!fs.existsSync(path.join(tmp, '.git')));
+    const bare = scorers(tmp);
+    assert.ok(Object.keys(bare.files).length > 50, `only ${Object.keys(bare.files).length} files fingerprinted`);
+    assert.deepEqual(Object.keys(bare.files), Object.keys(git.files));
+    assert.deepEqual(bare.files, git.files);
+    assert.equal(bare.sha256, git.sha256);
+    assert.equal(bare.head, null); assert.equal(bare.dirty, null);
+    // git on a tree that is a repository but not on PATH: the same answer.
+    const noGit = scorers(qa, () => null);
+    assert.equal(noGit.sha256, git.sha256); assert.equal(noGit.head, null); assert.equal(noGit.dirty, null);
+    // `git status` failing alone leaves dirty unknown, never false.
+    const flaky = scorers(qa, (cmd, args, cwd) => (args[0] === 'status' ? null : (() => { const r = spawnSync(cmd, args, { cwd, encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : null; })()));
+    assert.equal(flaky.dirty, null); assert.equal(flaky.sha256, git.sha256);
+    // A scratch file the pathspecs do not name is not fingerprinted.
+    fs.writeFileSync(path.join(tmp, 'lib/scratch.ts'), 'x'); fs.writeFileSync(path.join(tmp, 'oracle/notes.txt'), 'x');
+    assert.ok('lib/scratch.ts' in scorers(tmp).files); assert.ok(!('oracle/notes.txt' in scorers(tmp).files));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 console.log(`${n}/${n} manifest checks`);
