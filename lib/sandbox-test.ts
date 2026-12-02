@@ -3,7 +3,7 @@
 // fail-closed `require`, the venv interpreter check, and (where the image is built) real containers
 // that see no network and none of the host's files outside their mounts.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -124,6 +124,177 @@ try {
       const marker = path.join(tmp, 'ran');
       const r = sandbox.run(['/bin/sh', '-c', `touch ${marker}`], { ...opts, require: true });
       assert.equal(r.status, 1); assert.match(r.stderr, /refusing to run without isolation/); assert.ok(!fs.existsSync(marker));
+    });
+  });
+
+  check('a timeout kills the whole process group, not only the direct child (none backend)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const pidFile = path.join(tmp, 'sleep.pid'); fs.rmSync(pidFile, { force: true });
+      const t0 = Date.now();
+      const r = sandbox.run(['/bin/sh', '-c', `sleep 30 & echo $! > ${pidFile}; wait`], { ...opts, timeoutMs: 1000 });
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      try {
+        assert.ok(r.signal, `no signal reported: status ${r.status}`); assert.equal(r.status, null);
+        assert.ok(Date.now() - t0 < 20_000, 'returned long after the timeout');
+        for (let i = 0; i < 50 && alive(); i++) spawnSync('sleep', ['0.1']);
+        assert.ok(!alive(), 'the grandchild survived the timeout');
+      } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
+    });
+  });
+  check('a tool killed by its own signal is reported as that signal, not 128+n (none backend, G1)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      for (const sig of ['SIGSEGV', 'SIGKILL', 'SIGTERM', 'SIGABRT', 'SIGINT']) {
+        const r = sandbox.run(['/bin/sh', '-c', `ulimit -c 0; kill -${sig.slice(3)} $$`], { ...opts, timeoutMs: 5000 });
+        assert.deepEqual([r.status, r.signal], [null, sig], `kill -${sig.slice(3)}`);
+      }
+    });
+  });
+  for (const sig of ['SIGINT', 'SIGQUIT'] as const) check(`a terminal ${sig} to the foreground group reaches the tool, not only node (none backend, F1, G1)`, () => {
+    const pidFile = path.join(tmp, `${sig}.pid`); fs.rmSync(pidFile, { force: true });
+    const driver = path.join(tmp, `${sig}-driver.ts`);
+    fs.writeFileSync(driver, `import * as sandbox from ${JSON.stringify(path.resolve(import.meta.dirname, 'sandbox.ts'))};
+sandbox.run(['/bin/sh', '-c', ${JSON.stringify(`sleep 30 & echo $! > ${pidFile}; wait`)}], { cwd: ${JSON.stringify(work)}, env: { HOME: ${JSON.stringify(home)}, PATH: '/usr/bin:/bin' }, timeoutMs: 60000, rw: [], ro: [] });
+`);
+    // detached: the child leads its own group, like a terminal's foreground job
+    const child = spawn(process.execPath, [driver], { detached: true, stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
+    let pid = 0;
+    try {
+      for (let i = 0; i < 100 && !pid; i++) { try { pid = Number(fs.readFileSync(pidFile, 'utf8')) || 0; } catch { /* not yet */ } if (!pid) spawnSync('sleep', ['0.1']); }
+      assert.ok(pid, 'the tool never started');
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      process.kill(-child.pid!, sig);
+      for (let i = 0; i < 30 && alive(); i++) spawnSync('sleep', ['0.1']);
+      assert.ok(!alive(), `the tool survived ${sig} to the foreground group`);
+    } finally {
+      try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* gone */ }
+      if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+    }
+  });
+  check('a kill is judged at the deadline, not a rounded one (F8)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'sleep 1.7; exit 124'], { ...opts, timeoutMs: 1500 });
+      assert.deepEqual([r.status, r.signal], [null, 'SIGTERM']);
+    });
+  });
+  check('an exit code is reported as itself, any value: 147-150 never stop the relay, 139 is no signal (S3, S9)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      for (const code of [1, 129, 137, 139, 143, 147, 148, 149, 150, 255]) {
+        const t0 = Date.now();
+        const r = sandbox.run(['/bin/sh', '-c', `exit ${code}`], { ...opts, timeoutMs: 5000 });
+        assert.deepEqual([r.status, r.signal], [code, null], `exit ${code}`);
+        assert.ok(Date.now() - t0 < 4000, `exit ${code} took ${Date.now() - t0} ms`);
+      }
+    });
+  });
+  check('a crash leaves no core file in the working dir, and no shell job lines in stderr (S5, S9)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'kill -SEGV $$'], { ...opts, timeoutMs: 5000 });
+      assert.equal(r.signal, 'SIGSEGV');
+      assert.ok(!fs.readdirSync(work).some((f) => /^core/.test(f)), `core file in ${work}`);
+      assert.doesNotMatch(r.stderr, /Segmentation fault|Killed|dumped core/);
+    });
+  });
+  check('nice applies with and without a timeout (S1)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      for (const timeoutMs of [0, 5000]) {
+        const r = sandbox.run(['/bin/sh', '-c', 'cut -d" " -f19 /proc/self/stat'], { ...opts, timeoutMs, nice: true });
+        assert.equal(r.stdout.trim(), '10', `timeoutMs ${timeoutMs}: nice ${r.stdout.trim()}`);
+      }
+    });
+  });
+  check('a missing executable is a spawn error, as without a bound (S7)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run([path.join(tmp, 'no-such-tool')], { ...opts, timeoutMs: 5000 });
+      assert.ok(r.error && /ENOENT/.test(String((r.error as any).code ?? r.error.message)), `no error: status ${r.status}`);
+      assert.equal(r.status, null);
+    });
+  });
+  check('output past maxBuffer is a failure, never status 0 (T2)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'head -c 4000000 /dev/zero | tr "\\0" a; exit 0'], { ...opts, timeoutMs: 5000, maxBuffer: 1 << 20 });
+      assert.notEqual(r.status, 0, `status ${r.status} signal ${r.signal}`);
+      assert.ok(r.signal || r.error, 'no signal or error');
+    });
+  });
+  check('a worker that ignores SIGTERM is killed after the timeout too (T3)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const pidFile = path.join(tmp, 't3.pid'); fs.rmSync(pidFile, { force: true });
+      const t0 = Date.now();
+      const r = sandbox.run(['/bin/sh', '-c', `(trap "" TERM; exec sleep 40) >/dev/null 2>&1 & echo $! > ${pidFile}; exec sleep 30`], { ...opts, timeoutMs: 1000 });
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      try {
+        assert.equal(r.signal, 'SIGTERM');
+        assert.ok(Date.now() - t0 < 14_000, `returned after ${Date.now() - t0} ms`);
+        for (let i = 0; i < 30 && alive(); i++) spawnSync('sleep', ['0.1']);
+        assert.ok(!alive(), 'the TERM-ignoring worker survived');
+      } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
+    });
+  });
+  check('a worker left behind by a leader that exits 0 is killed, and run() returns at once (V1, V2)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const pidFile = path.join(tmp, 'v1.pid'); fs.rmSync(pidFile, { force: true });
+      const t0 = Date.now();
+      const r = sandbox.run(['/bin/sh', '-c', `sleep 25 & echo $! > ${pidFile}; exit 0`], { ...opts, timeoutMs: 2000 });
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      try {
+        assert.ok(Date.now() - t0 < 5000, `returned after ${Date.now() - t0} ms`);
+        assert.deepEqual([r.status, r.signal], [0, null]);
+        for (let i = 0; i < 20 && alive(); i++) spawnSync('sleep', ['0.1']);
+        assert.ok(!alive(), 'the worker survived its leader');
+      } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
+    });
+  });
+  check('a run stopped at the backstop is a failure even when the tool exited 0 (V2)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      // a worker that leaves the group and holds stdout keeps spawnSync waiting past the relay's result
+      const pidFile = path.join(tmp, 'w4.pid'); fs.rmSync(pidFile, { force: true });
+      const r = sandbox.run(['/bin/sh', '-c', `setsid sleep 40 & echo $! > ${pidFile}; sleep 0.3; exit 0`], { ...opts, timeoutMs: 500 });
+      try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* gone */ }
+      assert.deepEqual([r.status, (r.error as any)?.code], [null, 'ETIMEDOUT']);
+    });
+  });
+  check("the tool's NODE_OPTIONS reach the tool, not the relay (T4)", () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'echo "[$NODE_OPTIONS]"'], { ...opts, env: { ...opts.env, NODE_OPTIONS: '--require /nonexistent-preload.js' }, timeoutMs: 5000 });
+      assert.deepEqual([r.status, r.stdout.trim()], [0, '[--require /nonexistent-preload.js]'], r.stderr);
+    });
+  });
+  check('a timeout past 2^31 ms does not fire at once', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'sleep 0.3; echo done'], { ...opts, timeoutMs: 3_000_000_000 });
+      assert.deepEqual([r.status, r.signal, r.stdout.trim()], [0, null, 'done'], r.stderr);
+    });
+  });
+  check('a signal right after the bound starts still stops the tool (S4)', () => {
+    const marks = path.join(tmp, 's4'); fs.mkdirSync(marks, { recursive: true });
+    const driver = path.join(tmp, 's4-driver.ts');
+    fs.writeFileSync(driver, `import * as sandbox from ${JSON.stringify(path.resolve(import.meta.dirname, 'sandbox.ts'))};
+sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'], { cwd: ${JSON.stringify(work)}, env: { HOME: ${JSON.stringify(home)}, PATH: '/usr/bin:/bin' }, timeoutMs: 60000, rw: [], ro: [] });
+`);
+    const left: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const pidFile = path.join(marks, `${i}.pid`);
+      const child = spawn(process.execPath, [driver, pidFile], { detached: true, stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
+      spawnSync('sleep', [String(0.04 + i * 0.015)]);
+      try { process.kill(-child.pid!, 'SIGINT'); } catch { /* gone */ }
+      spawnSync('sleep', ['1.5']);
+      const pid = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : 0;
+      if (pid) { try { process.kill(pid, 0); left.push(pid); process.kill(pid, 'SIGKILL'); } catch { /* dead */ } }
+      try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* gone */ }
+    }
+    assert.deepEqual(left, [], 'tools left running after an early SIGINT');
+  });
+  check('a command that finishes in time, or exits 124 by itself, is not reported as killed', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const ok = sandbox.run(['/bin/sh', '-c', 'echo hi'], { ...opts, timeoutMs: 5000 });
+      assert.equal(ok.status, 0); assert.equal(ok.signal, null); assert.equal(ok.stdout.trim(), 'hi');
+      const own = sandbox.run(['/bin/sh', '-c', 'exit 124'], { ...opts, timeoutMs: 5000 });
+      assert.equal(own.status, 124); assert.equal(own.signal, null);
+      const none = sandbox.run(['/bin/sh', '-c', 'echo free'], { ...opts, timeoutMs: 0 });
+      assert.equal(none.status, 0); assert.equal(none.stdout.trim(), 'free');
     });
   });
 

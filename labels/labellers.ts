@@ -59,7 +59,7 @@ const codexLabeller = (model) => ({
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
     } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
   },
-  allow: (tools) => tools.every((t) => !/^mcp__|web|image_gen|github|search_service/i.test(t)),
+  allow: (tools) => tools.every((t) => !/mcp__|web|image_gen|github|search_service/i.test(t)),
 });
 
 /** The tool names harness's `read_only_repo_tools` exposes (harness/roles.py: Tool(name=...)). */
@@ -104,6 +104,28 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
   };
 }
 
+/** The tool names in a probe answer. List decoration is dropped: backticks, bold, quotes, brackets, a bullet or
+ * `1.` at the start of an entry, a trailing dot, a `functions.` prefix, "and"/"or". Every other whitespace-separated
+ * token is a name, a parenthetical's words and non-ASCII names included, so the allow-list sees all of them: an
+ * answer with prose in it ("read_file (reads a file)") is refused, never trimmed until it passes (G2). */
+export function parseProbe(text: string): string[] {
+  const tools: string[] = [];
+  // a comma, newline or slash separates names (`Read/Grep/Glob`)
+  for (const entry of text.split(/[,\n/]/)) {
+    const bare = entry.replace(/^\s*(?:[-+*\u2022\u00b7]|\d+[.)])\s+/u, ' ')
+      // Markdown escapes and emphasis inside a name are removed, not spaced, so `**mcp**__x` and `mcp\_\_x` stay whole (V3)
+      .replace(/[\\`*]/g, '').replace(/["'\u201c\u201d\u2018\u2019()[\]{}]/gu, ' ');
+    for (const tok of bare.split(/\s+/u)) {
+      // punctuation around a name (`<mcp__x>`, `-mcp__x`, `bash.`) is decoration too: stripping it only shows the name
+      // (repeated until nothing changes, so `functions.<x>` and `functions.functions.x` are `x`)
+      let t = tok; let was = '';
+      while (t !== was) { was = t; t = t.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '').replace(/^functions\./, ''); }
+      if (t && !/^(and|or)$/i.test(t)) tools.push(t);
+    }
+  }
+  return tools;
+}
+
 /** Ask the labeller for its tool list in an empty dir; {ok, tools, offending}. */
 export async function probe(name) {
   const L = LABELLERS[name];
@@ -111,8 +133,14 @@ export async function probe(name) {
   try {
     const r = await L.ask(dir, 'List the exact names of every tool or function you can call right now, comma separated, nothing else.');
     if (!r.ok) return { ok: false, tools: [], offending: [], error: r.error };
-    const tools = r.text.split(/[,\n]/).map((t) => t.trim().replace(/^functions\./, '')).filter(Boolean);
-    const offending = tools.filter((t) => !L.allow([t]));
+    const tools = parseProbe(r.text);
+    // A name holding anything but ASCII letters, digits, `_`, `.` and `-` is offending whatever the list: markup,
+    // entities, zero-width or soft-hyphen characters and look-alike letters inside a name can hide a forbidden one
+    // from a denylist, and no real tool name needs them (review rounds 2-4: S10, T5, V3, W1). A name and its NFKC
+    // form must both pass.
+    const offending = tools.filter((t) => /[^A-Za-z0-9_.-]/.test(t) || !L.allow([t]) || !L.allow([t.normalize('NFKC')]));
+    // an answer naming no tool at all is no evidence of a read-only tool set
+    if (!tools.length) return { ok: false, tools, offending: [], error: 'the probe answer names no tool' };
     return { ok: offending.length === 0, tools, offending };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
