@@ -2,17 +2,207 @@
  "lang": "ts",
  "mode": "forward",
  "patch": [
-  { "op": "add", "from": { "name": "destructured" }, "to": { "name": "helper", "file": "lib.js" }, "line": 6 },
-  { "op": "add", "from": { "name": "parenthesised" }, "to": { "name": "helper", "file": "lib.js" }, "line": 10 },
-  { "op": "add", "from": { "name": "wrapped" }, "to": { "name": "helper", "file": "lib.js" }, "line": 14 },
-  { "op": "add", "from": { "name": "cast" }, "to": { "name": "helper", "file": "lib.js" }, "line": 18 },
-  { "op": "add", "from": { "name": "chosen" }, "to": { "name": "helper", "file": "lib.js" }, "line": 22 }
+  {
+   "op": "add",
+   "from": {
+    "name": "destructured"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 6
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "parenthesised"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 10
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "wrapped"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 14
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "cast"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 18
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chosen"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 22
+  },
+  {
+   "op": "retarget",
+   "at": "app.js:32",
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   }
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "outerAsi"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 38
+  },
+  {
+   "op": "retarget",
+   "at": "app.js:43",
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   }
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "outerComment"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 48
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "outerUrl"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 52
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "outerSemi"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 56
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "outerTyped"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 4,
+   "file": "typed.ts"
+  },
+  {
+   "op": "retarget",
+   "at": "typed.ts:8",
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   }
+  }
  ],
  "expect": [
-  { "at": "app.js:6", "name": "helper", "key": "local-module-alias" },
-  { "at": "app.js:10", "name": "helper", "key": "local-module-alias" },
-  { "at": "app.js:14", "name": "helper", "key": "local-module-alias" },
-  { "at": "app.js:18", "name": "helper", "key": "local-module-alias" },
-  { "at": "app.js:22", "name": "helper", "key": "local-module-alias" }
+  {
+   "at": "app.js:6",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:10",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:14",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:18",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:22",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:32",
+   "name": "helper",
+   "key": "local-shadow|"
+  },
+  {
+   "at": "app.js:38",
+   "name": "helper",
+   "key": "local-shadow|"
+  },
+  {
+   "at": "app.js:43",
+   "name": "helper",
+   "key": "local-shadow|"
+  },
+  {
+   "at": "app.js:48",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:52",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:56",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "typed.ts:4",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "typed.ts:8",
+   "name": "helper",
+   "key": "local-shadow|"
+  }
  ]
 }

@@ -7,6 +7,7 @@ import { loadSnapshot, joinedEdges } from '../lib/snapshot.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
+import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
 import { CTOR, defName, rangeOf, reLit, scipKind, segs } from './symbols.ts';
 import { spawnSync } from 'node:child_process';
@@ -97,6 +98,8 @@ export function createContext(opts: Options) {
   const refsAt = new Map<string, { start: number; end: number; symbol: string }[]>();
   // a local's or an object literal property's (`count0:`) name, read at its definition
   const localNames = new Map<string, string>();
+  // a local's definition sites with the name's column, for the syntax tree (`ts-ast.ts`)
+  const localDefs = new Map<string, { file: string; line: number; col: number }[]>();
   const scipFiles = new Set<string>();
   const docEncoding = new Map<string, string>();
   const subjectEncoding = snap.capabilities?.columnEncoding ?? 'unknown';
@@ -138,7 +141,10 @@ export function createContext(opts: Options) {
         const list = defs.get(sym) ?? [];
         list.push({ file, line: line + 1 });
         defs.set(sym, list);
-        if (b === undefined && (sym.includes('#local ') || sym.endsWith(':'))) localNames.set(sym, lineOf(file, line + 1).slice(start, a));
+        if (b === undefined && (sym.includes('#local ') || sym.endsWith(':'))) {
+          localNames.set(sym, lineOf(file, line + 1).slice(start, a));
+          localDefs.set(sym, [...(localDefs.get(sym) ?? []), { file, line: line + 1, col: start }]);
+        }
       } else {
         const key = `${file}:${line + 1}`;
         const list = refsAt.get(key) ?? [];
@@ -218,12 +224,16 @@ export function createContext(opts: Options) {
   // The decorators right above line `l`, each by its first line. A decorator may span lines
   // (`@deprecated(\n  "m",\n)`): walking up, a line that closes more brackets than it opens belongs to
   // the decorator that opened them.
+  // A line's code with its string literals and `#` comment blanked, so a bracket in `"smile :)"` or
+  // `# see f)` is not counted (a string spanning lines is not followed: decorators keep theirs on one).
+  const pyCode = (t: string): string => t.replace(/[rbuRBUfF]{0,2}("|')(?:\\.|(?!\1)[^\\])*\1|#.*$/g, (m) => ' '.repeat(m.length));
   const decoratorsAbove = (file: string, l: number): string[] => {
     const out: string[] = [];
     let open = 0;
     for (let k = l - 1; k > 0; k--) {
       const t = lineOf(file, k);
-      open += (t.match(/[)\]}]/g) ?? []).length - (t.match(/[([{]/g) ?? []).length;
+      const c = pyCode(t);
+      open += (c.match(/[)\]}]/g) ?? []).length - (c.match(/[([{]/g) ?? []).length;
       if (open > 0) continue;
       if (!/^\s*@/.test(t)) break;
       out.push(t); open = 0;
@@ -268,7 +278,8 @@ export function createContext(opts: Options) {
     for (let open = 0; l < start + 20; l++) {
       const t = lineOf(file, l);
       if (open <= 0 && !/^\s*(@|#|$)/.test(t)) break;
-      open += (t.match(/[([{]/g) ?? []).length - (t.match(/[)\]}]/g) ?? []).length;
+      const c = pyCode(t);
+      open += (c.match(/[([{]/g) ?? []).length - (c.match(/[)\]}]/g) ?? []).length;
     }
     const found = isDef.test(lineOf(file, l))
       && decoratorsAbove(file, l).some((t) => /^\s*@(?:[\w.]+\.)?(?:property|cached_property|getter|setter|deleter)\b/.test(t));
@@ -322,6 +333,12 @@ export function createContext(opts: Options) {
   // definition line of the symbol defines a callable of that name (a function, class or method
   // declaration, or a function or arrow bound to it); null for any other symbol, and for a local that
   // only binds another value (`const max = Math.max`), which defines nothing callable of its own.
+  const bindingAt = tsBindings(fileText);
+  // SPEC §5 `local-module-alias-binding`, TS/JS: the local's own binding is (or wraps) a require or dynamic import
+  const bindsModule = (sym: string): boolean => {
+    const ds = localDefs.get(sym) ?? [];
+    return ds.length > 0 && ds.every((d) => bindingAt(d.file, d.line, d.col) === 'module');
+  };
   const callableDef = new Map<string, string | null>();
   const nestedCallable = (sym: string): string | null => {
     if (!sym.includes('#local ') && !sym.endsWith(':')) return null;
@@ -341,7 +358,9 @@ export function createContext(opts: Options) {
         // an object literal's property (`count0:`) is bound by its `:`
         ...(sym.endsWith(':') ? [`(?:^|[\\s,{;(])${n}\\s*:\\s*${value}`] : []),
       ].join('|'));
-    const v = re && (defs.get(sym) ?? []).every((d) => re.test(lineOf(d.file, d.line))) ? name : null;
+    // TS/JS definitions are read from the syntax tree; Go and Python ones by the patterns above
+    const ds = localDefs.get(sym) ?? [];
+    const v = re && ds.length > 0 && ds.every((d) => TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable' : re.test(lineOf(d.file, d.line))) ? name : null;
     callableDef.set(sym, v);
     return v;
   };
@@ -393,7 +412,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, compositeLiteral, lex,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
   };
 }
 

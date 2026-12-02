@@ -87,37 +87,44 @@ fi
 # A Python repo is indexed against the source checkout's .venv, when it has one (#4): the clone never
 # holds it, so third-party imports would not resolve. What it holds is part of the cache key: the
 # interpreter version, the names in site-packages (with each distribution's version) and the path files.
-# A path file naming a directory outside the source checkout (an editable install of a sibling package)
-# adds that directory's Python sources by content: they can change while every name stays the same. One
-# inside the checkout is indexed from the copy (scip-python.sh), so the commit already keys it. A file that
-# cannot be read is named in the key and in a warning, never a silent exit.
+# A path file naming a directory adds that directory's Python sources by content (they can change while
+# every name stays the same): an editable sibling outside the checkout, or an untracked directory inside
+# it (pip puts VCS editables in .venv/src). One that git tracks is indexed from the copy (scip-python.sh),
+# so the commit already keys it. Virtualenvs, .git and caches under it are skipped. Whatever cannot be
+# read is named in the key and in a warning, never a silent exit.
 venv='' venv_state=''
+sha_cmd=(sha256sum); command -v sha256sum >/dev/null || sha_cmd=(shasum -a 256)
+venv_warn() { echo "unreadable $1"; echo "oracle/run.sh: warning: cannot read $1 (noted in the SCIP cache key)" >&2; }
+venv_sources() {
+  (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \) -prune \
+      -o -type f \( -name '*.py' -o -name '*.pyi' \) -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r "${sha_cmd[@]}") || venv_warn "$1"
+}
 venv_listing() {
   grep -i '^version' "$venv/pyvenv.cfg" 2>/dev/null || true
-  local d f p x root
+  local d f p root rel
   root=$(cd "$src" && pwd -P)
   for d in "$venv"/lib*/python*/site-packages; do
     [ -d "$d" ] || continue
     basename "$(dirname "$d")"
-    (cd "$d" && LC_ALL=C ls -1A | LC_ALL=C sort) || echo "unreadable $d"
+    (cd "$d" && LC_ALL=C ls -1A | LC_ALL=C sort) || venv_warn "$d"
     for f in "$d"/*.pth; do
       [ -f "$f" ] || continue
-      if ! cat "$f" 2>/dev/null; then
-        echo "unreadable $f"; echo "oracle/run.sh: warning: cannot read $f (noted in the SCIP cache key)" >&2; continue
-      fi
+      if ! cat "$f" 2>/dev/null; then venv_warn "$f"; continue; fi
       while IFS= read -r p || [ -n "$p" ]; do
         case $p in ''|'#'*|import*) continue ;; esac
         case $p in /*) ;; *) p=$d/$p ;; esac
         [ -d "$p" ] || continue
-        p=$(cd "$p" && pwd -P)
-        case "$p/" in "$root/"*) continue ;; esac
+        if ! p=$(cd "$p" 2>/dev/null && pwd -P); then venv_warn "$p"; continue; fi
+        case "$p/" in "$root/"*)
+          rel=${p#"$root"}; rel=${rel#/}
+          if [ -n "$(git -C "$src" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then continue; fi ;;
+        esac
         echo "path-file directory $p"
-        (cd "$p" && find . -type f \( -name '*.py' -o -name '*.pyi' \) -print | LC_ALL=C sort | while IFS= read -r x; do
-          printf '%s ' "$x"; sha256 < "$x" || echo unreadable
-        done)
+        venv_sources "$p"
       done < "$f"
     done
   done
+  return 0
 }
 if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
   venv=$src/.venv

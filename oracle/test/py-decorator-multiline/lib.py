@@ -27,3 +27,20 @@ class C:
     )
     def size(self) -> int:
         return 1
+
+
+@overload
+@deprecated("smile :)")
+@deprecated("a")
+def g(x: int) -> int: ...
+@overload  # see foo)
+def g(x: str) -> str: ...
+def g(x: Union[int, str]) -> Union[int, str]:
+    return x
+
+
+class D:
+    @property
+    @deprecated("(")
+    def width(self) -> int:
+        return 1

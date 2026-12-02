@@ -2,11 +2,65 @@
  "lang": "python",
  "mode": "forward",
  "patch": [
-  { "op": "retarget", "at": "use.py:5", "to": { "name": "f", "start": 19 } },
-  { "op": "add", "from": { "name": "reads" }, "to": { "name": "size", "kind": "method" }, "line": 9 }
+  {
+   "op": "retarget",
+   "at": "use.py:5",
+   "to": {
+    "name": "f",
+    "start": 19
+   }
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "reads"
+   },
+   "to": {
+    "name": "size",
+    "kind": "method"
+   },
+   "line": 9
+  },
+  {
+   "op": "retarget",
+   "at": "use.py:13",
+   "to": {
+    "name": "g",
+    "start": 38
+   }
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "reads_d"
+   },
+   "to": {
+    "name": "width",
+    "kind": "method"
+   },
+   "line": 17
+  }
  ],
  "expect": [
-  { "at": "use.py:5", "name": "f", "key": "ok-overload-set|" },
-  { "at": "use.py:9", "name": "size", "absent": true }
+  {
+   "at": "use.py:5",
+   "name": "f",
+   "key": "ok-overload-set|"
+  },
+  {
+   "at": "use.py:9",
+   "name": "size",
+   "absent": true
+  },
+  {
+   "at": "use.py:13",
+   "name": "g",
+   "key": "ok-overload-set|"
+  },
+  {
+   "at": "use.py:17",
+   "name": "width",
+   "absent": true
+  }
  ]
 }

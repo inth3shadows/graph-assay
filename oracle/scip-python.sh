@@ -28,7 +28,7 @@ if [ -d "$venv" ]; then
       case $p in ''|'#'*|import*) continue ;; esac
       case $p in /*) ;; *) p=$(dirname "$f")/$p ;; esac
       [ -d "$p" ] || continue
-      p=$(cd "$p" && pwd -P)
+      p=$(cd "$p" 2>/dev/null && pwd -P) || continue
       case "$p/" in "$root/"?*) ;; *) continue ;; esac
       rel=${p#"$root"/}
       case $rel in *'"'*|*'\'*) continue ;; esac

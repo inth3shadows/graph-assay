@@ -60,6 +60,24 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
   assert.equal(runs(), sib, 'an unchanged editable sibling is a cache hit');
   put('sibling/sib/__init__.py', 'def g(): pass\n');
   run(); assert.equal(runs(), sib + 1, 'an editable sibling\'s sources are part of the cache key');
+  // A VCS editable pip put in the venv (an untracked directory of the checkout): its sources are in the key (W5).
+  put('src/.venv/src/dep/dep/__init__.py', 'def a(): pass\n');
+  put(`${site}/__editable__.dep-1.0.pth`, `${path.join(src, '.venv/src/dep')}\n`);
+  run(); const vcs = runs();
+  put('src/.venv/src/dep/dep/__init__.py', 'def b(): pass\n');
+  run(); assert.equal(runs(), vcs + 1, 'an untracked editable inside the checkout is part of the cache key');
+  // A sibling directory that cannot be read is a named warning and part of the key, never an exit (W6).
+  if (process.getuid?.() !== 0) {
+    const locked = path.join(tmp, 'sibling/sib/locked'); fs.mkdirSync(locked, { recursive: true }); fs.chmodSync(locked, 0);
+    try {
+      const before = runs();
+      const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1',
+        CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' } });
+      assert.equal(r.status, 0, `an unreadable sibling directory stops run.sh: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /cannot read .*sibling/, 'and is named');
+      assert.equal(runs(), before + 1, 'and changes the cache key');
+    } finally { fs.chmodSync(locked, 0o755); fs.rmSync(locked, { recursive: true, force: true }); }
+  }
   // An editable install of the project itself resolves to the indexed copy, never the source checkout.
   put('src/python/mypkg/__init__.py', 'def h(): pass\n'); git('add', 'python'); git('commit', '-qm', 'pkg');
   put(`${site}/_self.pth`, `${path.join(src, 'python')}\n`);

@@ -1,4 +1,4 @@
-from lib import C, f
+from lib import C, D, f, g
 
 
 def calls():
@@ -7,3 +7,11 @@ def calls():
 
 def reads(c: C):
     return c.size
+
+
+def calls_g():
+    return g(1)
+
+
+def reads_d(d: D):
+    return d.width

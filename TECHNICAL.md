@@ -90,9 +90,9 @@ Design decisions:
   src-layout package's imports resolve to nothing and every project call looks unresolved. `run.sh` indexes a
   clone, which has no `.venv`, so it names the source checkout's; the SCIP cache key covers what that holds.
   With no `.venv`, scip-python reads the packages of the Python it finds on `PATH`, which the key does not cover.
-  A path file naming a directory outside the checkout (an editable sibling) adds that directory's `.py`/`.pyi`
-  sources to the key; one naming a directory of the checkout itself (an editable install of the project) is resolved
-  to the indexed copy's same directory, first in `extraPaths`. An unreadable path file is a warning, noted in the key.
+  A path file naming a directory outside the checkout (an editable sibling), or an untracked one inside it (a VCS
+  editable in `.venv/src`), adds that directory's `.py`/`.pyi` sources to the key (virtualenvs, `.git` and caches skipped); one naming a directory of the checkout itself (an editable install of the project) is resolved
+  to the indexed copy's same directory, first in `extraPaths`. An unreadable path file or directory is a warning, noted in the key.
 
 ## Adding a subject
 
@@ -121,6 +121,7 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `oracle/context.ts` | `optionsFromEnv` (argv and `ORACLE_*` as typed options) and `createContext`: loads the SCIP index and the subject's snapshot and holds what every track shares (definitions and references, source lines, the `on(rule)` switch, skip counts, the coverage waterfall). Nothing runs at import time. |
 | `oracle/forward.ts`, `oracle/missing.ts` | The forward check (verdicts and refinements, per subject edge) and the missing check (`ORACLE_MODE=missing`, per SCIP call-site reference). Each returns a tally for `report.ts`; `missing.ts` also runs the function-pair track. |
 | `oracle/go-types.ts` | Go types read from source for `skip-composite-literal`: the type expressions of composite literals, the signatures' spans, and where named types are declared. |
+| `oracle/ts-ast.ts` | What a TS/JS local's definition binds (a callable, a `require`/dynamic `import`, or other), read from the file's syntax tree with the `typescript` package scip-typescript runs on: the oracle tools install's copy, else the repo's pinned dev copy (the same version). Used by `nested-callable` and `local-module-alias-binding`; Go and Python definitions keep their line patterns. |
 | `oracle/pairs.ts`, `oracle/braces.ts` | The SPEC §3 function-pair track, and the brace matching that gives it caller ranges where SCIP records no `enclosing_range` (Go/JVM methods, TS/JS `function` expressions). |
 | `oracle/report.ts`, `oracle/symbols.ts` | `out.json` and stdout from a tally (grouping, `ORACLE_REDACT`, `ORACLE_SHOW`), and the pure SCIP symbol helpers (`scipKind`, `defName`, `rangeOf`, ...). |
 | `oracle/tracks-test.ts` | Drives self-test cases through `createContext` and the tracks in-process, with no child process, and switches a rule off through the options. Part of `graph-assay check`. |

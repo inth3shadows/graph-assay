@@ -22,4 +22,37 @@ function chosen(flag) {
   return helper();
 }
 function __importDefault(m) { return m; }
-module.exports = { destructured, parenthesised, wrapped, cast, chosen };
+// Review round 2: a binding that is not the local's own import stays local-shadow (a default parameter,
+// a later statement without semicolons, an arrow in a declarator list); comments and strings in the
+// initializer do not hide one that is.
+function outerDefault() {
+  function helper(n = 1) {
+    return require('./lib.js').helper(n);
+  }
+  return helper();
+}
+function outerAsi() {
+  const helper = makeHelper()
+  const lib = require('./lib.js')
+  lib.helper()
+  return helper()
+}
+function makeHelper() { return () => 1 }
+function outerMulti() {
+  var a = 1, helper = (x) => require('./lib.js').helper(x);
+  return helper(a);
+}
+function outerComment() {
+  const helper = // lazy
+    (0, require('./lib.js').helper);
+  return helper();
+}
+function outerUrl(flag) {
+  const helper = flag ? 'http://x' : require('./lib.js').helper;
+  return helper();
+}
+function outerSemi() {
+  const helper = 'a;b' && require('./lib.js').helper;
+  return helper();
+}
+module.exports = { destructured, parenthesised, wrapped, cast, chosen, outerDefault, outerAsi, outerMulti, outerComment, outerUrl, outerSemi };
