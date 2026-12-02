@@ -78,18 +78,20 @@ export function createContext(opts: Options) {
   const classAround = (file, line) => snap.nodes.filter((n) => n.kind === 'class' && n.file === file && n.start <= line && line <= n.end)
     .sort((a, b) => b.start - a.start)[0] ?? null;
 
+  // A byte order mark as the file's indexer counts it: scip-typescript drops it, so TS/JS line-1 columns do
+  // not count it (Y1); scip-python and scip-go count it (review round 5, Z1), so their lines keep it.
+  const noBom = (file: string, text: string) => (TS_JS.test(file) ? text.replace(/^\uFEFF/, '') : text);
   const fileTexts = new Map<string, string>();
   const fileText = (file: string) => {
     if (!fileTexts.has(file)) {
-      // without a byte order mark, as the indexers read a file: SCIP's line-1 columns do not count it (Y1)
-      try { fileTexts.set(file, fs.readFileSync(path.join(repo, file), 'utf8').replace(/^\uFEFF/, '')); } catch { fileTexts.set(file, ''); }
+      try { fileTexts.set(file, noBom(file, fs.readFileSync(path.join(repo, file), 'utf8'))); } catch { fileTexts.set(file, ''); }
     }
     return fileTexts.get(file);
   };
   const sources = new Map<string, string[]>();
   const lineOf = (file: string, line: number) => {
     if (!sources.has(file)) {
-      try { sources.set(file, fs.readFileSync(path.join(repo, file), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)); } catch { sources.set(file, []); }
+      try { sources.set(file, noBom(file, fs.readFileSync(path.join(repo, file), 'utf8')).split(/\r?\n/)); } catch { sources.set(file, []); }
     }
     return sources.get(file)[line - 1] ?? '';
   };
