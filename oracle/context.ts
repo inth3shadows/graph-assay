@@ -263,17 +263,22 @@ export function createContext(opts: Options) {
       const c = pyLine(file, k);
       open += (c.match(/[)\]}]/g) ?? []).length - (c.match(/[([{]/g) ?? []).length;
       if (open > 0) continue;
+      // a comment or blank line may sit between decorators and the def (review round 7, C4)
+      if (!c.trim()) continue;
       // on the blanked line: an `@` inside a string or docstring is no decorator (Y4)
       if (!/^\s*@/.test(c)) break;
       out.push(t); open = 0;
     }
     return out;
   };
+  // the later `@overload` stubs of the set whose first stub is at a line, found on the walk to the implementation
+  const laterStubs = new Map<string, number[]>();
   const overloads = new Map<string, number | null>();
   const overloadImpl = (file: string, line: number, name: string): number | null => {
     const key = `${file}\0${line}\0${name}`;
     const known = overloads.get(key);
     if (known !== undefined) return known;
+    const stubs: number[] = [];
     const isDef = new RegExp(`^(\\s*)(?:async\\s+)?def\\s+${reLit(name)}\\b`);
     // the decorators right above a def, one per line
     const decorated = (l: number) => decoratorsAbove(file, l).some((t) => /^\s*@(?:[\w.]+\.)?overload\b/.test(t));
@@ -286,11 +291,18 @@ export function createContext(opts: Options) {
         if (/^\s*(#|$)/.test(t)) continue;
         if (/^\s*/.exec(t)![0].length < m[1].length) break;
         const n = isDef.exec(t);
-        if (n && n[1] === m[1] && !decorated(l)) { impl = l; break; }
+        if (n && n[1] === m[1]) { if (!decorated(l)) { impl = l; break; } stubs.push(l); }
       }
     }
     overloads.set(key, impl);
+    laterStubs.set(key, impl === null ? [] : stubs);
     return impl;
+  };
+  /** The lines of an `@overload` set whose first stub SCIP defines at `line`: the later stubs and the
+   * implementation, each of which a subject edge may name (SPEC §4; review round 7, C1). Empty for no set. */
+  const overloadSet = (file: string, line: number, name: string): number[] => {
+    const impl = overloadImpl(file, line, name);
+    return impl === null ? [] : [...laterStubs.get(`${file}\0${line}\0${name}`)!, impl];
   };
   // SPEC §5 `skip-property-read`, Python: an edge to a property (`@property`, `@cached_property`, or a
   // `.getter` / `.setter` / `.deleter` of one) at a line that never calls its name. The oracle's call
@@ -317,10 +329,10 @@ export function createContext(opts: Options) {
   };
   const propertyRead = (e) => on('skip-property-read') && PY && isProperty(e.tfile, e.tstart, e.tname)
     && (e.line == null || !new RegExp(`(?<![\\w])${reLit(e.tname)}\\s*\\(`).test(lineOf(e.sfile, e.line)));
-  /** Whether target `e` holds the implementation of every definition in `d`, all `@overload` stubs (rule `ok-overload-set`). */
+  /** Whether target `e` holds a later stub or the implementation of every definition in `d`, all first `@overload` stubs (rule `ok-overload-set`). */
   const holdsOverloadImpl = (d, e, name) => on('ok-overload-set') && PY && !!d?.length && name === e.tname && d.every((x) => {
-    const l = x.file === e.tfile ? overloadImpl(x.file, x.line, name) : null;
-    return l !== null && l >= e.tstart && l <= e.tend;
+    const set = x.file === e.tfile ? overloadSet(x.file, x.line, name) : [];
+    return set.some((l) => l >= e.tstart && l <= e.tend);
   });
 
   // SPEC §5 `scip-name-mismatch`, Python: the oracle's symbol for a function, method or class the
@@ -368,6 +380,33 @@ export function createContext(opts: Options) {
     const ds = localDefs.get(sym) ?? [];
     return ds.length > 0 && ds.every((d) => bindingAt(d.file, d.line, d.col) === 'module');
   };
+  // Go: whether the local named at (line, col) is bound to a func literal called on the spot
+  // (`h := func() T {...}()`), which binds the literal's result, a value (review round 7, C2). The body's
+  // `}` must be followed by `(` on the same line: a newline after `}` ends the statement in Go.
+  const goLex = braces(fileText, true);
+  const invokedLiteral = (file: string, line: number, col: number): boolean => {
+    const t = fileText(file); const starts = goLex.lineStarts(file);
+    if (!(line >= 1 && line <= starts.length)) return false;
+    const m = /^[\p{L}\p{N}_]*\s*(?::=|=)\s*func\s*/u.exec(t.slice(starts[line - 1] + col, starts[line - 1] + col + 400));
+    if (!m) return false;
+    let i = starts[line - 1] + col + m[0].length;
+    if (t[i] !== '(') return false;
+    i = goLex.skipGroup(t, i);
+    // the results, up to the body's `{` (a `{` right after interface or struct is a type)
+    for (let n = 0; i >= 0 && i < t.length && n < 400; n++) {
+      if (t[i] === '(') { i = goLex.skipGroup(t, i); continue; }
+      if (t[i] === '{') {
+        if (/\b(?:interface|struct)\s*$/.test(t.slice(Math.max(0, i - 20), i))) { i = goLex.skipBlock(t, i); continue; }
+        const close = goLex.skipBlock(t, i);
+        if (close < 0) return false;
+        let j = close; while (t[j] === ' ' || t[j] === '\t') j++;
+        return t[j] === '(';
+      }
+      if (t[i] === '\n') return false;
+      i++;
+    }
+    return false;
+  };
   const callableDef = new Map<string, string | null>();
   const nestedCallable = (sym: string): string | null => {
     if (!sym.includes('#local ') && !sym.endsWith(':')) return null;
@@ -389,7 +428,8 @@ export function createContext(opts: Options) {
       ].join('|'));
     // TS/JS definitions are read from the syntax tree; Go and Python ones by the patterns above
     const ds = localDefs.get(sym) ?? [];
-    const v = re && ds.length > 0 && ds.every((d) => TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable' : re.test(lineOf(d.file, d.line))) ? name : null;
+    const v = re && ds.length > 0 && ds.every((d) => TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
+      : re.test(lineOf(d.file, d.line)) && !(GO_LIKE && invokedLiteral(d.file, d.line, d.col))) ? name : null;
     callableDef.set(sym, v);
     return v;
   };
@@ -441,7 +481,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
   };
 }
 

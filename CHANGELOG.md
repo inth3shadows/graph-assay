@@ -276,7 +276,7 @@ All notable changes to this project are recorded here. The format follows
 - The canary annotates Kotlin and Swift sources. The reproduction's codegraph replay failed on `pr-3132` and `pr-3206`,
   which hold nothing else. A test now checks that every committed fixture can be annotated.
 - **SPEC v7.0** (major: it moves published numbers). Recall and the function-pair track count an edge to the
-  implementation of a Python `@overload`ed function, as SPEC §4 says and precision already did. The implementation is now
+  implementation or any later stub of a Python `@overload`ed function, as SPEC §4 says and precision already did (precision had accepted a later stub too; the first v7 draft did not). The implementation is now
   the one of the stub's own block: precision accepted another class's method of the name below the stub. Each later `def` of
   an overloaded function is no longer a missed call (`skip-def-name`). On the dev split (codegraph v1.6.7, code-graph-rag
   0.7.180): recall strict 92.2% to 94.9% and 84.6% to 87.1%; pair recall 93.7% to 95.8% and 85.3% to 87.2%; call-site
@@ -299,7 +299,7 @@ All notable changes to this project are recorded here. The format follows
   Recall and the pair track count calls to nested functions, function values bound to locals and object literal methods
   (`nested-callable`): forward already scored their edges, but recall and the pairs dropped every `local N` and `name0:`
   callee, so the two rates were over different calls. Only a function bound to the name counts, read from the TS/JS syntax tree: a local
-  that binds another value (`const max = Math.max`), any parameter and a `let f: () => T;` with no initializer are no units.
+  that binds another value (`const max = Math.max`), any parameter, a `let f: () => T;` with no initializer and a Go local bound to a func literal called on the spot (`h := func() T {...}()`) are no units.
   Dev (rerun indexes): call-site precision unchanged; Python unchanged. Recall strict, codegraph / code-graph-rag: express
   100.0% to 100.0% (+27 units, all found) and 97.6% to 97.8%; ky 74.2% to 74.4% (+24, all found) and 51.0% to 51.4%; mux 96.0%
   to 92.7% and 72.1% to 69.6% (+46 Go closures bound with `:=`, which neither tool makes a node for: `target-not-a-node`). Pair
@@ -308,7 +308,7 @@ All notable changes to this project are recorded here. The format follows
   from the syntax tree, to be or wrap the import (`local-module-alias-binding`): a nested function whose body calls `require()` scored as a tolerant match
   (dev unchanged); a quoted or private name, a function bound with `.bind(...)` and `module.require(...)` are read too, and a
   quoted name is paired without its quotes. The overload set and property reads see `@overload` and `@property` above a decorator spanning lines
-  (a triple-quoted argument included), and ignore brackets and `@` in strings, comments and docstrings (dev unchanged). TS/JS source lines are
+  (a triple-quoted argument included) or a comment or blank line, and ignore brackets and `@` in strings, comments and docstrings (dev unchanged). TS/JS source lines are
   read without a byte order mark, as scip-typescript reads them, so a line-1 name is not read one character off (scip-python and
   scip-go count the mark, so Python and Go lines keep it). `oracle/run.sh` keys the SCIP cache on the sources of an editable package the `.venv` names (a sibling, an untracked
   directory such as `.venv/src`, or the files a tracked one lacks in the commit, such as a generated `_version.py`), and

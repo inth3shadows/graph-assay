@@ -20,7 +20,7 @@ import { CTOR, defName, scipKind, unctor } from './symbols.ts';
 export interface Unit { file: string; line: number; sym: string; decorator?: boolean }
 
 export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
-  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadImpl, propertyRead, nestedCallable } = ctx;
+  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const name = (sym) => {
     // a nested callable's name is its source token (`sha256` for `sha2560:`), never the symbol's with digits cut
@@ -91,10 +91,9 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     for (const x of list) {
       const here = defsIn.get(x.file) ?? defsIn.set(x.file, []).get(x.file);
       here.push({ sym, line: x.line });
-      // SPEC §4: the implementation of an `@overload`ed function is that function too.
+      // SPEC §4: the later stubs and the implementation of an `@overload`ed function are that function too (C1).
       const nm = name(sym);
-      const impl = on('ok-overload-set') && PY && nm ? overloadImpl(x.file, x.line, nm) : null;
-      if (impl !== null) here.push({ sym, line: impl });
+      if (on('ok-overload-set') && PY && nm) for (const l of overloadSet(x.file, x.line, nm)) here.push({ sym, line: l });
     }
   }
   const mapTarget = (e) => {
