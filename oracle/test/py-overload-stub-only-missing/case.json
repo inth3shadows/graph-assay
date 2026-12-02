@@ -1,0 +1,28 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "inputs": "py-overload-scope",
+ "note": "SPEC §4 in recall and pairs: a later stub of a set with no implementation (ctx.py:25) finds the call (round 8).",
+ "patch": [
+  {
+   "op": "retarget",
+   "at": "use.py:13",
+   "to": {
+    "name": "only",
+    "start": 25
+   }
+  }
+ ],
+ "expect": [
+  {
+   "at": "use.py:13",
+   "name": "only",
+   "key": "missing|found|"
+  }
+ ],
+ "pairs": {
+  "matched": [
+   "no_impl -> only"
+  ]
+ }
+}

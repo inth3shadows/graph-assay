@@ -295,14 +295,16 @@ export function createContext(opts: Options) {
       }
     }
     overloads.set(key, impl);
-    laterStubs.set(key, impl === null ? [] : stubs);
+    laterStubs.set(key, stubs);
     return impl;
   };
   /** The lines of an `@overload` set whose first stub SCIP defines at `line`: the later stubs and the
-   * implementation, each of which a subject edge may name (SPEC §4; review round 7, C1). Empty for no set. */
+   * implementation, each of which a subject edge may name (SPEC §4; review rounds 7, 8: C1). A set with no
+   * implementation (a Protocol, a `.pyi` stub) has its later stubs only. Empty for no set. */
   const overloadSet = (file: string, line: number, name: string): number[] => {
     const impl = overloadImpl(file, line, name);
-    return impl === null ? [] : [...laterStubs.get(`${file}\0${line}\0${name}`)!, impl];
+    const stubs = laterStubs.get(`${file}\0${line}\0${name}`)!;
+    return impl === null ? stubs : [...stubs, impl];
   };
   // SPEC §5 `skip-property-read`, Python: an edge to a property (`@property`, `@cached_property`, or a
   // `.getter` / `.setter` / `.deleter` of one) at a line that never calls its name. The oracle's call
@@ -389,6 +391,9 @@ export function createContext(opts: Options) {
     if (!(line >= 1 && line <= starts.length)) return false;
     const m = /^[\p{L}\p{N}_]*\s*(?::=|=)\s*func\s*/u.exec(t.slice(starts[line - 1] + col, starts[line - 1] + col + 400));
     if (!m) return false;
+    // a tuple assignment (`x, g := func() {...}(), func() {...}`): the first literal may be another name's, so
+    // the local keeps the plain reading (review round 8)
+    if (/,\s*$/.test(t.slice(starts[line - 1], starts[line - 1] + col))) return false;
     let i = starts[line - 1] + col + m[0].length;
     if (t[i] !== '(') return false;
     i = goLex.skipGroup(t, i);
@@ -481,7 +486,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
   };
 }
 

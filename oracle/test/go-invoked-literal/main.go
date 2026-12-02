@@ -7,7 +7,7 @@ func Run() int {
 	h := func() func() int {
 		return func() int { return 2 }
 	}()
-	k := func(n int) interface{ M() int } { return nil } (3)
-	_ = k
+	k := func() func() interface{ M() int } { return func() interface{ M() int } { return nil } } ()
+	_ = k()
 	return g() + h()
 }

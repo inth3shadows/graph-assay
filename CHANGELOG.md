@@ -276,7 +276,7 @@ All notable changes to this project are recorded here. The format follows
 - The canary annotates Kotlin and Swift sources. The reproduction's codegraph replay failed on `pr-3132` and `pr-3206`,
   which hold nothing else. A test now checks that every committed fixture can be annotated.
 - **SPEC v7.0** (major: it moves published numbers). Recall and the function-pair track count an edge to the
-  implementation or any later stub of a Python `@overload`ed function, as SPEC §4 says and precision already did (precision had accepted a later stub too; the first v7 draft did not). The implementation is now
+  implementation or any later stub of a Python `@overload`ed function (a set with no implementation, such as a Protocol's, has its stubs), as SPEC §4 says and precision already did (precision had accepted a later stub too; the first v7 draft did not). The implementation is now
   the one of the stub's own block: precision accepted another class's method of the name below the stub. Each later `def` of
   an overloaded function is no longer a missed call (`skip-def-name`). On the dev split (codegraph v1.6.7, code-graph-rag
   0.7.180): recall strict 92.2% to 94.9% and 84.6% to 87.1%; pair recall 93.7% to 95.8% and 85.3% to 87.2%; call-site
@@ -299,7 +299,7 @@ All notable changes to this project are recorded here. The format follows
   Recall and the pair track count calls to nested functions, function values bound to locals and object literal methods
   (`nested-callable`): forward already scored their edges, but recall and the pairs dropped every `local N` and `name0:`
   callee, so the two rates were over different calls. Only a function bound to the name counts, read from the TS/JS syntax tree: a local
-  that binds another value (`const max = Math.max`), any parameter, a `let f: () => T;` with no initializer and a Go local bound to a func literal called on the spot (`h := func() T {...}()`) are no units.
+  that binds another value (`const max = Math.max`), any parameter, a `let f: () => T;` with no initializer and a Go local bound to a func literal called on the spot (`h := func() T {...}()`, outside a tuple assignment) are no units.
   Dev (rerun indexes): call-site precision unchanged; Python unchanged. Recall strict, codegraph / code-graph-rag: express
   100.0% to 100.0% (+27 units, all found) and 97.6% to 97.8%; ky 74.2% to 74.4% (+24, all found) and 51.0% to 51.4%; mux 96.0%
   to 92.7% and 72.1% to 69.6% (+46 Go closures bound with `:=`, which neither tool makes a node for: `target-not-a-node`). Pair
