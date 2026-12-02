@@ -104,6 +104,22 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
   };
 }
 
+/** The tool names in a probe answer. List decoration is dropped: backticks, bold, quotes, brackets, a bullet or
+ * `1.` at the start of an entry, a trailing dot, a `functions.` prefix, "and"/"or". Every other whitespace-separated
+ * token is a name, a parenthetical's words and non-ASCII names included, so the allow-list sees all of them: an
+ * answer with prose in it ("read_file (reads a file)") is refused, never trimmed until it passes (G2). */
+export function parseProbe(text: string): string[] {
+  const tools: string[] = [];
+  for (const entry of text.split(/[,\n]/)) {
+    const bare = entry.replace(/^\s*(?:[-+*\u2022\u00b7]|\d+[.)])\s+/u, ' ').replace(/[`*"'\u201c\u201d\u2018\u2019()[\]{}]/gu, ' ');
+    for (const tok of bare.split(/\s+/u)) {
+      const t = tok.replace(/^functions\./, '').replace(/[.;:]+$/, '');
+      if (t && !/^(and|or)$/i.test(t)) tools.push(t);
+    }
+  }
+  return tools;
+}
+
 /** Ask the labeller for its tool list in an empty dir; {ok, tools, offending}. */
 export async function probe(name) {
   const L = LABELLERS[name];
@@ -111,8 +127,10 @@ export async function probe(name) {
   try {
     const r = await L.ask(dir, 'List the exact names of every tool or function you can call right now, comma separated, nothing else.');
     if (!r.ok) return { ok: false, tools: [], offending: [], error: r.error };
-    const tools = r.text.split(/[,\n]/).map((t) => t.trim().replace(/^functions\./, '')).filter(Boolean);
+    const tools = parseProbe(r.text);
     const offending = tools.filter((t) => !L.allow([t]));
+    // an answer naming no tool at all is no evidence of a read-only tool set
+    if (!tools.length) return { ok: false, tools, offending: [], error: 'the probe answer names no tool' };
     return { ok: offending.length === 0, tools, offending };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }

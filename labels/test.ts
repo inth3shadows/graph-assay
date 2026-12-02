@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { HARNESS_TOOLS, LABELLERS, labelRow } from './labellers.ts';
+import { HARNESS_TOOLS, LABELLERS, labelRow, parseProbe, probe } from './labellers.ts';
 import { config } from '../lib/config.ts';
 import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
 import { noiseGate, wilson } from './score.ts';
@@ -109,6 +109,28 @@ check('snapshot: items have relative repos and stubs, no home paths', snap.lengt
 }
 // The probe's allowlists: whole tool names, never substrings.
 check('allow: harness labellers accept exactly its read-only repo tools', ['kimi-k3', 'glm-5.3'].every((m) => LABELLERS[m].allow(['read_file', 'list_files']) && LABELLERS[m].allow([])));
+{
+  // F6: a decorated but compliant harness answer is allowed; decoration never hides an offending tool.
+  const want = ['read_file', 'list_files'];
+  for (const text of ['`read_file`, `list_files`', '- read_file\n- list_files', 'read_file and list_files', '**read_file**, **list_files**', '(read_file), (list_files)',
+    '1. read_file\n2. list_files', 'read_file, list_files.', 'functions.read_file, functions.list_files', 'read_file or list_files', '"read_file", "list_files"', '• read_file\n• list_files'])
+    check(`probe parse: ${JSON.stringify(text)} is exactly read_file, list_files`, JSON.stringify(parseProbe(text)) === JSON.stringify(want) && LABELLERS['kimi-k3'].allow(parseProbe(text)));
+  for (const text of ['read_secret', '`read_secret`', 'read_file, read_secret.', 'read_file and write_file', 'read_file (also read_secret)', 'read_file, list_files_and_delete', 'read_file (Bash)',
+    // G2: a parenthetical, a non-ASCII or look-alike name is a name too; prose there is refused, never dropped
+    'read_file, list_files (and bash)', 'read_file (shell), list_files', 'read_file (bash)', 'read_file (reads a file)', '读取文件', 'read_file, 读取文件', 'ｗrite_file', 'read_file\u00a0bash'])
+    check(`probe parse: ${JSON.stringify(text)} is refused for the harness`, !parseProbe(text).every((t) => HARNESS_TOOLS.test(t)));
+  check('probe parse: a bracketed bash is offending for opus (G2)', parseProbe('Read, Grep, Glob (and bash)').some((t) => !LABELLERS.opus.allow([t])));
+  check('probe parse: an answer of only separators names no tool', parseProbe('  \n , ').length === 0);
+  // the probe itself, with a stand-in labeller: an empty answer and a bracketed shell are refused, a plain one passes
+  const answers = ['', 'read_file (bash), list_files', '`read_file`, `list_files`'];
+  const got: boolean[] = []; const table = LABELLERS as Record<string, any>;
+  for (const text of answers) {
+    table.__probe = { ...table['kimi-k3'], ask: async () => ({ ok: true, text }) };
+    try { got.push((await probe('__probe')).ok); } finally { delete table.__probe; }
+  }
+  check('probe: refuses an empty answer and a bracketed bash, passes a decorated compliant one', JSON.stringify(got) === '[false,false,true]');
+  check('probe parse: a decorated `Bash` is still offending for opus, and Read/Grep/Glob are not', parseProbe('`Bash`, **Read**').filter((t) => !LABELLERS.opus.allow([t])).join() === 'Bash' && parseProbe('1. Read\n2. Grep and Glob').every((t) => LABELLERS.opus.allow([t])));
+}
 check('allow: harness labellers refuse look-alikes (read_secret, write_file, read_file2, grep, web_search)', ['read_secret', 'write_file', 'read_file2', 'readfile', 'grep', 'web_search', 'list_files_and_delete', 'xread_file'].every((t) => !LABELLERS['kimi-k3'].allow([t]) && !HARNESS_TOOLS.test(t)));
 check('allow: opus accepts Read, Grep, Glob and refuses Bash, Write, mcp tools', LABELLERS.opus.allow(['Read', 'Grep', 'Glob']) && !['Bash', 'Write', 'mcp__x__read', 'ReadSecret'].some((t) => LABELLERS.opus.allow([t])));
 // Codex is a denylist (it refuses mcp__*, web, image_gen, github and search_service names and passes everything else); pinned as it is.
