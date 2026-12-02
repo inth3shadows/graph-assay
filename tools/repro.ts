@@ -112,15 +112,25 @@ save();
 try {
   // Fail early with the exact Docker namespace requirement, before fetching the corpus.
   run('unshare', ['-rn', 'true'], 'namespace-check');
-  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');console.log(JSON.stringify({...Object.fromEntries(await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].version(n==='codegraph'?process.env.CODEGRAPH_BUILD:undefined)]))),tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions');
+  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');console.log(JSON.stringify({...Object.fromEntries(await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].version(n==='codegraph'?process.env.CODEGRAPH_BUILD:undefined)]))),cgrGo:(await import('./lib/subjects/code-graph-rag.ts')).goVersion(),cgrGoFrontend:process.env.CGQA_CGR_GO_FRONTEND||'auto',tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions');
   manifest.versions = JSON.parse(fs.readFileSync(path.join(out, 'logs/versions.log'), 'utf8'));
   console.log(`repro: fetch pinned ${split} corpus`);
   const dirs = fetchRepos(path.join(out, 'repos'), repos);
   // Every repo is set up before any is indexed, so a failed npm ci stops the run before it indexes anything (#58).
   for (const [i, r] of repos.entries()) {
-    if (r.setup !== 'npm') continue;
-    fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
-    run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
+    if (r.setup === 'npm') {
+      fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
+      run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
+    }
+    // code-graph-rag's Go type checker runs offline: fetch the repo's modules into its cache first, from
+    // a copy of go.mod and go.sum so the indexed checkout is not touched. With the checker off
+    // (CGQA_CGR_GO_FRONTEND=treesitter) nothing reads the cache, so the download is skipped.
+    if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') {
+      const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
+      for (const f of ['go.mod', 'go.sum']) if (fs.existsSync(path.join(dirs[i], f))) fs.copyFileSync(path.join(dirs[i], f), path.join(mod, f));
+      run('go', ['mod', 'download', 'all'], `gomod-${r.name}`, { cwd: mod, extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod' } });
+      fs.rmSync(mod, { recursive: true, force: true });
+    }
   }
   for (const [i, r] of repos.entries()) {
     for (const subj of subjects) {
