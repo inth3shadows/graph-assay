@@ -66,6 +66,24 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
   run(); const vcs = runs();
   put('src/.venv/src/dep/dep/__init__.py', 'def b(): pass\n');
   run(); assert.equal(runs(), vcs + 1, 'an untracked editable inside the checkout is part of the cache key');
+  // A directory only staged in the checkout is not in the indexed clone: its sources are in the key (X3).
+  put('src/staged/st/__init__.py', 'def a(): pass\n'); git('add', 'staged');
+  put(`${site}/_staged.pth`, `${path.join(src, 'staged')}\n`);
+  run(); const staged = runs();
+  put('src/staged/st/__init__.py', 'def b(): pass\n'); git('add', 'staged');
+  run(); assert.equal(runs(), staged + 1, 'a staged, uncommitted editable is part of the cache key');
+  git('rm', '-rq', '--cached', 'staged'); fs.rmSync(path.join(src, 'staged'), { recursive: true }); fs.rmSync(path.join(tmp, `${site}/_staged.pth`));
+  // A path file naming a directory that cannot be entered is named in the warning (X6).
+  if (process.getuid?.() !== 0) {
+    const shut = path.join(tmp, 'shut'); fs.mkdirSync(shut, { recursive: true }); fs.chmodSync(shut, 0o600);
+    put(`${site}/_shut.pth`, `${shut}\n`);
+    try {
+      const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1',
+        CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' } });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stderr, /cannot read .*shut /, 'the unreadable directory is named');
+    } finally { fs.chmodSync(shut, 0o755); fs.rmSync(path.join(tmp, `${site}/_shut.pth`)); }
+  }
   // A sibling directory that cannot be read is a named warning and part of the key, never an exit (W6).
   if (process.getuid?.() !== 0) {
     const locked = path.join(tmp, 'sibling/sib/locked'); fs.mkdirSync(locked, { recursive: true }); fs.chmodSync(locked, 0);

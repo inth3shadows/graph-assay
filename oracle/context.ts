@@ -224,15 +224,39 @@ export function createContext(opts: Options) {
   // The decorators right above line `l`, each by its first line. A decorator may span lines
   // (`@deprecated(\n  "m",\n)`): walking up, a line that closes more brackets than it opens belongs to
   // the decorator that opened them.
-  // A line's code with its string literals and `#` comment blanked, so a bracket in `"smile :)"` or
-  // `# see f)` is not counted (a string spanning lines is not followed: decorators keep theirs on one).
-  const pyCode = (t: string): string => t.replace(/[rbuRBUfF]{0,2}("|')(?:\\.|(?!\1)[^\\])*\1|#.*$/g, (m) => ' '.repeat(m.length));
+  // A Python file's lines with string literals and `#` comments blanked (line breaks kept), so a bracket in
+  // `"smile :)"`, `# see f)` or a triple-quoted message spanning lines is not counted.
+  const pyBlanked = new Map<string, string[]>();
+  const pyLine = (file: string, l: number): string => {
+    let lines = pyBlanked.get(file);
+    if (!lines) {
+      const t = fileText(file); let out = ''; let i = 0;
+      while (i < t.length) {
+        const c = t[i];
+        if (c === '#') { while (i < t.length && t[i] !== '\n') { out += ' '; i++; } continue; }
+        if (c === '"' || c === "'") {
+          const q = t.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+          out += ' '.repeat(q.length); i += q.length;
+          while (i < t.length && !t.startsWith(q, i)) {
+            if (t[i] === '\\') { out += ' ' + (t[i + 1] === '\n' ? '\n' : ' '); i += 2; continue; }
+            if (q.length === 1 && t[i] === '\n') break;
+            out += t[i] === '\n' ? '\n' : ' '; i++;
+          }
+          if (t.startsWith(q, i)) { out += ' '.repeat(q.length); i += q.length; }
+          continue;
+        }
+        out += c; i++;
+      }
+      pyBlanked.set(file, lines = out.split('\n'));
+    }
+    return lines[l - 1] ?? '';
+  };
   const decoratorsAbove = (file: string, l: number): string[] => {
     const out: string[] = [];
     let open = 0;
     for (let k = l - 1; k > 0; k--) {
       const t = lineOf(file, k);
-      const c = pyCode(t);
+      const c = pyLine(file, k);
       open += (c.match(/[)\]}]/g) ?? []).length - (c.match(/[([{]/g) ?? []).length;
       if (open > 0) continue;
       if (!/^\s*@/.test(t)) break;
@@ -278,7 +302,7 @@ export function createContext(opts: Options) {
     for (let open = 0; l < start + 20; l++) {
       const t = lineOf(file, l);
       if (open <= 0 && !/^\s*(@|#|$)/.test(t)) break;
-      const c = pyCode(t);
+      const c = pyLine(file, l);
       open += (c.match(/[([{]/g) ?? []).length - (c.match(/[)\]}]/g) ?? []).length;
     }
     const found = isDef.test(lineOf(file, l))

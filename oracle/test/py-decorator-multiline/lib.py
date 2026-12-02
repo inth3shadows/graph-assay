@@ -44,3 +44,15 @@ class D:
     @deprecated("(")
     def width(self) -> int:
         return 1
+
+
+@overload
+@deprecated(
+    """use h instead (
+    of this""",
+)
+def h(x: int) -> int: ...
+@overload
+def h(x: str) -> str: ...
+def h(x: Union[int, str]) -> Union[int, str]:
+    return x

@@ -89,8 +89,8 @@ fi
 # interpreter version, the names in site-packages (with each distribution's version) and the path files.
 # A path file naming a directory adds that directory's Python sources by content (they can change while
 # every name stays the same): an editable sibling outside the checkout, or an untracked directory inside
-# it (pip puts VCS editables in .venv/src). One that git tracks is indexed from the copy (scip-python.sh),
-# so the commit already keys it. Virtualenvs, .git and caches under it are skipped. Whatever cannot be
+# it (pip puts VCS editables in .venv/src; a directory only staged, not committed). One the cloned commit
+# holds is indexed from the copy (scip-python.sh), so the commit already keys it. Virtualenvs, .git and caches under it are skipped. Whatever cannot be
 # read is named in the key and in a warning, never a silent exit.
 venv='' venv_state=''
 sha_cmd=(sha256sum); command -v sha256sum >/dev/null || sha_cmd=(shasum -a 256)
@@ -101,7 +101,7 @@ venv_sources() {
 }
 venv_listing() {
   grep -i '^version' "$venv/pyvenv.cfg" 2>/dev/null || true
-  local d f p root rel
+  local d f p q root rel
   root=$(cd "$src" && pwd -P)
   for d in "$venv"/lib*/python*/site-packages; do
     [ -d "$d" ] || continue
@@ -114,10 +114,12 @@ venv_listing() {
         case $p in ''|'#'*|import*) continue ;; esac
         case $p in /*) ;; *) p=$d/$p ;; esac
         [ -d "$p" ] || continue
-        if ! p=$(cd "$p" 2>/dev/null && pwd -P); then venv_warn "$p"; continue; fi
+        q=$p
+        if ! p=$(cd "$q" 2>/dev/null && pwd -P); then venv_warn "$q"; continue; fi
+        # tracked means in the indexed clone ($w/repo, the commit), not merely staged in the checkout
         case "$p/" in "$root/"*)
           rel=${p#"$root"}; rel=${rel#/}
-          if [ -n "$(git -C "$src" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then continue; fi ;;
+          if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then continue; fi ;;
         esac
         echo "path-file directory $p"
         venv_sources "$p"

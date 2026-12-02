@@ -39,6 +39,14 @@
     "kind": "method"
    },
    "line": 17
+  },
+  {
+   "op": "retarget",
+   "at": "use.py:21",
+   "to": {
+    "name": "h",
+    "start": 57
+   }
   }
  ],
  "expect": [
@@ -61,6 +69,11 @@
    "at": "use.py:17",
    "name": "width",
    "absent": true
+  },
+  {
+   "at": "use.py:21",
+   "name": "h",
+   "key": "ok-overload-set|"
   }
  ]
 }
