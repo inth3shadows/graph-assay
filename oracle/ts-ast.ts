@@ -56,7 +56,8 @@ export function tsBindings(fileText: (file: string) => string) {
     const starts = sf.getLineStarts();
     if (!(line >= 1 && line <= starts.length && col >= 0)) return 'other';
     const pos = starts[line - 1] + col;
-    if (pos > (line < starts.length ? starts[line] : sf.text.length)) return 'other';
+    // a column past the line's end (its newline included) is not on this line (Y2)
+    if (line < starts.length ? pos >= starts[line] : pos > sf.text.length) return 'other';
     // the name at the definition: an identifier, a private name (`#p`), or a quoted or numeric property name,
     // whose position SCIP may give at its quote or just inside it (X2)
     const NAME = (n: any) => ts.isIdentifier(n) || ts.isPrivateIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n);

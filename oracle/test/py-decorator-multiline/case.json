@@ -47,6 +47,14 @@
     "name": "h",
     "start": 57
    }
+  },
+  {
+   "op": "retarget",
+   "at": "use.py:25",
+   "to": {
+    "name": "m",
+    "start": 66
+   }
   }
  ],
  "expect": [
@@ -73,6 +81,11 @@
   {
    "at": "use.py:21",
    "name": "h",
+   "key": "ok-overload-set|"
+  },
+  {
+   "at": "use.py:25",
+   "name": "m",
    "key": "ok-overload-set|"
   }
  ]

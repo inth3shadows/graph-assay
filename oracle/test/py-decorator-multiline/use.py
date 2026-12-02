@@ -1,4 +1,4 @@
-from lib import C, D, f, g, h
+from lib import C, D, f, g, h, m
 
 
 def calls():
@@ -19,3 +19,7 @@ def reads_d(d: D):
 
 def calls_h():
     return h(1)
+
+
+def calls_m():
+    return m(1)

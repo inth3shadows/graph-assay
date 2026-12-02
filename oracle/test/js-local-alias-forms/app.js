@@ -56,3 +56,14 @@ function outerSemi() {
   return helper();
 }
 module.exports = { destructured, parenthesised, wrapped, cast, chosen, outerDefault, outerAsi, outerMulti, outerComment, outerUrl, outerSemi };
+// Review round 3: `module.require` is a require; any other object's `.require` is not.
+function viaModule() {
+  const helper = module.require('./lib.js').helper;
+  return helper();
+}
+function viaOther(loader) {
+  const helper = loader.require('./lib.js').helper;
+  return helper();
+}
+module.exports.viaModule = viaModule;
+module.exports.viaOther = viaOther;

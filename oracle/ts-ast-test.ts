@@ -37,6 +37,10 @@ try {
 } catch (e) { threw += ` threw ${(e as Error).message}`; }
 check(`a position past the source is 'other', never an error (X1)${threw}`, threw === '');
 
+// a column one past a line's newline is not the next line's first name (Y2), with LF or CRLF
+files['c.ts'] = 'const o = {\nf: () => 1 };\n'; files['d.ts'] = 'const o = {\r\nf: () => 1 };\n';
+check('a column past the end of line 1 does not read line 2 (Y2)', at('c.ts', 1, 12) === 'other' && at('d.ts', 1, 13) === 'other' && at('c.ts', 2, 0) === 'callable');
+
 files['bom.ts'] = '﻿export function b() { const f = () => 1; return f(); }\n';
 check('a BOM file reads line 1 at the columns SCIP gives (X9)', of('bom.ts', 'f =') === 'callable');
 

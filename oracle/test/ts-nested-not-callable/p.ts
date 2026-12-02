@@ -35,3 +35,10 @@ export function useHash(): number {
 export const wrap = (fn: () => void) => { const inner = () => fn(); inner(); };
 export const g2 = (opts: { a: () => number }, cb = () => 1): number => opts.a() + cb();
 export function lets(): number { let release: () => void, other = () => 1; release = other; release(); return other(); }
+// Review round 3: a quoted or private name bound to a function, and a function bound with .bind(), are callable.
+export function quoted(): number { const o = { 'q': () => 1 }; return o.q(); }
+export class K {
+  #p = () => 1;
+  run(): number { return this.#p(); }
+}
+export function bound(): number { const h = function () { return 1; }.bind(null); return h(); }

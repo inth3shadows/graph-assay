@@ -61,13 +61,24 @@
    "at": "p.ts:37",
    "name": "other",
    "key": "missing|"
+  },
+  {
+   "at": "p.ts:39",
+   "name": "q",
+   "key": "missing|found|ts|meta"
+  },
+  {
+   "at": "p.ts:44",
+   "name": "h",
+   "key": "missing|target-not-a-node|ts|local"
   }
  ],
  "pairs": {
   "matched": [
    "useHash -> sha256",
    "useHash -> count",
-   "typed -> twice"
+   "typed -> twice",
+   "run -> #p"
   ],
   "oracle": [
    "!useHash -> sha",
@@ -79,10 +90,13 @@
    "!wrap -> fn",
    "!g2 -> a",
    "!g2 -> cb",
-   "!lets -> release"
+   "!lets -> release",
+   "quoted -> q",
+   "bound -> h",
+   "!quoted -> 'q'"
   ]
  },
  "pairCounts": {
-  "oracle": 5
+  "oracle": 8
  }
 }

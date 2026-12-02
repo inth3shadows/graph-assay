@@ -1,0 +1,19 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "expect": [
+  {
+   "at": "p.ts:1",
+   "name": "f",
+   "key": "missing|found|ts|local"
+  }
+ ],
+ "pairs": {
+  "oracle": [
+   "b -> f"
+  ]
+ },
+ "pairCounts": {
+  "oracle": 1
+ }
+}

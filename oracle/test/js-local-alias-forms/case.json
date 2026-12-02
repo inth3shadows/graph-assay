@@ -136,6 +136,28 @@
     "name": "helper",
     "file": "lib.js"
    }
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "viaModule"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 62
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "viaOther"
+   },
+   "to": {
+    "name": "helper",
+    "file": "lib.js"
+   },
+   "line": 66
   }
  ],
  "expect": [
@@ -201,6 +223,16 @@
   },
   {
    "at": "typed.ts:8",
+   "name": "helper",
+   "key": "local-shadow|"
+  },
+  {
+   "at": "app.js:62",
+   "name": "helper",
+   "key": "local-module-alias"
+  },
+  {
+   "at": "app.js:66",
    "name": "helper",
    "key": "local-shadow|"
   }

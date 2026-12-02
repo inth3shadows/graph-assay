@@ -81,14 +81,15 @@ export function createContext(opts: Options) {
   const fileTexts = new Map<string, string>();
   const fileText = (file: string) => {
     if (!fileTexts.has(file)) {
-      try { fileTexts.set(file, fs.readFileSync(path.join(repo, file), 'utf8')); } catch { fileTexts.set(file, ''); }
+      // without a byte order mark, as the indexers read a file: SCIP's line-1 columns do not count it (Y1)
+      try { fileTexts.set(file, fs.readFileSync(path.join(repo, file), 'utf8').replace(/^\uFEFF/, '')); } catch { fileTexts.set(file, ''); }
     }
     return fileTexts.get(file);
   };
   const sources = new Map<string, string[]>();
   const lineOf = (file: string, line: number) => {
     if (!sources.has(file)) {
-      try { sources.set(file, fs.readFileSync(path.join(repo, file), 'utf8').split(/\r?\n/)); } catch { sources.set(file, []); }
+      try { sources.set(file, fs.readFileSync(path.join(repo, file), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)); } catch { sources.set(file, []); }
     }
     return sources.get(file)[line - 1] ?? '';
   };
@@ -142,7 +143,8 @@ export function createContext(opts: Options) {
         list.push({ file, line: line + 1 });
         defs.set(sym, list);
         if (b === undefined && (sym.includes('#local ') || sym.endsWith(':'))) {
-          localNames.set(sym, lineOf(file, line + 1).slice(start, a));
+          // a quoted property name (`'q': () => 1`) is its text without the quotes
+          localNames.set(sym, lineOf(file, line + 1).slice(start, a).replace(/^(['"`])(.*)\1$/s, '$2'));
           localDefs.set(sym, [...(localDefs.get(sym) ?? []), { file, line: line + 1, col: start }]);
         }
       } else {
@@ -259,7 +261,8 @@ export function createContext(opts: Options) {
       const c = pyLine(file, k);
       open += (c.match(/[)\]}]/g) ?? []).length - (c.match(/[([{]/g) ?? []).length;
       if (open > 0) continue;
-      if (!/^\s*@/.test(t)) break;
+      // on the blanked line: an `@` inside a string or docstring is no decorator (Y4)
+      if (!/^\s*@/.test(c)) break;
       out.push(t); open = 0;
     }
     return out;

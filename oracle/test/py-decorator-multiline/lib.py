@@ -56,3 +56,12 @@ def h(x: int) -> int: ...
 def h(x: str) -> str: ...
 def h(x: Union[int, str]) -> Union[int, str]:
     return x
+
+
+# Review round 4: a stub docstring ending in "@overload" right above the implementation is no decorator.
+@overload
+def m(x: int) -> int:
+    """Stub.
+    @overload"""
+def m(x: Union[int, str]) -> Union[int, str]:
+    return x
