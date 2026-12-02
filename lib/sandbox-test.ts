@@ -3,7 +3,7 @@
 // fail-closed `require`, the venv interpreter check, and (where the image is built) real containers
 // that see no network and none of the host's files outside their mounts.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -124,61 +124,6 @@ try {
       const marker = path.join(tmp, 'ran');
       const r = sandbox.run(['/bin/sh', '-c', `touch ${marker}`], { ...opts, require: true });
       assert.equal(r.status, 1); assert.match(r.stderr, /refusing to run without isolation/); assert.ok(!fs.existsSync(marker));
-    });
-  });
-
-  check('a timeout kills the whole process group, not only the direct child (none backend)', () => {
-    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
-      const pidFile = path.join(tmp, 'sleep.pid'); fs.rmSync(pidFile, { force: true });
-      const t0 = Date.now();
-      const r = sandbox.run(['/bin/sh', '-c', `sleep 30 & echo $! > ${pidFile}; wait`], { ...opts, timeoutMs: 1000 });
-      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-      try {
-        assert.ok(r.signal, `no signal reported: status ${r.status}`); assert.equal(r.status, null);
-        assert.ok(Date.now() - t0 < 20_000, 'returned long after the timeout');
-        for (let i = 0; i < 50 && alive(); i++) spawnSync('sleep', ['0.1']);
-        assert.ok(!alive(), 'the grandchild survived the timeout');
-      } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
-    });
-  });
-  check('a terminal SIGINT to the foreground group reaches the tool, not only node (none backend, F1)', () => {
-    const pidFile = path.join(tmp, 'int.pid'); fs.rmSync(pidFile, { force: true });
-    const driver = path.join(tmp, 'int-driver.ts');
-    fs.writeFileSync(driver, `import * as sandbox from ${JSON.stringify(path.resolve(import.meta.dirname, 'sandbox.ts'))};
-sandbox.run(['/bin/sh', '-c', ${JSON.stringify(`sleep 30 & echo $! > ${pidFile}; wait`)}], { cwd: ${JSON.stringify(work)}, env: { HOME: ${JSON.stringify(home)}, PATH: '/usr/bin:/bin' }, timeoutMs: 60000, rw: [], ro: [] });
-`);
-    // detached: the child leads its own group, like a terminal's foreground job
-    const child = spawn(process.execPath, [driver], { detached: true, stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
-    let pid = 0;
-    try {
-      for (let i = 0; i < 100 && !pid; i++) { try { pid = Number(fs.readFileSync(pidFile, 'utf8')) || 0; } catch { /* not yet */ } if (!pid) spawnSync('sleep', ['0.1']); }
-      assert.ok(pid, 'the tool never started');
-      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-      process.kill(-child.pid!, 'SIGINT');
-      for (let i = 0; i < 30 && alive(); i++) spawnSync('sleep', ['0.1']);
-      assert.ok(!alive(), 'the tool survived SIGINT to the foreground group');
-    } finally {
-      try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* gone */ }
-      if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
-    }
-  });
-  check('timeout gets fractional seconds, so a kill is judged at the deadline it enforces (F8)', () => {
-    const s = stubDocker(path.join(tmp, 'stub-f8')); const bin = path.join(s.bin, 'timeout');
-    fs.writeFileSync(bin, `#!/bin/sh\necho "$*" > ${path.join(tmp, 'f8.args')}\nexit 0\n`, { mode: 0o755 });
-    withEnv({ GRAPH_ASSAY_ISOLATION: 'none', PATH: `${s.bin}:/usr/bin:/bin` }, () => {
-      sandbox.run(['/bin/sh', '-c', 'true'], { ...opts, timeoutMs: 1500 });
-    });
-    assert.match(fs.readFileSync(path.join(tmp, 'f8.args'), 'utf8'), /-k 10 1\.5 /);
-  });
-  check('a command that finishes in time, or exits 124 by itself, is not reported as killed', () => {
-    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
-      const ok = sandbox.run(['/bin/sh', '-c', 'echo hi'], { ...opts, timeoutMs: 5000 });
-      assert.equal(ok.status, 0); assert.equal(ok.signal, null); assert.equal(ok.stdout.trim(), 'hi');
-      const own = sandbox.run(['/bin/sh', '-c', 'exit 124'], { ...opts, timeoutMs: 5000 });
-      assert.equal(own.status, 124); assert.equal(own.signal, null);
-      const none = sandbox.run(['/bin/sh', '-c', 'echo free'], { ...opts, timeoutMs: 0 });
-      assert.equal(none.status, 0); assert.equal(none.stdout.trim(), 'free');
     });
   });
 

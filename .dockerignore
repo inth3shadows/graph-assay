@@ -55,8 +55,9 @@
 !SPEC.md
 **/.codegraph
 **/.graph-assay
-**/.env*
-# tracked adapter fixtures hold .codegraph/.graph-assay state the manifest fingerprints: ship them (later rules win)
+# tracked adapter fixtures hold .codegraph/.graph-assay state the manifest fingerprints: ship them (later rules win,
+# so every exclusion below applies inside them too)
 !lib/test/adapters/**
+**/.env*
 **/node_modules
 **/.git

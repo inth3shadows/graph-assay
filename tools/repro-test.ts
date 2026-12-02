@@ -97,6 +97,10 @@ try{
   assert.ok(k('lit[x].txt'),'a backslash escapes');
   assert.ok(m.mayEnter('tools')&&m.mayEnter('keep')&&!m.mayEnter('z'),'an excluded directory is entered only when an exception rule leads into it');
  });
+ check('no .env file is ever sent, wherever it sits (a re-include never brings one back)',()=>{
+  const sent=['.env','.env.local','lib/.env','lib/test/adapters/code-graph-rag/.env','lib/test/adapters/x/sub/.env.test','oracle/test/c/.env','labels/data/.env'].filter((f)=>allowed(f));
+  assert.deepEqual(sent,[],`.dockerignore sends ${sent.join(', ')}`);
+ });
  check('every tracked file the manifest fingerprints ships in the image, so the no-git fingerprint equals git\'s (F5)',()=>{
   const viaGit=scorers(qa);
   // Docker sends a file when its rules allow it and each parent directory is allowed or may be entered.
