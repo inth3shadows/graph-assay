@@ -296,6 +296,16 @@ All notable changes to this project are recorded here. The format follows
   `oracle/run.sh` indexes a Python repo against the source checkout's `.venv`, which its clone never holds, and keys the SCIP cache
   on it (#4). The reproduction's checkouts have no `.venv`, so its numbers do not move; with one, requests is unchanged and one
   codegraph edge in click becomes `external` (was unaligned).
+  Recall and the pair track count calls to nested functions, function values bound to locals and object literal methods
+  (`nested-callable`): forward already scored their edges, but recall and the pairs dropped every `local N` and `name0:`
+  callee, so the two rates were over different calls. A local that binds another value (`const max = Math.max`) is no unit.
+  Dev (rerun indexes): call-site precision unchanged; Python unchanged. Recall strict, codegraph / code-graph-rag: express
+  100.0% to 100.0% (+27 units, all found) and 97.6% to 97.8%; ky 74.2% to 74.0% (+41, 24 found) and 51.0% to 51.1%; mux 96.0% to
+  92.7% and 72.1% to 69.6% (+46 Go closures bound with `:=`, which neither tool makes a node for: `target-not-a-node`). Pair recall
+  moves the same way (ky 84.0% to 81.8%, mux 98.7% to 97.5%). Python's `@` is a decorator only at the start of a line
+  (`matmul-not-decorator`), so `w @ proj(x)` is a headline call (dev unchanged). `local-module-alias` needs the local's binding to
+  be the import (`local-module-alias-binding`): a nested function whose body calls `require()` scored as a tolerant match
+  (dev unchanged).
 - Reproduction (#58): `tools/repro.ts` sets up every npm repo before it indexes any, so a failed `npm ci`
   no longer stops a run after earlier repos were indexed. An empty, truncated or otherwise invalid frozen
   lock is refused before anything runs. `--publish` is read in place, so `--split --publish heldout` is

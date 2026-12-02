@@ -1,0 +1,9 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "expect": [
+  { "at": "main.py:11", "name": "deco", "key": "decorator|found|py|method" },
+  { "at": "main.py:22", "name": "proj", "key": "missing|found|py|method" },
+  { "at": "main.py:23", "name": "proj", "key": "missing|found|py|method" }
+ ]
+}

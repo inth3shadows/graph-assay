@@ -95,6 +95,8 @@ export function createContext(opts: Options) {
   // symbol -> definition sites, and file:line -> references on that line
   const defs = new Map<string, { file: string; line: number }[]>();
   const refsAt = new Map<string, { start: number; end: number; symbol: string }[]>();
+  // a local's or an object literal property's (`count0:`) name, read at its definition
+  const localNames = new Map<string, string>();
   const scipFiles = new Set<string>();
   const docEncoding = new Map<string, string>();
   const subjectEncoding = snap.capabilities?.columnEncoding ?? 'unknown';
@@ -136,6 +138,7 @@ export function createContext(opts: Options) {
         const list = defs.get(sym) ?? [];
         list.push({ file, line: line + 1 });
         defs.set(sym, list);
+        if (b === undefined && (sym.includes('#local ') || sym.endsWith(':'))) localNames.set(sym, lineOf(file, line + 1).slice(start, a));
       } else {
         const key = `${file}:${line + 1}`;
         const list = refsAt.get(key) ?? [];
@@ -294,6 +297,30 @@ export function createContext(opts: Options) {
     return !!n && n !== token && !aliased(n, token);
   };
 
+  // SPEC §1 `nested-callable`: a function nested in another (scip-typescript `local N`) or an object
+  // literal's function property (`count0:`) is a definition in the project. Its name when every
+  // definition line of the symbol defines a callable of that name (a function, class or method
+  // declaration, or a function or arrow bound to it); null for any other symbol, and for a local that
+  // only binds another value (`const max = Math.max`), which defines nothing callable of its own.
+  const callableDef = new Map<string, string | null>();
+  const nestedCallable = (sym: string): string | null => {
+    if (!sym.includes('#local ') && !sym.endsWith(':')) return null;
+    const known = callableDef.get(sym);
+    if (known !== undefined) return known;
+    const name = localNames.get(sym);
+    const n = name ? reLit(name) : null;
+    const re = !n ? null : PY ? new RegExp(`^\\s*(?:async\\s+)?(?:def|class)\\s+${n}\\b`)
+      : new RegExp([
+        `\\b${GO_LIKE ? 'func' : 'function\\s*\\*?'}\\s*${n}\\s*[<(]`,
+        `\\bclass\\s+${n}\\b`,
+        `^\\s*(?:(?:async|static|get|set|public|private|protected)\\s+|\\*\\s*)*${n}\\s*(?:<[^>]*>)?\\(`,
+        `(?:^|[\\s,{;(])${n}\\s*(?::[^=]*?)?(?::=|[=:])\\s*(?:async\\s+)?(?:${GO_LIKE ? 'func' : 'function'}\\b|(?:<[^>]*>)?\\([^)]*\\)[^=]*=>|[\\w$]+\\s*=>)`,
+      ].join('|'));
+    const v = re && (defs.get(sym) ?? []).every((d) => re.test(lineOf(d.file, d.line))) ? name : null;
+    callableDef.set(sym, v);
+    return v;
+  };
+
   // SPEC §5 `skip-composite-literal`, Go: a composite literal (`T{...}`, `&T{...}`, `pkg.T{...}`,
   // `G[map[K]V]{...}`, and of a slice, array or map type: `[]T{...}`, `map[T]struct{}{...}`,
   // `map[string]func(T) error{...}`) builds a value; it is not a call, as a conversion `T(x)` is not
@@ -342,7 +369,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, propertyRead, slackHeldElsewhere, nameMismatch, compositeLiteral, lex,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadImpl, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, compositeLiteral, lex,
   };
 }
 

@@ -86,11 +86,13 @@ export function forward(ctx: Context): Tally {
       else if (on('receiver-fallback') && receiverFallback) verdict = 'receiver-fallback';
       else if (!d) verdict = r.symbol.includes('#local ') ? 'scip-local-undefined' : 'external';
       else if (r.symbol.includes('#local ')) {
-        // A local binding: an alias of a module's export when bound from a
-        // dynamic import or require; otherwise codegraph linked a name the
-        // code shadows locally.
+        // A local binding: an alias of a module's export when bound from a dynamic import or require
+        // (`const x = require(`, `const {\n a,\n b\n} = await import(`: the binding's first `=` is the
+        // import's); otherwise the subject linked a name the code shadows locally. A local function whose
+        // body calls require() binds nothing from it (`local-module-alias-binding`).
         const bound = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => lineOf(d[0].file, d[0].line + k)).join(' ');
-        verdict = on('local-module-alias') && /^[^;]*\b(import|require)\(/.test(bound) ? 'local-module-alias' : 'local-shadow';
+        const alias = on('local-module-alias-binding') ? /^[^;=]*=\s*(?:await\s+)?\b(?:import|require)\(/ : /^[^;]*\b(import|require)\(/;
+        verdict = on('local-module-alias') && alias.test(bound) ? 'local-module-alias' : 'local-shadow';
       } else verdict = 'wrong-target';
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
       if (verdict !== 'ok' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {

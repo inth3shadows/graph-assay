@@ -20,6 +20,9 @@ precision already did; ties the implementation to its own stubs (`ok-overload-se
 method of the name no longer matches; and adds `skip-def-name` (§5), prompted by a dev result (click). It also sets Python property reads aside on both tracks
 (`skip-property-read`, §5): the oracle's call sites hold no reads, so it does not say whether one is a call.
 It reads a Go literal's type as a whole (`skip-composite-literal`, §5) and indexes Python against the source checkout's `.venv` when it has one.
+Recall and the function-pair track count calls to a nested function, a function value bound to a local, and an object literal's
+method (`nested-callable`, §5), as precision already did; Python's `@` is a decorator only at the start of a line
+(`matmul-not-decorator`, §5); and `local-module-alias` needs the local's binding to be the import (`local-module-alias-binding`, §5).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -209,6 +212,9 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `callee-name` | both | §2 name condition |
 | `def-slack-own-node` | both | §2 `DEF_SLACK`: no slack when another subject node of the callee's name and a definition kind holds `D` (starts at or below `D`'s line above the target, or spans it from above); also on the function-pair track |
 | `one-edge-per-unit` | missing | §6 assignment |
+| `nested-callable` | missing and function pairs | §1: a call to a function nested in another or bound to a local (scip-typescript and scip-go `local N`), or to an object literal's function property (`name0:`), is a unit and a pair target, as forward scores it. Every definition line of the symbol must define a callable of its name: a function, class or method declaration, or a function, func literal or arrow bound to it. A local that binds another value (`const max = Math.max`) defines nothing callable and is no unit |
+| `matmul-not-decorator` | missing, Python | §4 decorator: `@` opens a decorator only at the start of a line; elsewhere (`w @ proj(x)`) it is matrix multiplication and the call after it is in the headline |
+| `local-module-alias-binding` | forward | `local-module-alias` needs the local's own binding to be the import: the first `=` from its definition, over up to 9 lines and before any `;`, is followed by `import(` or `require(` (`await` allowed). A local function whose body calls `require()` is `local-shadow` |
 | `ctor-init` | forward | §4 constructor: a Python `__init__` target is compared as its class |
 | `ok-overload-set`, `ok-other-column`, `local-module-alias`, `cross-file-unimported`, `found-other-line`, `decl-tag` | as in the verdict tables | produce the verdict or tag of the same name |
 | `receiver-fallback` | forward | produces the forward verdict; the missing-direction cause of that name is a plain verdict, not a rule |

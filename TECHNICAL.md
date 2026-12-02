@@ -173,7 +173,7 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `external` | SCIP resolves outside the project (a library, `lib.d.ts`, the stdlib), but codegraph linked a project node | **bug candidate** (fabricated edge) |
 | `local-shadow` | SCIP says the name is a local binding, but codegraph linked a project global | **bug candidate** |
 | `receiver-fallback` | codegraph linked the receiver object for a member it couldn't find (`db.insert()` → `db`) | codegraph convention |
-| `local-module-alias` | a local bound from `import()` or `require()`; codegraph followed it into the module | fine |
+| `local-module-alias` | a local whose own binding is `import()` or `require()` (`local-module-alias-binding`); codegraph followed it into the module | fine |
 | `scip-local-undefined` | SCIP has a local with no definition (usually an indexing gap) | check the indexing |
 | `skip-composite-literal` | Go: the subject linked a composite literal (`T{...}`, `&T{...}`, `pkg.T{...}`, `[]T{...}`, `map[T]V{...}`, `map[T]struct{}{...}`, `G[map[K]V]{...}`) with an `instantiates` edge to the type (a function-local type included), and the SCIP reference it sits on (nearest its column) is that type inside a type expression reaching `{`, outside any signature (from a declaration's or func literal's `func` to its body's `{`, read from the source file); a literal is no call, as a conversion is not, so forward skips the edge and the pair track makes no pair from it (a guessed edge stays guessed) | oracle scope, not scored |
 | `scip-name-mismatch` | Python: SCIP's symbol for a function, method or class the project defines names another definition than the identifier it sits on, and no `import A as B` rename explains it (scip-python 0.6.8 misresolves a name re-exported by a star import, `httpx.Response` → `Request#`); the recall side skips the site | oracle error, not scored |
@@ -246,7 +246,9 @@ tables' `@decl found` column). Decorator sites (`@d`, `@d(...)`) never enter the
 `decorator-column` scores them into `decorators` in `out-missing.json`, matched by a same-line call
 edge or a `decorates` edge from either end (SPEC §4), and the tables show `decorators found`. Skipped
 before counting: an object literal's method shorthand (`register(on) {`), and (TS) a type used
-without `new`.
+without `new`. A Python `@` decorates only at the start of a line (`matmul-not-decorator`). Calls to a nested
+function, a function value bound to a local, or an object literal's method are units (`nested-callable`, buckets `…|local`,
+`…|meta`); a local bound to another value is not.
 
 ### Function-pair track
 
