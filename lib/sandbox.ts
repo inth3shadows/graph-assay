@@ -87,12 +87,16 @@ export function run(argv: string[], o: RunOptions): RunResult {
   const bounded = (cmd: string[], env: Record<string, string>) => {
     const full = [...nice, ...cmd];
     if (!(o.timeoutMs > 0)) return spawn(full, env);
+    // the relay runs without the command's NODE_* variables; the command gets env as given
+    const relayEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('NODE_')));
     const r = spawnSync(process.execPath, [RELAY, String(o.timeoutMs), ...full],
-      { cwd: o.cwd, env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+      { cwd: o.cwd, env: { ...relayEnv, GRAPH_ASSAY_RELAY_ENV: JSON.stringify(env) }, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
     let res: { code?: number | null; signal?: string | null; error?: string; errno?: string | null } | null = null;
     try { res = JSON.parse(String(r.output?.[3] ?? '')); } catch { /* the relay itself died: report it */ }
     const base = { stdout: r.stdout ?? '', stderr: r.stderr ?? '', isolation: how };
-    if (!res) return { ...base, status: r.status, signal: r.signal, error: r.error };
+    // no result: spawnSync stopped the relay (maxBuffer, its backstop) or the relay failed. A relay that
+    // exited 0 without one was told to stop: never a success.
+    if (!res) return { ...base, status: r.status === 0 ? null : r.status, signal: r.signal ?? (r.status === 0 ? 'SIGTERM' : null), error: r.error };
     if (res.error) return { ...base, status: null, signal: null, error: Object.assign(new Error(res.error), { code: res.errno ?? undefined }) };
     return { ...base, status: res.code ?? null, signal: (res.signal ?? null) as RunResult['signal'], error: r.error };
   };

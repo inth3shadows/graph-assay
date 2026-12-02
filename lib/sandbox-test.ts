@@ -210,6 +210,40 @@ sandbox.run(['/bin/sh', '-c', ${JSON.stringify(`sleep 30 & echo $! > ${pidFile};
       assert.equal(r.status, null);
     });
   });
+  check('output past maxBuffer is a failure, never status 0 (T2)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'head -c 4000000 /dev/zero | tr "\\0" a; exit 0'], { ...opts, timeoutMs: 5000, maxBuffer: 1 << 20 });
+      assert.notEqual(r.status, 0, `status ${r.status} signal ${r.signal}`);
+      assert.ok(r.signal || r.error, 'no signal or error');
+    });
+  });
+  check('a worker that ignores SIGTERM is killed after the timeout too (T3)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const pidFile = path.join(tmp, 't3.pid'); fs.rmSync(pidFile, { force: true });
+      const t0 = Date.now();
+      const r = sandbox.run(['/bin/sh', '-c', `(trap "" TERM; exec sleep 40) >/dev/null 2>&1 & echo $! > ${pidFile}; exec sleep 30`], { ...opts, timeoutMs: 1000 });
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      try {
+        assert.equal(r.signal, 'SIGTERM');
+        assert.ok(Date.now() - t0 < 14_000, `returned after ${Date.now() - t0} ms`);
+        for (let i = 0; i < 30 && alive(); i++) spawnSync('sleep', ['0.1']);
+        assert.ok(!alive(), 'the TERM-ignoring worker survived');
+      } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
+    });
+  });
+  check("the tool's NODE_OPTIONS reach the tool, not the relay (T4)", () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'echo "[$NODE_OPTIONS]"'], { ...opts, env: { ...opts.env, NODE_OPTIONS: '--require /nonexistent-preload.js' }, timeoutMs: 5000 });
+      assert.deepEqual([r.status, r.stdout.trim()], [0, '[--require /nonexistent-preload.js]'], r.stderr);
+    });
+  });
+  check('a timeout past 2^31 ms does not fire at once', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'sleep 0.3; echo done'], { ...opts, timeoutMs: 3_000_000_000 });
+      assert.deepEqual([r.status, r.signal, r.stdout.trim()], [0, null, 'done'], r.stderr);
+    });
+  });
   check('a signal right after the bound starts still stops the tool (S4)', () => {
     const marks = path.join(tmp, 's4'); fs.mkdirSync(marks, { recursive: true });
     const driver = path.join(tmp, 's4-driver.ts');

@@ -122,7 +122,10 @@ check('allow: harness labellers accept exactly its read-only repo tools', ['kimi
   check('probe parse: a bracketed bash is offending for opus (G2)', parseProbe('Read, Grep, Glob (and bash)').some((t) => !LABELLERS.opus.allow([t])));
   check('probe parse: an answer of only separators names no tool', parseProbe('  \n , ').length === 0);
   // the probe itself, with a stand-in labeller: an empty answer and a bracketed shell are refused, a plain one passes
-  for (const text of ['<mcp__kb__search>, shell', '-mcp__kb__search', 'shell, \uff57eb_search', 'mcp\uff3f\uff3fkb, shell']) {
+  for (const text of ['<mcp__kb__search>, shell', '-mcp__kb__search', 'shell, \uff57eb_search', 'mcp\uff3f\uff3fkb, shell',
+    // T5 and look-alikes NFKC keeps: a prefix before the decoration, zero-width and soft hyphen, Cyrillic letters
+    'functions.<mcp__kb__search>', 'functions..mcp__kb__search', 'functions.-mcp__kb', 'functions.functions.mcp__x', 'functions._mcp__x',
+    'm\u200bcp__kb, shell', 'mcp\u00ad__kb__search, shell', 'm\u0441p__kb__search, shell', 'w\u0435b_search, shell']) {
     const t = LABELLERS as Record<string, any>; t.__codex = { ...t.sol, ask: async () => ({ ok: true, text }) };
     try { check(`probe: codex refuses ${JSON.stringify(text)} (S10)`, !(await probe('__codex')).ok); } finally { delete t.__codex; }
   }

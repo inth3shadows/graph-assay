@@ -59,7 +59,7 @@ const codexLabeller = (model) => ({
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
     } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
   },
-  allow: (tools) => tools.every((t) => !/^mcp__|web|image_gen|github|search_service/i.test(t)),
+  allow: (tools) => tools.every((t) => !/mcp__|web|image_gen|github|search_service/i.test(t)),
 });
 
 /** The tool names harness's `read_only_repo_tools` exposes (harness/roles.py: Tool(name=...)). */
@@ -114,7 +114,9 @@ export function parseProbe(text: string): string[] {
     const bare = entry.replace(/^\s*(?:[-+*\u2022\u00b7]|\d+[.)])\s+/u, ' ').replace(/[`*"'\u201c\u201d\u2018\u2019()[\]{}]/gu, ' ');
     for (const tok of bare.split(/\s+/u)) {
       // punctuation around a name (`<mcp__x>`, `-mcp__x`, `bash.`) is decoration too: stripping it only shows the name
-      const t = tok.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '').replace(/^functions\./, '');
+      // (repeated until nothing changes, so `functions.<x>` and `functions.functions.x` are `x`)
+      let t = tok; let was = '';
+      while (t !== was) { was = t; t = t.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '').replace(/^functions\./, ''); }
       if (t && !/^(and|or)$/i.test(t)) tools.push(t);
     }
   }
@@ -131,7 +133,9 @@ export async function probe(name) {
     const tools = parseProbe(r.text);
     // a name and its NFKC form must both pass: a full-width `ｗeb_search` is refused by a denylist, and an
     // allow-list still sees the exact name
-    const offending = tools.filter((t) => !L.allow([t]) || !L.allow([t.normalize('NFKC')]));
+    // A name outside printable ASCII (zero-width or soft-hyphen characters, Cyrillic look-alikes) is offending
+    // whatever the list: a denylist cannot see through it. A name and its NFKC form must both pass.
+    const offending = tools.filter((t) => /[^\x21-\x7e]/.test(t) || !L.allow([t]) || !L.allow([t.normalize('NFKC')]));
     // an answer naming no tool at all is no evidence of a read-only tool set
     if (!tools.length) return { ok: false, tools, offending: [], error: 'the probe answer names no tool' };
     return { ok: offending.length === 0, tools, offending };

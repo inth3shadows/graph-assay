@@ -6,12 +6,21 @@
 // command starts is held and passed on once it runs. The command's own result goes back on fd 3 as JSON,
 // exactly as Node saw it ({code} or {signal}, or {error} when it could not start), and the relay exits 0:
 // it never re-raises a signal on itself, so a crash leaves no second core dump and an exit code of 128+n
-// is never read as signal n. A timeout reports the signal the relay sent ({signal, timedOut}).
+// is never read as signal n. A timeout reports the signal the relay sent ({signal, timedOut}). Once the
+// command's leader exits after a SIGTERM the relay sent, the rest of its group gets SIGKILL at once, so a
+// worker that ignores SIGTERM does not outlive the relay. The relay runs without the command's NODE_*
+// variables (NODE_OPTIONS is the tool's, not the relay's: a --require or --inspect there would run here
+// too); the command gets its environment unchanged from GRAPH_ASSAY_RELAY_ENV. Known limit: Node cannot
+// name a real-time signal (34-64), so a command killed by one reads as exit 0.
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 
 const [ms, ...cmd] = process.argv.slice(2);
 const timeoutMs = Number(ms);
+const env = JSON.parse(process.env.GRAPH_ASSAY_RELAY_ENV ?? 'null') ?? process.env;
+// setTimeout holds at most 2^31-1 ms: a longer bound is re-armed
+const MAX_DELAY = 2 ** 31 - 1;
+const after = (delay: number, fn: () => void) => { timers.push(setTimeout(() => (delay > MAX_DELAY ? after(delay - MAX_DELAY, fn) : fn()), Math.min(delay, MAX_DELAY))); };
 const KILL_AFTER_MS = 10_000;
 let child: ReturnType<typeof spawn> | null = null;
 let early = false;
@@ -29,9 +38,11 @@ const stop = () => {
   if (!child?.pid) { early = true; return; }
   if (sent) return;
   group('SIGTERM');
-  timers.push(setTimeout(() => group('SIGKILL'), KILL_AFTER_MS));
+  after(KILL_AFTER_MS, () => group('SIGKILL'));
 };
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const) process.on(s, stop);
+// a listener keeps SIGUSR1 from starting the relay's inspector (its output would land in the tool's stderr)
+process.on('SIGUSR1', () => {});
 
 const done = (result: Record<string, unknown>) => {
   if (finished) return;
@@ -41,8 +52,12 @@ const done = (result: Record<string, unknown>) => {
   process.exit(0);
 };
 
-child = spawn(cmd[0], cmd.slice(1), { stdio: 'inherit', detached: true });
+child = spawn(cmd[0], cmd.slice(1), { stdio: 'inherit', detached: true, env });
 child.on('error', (e: Error & { code?: string }) => done({ error: e.message, errno: e.code ?? null }));
-child.on('exit', (code, signal) => done(timedOut ? { code: null, signal: sent, timedOut: true } : { code, signal }));
+child.on('exit', (code, signal) => {
+  const result = timedOut ? { code: null, signal: sent, timedOut: true } : { code, signal };
+  if (sent) { try { process.kill(-child!.pid!, 'SIGKILL'); } catch { /* the group is gone */ } }
+  done(result);
+});
 if (early) stop();
-if (timeoutMs > 0) timers.push(setTimeout(() => { if (sent) return; timedOut = true; group('SIGTERM'); timers.push(setTimeout(() => group('SIGKILL'), KILL_AFTER_MS)); }, timeoutMs));
+if (timeoutMs > 0) after(timeoutMs, () => { if (sent) return; timedOut = true; group('SIGTERM'); after(KILL_AFTER_MS, () => group('SIGKILL')); });
