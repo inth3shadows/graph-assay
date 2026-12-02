@@ -90,7 +90,8 @@ fi
 # A path file naming a directory adds that directory's Python sources by content (they can change while
 # every name stays the same): an editable sibling outside the checkout, or an untracked directory inside
 # it (pip puts VCS editables in .venv/src; a directory only staged, not committed). One the cloned commit
-# holds is indexed from the copy (scip-python.sh), so the commit already keys it. Virtualenvs, .git and caches under it are skipped. Whatever cannot be
+# holds is indexed from the copy (scip-python.sh), so the commit already keys it, except for the files in it the
+# commit lacks (a generated `_version.py`, a submodule's sources), which pyright reads from the checkout. Virtualenvs, .git and caches under it are skipped. Whatever cannot be
 # read is named in the key and in a warning, never a silent exit.
 venv='' venv_state=''
 sha_cmd=(sha256sum); command -v sha256sum >/dev/null || sha_cmd=(shasum -a 256)
@@ -98,6 +99,15 @@ venv_warn() { echo "unreadable $1"; echo "oracle/run.sh: warning: cannot read $1
 venv_sources() {
   (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \) -prune \
       -o -type f \( -name '*.py' -o -name '*.pyi' \) -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r "${sha_cmd[@]}") || venv_warn "$1"
+}
+# The Python files under directory $1 that the indexed commit lacks ($2: the directory's path in the clone),
+# by content: pyright reads them from the checkout through the path file, since the copy has none (Y5).
+venv_untracked() {
+  (cd "$w/repo/${2:-.}" && git -c core.quotePath=false ls-files) > "$w/venv-tracked.txt" 2>/dev/null || { venv_warn "$1"; return 0; }
+  (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \) -prune \
+      -o -type f \( -name '*.py' -o -name '*.pyi' \) -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort \
+    | awk 'NR == FNR { t[$0] = 1; next } !($0 in t)' "$w/venv-tracked.txt" - \
+    | while IFS= read -r f; do "${sha_cmd[@]}" "$f"; done) || venv_warn "$1"
 }
 venv_listing() {
   grep -i '^version' "$venv/pyvenv.cfg" 2>/dev/null || true
@@ -119,7 +129,9 @@ venv_listing() {
         # tracked means in the indexed clone ($w/repo, the commit), not merely staged in the checkout
         case "$p/" in "$root/"*)
           rel=${p#"$root"}; rel=${rel#/}
-          if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then continue; fi ;;
+          if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
+            echo "path-file directory $p (files the commit lacks)"; venv_untracked "$p" "$rel"; continue
+          fi ;;
         esac
         echo "path-file directory $p"
         venv_sources "$p"

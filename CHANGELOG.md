@@ -310,8 +310,8 @@ All notable changes to this project are recorded here. The format follows
   quoted name is paired without its quotes. The overload set and property reads see `@overload` and `@property` above a decorator spanning lines
   (a triple-quoted argument included), and ignore brackets and `@` in strings, comments and docstrings (dev unchanged). TS/JS source lines are
   read without a byte order mark, as scip-typescript reads them, so a line-1 name is not read one character off (scip-python and
-  scip-go count the mark, so Python and Go lines keep it). `oracle/run.sh` keys the SCIP cache on the sources of an editable package the `.venv` names (a sibling, or an untracked
-  directory such as `.venv/src`), and
+  scip-go count the mark, so Python and Go lines keep it). `oracle/run.sh` keys the SCIP cache on the sources of an editable package the `.venv` names (a sibling, an untracked
+  directory such as `.venv/src`, or the files a tracked one lacks in the commit, such as a generated `_version.py`), and
   scip-python resolves an editable install of the project itself to the indexed copy, not the source checkout.
 - Reproduction (#58): `tools/repro.ts` sets up every npm repo before it indexes any, so a failed `npm ci`
   no longer stops a run after earlier repos were indexed. An empty, truncated or otherwise invalid frozen

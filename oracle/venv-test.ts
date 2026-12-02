@@ -101,6 +101,15 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
   put(`${site}/_self.pth`, `${path.join(src, 'python')}\n`);
   const self = run();
   assert.deepEqual(self.cfg.extraPaths, ['python', 'src', '.'], 'the copy\'s directory an editable self-install names comes first');
+  // A file the commit lacks inside a tracked editable directory (a generated `_version.py`, a submodule's
+  // sources) is read from the checkout by pyright: it is in the key. A tracked file is read from the copy (Y5).
+  put('src/python/mypkg/_version.py', 'v = 1\n');
+  run(); const untracked = runs();
+  put('src/python/mypkg/_version.py', 'v = 2\n');
+  run(); assert.equal(runs(), untracked + 1, 'an untracked file in a tracked editable directory is part of the cache key');
+  put('src/python/mypkg/__init__.py', 'def h2(): pass\n');
+  run(); assert.equal(runs(), untracked + 1, 'an uncommitted edit of a tracked file is not (the copy holds the commit)');
+  put('src/python/mypkg/__init__.py', 'def h(): pass\n'); fs.rmSync(path.join(src, 'python/mypkg/_version.py'));
   // An unreadable path file is a warning and part of the key, not a silent exit.
   if (process.getuid?.() !== 0) {
     const bad = put(`${site}/zz-bad.pth`, '/x\n'); fs.chmodSync(bad, 0);
