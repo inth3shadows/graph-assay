@@ -12,15 +12,17 @@ import { FIXTURE_INSTALL } from '../lib/fixture-install.ts';
 export const FIXED = { W: 'other-in-repo', X: 'external', Y: 'local', Z: 'cannot-tell' };
 // Never shown to a labeller: subject outputs, answer keys, and agent instructions or tool configs.
 const HIDE = new Set(['.git', '.codegraph', '.graph-assay', 'node_modules', FIXTURE_INSTALL, 'expect.json', 'case.json', 'snapshot.json', 'index.scip.json',
-  'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.cursor']);
+  'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.cursor',
+  'AGENTS.override.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', 'copilot-instructions.md']);
 
 const key = (c) => `${c.file}:${c.line}`;
 const order = (id, cands) => [...cands].sort((a, b) => createHash('sha256').update(`${id}|${key(a)}`).digest('hex')
   .localeCompare(createHash('sha256').update(`${id}|${key(b)}`).digest('hex')));
 
-/** A labeller's copy of the item's repo: cached per source dir, with HIDE removed. */
+/** A labeller's copy of the item's repo: cached per source dir and per HIDE set, with HIDE removed. */
 export function repoCopy(src) {
-  const name = createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12);
+  const hide = createHash('sha256').update([...HIDE].sort().join('\n')).digest('hex').slice(0, 8);
+  const name = `${createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12)}-${hide}`;
   const dst = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${name}`);
   if (!fs.existsSync(dst)) {
     fs.mkdirSync(path.dirname(dst), { recursive: true });

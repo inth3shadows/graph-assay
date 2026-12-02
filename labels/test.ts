@@ -3,10 +3,13 @@
 // candidate shuffle (stable per item, independent of input order) and the Wilson interval.
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { correct, parseAnswer, question, unstub } from './questions.ts';
+import { HARNESS_TOOLS, LABELLERS, labelRow } from './labellers.ts';
+import { config } from '../lib/config.ts';
+import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
 import { noiseGate, wilson } from './score.ts';
 import { stratumCounts } from './strata.ts';
 
@@ -103,6 +106,34 @@ check('snapshot: items have relative repos and stubs, no home paths', snap.lengt
   const t = r.status === 0 ? JSON.parse(fs.readFileSync(path.join(tmp, 'n.json'), 'utf8')).table : {};
   check('noise: meta.json supersedes a language of an earlier sample', JSON.stringify(t.javascript?.ALL.scip) === '[1,1]' && t.javascript?.ALL.items === 1 && t.typescript?.ALL.items === 1);
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+// The probe's allowlists: whole tool names, never substrings.
+check('allow: harness labellers accept exactly its read-only repo tools', ['kimi-k3', 'glm-5.3'].every((m) => LABELLERS[m].allow(['read_file', 'list_files']) && LABELLERS[m].allow([])));
+check('allow: harness labellers refuse look-alikes (read_secret, write_file, read_file2, grep, web_search)', ['read_secret', 'write_file', 'read_file2', 'readfile', 'grep', 'web_search', 'list_files_and_delete', 'xread_file'].every((t) => !LABELLERS['kimi-k3'].allow([t]) && !HARNESS_TOOLS.test(t)));
+check('allow: opus accepts Read, Grep, Glob and refuses Bash, Write, mcp tools', LABELLERS.opus.allow(['Read', 'Grep', 'Glob']) && !['Bash', 'Write', 'mcp__x__read', 'ReadSecret'].some((t) => LABELLERS.opus.allow([t])));
+// Codex is a denylist (it refuses mcp__*, web, image_gen, github and search_service names and passes everything else); pinned as it is.
+check('allow: codex refuses mcp, web, image, github and search_service tools, and passes any other name', LABELLERS.sol.allow(['shell', 'apply_patch', 'update_plan']) && ['mcp__a__b', 'web_search', 'image_gen', 'github_x', 'search_service'].every((t) => !LABELLERS.sol.allow([t])));
+{
+  const row = (r) => labelRow({ id: 'i1' }, 'kimi-k3', r, { choice: 'A', answer: 'a.ts:1' }, 5);
+  check('row: a forced answer is recorded as forced:true', row({ ok: true, text: '', served_by: ['d'], forced: true }).forced === true);
+  check('row: an unforced answer has no forced key, so existing rows stay identical', !('forced' in row({ ok: true, text: '', served_by: ['d'], forced: false })) && !('forced' in row({ ok: true, text: '', served_by: ['d'] })));
+}
+{
+  // Agent instruction files of the other tools are never shown to a labeller.
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-hide-')); const hidden = ['AGENTS.override.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md'];
+  // the dir the cache used before the HIDE set was part of its key (F4): a stale copy there still holds GEMINI.md
+  const oldKey = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12)}`);
+  let copy = '';
+  try {
+    for (const f of [...hidden, 'a.ts']) { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), 'x'); }
+    fs.mkdirSync(oldKey, { recursive: true }); fs.writeFileSync(path.join(oldKey, 'GEMINI.md'), 'stale'); fs.writeFileSync(path.join(oldKey, 'a.ts'), 'x');
+    copy = repoCopy(src);
+    check('hide: other tools\' instruction files are left out of the labeller\'s copy', hidden.every((f) => !fs.existsSync(path.join(copy, f))) && fs.existsSync(path.join(copy, 'a.ts')));
+    check('hide: a copy made under an older HIDE set is never reused', copy !== oldKey && !fs.existsSync(path.join(copy, 'GEMINI.md')));
+  } finally {
+    fs.rmSync(src, { recursive: true, force: true }); fs.rmSync(oldKey, { recursive: true, force: true });
+    if (copy) fs.rmSync(copy, { recursive: true, force: true });
+  }
 }
 // SPEC §9: the labelling protocol pins the prompt, the models and every committed labelling file.
 {

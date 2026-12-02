@@ -63,14 +63,45 @@ export const SCORING_ENTRIES = ['oracle/oracle.ts', 'bench/tables.ts', 'labels/n
  * tables and T3, the noise table and gate (`labels/`), and the corpus reader the tables and the build
  * differ share (`differential/builds.ts`); and the scripts run by path, which no import reaches: the
  * oracle's shell steps (`oracle/run.sh` and the indexer wrappers it calls). */
-export function scorers() {
-  const files = (sh('git', ['ls-files', 'lib', ':(glob)oracle/*.ts', ':(glob)oracle/*.sh', ':(glob)oracle/test/*.ts', 'oracle/package.json', 'bench/tables.ts', 'bench/robustness.ts', 'bench/package.json', 'metamorphic', 'benchmarks', 'fixtures/replay.mts',
+export function scorers(root = qa, run: typeof sh = sh) {
+  // The fingerprinted paths, as git pathspecs: a directory means everything under it, `:(glob)` one level.
+  const specs = ['lib', ':(glob)oracle/*.ts', ':(glob)oracle/*.sh', ':(glob)oracle/test/*.ts', 'oracle/package.json', 'bench/tables.ts', 'bench/robustness.ts', 'bench/package.json', 'metamorphic', 'benchmarks', 'fixtures/replay.mts',
     'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'labels/noise.ts', 'labels/score.ts', 'labels/strata.ts', 'labels/questions.ts', 'labels/protocol.ts',
-    'labels/labellers.ts', 'labels/package.json', 'schema', 'SPEC.md'], qa) ?? '')
-    .split('\n').filter(Boolean).sort();
-  const hashes = Object.fromEntries(files.map((f) => [f, sha(path.join(qa, f))]));
-  const all = createHash('sha256').update(files.map((f) => `${f} ${hashes[f]}`).join('\n')).digest('hex');
-  return { head: sh('git', ['rev-parse', 'HEAD'], qa), dirty: Boolean(sh('git', ['status', '--porcelain', '--', ...files], qa)), sha256: all, files: hashes };
+    'labels/labellers.ts', 'labels/package.json', 'schema', 'SPEC.md'];
+  const listed = run('git', ['ls-files', ...specs], root);
+  // No git (no .git, as in the Docker image, or git not on PATH): list the same paths from the files present,
+  // so the fingerprint still covers them. head and dirty are then unknown (null), never "clean".
+  const files = (listed ?? filesystemList(root, specs)).split('\n').filter(Boolean).sort();
+  const hashes = Object.fromEntries(files.map((f) => [f, sha(path.join(root, f))])); // an unreadable file throws on either path
+  const all = createHash('sha256').update(Object.keys(hashes).map((f) => `${f} ${hashes[f]}`).join('\n')).digest('hex');
+  const status = listed === null ? null : run('git', ['status', '--porcelain', '--', ...files], root);
+  return { head: listed === null ? null : run('git', ['rev-parse', 'HEAD'], root), dirty: status === null ? null : status !== '', sha256: all, files: hashes };
+}
+
+/** `git ls-files` for scorers()'s pathspecs, read from the filesystem: newline-separated, `node_modules` and `.git` skipped. */
+function filesystemList(root: string, specs: string[]): string {
+  const out = new Set<string>();
+  const walk = (rel: string) => {
+    for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name === '.git') continue;
+      const r = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(r); else if (e.isFile()) out.add(r);
+    }
+  };
+  for (const spec of specs) {
+    const glob = spec.startsWith(':(glob)');
+    const p = glob ? spec.slice(':(glob)'.length) : spec;
+    let st: fs.Stats;
+    try { st = fs.statSync(path.join(root, p)); } catch { st = null; }
+    if (glob) {
+      // `dir/*.ext`: the files directly in dir whose names end in .ext
+      const dir = path.dirname(p); const ext = path.basename(p).slice(1);
+      let names: string[] = []; try { names = fs.readdirSync(path.join(root, dir)); } catch { /* absent */ }
+      for (const n of names) if (n.endsWith(ext) && fs.statSync(path.join(root, dir, n)).isFile()) out.add(`${dir}/${n}`);
+    } else if (st?.isDirectory()) walk(p);
+    else if (st?.isFile()) out.add(p);
+  }
+  return [...out].join('\n');
 }
 
 export function tools() {

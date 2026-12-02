@@ -8,7 +8,7 @@
 // evidence, confidence, served_by, error, ms} per item, plus <out dir>/probe-<labeller>.json.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { LABELLERS, probe } from './labellers.ts';
+import { LABELLERS, labelRow, probe } from './labellers.ts';
 import { parseAnswer, question, repoCopy, repoOf, unstub } from './questions.ts';
 
 const args = process.argv.slice(2);
@@ -58,8 +58,7 @@ for (const name of labellers) {
       const t0 = Date.now();
       const r = await LABELLERS[name].ask(repo, prompt);
       const a = r.ok ? parseAnswer(r.text, letters) : null;
-      const row = { id: item.id, labeller: name, model: LABELLERS[name].model, deployment: LABELLERS[name].deployment, ok: !!a, ...(a ?? {}), served_by: r.served_by ?? [],
-        error: r.ok ? (a ? null : `unparsable: ${r.text.slice(0, 200)}`) : r.error, ms: Date.now() - t0, ...(r.cost != null ? { cost: r.cost, tokens: r.tokens } : {}) };
+      const row = labelRow(item, name, r, a, Date.now() - t0);
       fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
       n++;
       console.error(`${name} ${n}/${todo.length} ${row.ok ? row.choice : 'ERR'} ${item.id} ${(row.ms / 1000).toFixed(0)}s${row.error ? ` ${row.error.slice(0, 80)}` : ''}`);

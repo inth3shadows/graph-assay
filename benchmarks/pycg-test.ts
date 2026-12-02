@@ -61,5 +61,37 @@ export const subject = () => ({ name: 'codegraph',
   check('a failed index scores every expected edge as a miss', () => {
     assert.equal(res.broken.hit, 0); assert.equal(res.broken.expected, 2); assert.match(res.broken.error ?? '', /synthetic index failure/);
   });
+  const run = (...extra) => spawnSync(process.execPath, [path.join(fake, 'benchmarks/pycg.ts'), build, ...extra],
+    { encoding: 'utf8', env: { ...process.env, PYCG_DIR: bench, NODE_NO_WARNINGS: '1' } });
+  const outJson = JSON.parse(fs.readFileSync(out, 'utf8'));
+  check('an ERROR snippet (index failed) exits 1; a FAIL alone is a measurement and exits 0', () => {
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    const ok = run('cat/clean', 'cat/extra', 'cat/guess');
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  });
+  check('the JSON records how many snippets ran', () => {
+    assert.equal(outJson.snippets, 4);
+    const part = path.join(tmp, 'part.json');
+    assert.equal(run('cat/clean', '--json', part).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(part, 'utf8')).snippets, 1);
+  });
+  check('the JSON records the category filter: [] for a full run, the given names otherwise (F3)', () => {
+    assert.deepEqual(outJson.only, []);
+    const part = path.join(tmp, 'part2.json');
+    assert.equal(run('cat/clean', 'cat/extra', '--json', part).status, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(part, 'utf8')).only, ['cat/clean', 'cat/extra']);
+  });
+  check('a mistyped category exits 2 naming it, even when another category matches', () => {
+    for (const args of [['nope'], ['cat', 'nope/x'], ['cat/clean', 'cat/typo']]) {
+      const bad = run(...args);
+      assert.equal(bad.status, 2, args.join(' ') + bad.stdout + bad.stderr);
+      assert.match(bad.stderr, new RegExp(`unknown categor(y|ies): .*${args[args.length - 1].replace('/', '\\/')}`));
+    }
+  });
+  check('an empty snippet set exits 2', () => {
+    const empty = path.join(tmp, 'empty'); fs.mkdirSync(path.join(empty, 'micro-benchmark/snippets/cat'), { recursive: true });
+    const e = spawnSync(process.execPath, [path.join(fake, 'benchmarks/pycg.ts'), build], { encoding: 'utf8', env: { ...process.env, PYCG_DIR: empty, NODE_NO_WARNINGS: '1' } });
+    assert.equal(e.status, 2, e.stdout + e.stderr); assert.match(e.stderr, /no snippets/);
+  });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 if (!process.exitCode) console.log(`${n}/${n} PyCG scorer checks`);

@@ -62,6 +62,9 @@ const codexLabeller = (model) => ({
   allow: (tools) => tools.every((t) => !/^mcp__|web|image_gen|github|search_service/i.test(t)),
 });
 
+/** The tool names harness's `read_only_repo_tools` exposes (harness/roles.py: Tool(name=...)). */
+export const HARNESS_TOOLS = /^(read_file|list_files)$/;
+
 export const LABELLERS = {
   opus: {
     model: 'claude-opus-5-5', effort: 'high', deployment: 'claude-opus-5-5',
@@ -96,8 +99,8 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
         return { ok: true, text: j.text.trim(), error: null, served_by: j.served_by, forced: j.forced, tokens: j.tokens, cost: j.cost };
       } finally { fs.rmSync(path.dirname(pf), { recursive: true, force: true }); }
     },
-    // harness offers exactly its read-only repo tools
-    allow: (tools) => tools.every((t) => /read|list|grep|find|glob|search_code|outline/i.test(t)),
+    // harness offers exactly its read-only repo tools (roles.read_only_repo_tools): read_file and list_files; whole names, never a substring
+    allow: (tools) => tools.every((t) => HARNESS_TOOLS.test(t)),
   };
 }
 
@@ -112,4 +115,11 @@ export async function probe(name) {
     const offending = tools.filter((t) => !L.allow([t]));
     return { ok: offending.length === 0, tools, offending };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** One answer row of `<labeller>.jsonl`. `forced` (the harness ran out of turns and made the labeller answer) is
+ * recorded only when true, so rows from labellers that never report it stay byte-identical. */
+export function labelRow(item, name, r, a, ms) {
+  return { id: item.id, labeller: name, model: LABELLERS[name].model, deployment: LABELLERS[name].deployment, ok: !!a, ...(a ?? {}), served_by: r.served_by ?? [],
+    error: r.ok ? (a ? null : `unparsable: ${r.text.slice(0, 200)}`) : r.error, ms, ...(r.cost != null ? { cost: r.cost, tokens: r.tokens } : {}), ...(r.forced ? { forced: true } : {}) };
 }

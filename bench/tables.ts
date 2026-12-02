@@ -183,7 +183,7 @@ for (const v of Object.values<any>(result.subjects)) {
     const xs = rows.map(pick).filter(Boolean);
     // SPEC §9: a repo whose denominator is zero for a metric is left out of its averages and listed.
     const zero = rows.filter((x) => { const p = pick(x); return p && !p[1]; }).map((x) => x.repo);
-    agg[name] = { micro: micro(xs), microCI: bootstrap(xs, micro), macro: macro(xs), macroCI: bootstrap(xs, macro), zeroDenominator: zero };
+    agg[name] = { n: xs.filter((p) => p[1]).length, micro: micro(xs), microCI: bootstrap(xs, micro), macro: macro(xs), macroCI: bootstrap(xs, macro), zeroDenominator: zero };
   }
   v.agg = agg;
   v.failed = v.rows.filter((x) => x.failed).map((x) => `${x.repo} (${x.failed})`);
@@ -204,12 +204,12 @@ if (result.missingRuns.length) md.push(`**Not run (left out of every subject's a
 for (const [s, v] of Object.entries<any>(result.subjects)) if (v.failed.length) md.push(`**${s} failed (scored as misses, SPEC §8):** ${v.failed.join(', ')}`, '');
 md.push('## T2 compiler agreement (call-site track)', '', '| subject | precision strict (macro) | precision strict (micro) | precision tolerant (macro) | recall strict (macro) | recall strict (micro) | recall tolerant (macro) |', '|---|---|---|---|---|---|---|');
 for (const [s, { agg }] of Object.entries<any>(result.subjects)) {
-  const g = (k, m) => `${pct(agg[k][m])}${ci(agg[k][`${m}CI`])}`;
+  const g = (k, m) => `${pct(agg[k][m])}${ci(agg[k][`${m}CI`])} n=${agg[k].n}`;
   md.push(`| ${s} | ${g('precision strict', 'macro')} | ${g('precision strict', 'micro')} | ${g('precision tolerant', 'macro')} | ${g('recall strict', 'macro')} | ${g('recall strict', 'micro')} | ${g('recall tolerant', 'macro')} |`);
 }
 const diagNote = [...diagnostic].map(([l, d]) => `${l} (${d.reason})`).join(', ');
 const zeroNotes = Object.entries<any>(result.subjects).flatMap(([s, v]) => Object.entries<any>(v.agg).filter(([, a]) => a.zeroDenominator.length).map(([k, a]) => `${s} ${k}: ${a.zeroDenominator.join(', ')}`));
-md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs the same (SPEC §9); micro pools sites. CIs: 95%, repo-cluster bootstrap (2000 resamples, seed ${seed}).`,
+md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs the same (SPEC §9); micro pools sites. CIs: 95%, repo-cluster bootstrap (2000 resamples, seed ${seed}); n is the number of repos a cell averages over, and CIs over few repos are wide and undercover.`,
   ...(zeroNotes.length ? ['', `Left out for a zero denominator (SPEC §9): ${zeroNotes.join('; ')}.`] : []),
   ...Object.entries<any>(result.subjects).filter(([, v]) => v.noSiteLines.length).map(([s, v]) => `\n${s} records no site lines: no call-site score for ${v.noSiteLines.join(', ')} (SPEC §3).`),
   ...(result.otherSpec.length ? ['', `**Inputs scored under another spec version (development only):** ${result.otherSpec.join(', ')}.`] : []),
@@ -217,7 +217,7 @@ md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs th
   ...(result.noiseNotGated.length ? ['', `Not gated by the oracle-noise rule (SPEC §9), kept in the averages: ${result.noiseNotGated.map((x) => `${x.language} (${x.reason}: recall 0, precision undefined)`).join(', ')}.`] : []),
   ...(diagnostic.size ? ['', `Diagnostic, left out of the averages (SPEC §9: stratum-weighted oracle-noise lower bound under ${pct(DIAGNOSTIC_FLOOR)}, or a stratum with at least ${pct(MIN_STRATUM_WEIGHT)} of the weight and under ${MIN_STRATUM_LABELS} labelled answers): ${diagNote}.`] : noiseFile ? [] : ['', 'No oracle-noise file given: no language is checked for diagnostic status.']),
   '', '## T2 compiler agreement (function-pair track)', '', '| subject | precision (macro) | precision (micro) | recall (macro) | recall (micro) |', '|---|---|---|---|---|',
-  ...Object.entries<any>(result.subjects).map(([s, { agg }]) => { const g = (k, m) => `${pct(agg[k][m])}${ci(agg[k][`${m}CI`])}`; return `| ${s} | ${g('pair precision', 'macro')} | ${g('pair precision', 'micro')} | ${g('pair recall', 'macro')} | ${g('pair recall', 'micro')} |`; }),
+  ...Object.entries<any>(result.subjects).map(([s, { agg }]) => { const g = (k, m) => `${pct(agg[k][m])}${ci(agg[k][`${m}CI`])} n=${agg[k].n}`; return `| ${s} | ${g('pair precision', 'macro')} | ${g('pair precision', 'micro')} | ${g('pair recall', 'macro')} | ${g('pair recall', 'micro')} |`; }),
   '', 'A unit is a (caller, callee) pair, counted once however many calls carry it (SPEC §3, §6). The caller is the innermost oracle definition around the call, else the file. Precision counts a subject pair the oracle lacks only where the oracle answers for it: an oracle reference named like the callee lies inside the caller. Pairs where it is silent are unaligned, as on the call-site track. Edges left out form no pair: an endpoint the oracle never indexed (unmapped), or an edge recorded at its target\'s own declaration (skipped, `skip-framework-self-site`, or a Go composite literal, `skip-composite-literal`; SPEC §3, §7).',
   ...Object.entries<any>(result.subjects).filter(([, v]) => v.noPairs.length).map(([s, v]) => `\n${s}: no function-pair results (recorded before the track): ${v.noPairs.join(', ')}.`),
   '', '| subject | repo | oracle pairs | subject pairs | matched | oracle disagrees | oracle silent (unaligned) | skipped | precision | recall | guess-only | decorator pairs found | edges left out: unmapped / skipped | caller ranges (enclosing / braces) | oracle sites at file level |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
@@ -243,6 +243,28 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
   }
 }
 if (t1Dir) {
+  // Strict and canonical tables never show a partial T1: every tabled subject has both files, the PyCG
+  // file was scored under this spec version, and no PyCG snippet ERRORed.
+  if (strict) {
+    const missingT1 = Object.values<any>(SUBJECTS).flatMap(({ tag }) => [`replay-${tag}.json`, `pycg-${tag}.json`]).filter((f) => !fs.existsSync(path.join(t1Dir, f)));
+    if (missingT1.length) { console.error(`${evidence} tables need T1 results; missing: ${missingT1.map((f) => path.join(t1Dir, f)).join(', ')}`); process.exit(2); }
+    const pycgs = Object.values<any>(SUBJECTS).map(({ tag }) => [`pycg-${tag}.json`, readJson(path.join(t1Dir, `pycg-${tag}.json`))]);
+    const wrongSpec = pycgs.filter(([, d]) => d.spec !== SPEC_VERSION).map(([f, d]) => `${f} (${d.spec ?? 'unrecorded'})`);
+    if (wrongSpec.length) { console.error(`${evidence} tables need T1 PyCG results scored under ${SPEC_VERSION}; got: ${wrongSpec.join(', ')}`); process.exit(2); }
+    const errored = pycgs.filter(([, d]) => (d.results ?? []).some((r) => r.error)).map(([f]) => f);
+    if (errored.length) { console.error(`${evidence} tables need T1 PyCG results without ERROR snippets; errors in: ${errored.join(', ')}`); process.exit(2); }
+    // The same refusals tools/repro.ts makes: an empty or errored file is no T1 evidence, a filtered PyCG run is partial recall.
+    const replays = Object.values<any>(SUBJECTS).map(({ tag }) => [`replay-${tag}.json`, readJson(path.join(t1Dir, `replay-${tag}.json`))]);
+    const badReplay = [
+      ...replays.filter(([, d]) => d.spec !== SPEC_VERSION).map(([f, d]) => `${f} (SPEC ${d.spec ?? 'unrecorded'}, need ${SPEC_VERSION})`),
+      ...replays.filter(([, d]) => !Array.isArray(d.results) || !d.results.length).map(([f]) => `${f} (no results)`),
+      ...replays.filter(([, d]) => (d.results ?? []).some((r) => r.error || r.verdict === 'ERROR')).map(([f]) => `${f} (ERROR result)`)];
+    if (badReplay.length) { console.error(`${evidence} tables need complete T1 replay results; refused: ${badReplay.join('; ')}`); process.exit(2); }
+    const emptyPycg = pycgs.filter(([, d]) => !Array.isArray(d.results) || !d.results.length).map(([f]) => f);
+    if (emptyPycg.length) { console.error(`${evidence} tables need T1 PyCG results; no results in: ${emptyPycg.join(', ')}`); process.exit(2); }
+    const filtered = pycgs.filter(([, d]) => !Array.isArray(d.only) || d.only.length || typeof d.snippets !== 'number').map(([f]) => f);
+    if (filtered.length) { console.error(`${evidence} tables need a full T1 PyCG run (no category filter recorded); refused: ${filtered.join(', ')}`); process.exit(2); }
+  }
   md.push('', '## T1 ground truth', '', '| subject | fixture replay (codegraph-derived regression set) | PyCG micro recall | PyCG extra edges | PyCG guess-only |', '|---|---|---|---|---|');
   for (const [s, { tag }] of Object.entries<any>(SUBJECTS)) {
     const rp = path.join(t1Dir, `replay-${tag}.json`); const pp = path.join(t1Dir, `pycg-${tag}.json`);

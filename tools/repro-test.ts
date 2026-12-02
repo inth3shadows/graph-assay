@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
-import { SCORING_ENTRIES, importClosure } from '../lib/manifest.ts';
+import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
 const qa=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'cgqa-repro-test-'));let n=0;
 const check=(name,fn)=>{fn();n++;console.log(`ok    ${name}`);};
@@ -96,6 +96,23 @@ try{
   assert.ok(k('b/a1.ts')&&!k('b/z1.ts'),'[...] is a character class');
   assert.ok(k('lit[x].txt'),'a backslash escapes');
   assert.ok(m.mayEnter('tools')&&m.mayEnter('keep')&&!m.mayEnter('z'),'an excluded directory is entered only when an exception rule leads into it');
+ });
+ check('no .env file is ever sent, wherever it sits (a re-include never brings one back)',()=>{
+  const sent=['.env','.env.local','lib/.env','lib/test/adapters/code-graph-rag/.env','lib/test/adapters/x/sub/.env.test','oracle/test/c/.env','labels/data/.env'].filter((f)=>allowed(f));
+  assert.deepEqual(sent,[],`.dockerignore sends ${sent.join(', ')}`);
+ });
+ check('every tracked file the manifest fingerprints ships in the image, so the no-git fingerprint equals git\'s (F5)',()=>{
+  const viaGit=scorers(qa);
+  // Docker sends a file when its rules allow it and each parent directory is allowed or may be entered.
+  const shipped=(f)=>{const parts=f.split('/');return allowed(f)&&parts.slice(0,-1).every((_,i)=>{const d=parts.slice(0,i+1).join('/');return allowed(d)||allowed.mayEnter(d);});};
+  const dropped=Object.keys(viaGit.files).filter((f)=>!shipped(f));
+  assert.deepEqual(dropped,[],`.dockerignore drops tracked files the fingerprint covers: ${dropped.slice(0,5).join(', ')}${dropped.length>5?` (+${dropped.length-5})`:''}`);
+  const only=path.join(tmp,'fingerprint-ctx');
+  for(const f of Object.keys(viaGit.files)){fs.mkdirSync(path.dirname(path.join(only,f)),{recursive:true});fs.copyFileSync(path.join(qa,f),path.join(only,f));}
+  const viaFs=scorers(only);
+  assert.equal(viaFs.head,null);
+  assert.deepEqual(Object.keys(viaFs.files),Object.keys(viaGit.files));
+  assert.equal(viaFs.sha256,viaGit.sha256);
  });
  check('the ENTRYPOINT check accepts only a final stage ending WORKDIR, COPY . ., ["node", "<script>"]',()=>{
   const W='WORKDIR /opt/graph-assay\nCOPY . .\n';
@@ -196,8 +213,8 @@ try{
  if(script==='-e'){console.log(JSON.stringify({codegraph:'test',cgr:'test',tools:{}}));process.exit(0);}
  if(script==='bench/tables.ts'){const r=cp.spawnSync(process.execPath,[path.resolve(script),...a.slice(1)],{stdio:'inherit',env:process.env});process.exit(r.status??1);}
  const output=a[a.indexOf('--json')+1],subject=a.includes('--subject')?a[a.indexOf('--subject')+1]:'codegraph';let data;
- if(script==='fixtures/replay.mts')data={subject,adapterSha256:'a'.repeat(64),results:[{name:'f',verdict:'FIXED'}]};
- else if(script==='benchmarks/pycg.ts')data={subject,adapterSha256:'a'.repeat(64),results:[{name:'x',hit:1}],categories:{x:{expected:1,hit:1,extra:0}}};
+ if(script==='fixtures/replay.mts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),results:[{name:'f',verdict:'FIXED'}]};
+ else if(script==='benchmarks/pycg.ts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),snippets:1,only:[],results:[{name:'x',hit:1}],categories:{x:{expected:1,hit:1,extra:0}}};
  else if(script==='metamorphic/run.ts'){const status=Number(process.env.CGQA_T3_REPRO_STATUS??1);data=['decoy','shift','repeat'].map(relation=>({seed:'f',relation,subject,adapterSha256:'a'.repeat(64),challengeSha256:'b'.repeat(64),byteIdentical:relation==='repeat'?true:undefined,diffs:{LOST:status===1&&relation==='decoy'?['changed']:[]},...(status===2?{error:'synthetic index failure'}:{})}));const bad=process.env.CGQA_T3_BAD;if(bad==='drop:'+subject)data.pop();if(bad==='challenge:'+subject)data[0].challengeSha256='c'.repeat(64);fs.writeFileSync(output,JSON.stringify(data));process.exit(status);}
  else if(script==='labels/noise.ts')data={table:{},labellers:[],protocol:a.includes('--protocol')?{sha256:'0'.repeat(64),name:'test',promptTemplateSha256:'0'.repeat(64),labellers:{}}:null};else process.exit(9);
  fs.writeFileSync(output,JSON.stringify(data));`);
