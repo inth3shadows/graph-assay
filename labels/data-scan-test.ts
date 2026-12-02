@@ -22,14 +22,18 @@ const skKey = { test: isSkKey };
 export const LEAKS: [string, { test: (text: string) => boolean }][] = [
   ['home path', /(?:\/home\/[A-Za-z0-9._-]+\/|\/Users\/[A-Za-z0-9._-]+\/|[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9._-]+|\/root\/)/],
   ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['AWS key id', /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}\b/],
-  ['GitHub token', /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/],
-  ['API key', /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,})\b/],
+  ['AWS key id', /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/],
+  ['GitHub token', /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})(?![A-Za-z0-9])/],
+  ['API key', /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9])/],
   ['API key', skKey],
 ];
-// A key starts after anything but a letter or digit (`MY_sk-…` too), and a JSON string's escaped newline, tab or
-// return reads as the whitespace it stands for: the committed files are raw JSON text.
-export const leaksIn = (raw) => { const text = raw.replace(/\\[nrt]/g, ' '); return [...new Set(LEAKS.filter(([, re]) => re.test(text)).map(([name]) => name))]; };
+// A key starts and ends next to anything but a letter or digit (`MY_sk-…`, `AKIA…_old` too). The committed
+// files are raw JSON text, where a key can follow an escape that ends in a letter or digit (`\n`, `\u001b`): the
+// text is scanned as it is and with every escape read as a space, in one left-to-right pass so `\\` stays a pair.
+// Scanning both keeps what the raw text shows (a `C:\Users\tom` home path). URL-encoded text is not decoded.
+// An ANSI colour or cursor sequence (`\u001b[32m`, frozen tool output) goes whole: its final letter would hide a key.
+const unescaped = (raw: string) => raw.replace(/(?:\\u001[bB]|\x1b)\[[0-9;?]*[A-Za-z]/g, ' ').replace(/\\(?:u[0-9A-Fa-f]{4}|.)/gs, ' ');
+export const leaksIn = (raw) => [...new Set([raw, unescaped(raw)].flatMap((text) => LEAKS.filter(([, re]) => re.test(text)).map(([name]) => name)))];
 
 let n = 0;
 const check = (name, ok, detail = '') => { n++; if (!ok) { console.error(`FAIL ${name}${detail ? `: ${detail}` : ''}`); process.exitCode = 1; } };
@@ -60,9 +64,17 @@ for (const [shape, key] of [['classic', ['sk', body('aB3', 48)]], ['project', ['
 {
   const keys: [string, string][] = [['API key', ['sk', 'proj', `${body('A7', 20)}_${body('b2', 20)}`].join('-')], ['API key', ['sk', 'ant', 'api03', body('e', 30)].join('-')],
     ['AWS key id', `AKIA${body('Q7', 16)}`], ['GitHub token', `ghp_${body('a1', 36)}`], ['API key', `AIza${body('x9', 35)}`]];
-  for (const [kind, key] of keys) for (const before of ['\\n', '\\t', '\\r', 'MY_'])
+  keys.push(['GitHub token', `github_pat_${body('c3', 40)}`], ['API key', `xoxb-${body('d4', 30)}`]);
+  // A2: any JSON escape before a key (an ANSI colour, a form feed, an escaped non-ASCII letter)
+  for (const [kind, key] of keys) for (const before of ['\\n', '\\t', '\\r', 'MY_', '\\u001b[32m', '\\f', '\\b', 'caf\\u00e9', '\\u000a'])
     check(`scan: ${kind} after ${before}`, leaksIn(JSON.stringify({ evidence: `export KEY` }).slice(0, -2) + before + key + '"}').includes(kind));
 }
+// A3: a key glued to a name after it
+for (const [kind, key] of [['AWS key id', `AKIA${body('Q7', 16)}_old`], ['GitHub token', `ghp_${body('a1', 36)}_backup`], ['API key', `AIza${body('x9', 35)}_x`]] as [string, string][])
+  check(`scan: ${kind} glued to _ after it`, leaksIn(`KEY=${key}`).includes(kind));
+// A1: a Windows home path whose user name starts with n, r or t, as plain text and inside a JSON string
+for (const p of ['C:\\Users\\tom\\x.ts', 'C:\\Users\\nancy\\x.ts', 'C:\\Users\\rob\\x.ts'])
+  check(`scan: home path ${p}`, leaksIn(p).includes('home path') && leaksIn(JSON.stringify({ e: p })).includes('home path'));
 check('scan: a short sk- word is not a key', leaksIn('use sk-learn and a task-queue-with-a-long-hyphenated-name-xxxxxxxxxxxx').length === 0);
 for (const slug of ['sk-learn-compatible-estimator-wrapper-class', 'sk-learn-compatible-estimator-wrapper-class-with-extra-words-appended', 'sk-learn-compatible', 'sk-this-is-just-a-very-long-hyphenated-identifier-name',
   'sk-admin-panel-component-renderer-x', 'sk-proj-compatible-estimator-wrapper', 'sk-svcacct-rotation-helper-for-tests',
