@@ -171,13 +171,63 @@ sandbox.run(['/bin/sh', '-c', ${JSON.stringify(`sleep 30 & echo $! > ${pidFile};
       if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
     }
   });
-  check('timeout gets fractional seconds, so a kill is judged at the deadline it enforces (F8)', () => {
-    const s = stubDocker(path.join(tmp, 'stub-f8')); const bin = path.join(s.bin, 'timeout');
-    fs.writeFileSync(bin, `#!/bin/sh\necho "$*" > ${path.join(tmp, 'f8.args')}\nexit 0\n`, { mode: 0o755 });
-    withEnv({ GRAPH_ASSAY_ISOLATION: 'none', PATH: `${s.bin}:/usr/bin:/bin` }, () => {
-      sandbox.run(['/bin/sh', '-c', 'true'], { ...opts, timeoutMs: 1500 });
+  check('a kill is judged at the deadline, not a rounded one (F8)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'sleep 1.7; exit 124'], { ...opts, timeoutMs: 1500 });
+      assert.deepEqual([r.status, r.signal], [null, 'SIGTERM']);
     });
-    assert.match(fs.readFileSync(path.join(tmp, 'f8.args'), 'utf8'), /-k 10 1\.5 /);
+  });
+  check('an exit code is reported as itself, any value: 147-150 never stop the relay, 139 is no signal (S3, S9)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      for (const code of [1, 129, 137, 139, 143, 147, 148, 149, 150, 255]) {
+        const t0 = Date.now();
+        const r = sandbox.run(['/bin/sh', '-c', `exit ${code}`], { ...opts, timeoutMs: 5000 });
+        assert.deepEqual([r.status, r.signal], [code, null], `exit ${code}`);
+        assert.ok(Date.now() - t0 < 4000, `exit ${code} took ${Date.now() - t0} ms`);
+      }
+    });
+  });
+  check('a crash leaves no core file in the working dir, and no shell job lines in stderr (S5, S9)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run(['/bin/sh', '-c', 'kill -SEGV $$'], { ...opts, timeoutMs: 5000 });
+      assert.equal(r.signal, 'SIGSEGV');
+      assert.ok(!fs.readdirSync(work).some((f) => /^core/.test(f)), `core file in ${work}`);
+      assert.doesNotMatch(r.stderr, /Segmentation fault|Killed|dumped core/);
+    });
+  });
+  check('nice applies with and without a timeout (S1)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      for (const timeoutMs of [0, 5000]) {
+        const r = sandbox.run(['/bin/sh', '-c', 'cut -d" " -f19 /proc/self/stat'], { ...opts, timeoutMs, nice: true });
+        assert.equal(r.stdout.trim(), '10', `timeoutMs ${timeoutMs}: nice ${r.stdout.trim()}`);
+      }
+    });
+  });
+  check('a missing executable is a spawn error, as without a bound (S7)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const r = sandbox.run([path.join(tmp, 'no-such-tool')], { ...opts, timeoutMs: 5000 });
+      assert.ok(r.error && /ENOENT/.test(String((r.error as any).code ?? r.error.message)), `no error: status ${r.status}`);
+      assert.equal(r.status, null);
+    });
+  });
+  check('a signal right after the bound starts still stops the tool (S4)', () => {
+    const marks = path.join(tmp, 's4'); fs.mkdirSync(marks, { recursive: true });
+    const driver = path.join(tmp, 's4-driver.ts');
+    fs.writeFileSync(driver, `import * as sandbox from ${JSON.stringify(path.resolve(import.meta.dirname, 'sandbox.ts'))};
+sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'], { cwd: ${JSON.stringify(work)}, env: { HOME: ${JSON.stringify(home)}, PATH: '/usr/bin:/bin' }, timeoutMs: 60000, rw: [], ro: [] });
+`);
+    const left: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const pidFile = path.join(marks, `${i}.pid`);
+      const child = spawn(process.execPath, [driver, pidFile], { detached: true, stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
+      spawnSync('sleep', [String(0.04 + i * 0.015)]);
+      try { process.kill(-child.pid!, 'SIGINT'); } catch { /* gone */ }
+      spawnSync('sleep', ['1.5']);
+      const pid = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : 0;
+      if (pid) { try { process.kill(pid, 0); left.push(pid); process.kill(pid, 'SIGKILL'); } catch { /* dead */ } }
+      try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* gone */ }
+    }
+    assert.deepEqual(left, [], 'tools left running after an early SIGINT');
   });
   check('a command that finishes in time, or exits 124 by itself, is not reported as killed', () => {
     withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {

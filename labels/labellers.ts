@@ -113,7 +113,8 @@ export function parseProbe(text: string): string[] {
   for (const entry of text.split(/[,\n]/)) {
     const bare = entry.replace(/^\s*(?:[-+*\u2022\u00b7]|\d+[.)])\s+/u, ' ').replace(/[`*"'\u201c\u201d\u2018\u2019()[\]{}]/gu, ' ');
     for (const tok of bare.split(/\s+/u)) {
-      const t = tok.replace(/^functions\./, '').replace(/[.;:]+$/, '');
+      // punctuation around a name (`<mcp__x>`, `-mcp__x`, `bash.`) is decoration too: stripping it only shows the name
+      const t = tok.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '').replace(/^functions\./, '');
       if (t && !/^(and|or)$/i.test(t)) tools.push(t);
     }
   }
@@ -128,7 +129,9 @@ export async function probe(name) {
     const r = await L.ask(dir, 'List the exact names of every tool or function you can call right now, comma separated, nothing else.');
     if (!r.ok) return { ok: false, tools: [], offending: [], error: r.error };
     const tools = parseProbe(r.text);
-    const offending = tools.filter((t) => !L.allow([t]));
+    // a name and its NFKC form must both pass: a full-width `ｗeb_search` is refused by a denylist, and an
+    // allow-list still sees the exact name
+    const offending = tools.filter((t) => !L.allow([t]) || !L.allow([t.normalize('NFKC')]));
     // an answer naming no tool at all is no evidence of a read-only tool set
     if (!tools.length) return { ok: false, tools, offending: [], error: 'the probe answer names no tool' };
     return { ok: offending.length === 0, tools, offending };

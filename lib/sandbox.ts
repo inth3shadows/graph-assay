@@ -69,28 +69,7 @@ export type RunOptions = {
 export type RunResult = { status: number | null; signal: ReturnType<typeof spawnSync>['signal']; stdout: string; stderr: string; error?: Error; isolation: Backend };
 const failed = (how: Backend, stderr: string): RunResult => ({ status: 1, signal: null, stdout: '', stderr: `[graph-assay] ${stderr}`, isolation: how });
 
-/** Absolute path of GNU coreutils `timeout` (`gtimeout` under Homebrew coreutils), or null where there is none. */
-function timeoutBin(): string | null {
-  for (const dir of [...(process.env.PATH ?? '').split(':'), '/usr/bin', '/bin', '/opt/homebrew/bin', '/usr/local/bin']) {
-    for (const name of ['timeout', 'gtimeout']) { const f = path.join(dir || '.', name); try { fs.accessSync(f, fs.constants.X_OK); if (path.isAbsolute(f)) return f; } catch { /* next */ } }
-  }
-  return null;
-}
-
-// The relay's trap is set before timeout starts, so a signal in between is held and sent once it runs; it
-// relays QUIT too. `kill -s SIG -- -PID` is the group form dash also takes. When timeout died of a signal
-// (it re-raises the tool's own), sh dies of the same signal, so the caller sees it and not 128+n.
-const TIMEOUT_RELAY = `tmo=$1; secs=$2; shift 2
-p='' got=''
-relay() { got=1; [ -z "$p" ] || kill -s TERM -- -"$p" 2>/dev/null || kill -s TERM "$p" 2>/dev/null; }
-trap relay INT TERM HUP QUIT
-"$tmo" -k 10 "$secs" "$@" &
-p=$!
-[ -z "$got" ] || relay
-while :; do wait "$p"; s=$?; kill -0 "$p" 2>/dev/null || break; done
-trap - INT TERM HUP QUIT
-if [ "$s" -gt 128 ] && [ "$s" -lt 160 ]; then kill -s "$(kill -l "$s")" "$$"; fi
-exit "$s"`;
+const RELAY = path.join(import.meta.dirname, 'sandbox-relay.ts');
 
 /** Run `argv` (absolute executable first) under the chosen isolation. */
 export function run(argv: string[], o: RunOptions): RunResult {
@@ -101,21 +80,21 @@ export function run(argv: string[], o: RunOptions): RunResult {
     return { status: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error, isolation: how };
   };
   // unshare and none: spawnSync's own timeout signals only the direct child, and the workers it forked
-  // keep running. GNU `timeout` runs the command in its own process group and signals the whole group
-  // (then SIGKILL after 10 s); spawnSync keeps a backstop. Exit 124 (SIGTERM) or 137 (SIGKILL) after at
-  // least the timeout is reported as the signal, so callers' `r.signal` handling is unchanged.
+  // keep running; a terminal's Ctrl-C would reach only node when the command leads its own group. A Node
+  // relay (sandbox-relay.ts) in the caller's group runs the command in its own group, bounds it (SIGTERM to
+  // the group, SIGKILL 10 s later), passes INT/TERM/HUP/QUIT on as SIGTERM, and returns the command's exact
+  // result on fd 3. spawnSync keeps a backstop. A timeout is reported as the signal the relay sent.
   const bounded = (cmd: string[], env: Record<string, string>) => {
-    const tmo = o.timeoutMs > 0 ? timeoutBin() : null;
-    if (!tmo) return spawn(cmd, env);
-    const t0 = process.hrtime.bigint();
-    // timeout makes itself a group leader, so a terminal's SIGINT (to node's group) would miss the tool.
-    // A small sh stays in node's group, relays INT/TERM/HUP to timeout's group, and waits for it.
-    const full = ['/bin/sh', '-c', TIMEOUT_RELAY, 'sh', tmo, String(o.timeoutMs / 1000), ...nice, ...cmd];
-    const r = spawnSync(full[0], full.slice(1),
-      { cwd: o.cwd, env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000 });
-    const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6;
-    const killed = !r.signal && (r.status === 124 || r.status === 137) && elapsedMs >= o.timeoutMs;
-    return { status: killed ? null : r.status, signal: killed ? (r.status === 137 ? 'SIGKILL' : 'SIGTERM') as typeof r.signal : r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error, isolation: how };
+    const full = [...nice, ...cmd];
+    if (!(o.timeoutMs > 0)) return spawn(full, env);
+    const r = spawnSync(process.execPath, [RELAY, String(o.timeoutMs), ...full],
+      { cwd: o.cwd, env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+    let res: { code?: number | null; signal?: string | null; error?: string; errno?: string | null } | null = null;
+    try { res = JSON.parse(String(r.output?.[3] ?? '')); } catch { /* the relay itself died: report it */ }
+    const base = { stdout: r.stdout ?? '', stderr: r.stderr ?? '', isolation: how };
+    if (!res) return { ...base, status: r.status, signal: r.signal, error: r.error };
+    if (res.error) return { ...base, status: null, signal: null, error: Object.assign(new Error(res.error), { code: res.errno ?? undefined }) };
+    return { ...base, status: res.code ?? null, signal: (res.signal ?? null) as RunResult['signal'], error: r.error };
   };
   if (how === 'none' && o.require) return failed(how, 'refusing to run without isolation: unshare -rn does not work here and the sandbox image is not built (tools/setup.sh); see SECURITY.md');
   if (how === 'unshare') return bounded(['unshare', '-rn', ...argv], o.env);

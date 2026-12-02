@@ -122,6 +122,10 @@ check('allow: harness labellers accept exactly its read-only repo tools', ['kimi
   check('probe parse: a bracketed bash is offending for opus (G2)', parseProbe('Read, Grep, Glob (and bash)').some((t) => !LABELLERS.opus.allow([t])));
   check('probe parse: an answer of only separators names no tool', parseProbe('  \n , ').length === 0);
   // the probe itself, with a stand-in labeller: an empty answer and a bracketed shell are refused, a plain one passes
+  for (const text of ['<mcp__kb__search>, shell', '-mcp__kb__search', 'shell, \uff57eb_search', 'mcp\uff3f\uff3fkb, shell']) {
+    const t = LABELLERS as Record<string, any>; t.__codex = { ...t.sol, ask: async () => ({ ok: true, text }) };
+    try { check(`probe: codex refuses ${JSON.stringify(text)} (S10)`, !(await probe('__codex')).ok); } finally { delete t.__codex; }
+  }
   const answers = ['', 'read_file (bash), list_files', '`read_file`, `list_files`'];
   const got: boolean[] = []; const table = LABELLERS as Record<string, any>;
   for (const text of answers) {
