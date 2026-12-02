@@ -232,6 +232,21 @@ sandbox.run(['/bin/sh', '-c', ${JSON.stringify(`sleep 30 & echo $! > ${pidFile};
       } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
     });
   });
+  check('a worker left behind by a leader that exits 0 is killed, and run() returns at once (V1, V2)', () => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      const pidFile = path.join(tmp, 'v1.pid'); fs.rmSync(pidFile, { force: true });
+      const t0 = Date.now();
+      const r = sandbox.run(['/bin/sh', '-c', `sleep 25 & echo $! > ${pidFile}; exit 0`], { ...opts, timeoutMs: 2000 });
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      try {
+        assert.ok(Date.now() - t0 < 5000, `returned after ${Date.now() - t0} ms`);
+        assert.deepEqual([r.status, r.signal], [0, null]);
+        for (let i = 0; i < 20 && alive(); i++) spawnSync('sleep', ['0.1']);
+        assert.ok(!alive(), 'the worker survived its leader');
+      } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
+    });
+  });
   check("the tool's NODE_OPTIONS reach the tool, not the relay (T4)", () => {
     withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
       const r = sandbox.run(['/bin/sh', '-c', 'echo "[$NODE_OPTIONS]"'], { ...opts, env: { ...opts.env, NODE_OPTIONS: '--require /nonexistent-preload.js' }, timeoutMs: 5000 });

@@ -88,7 +88,7 @@ export function run(argv: string[], o: RunOptions): RunResult {
     const full = [...nice, ...cmd];
     if (!(o.timeoutMs > 0)) return spawn(full, env);
     // the relay runs without the command's NODE_* variables; the command gets env as given
-    const relayEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('NODE_')));
+    const relayEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('NODE_'))), NODE_NO_WARNINGS: '1' };
     const r = spawnSync(process.execPath, [RELAY, String(o.timeoutMs), ...full],
       { cwd: o.cwd, env: { ...relayEnv, GRAPH_ASSAY_RELAY_ENV: JSON.stringify(env) }, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
     let res: { code?: number | null; signal?: string | null; error?: string; errno?: string | null } | null = null;
@@ -98,6 +98,9 @@ export function run(argv: string[], o: RunOptions): RunResult {
     // exited 0 without one was told to stop: never a success.
     if (!res) return { ...base, status: r.status === 0 ? null : r.status, signal: r.signal ?? (r.status === 0 ? 'SIGTERM' : null), error: r.error };
     if (res.error) return { ...base, status: null, signal: null, error: Object.assign(new Error(res.error), { code: res.errno ?? undefined }) };
+    // spawnSync stopped it (its backstop, maxBuffer): a failure even when the relay's result arrived (V2)
+    const stopped = ['ETIMEDOUT', 'ENOBUFS'].includes((r.error as any)?.code);
+    if (stopped) return { ...base, status: null, signal: r.signal ?? 'SIGTERM', error: r.error };
     return { ...base, status: res.code ?? null, signal: (res.signal ?? null) as RunResult['signal'], error: r.error };
   };
   if (how === 'none' && o.require) return failed(how, 'refusing to run without isolation: unshare -rn does not work here and the sandbox image is not built (tools/setup.sh); see SECURITY.md');

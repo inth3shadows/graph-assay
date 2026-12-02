@@ -111,7 +111,9 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
 export function parseProbe(text: string): string[] {
   const tools: string[] = [];
   for (const entry of text.split(/[,\n]/)) {
-    const bare = entry.replace(/^\s*(?:[-+*\u2022\u00b7]|\d+[.)])\s+/u, ' ').replace(/[`*"'\u201c\u201d\u2018\u2019()[\]{}]/gu, ' ');
+    const bare = entry.replace(/^\s*(?:[-+*\u2022\u00b7]|\d+[.)])\s+/u, ' ')
+      // Markdown escapes and emphasis inside a name are removed, not spaced, so `**mcp**__x` and `mcp\_\_x` stay whole (V3)
+      .replace(/[\\`*]/g, '').replace(/["'\u201c\u201d\u2018\u2019()[\]{}]/gu, ' ');
     for (const tok of bare.split(/\s+/u)) {
       // punctuation around a name (`<mcp__x>`, `-mcp__x`, `bash.`) is decoration too: stripping it only shows the name
       // (repeated until nothing changes, so `functions.<x>` and `functions.functions.x` are `x`)

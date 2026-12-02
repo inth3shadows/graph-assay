@@ -125,7 +125,9 @@ check('allow: harness labellers accept exactly its read-only repo tools', ['kimi
   for (const text of ['<mcp__kb__search>, shell', '-mcp__kb__search', 'shell, \uff57eb_search', 'mcp\uff3f\uff3fkb, shell',
     // T5 and look-alikes NFKC keeps: a prefix before the decoration, zero-width and soft hyphen, Cyrillic letters
     'functions.<mcp__kb__search>', 'functions..mcp__kb__search', 'functions.-mcp__kb', 'functions.functions.mcp__x', 'functions._mcp__x',
-    'm\u200bcp__kb, shell', 'mcp\u00ad__kb__search, shell', 'm\u0441p__kb__search, shell', 'w\u0435b_search, shell']) {
+    'm\u200bcp__kb, shell', 'mcp\u00ad__kb__search, shell', 'm\u0441p__kb__search, shell', 'w\u0435b_search, shell',
+    // V3: Markdown escapes and emphasis inside a name
+    'shell, mcp\\_\\_kb\\_\\_search', 'shell, **mcp**__kb__search', 'shell, `mcp`__kb__search', 'shell, w\\eb_search']) {
     const t = LABELLERS as Record<string, any>; t.__codex = { ...t.sol, ask: async () => ({ ok: true, text }) };
     try { check(`probe: codex refuses ${JSON.stringify(text)} (S10)`, !(await probe('__codex')).ok); } finally { delete t.__codex; }
   }
