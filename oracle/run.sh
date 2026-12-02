@@ -103,11 +103,12 @@ venv_sources() {
 # The Python files under directory $1 that the indexed commit lacks ($2: the directory's path in the clone),
 # by content: pyright reads them from the checkout through the path file, since the copy has none (Y5).
 venv_untracked() {
-  (cd "$w/repo/${2:-.}" && git -c core.quotePath=false ls-files) > "$w/venv-tracked.txt" 2>/dev/null || { venv_warn "$1"; return 0; }
-  (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \) -prune \
-      -o -type f \( -name '*.py' -o -name '*.pyi' \) -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort \
-    | awk 'NR == FNR { t[$0] = 1; next } !($0 in t)' "$w/venv-tracked.txt" - \
-    | while IFS= read -r f; do "${sha_cmd[@]}" "$f"; done) || venv_warn "$1"
+  # names keep their `./`, so `-lead.py` is never an option; xargs fails if any file cannot be read (B3)
+  (cd "$w/repo/${2:-.}" && git -c core.quotePath=false ls-files | sed 's|^|./|') > "$w/venv-tracked.txt" 2>/dev/null || { venv_warn "$1"; return 0; }
+  (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \
+      -o -name .tox -o -name .nox \) -prune -o -type f \( -name '*.py' -o -name '*.pyi' \) -print 2>/dev/null | LC_ALL=C sort \
+    | awk 'FILENAME == ARGV[1] { t[$0] = 1; next } !($0 in t)' "$w/venv-tracked.txt" - \
+    | tr '\n' '\0' | xargs -0 -r "${sha_cmd[@]}") || venv_warn "$1"
 }
 venv_listing() {
   grep -i '^version' "$venv/pyvenv.cfg" 2>/dev/null || true
@@ -129,9 +130,12 @@ venv_listing() {
         # tracked means in the indexed clone ($w/repo, the commit), not merely staged in the checkout
         case "$p/" in "$root/"*)
           rel=${p#"$root"}; rel=${rel#/}
-          if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
-            echo "path-file directory $p (files the commit lacks)"; venv_untracked "$p" "$rel"; continue
-          fi ;;
+          # scip-python.sh does not remap a path holding `"` or `\`: pyright reads all of it from the checkout (B5)
+          case $rel in *'"'*|*'\'*) ;; *)
+            if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
+              echo "path-file directory $p (files the commit lacks)"; venv_untracked "$p" "$rel"; continue
+            fi ;;
+          esac ;;
         esac
         echo "path-file directory $p"
         venv_sources "$p"

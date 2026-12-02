@@ -288,7 +288,7 @@ A unit is a (caller, callee) pair, counted once however many calls carry it.
   of the call-site track's noise and line-window rules applies, so the track has one score.
 
 Self-test cases may reuse another case's inputs (`"inputs"`), drop every site line (`"dropLines"`) and
-patch the frozen snapshot (`"patch"`: drop, retarget or add a call edge) to give the oracle a subject
+patch the frozen snapshot (`"patch"`: drop, retarget or add a call edge; an added edge names the call `ref` as written, its target's name by default) to give the oracle a subject
 error no real subject makes on the case. `py-pairs`, `py-pairs-nolines`, `py-pairs-cgr` and `js-pairs`
 pin the track.
 

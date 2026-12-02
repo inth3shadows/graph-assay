@@ -101,7 +101,8 @@ export function forward(ctx: Context): Tally {
         else if (holdsOverloadImpl(d, e, member)) verdict = 'ok-overload-set';
         else if (on('noise:scip-shorthand-property') && scipKind(scip) === 'meta' && d && d.some((x) => new RegExp(`^\\s*[{,]?\\s*${reLit(member)}\\s*[,}]?\\s*$`).test(lineOf(x.file, x.line)))) verdict = 'noise:scip-shorthand-property';
         else if (on('noise:scip-builtin-shadowed') && PY && verdict === 'external' && /python-stdlib .*builtins\//.test(scip) && e.tfile === e.sfile
-          && new RegExp(`^(class|def)\\s+${reLit(member)}\\b`, 'm').test(fileText(e.sfile))) verdict = 'noise:scip-builtin-shadowed';
+          // a byte order mark stays in Python's text for its columns, not for this search (round 6, B1)
+          && new RegExp(`^(class|def)\\s+${reLit(member)}\\b`, 'm').test(fileText(e.sfile).replace(/^\uFEFF/, ''))) verdict = 'noise:scip-builtin-shadowed';
         else if (on('noise:pytest-fixture-param') && PY && scipKind(scip) === 'parameter' && isPytestFixture(e.tfile, e.tstart)) verdict = 'noise:pytest-fixture-param';
         else if (on('noise:scip-unresolved-module') && verdict === 'external' && /\/__init__:$/.test(scip)) verdict = 'noise:scip-unresolved-module';
         else if (on('noise:external-target-outside-scip') && verdict === 'external' && !scipFiles.has(e.tfile)) verdict = 'noise:external-target-outside-scip';
@@ -131,7 +132,8 @@ function python(ctx: Context) {
   const pyImports = (file: string) => {
     if (pyImportCache.has(file)) return pyImportCache.get(file);
     let text = '';
-    try { text = fs.readFileSync(path.join(repo, file), 'utf8'); } catch {}
+    // without a byte order mark, so an import on line 1 is seen (round 6, B2)
+    try { text = fs.readFileSync(path.join(repo, file), 'utf8').replace(/^\uFEFF/, ''); } catch {}
     const here = path.dirname(file).split('/').filter((x) => x && x !== '.');
     const mod = (spec: string) => {
       const dots = spec.match(/^\.*/)[0].length;

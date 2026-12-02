@@ -1,0 +1,12 @@
+{
+ "lang": "go",
+ "mode": "forward",
+ "expect": [
+  {
+   "at": "main.go:1",
+   "name": "h",
+   "key": "ok|"
+  }
+ ],
+ "note": "scip-go counts a byte order mark in line-1 columns (3 UTF-8 bytes), so Go lines keep it (round 6, B6): stripping it turns the correct call to h into no-scip-ref."
+}

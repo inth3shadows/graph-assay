@@ -110,6 +110,29 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
   put('src/python/mypkg/__init__.py', 'def h2(): pass\n');
   run(); assert.equal(runs(), untracked + 1, 'an uncommitted edit of a tracked file is not (the copy holds the commit)');
   put('src/python/mypkg/__init__.py', 'def h(): pass\n'); fs.rmSync(path.join(src, 'python/mypkg/_version.py'));
+  // A name that starts with `-` is a file, not an option; an unreadable one is named, never dropped (B3).
+  put('src/python/-lead.py', 'v = 1\n'); put('src/python/zz.py', 'v = 1\n');
+  run(); const lead = runs();
+  put('src/python/-lead.py', 'v = 2\n');
+  run(); assert.equal(runs(), lead + 1, 'an untracked file named -lead.py is part of the cache key');
+  if (process.getuid?.() !== 0) {
+    const shut = path.join(src, 'python/mypkg/a_gen.py'); fs.writeFileSync(shut, 'v = 1\n'); fs.chmodSync(shut, 0);
+    try {
+      const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1',
+        CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' } });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stderr, /cannot read \S*\/src\/python /, 'an unreadable untracked file is a named warning');
+    } finally { fs.chmodSync(shut, 0o644); fs.rmSync(shut); }
+  }
+  fs.rmSync(path.join(src, 'python/-lead.py')); fs.rmSync(path.join(src, 'python/zz.py'));
+  // scip-python.sh does not remap a directory whose path holds `"` or `\`: pyright reads all of it from the
+  // checkout, so its tracked files are in the key too (B5).
+  put('src/we"ird/wp/__init__.py', 'def a(): pass\n'); git('add', 'we"ird'); git('commit', '-qm', 'weird');
+  put(`${site}/_weird.pth`, `${path.join(src, 'we"ird')}\n`);
+  run(); const weird = runs();
+  put('src/we"ird/wp/__init__.py', 'def b(): pass\n');
+  run(); assert.equal(runs(), weird + 1, 'a tracked editable directory scip-python.sh cannot remap is keyed whole');
+  fs.rmSync(path.join(tmp, `${site}/_weird.pth`));
   // An unreadable path file is a warning and part of the key, not a silent exit.
   if (process.getuid?.() !== 0) {
     const bad = put(`${site}/zz-bad.pth`, '/x\n'); fs.chmodSync(bad, 0);
