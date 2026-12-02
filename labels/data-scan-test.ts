@@ -14,7 +14,7 @@ const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 // not (G4, S8). Candidates are found with one greedy pattern and judged in code, so a line of many `sk-`
 // starts is scanned once (S2).
 function isSkKey(text: string): boolean {
-  for (const m of text.matchAll(/\bsk-(?!ant-)([A-Za-z0-9_-]{20,})/g))
+  for (const m of text.matchAll(/(?<![A-Za-z0-9])sk-(?!ant-)([A-Za-z0-9_-]{20,})/g))
     if (m[1].split(/[_-]/).some((run) => run.length >= 16 && /\d/.test(run) && /[A-Za-z]/.test(run))) return true;
   return false;
 }
@@ -22,12 +22,14 @@ const skKey = { test: isSkKey };
 export const LEAKS: [string, { test: (text: string) => boolean }][] = [
   ['home path', /(?:\/home\/[A-Za-z0-9._-]+\/|\/Users\/[A-Za-z0-9._-]+\/|[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9._-]+|\/root\/)/],
   ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['AWS key id', /\bAKIA[0-9A-Z]{16}\b/],
-  ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/],
-  ['API key', /\b(?:sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,})\b/],
+  ['AWS key id', /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}\b/],
+  ['GitHub token', /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/],
+  ['API key', /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,})\b/],
   ['API key', skKey],
 ];
-export const leaksIn = (text) => [...new Set(LEAKS.filter(([, re]) => re.test(text)).map(([name]) => name))];
+// A key starts after anything but a letter or digit (`MY_sk-…` too), and a JSON string's escaped newline, tab or
+// return reads as the whitespace it stands for: the committed files are raw JSON text.
+export const leaksIn = (raw) => { const text = raw.replace(/\\[nrt]/g, ' '); return [...new Set(LEAKS.filter(([, re]) => re.test(text)).map(([name]) => name))]; };
 
 let n = 0;
 const check = (name, ok, detail = '') => { n++; if (!ok) { console.error(`FAIL ${name}${detail ? `: ${detail}` : ''}`); process.exitCode = 1; } };
@@ -53,6 +55,13 @@ for (const [shape, key] of [['classic', ['sk', body('aB3', 48)]], ['project', ['
   const b64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const missed = Array.from({ length: 200 }, () => ['sk', 'proj', Array.from({ length: 150 }, () => b64[Math.floor(rnd() * 64)]).join('')].join('-')).filter((k) => !leaksIn(k).includes('API key'));
   check('scan: 200 realistic project keys are all caught', missed.length === 0);
+}
+// a key right after a JSON string's escaped newline or tab, or glued to a name with `_`, is still a key
+{
+  const keys: [string, string][] = [['API key', ['sk', 'proj', `${body('A7', 20)}_${body('b2', 20)}`].join('-')], ['API key', ['sk', 'ant', 'api03', body('e', 30)].join('-')],
+    ['AWS key id', `AKIA${body('Q7', 16)}`], ['GitHub token', `ghp_${body('a1', 36)}`], ['API key', `AIza${body('x9', 35)}`]];
+  for (const [kind, key] of keys) for (const before of ['\\n', '\\t', '\\r', 'MY_'])
+    check(`scan: ${kind} after ${before}`, leaksIn(JSON.stringify({ evidence: `export KEY` }).slice(0, -2) + before + key + '"}').includes(kind));
 }
 check('scan: a short sk- word is not a key', leaksIn('use sk-learn and a task-queue-with-a-long-hyphenated-name-xxxxxxxxxxxx').length === 0);
 for (const slug of ['sk-learn-compatible-estimator-wrapper-class', 'sk-learn-compatible-estimator-wrapper-class-with-extra-words-appended', 'sk-learn-compatible', 'sk-this-is-just-a-very-long-hyphenated-identifier-name',
