@@ -14,7 +14,8 @@ All notable changes to this project are recorded here. The format follows
   each Go repository; `CGQA_CGR_GO_FRONTEND=treesitter` reproduces the earlier runs, and the manifest's
   versions record both. code-graph-rag's Go rows (mux, cobra) change, and fixture `g1-go-new-receiver`
   replays as FIXED instead of CHANGED. scip-go uses `go/types` too, so with the checker on those rows are
-  not independent of the oracle.
+  not independent of the oracle. With `CGQA_CGR_GO_FRONTEND=treesitter` nothing reads that cache, so
+  `tools/repro.ts` skips filling it.
 - The Docker image installs codebase-memory-mcp 0.12.1 and code-review-graph 2.4.0 at `tools/setup.sh`'s pins, and
   `tools/repro.ts --subjects` adds them to a dev run (#109, wiring). The default and every canonical table stay
   codegraph and code-graph-rag. A set must include both; with others added it gives development tables, and the

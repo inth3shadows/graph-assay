@@ -123,8 +123,9 @@ try {
       run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
     }
     // code-graph-rag's Go type checker runs offline: fetch the repo's modules into its cache first, from
-    // a copy of go.mod and go.sum so the indexed checkout is not touched.
-    if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE) {
+    // a copy of go.mod and go.sum so the indexed checkout is not touched. With the checker off
+    // (CGQA_CGR_GO_FRONTEND=treesitter) nothing reads the cache, so the download is skipped.
+    if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') {
       const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
       for (const f of ['go.mod', 'go.sum']) if (fs.existsSync(path.join(dirs[i], f))) fs.copyFileSync(path.join(dirs[i], f), path.join(mod, f));
       run('go', ['mod', 'download', 'all'], `gomod-${r.name}`, { cwd: mod, extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod' } });
