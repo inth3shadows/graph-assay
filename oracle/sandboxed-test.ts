@@ -1,12 +1,13 @@
-// oracle/sandboxed.ts and the indexer scripts that use it (#8): option parsing, the environment and exit
-// status passed through (backend none, hermetic), every SCIP indexer in run.sh and scip-python.sh run
-// through it, scip-java's container hardened and pinned, and scip-python-env.py still scip-python's own.
+// oracle/sandboxed.ts and the indexer scripts that use it (#8): option parsing, bubblewrap's mounts, the
+// environment and exit status passed through (backend none, hermetic), every SCIP indexer in run.sh and
+// scip-python.sh run through it, and scip-java's container hardened and pinned. Where bwrap works, a real
+// run sees no network, no session bus and none of $HOME but what it was given.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { config } from '../lib/config.ts';
-import { parse } from './sandboxed.ts';
+import * as os from 'node:os';
+import { bwrapArgs, parse } from './sandboxed.ts';
 
 const here = import.meta.dirname;
 let n = 0;
@@ -15,7 +16,8 @@ const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    
 check('parse: mounts resolved, K=V environment, memory, the indexer after `--`', () => {
   const o = parse(['--ro', 'a', '--rw', '/w', '--env', 'GOFLAGS=', '--env', 'X=a=b', '--memory', '8g', '--nice', '--', '/bin/x', '--ro', 'y']);
   assert.deepEqual(o.ro, [path.resolve('a')]); assert.deepEqual(o.rw, ['/w']);
-  assert.deepEqual(o.env, { GOFLAGS: '', X: 'a=b' }); assert.equal(o.memory, '8g'); assert.equal(o.nice, true);
+  assert.deepEqual(o.env, { GOFLAGS: '', X: 'a=b' }); assert.equal(o.memory, '8G'); assert.equal(o.nice, true);
+  assert.equal(parse(['--memory', '16G', '--', '/bin/x']).memory, '16G');
   assert.deepEqual(o.argv, ['/bin/x', '--ro', 'y']);
 });
 
@@ -25,11 +27,27 @@ check('parse: refuses an unknown option, a missing value, `=V` and an indexer no
   assert.throws(() => parse(['--env', '=v', '--', '/bin/x']), /--env takes K=V/);
   assert.throws(() => parse(['--', 'x']), /absolute path/);
   assert.throws(() => parse(['--ro', '/a']), /absolute path/);
+  for (const m of ['16x', '0', '--privileged', '1.5g']) assert.throws(() => parse(['--memory', m, '--', '/bin/x']), /--memory takes a size/);
+});
+
+check('bwrap: the host read-only, /tmp, /run and $HOME empty, given paths (and their real paths) bound back, parents first', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-bwrap-')));
+  try {
+    fs.mkdirSync(path.join(tmp, 'repo', 'out'), { recursive: true }); fs.symlinkSync(path.join(tmp, 'repo'), path.join(tmp, 'link'));
+    const a = bwrapArgs({ ro: [path.join(tmp, 'link'), '/', path.dirname(os.homedir()), os.homedir(), '/missing'], rw: [path.join(tmp, 'repo', 'out')], cwd: tmp }, ['/bin/x']);
+    const s = a.join(' ');
+    assert.ok(s.startsWith(`--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs ${os.homedir()} `), s);
+    for (const f of ['--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', `--chdir ${tmp} -- /bin/x`]) assert.ok(s.includes(f), f);
+    // the link and its target read-only, the output dir inside the target writable, after it; $HOME, its
+    // parents and a missing path never bound (they would undo the hiding, or fail)
+    const binds = a.flatMap((x, i) => (x === '--ro-bind' || x === '--bind') && i > 2 ? [`${x} ${a[i + 1]}`] : []);
+    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'link')}`, `--ro-bind ${path.join(tmp, 'repo')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 check('the indexer gets PATH, locale and the given --env only, and its exit status; stderr names the isolation', () => {
   const r = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--env', 'GIVEN=1', '--', '/bin/sh', '-c', 'echo "$GIVEN:${GA_SECRET:-none}:${PATH:+path}"; exit 3'],
-    { encoding: 'utf8', env: { PATH: process.env.PATH, GA_SECRET: 'x', GRAPH_ASSAY_ISOLATION: 'none' } });
+    { encoding: 'utf8', env: { PATH: process.env.PATH, GA_SECRET: 'x', GRAPH_ASSAY_INDEX_ISOLATION: 'none' } });
   assert.equal(r.status, 3, r.stderr);
   assert.equal(r.stdout.trim(), '1:none:path');
   assert.match(r.stderr, /indexer isolation: none/);
@@ -45,24 +63,30 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
     assert.match(hits[0], /sandboxed(\.ts"?|\[@\]})/, `${re} runs outside the sandbox`);
     assert.match(hits[0], /--output "\$(w\/scip-out|box\/out)\/index\.scip"/, `${re} writes outside its own output dir`);
   }
+  // the host never moves what the indexer left unless it is a plain file (a planted link would be followed)
+  assert.equal(lines.filter((l) => /\[ ! -L "\$(f|box\/out\/index\.scip)" \]/.test(l)).length, 2);
 });
+
+// A real run, where bubblewrap works (not in CI): no network, no session bus, nothing of $HOME but the given.
+if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status === 0) {
+  check('bwrap (real): no network, no session bus, an empty $HOME and /run, a given dir readable', () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.ga-bwrap-')));
+    try {
+      fs.writeFileSync(path.join(tmp, 'given'), 'ok');
+      const script = 'cat given; echo; ls -A /run | wc -l; ls -A ~ | wc -l; echo "${DBUS_SESSION_BUS_ADDRESS:-nobus}"; (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null && echo net || echo nonet';
+      const r = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--ro', tmp, '--', '/bin/bash', '-c', script],
+        { cwd: tmp, encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_INDEX_ISOLATION: 'bwrap' } });
+      assert.equal(r.status, 0, r.stderr);
+      // $HOME holds only the bound dir's mount point
+      assert.deepEqual(r.stdout.trim().split('\n').map((x) => x.trim()), ['ok', '0', '1', 'nobus', 'nonet']);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+} else console.log('skip  bwrap (real): bubblewrap does not run here');
 
 check('scip-java runs without capabilities or new privileges, with bounded processes and memory, from a digest-pinned image', () => {
   const s = commands('scip-java.sh').join('\n');
   for (const f of ['--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096', '--memory "$mem" --memory-swap "$mem"']) assert.ok(s.includes(f), f);
   assert.match(s, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
 });
-
-// The probe is copied from the installed scip-python; skipped where the tools are not installed (CI).
-const dist = path.join(config.tools, 'node_modules', '@sourcegraph', 'scip-python', 'dist', 'scip-python.js');
-if (fs.existsSync(dist)) {
-  check('scip-python-env.py is the installed scip-python\'s own package probe, below its header', () => {
-    const m = /s="(#!\/usr\/bin\/env python3\\nimport sys[\s\S]*?)";a\.writeFileSync/.exec(fs.readFileSync(dist, 'utf8'));
-    assert.ok(m, 'the probe script is no longer where scip-python kept it: re-check --environment (#8)');
-    const theirs: string = JSON.parse(`"${m![1]}"`);
-    const ours = fs.readFileSync(path.join(here, 'scip-python-env.py'), 'utf8').split('\n').filter((l, i) => i === 0 || !l.startsWith('# ')).join('\n');
-    assert.equal(ours, theirs);
-  });
-} else console.log('skip  scip-python-env.py against scip-python (no tools install)');
 
 console.log(`${n}/${n} sandboxed checks`);

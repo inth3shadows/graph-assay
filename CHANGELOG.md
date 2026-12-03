@@ -7,16 +7,19 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Security
-- The SCIP indexers run isolated (#8). scip-typescript, scip-go and scip-python go through the subjects'
-  `lib/sandbox.ts` backends (`oracle/sandboxed.ts`): no network, and in the container only the copy, its
-  dependencies and the tool readable, a fresh output dir and HOME writable, and a memory limit
-  (`ORACLE_INDEX_MEMORY`, default 16g). scip-go reads Go modules offline from `ORACLE_GOMODCACHE`, filled
-  by `go mod download` on the host with `GOTOOLCHAIN=local`; scip-python gets its package list from the
-  host as `--environment` (`oracle/scip-python-env.py`, scip-python's own probe). scip-java's container
-  drops all capabilities, sets no-new-privileges, bounds processes and memory, and its image is pinned by
-  digest. The indexes are unchanged: on a TypeScript, a Python (with a `.venv` and a path file), a Go (with
-  a module dependency) and a Maven test repository, every document, occurrence and symbol matches the
-  unsandboxed run. Every cached SCIP index is re-made once, since `scip-python.sh` is part of the cache key.
+- The SCIP indexers run isolated (#8). scip-typescript, scip-go and scip-python go through
+  `oracle/sandboxed.ts`: bubblewrap over the host filesystem read-only, with `$HOME`, `/tmp` and `/run`
+  empty but for the paths each needs, no network, and a memory limit (`ORACLE_INDEX_MEMORY`, default 16g)
+  in a systemd user scope; else `unshare -rn`; else unisolated with a warning. scip-go reads Go modules
+  offline from `ORACLE_GOMODCACHE`, filled by `go mod download` on the host with `GOTOOLCHAIN=local`. The
+  host writes scip-typescript's inferred tsconfig for a plain-JS project. scip-java's container drops all
+  capabilities, sets no-new-privileges, bounds processes and memory, and its image is pinned by digest.
+  The indexes are unchanged: on nine test repositories (TS with a typed dependency, workspace links in
+  `node_modules`, plain JS; Python with and without a `.venv`, a path file, a path file through a link;
+  Go with a module dependency and with cgo) and a Maven project, every document, occurrence and symbol
+  matches the unsandboxed run. A first version on the subjects' docker image changed four of them (no gcc,
+  no host Python, dangling workspace links, a read-only repo for the inferred tsconfig) and was dropped.
+  Every cached SCIP index is re-made once, since `scip-python.sh` is part of the cache key.
 
 ### Added
 - Fixtures for colbymchenry/codegraph#3607 (five calls on DOM values the project extends that #3524 stopped

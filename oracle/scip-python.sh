@@ -5,8 +5,9 @@
 # package's imports resolve instead of becoming unresolved locals. A clone has no
 # .venv (it is untracked): run.sh gives the source checkout's as the third argument.
 # The venv is read in place, never copied or linked among the indexed files.
-# scip-python runs under the subjects' isolation (oracle/sandboxed.ts; SECURITY.md): no network, and under
-# docker only the copy, the venv, the directories its path files name and the tool's install readable.
+# scip-python runs isolated (oracle/sandboxed.ts; SECURITY.md): under bwrap the host's Python, pip and
+# packages read-only, no network, and of $HOME and /tmp only the copy, the venv, the directories its path
+# files name, the user's site-packages and the tool's install readable.
 # Usage: scip-python.sh <repo dir> <out.scip> [venv dir]
 set -euo pipefail
 repo=$(cd "$1" && pwd)
@@ -16,12 +17,16 @@ qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
 work=$(mktemp -d -p "${TMPDIR:-/tmp}" scip-py.XXXXXX)
 box=$(mktemp -d -p "${TMPDIR:-/tmp}" scip-py-box.XXXXXX)
-trap 'rm -rf "${work:?}" "${box:?}"' EXIT
-mkdir "$box/out" "$box/home"
+trap 'chmod -R u+rwx "${box:?}" 2>/dev/null; rm -rf "${work:?}" "${box:?}"' EXIT
+mkdir "$box/out"
 node_bin=$(command -v node); node_bin=$(cd "$(dirname "$node_bin")" && pwd -P)/$(basename "$node_bin")
-# what pyright reads besides the copy: the venv and the directories its path files name (a system
-# directory stays the image's own)
-ro=(--ro "$work" --ro "$tools" --ro "$box/environment.json")
+# what scip-python reads besides the copy: the venv, the directories its path files name, the first pip3 and
+# python3 on PATH (it asks them which packages are installed) and the user's site-packages
+ro=(--ro "$work" --ro "$tools" --ro "$HOME/.local/lib")
+for c in pip3 pip python3 python; do
+  p=$(command -v "$c") || continue
+  ro+=(--ro "$(dirname "$p")" --ro "$(cd "$(dirname "$p")" && cd "$(dirname "$(readlink -f "$p")")/.." && pwd -P)")
+done
 (cd "$repo" && git ls-files -z) | rsync -a --from0 --files-from=- "$repo/" "$work/"
 venv_line='' extra='"src", "."'
 if [ -d "$venv" ]; then
@@ -38,8 +43,8 @@ if [ -d "$venv" ]; then
       case $p in ''|'#'*|import*) continue ;; esac
       case $p in /*) ;; *) p=$(dirname "$f")/$p ;; esac
       [ -d "$p" ] || continue
+      ro+=(--ro "$p")
       p=$(cd "$p" 2>/dev/null && pwd -P) || continue
-      case $p in /|/bin|/bin/*|/sbin|/sbin/*|/lib|/lib/*|/lib64|/lib64/*|/usr|/usr/*|/etc|/etc/*|/tmp) ;; *) ro+=(--ro "$p") ;; esac
       case "$p/" in "$root/"?*) ;; *) continue ;; esac
       rel=${p#"$root"/}
       case $rel in *'"'*|*'\'*) continue ;; esac
@@ -51,14 +56,7 @@ cat > "$work/pyrightconfig.json" <<EOF
 { $venv_line "extraPaths": [$extra] }
 EOF
 cd "$work"
-# scip-python asks the first pip3 (or pip) and python3 (or python) on PATH which packages are installed:
-# that runs here, on the host, with its own script, and the sandboxed indexer reads the answer (--environment).
-pip=$(command -v pip3 || command -v pip) || { echo "scip-python.sh: no pip3 or pip on PATH (scip-python needs one)" >&2; exit 1; }
-py=$(command -v python3 || command -v python) || { echo "scip-python.sh: no python3 or python on PATH" >&2; exit 1; }
-listed=$("$pip" list --format=json) || { echo "scip-python.sh: $pip list failed" >&2; exit 1; }
-names=()
-while IFS= read -r n; do names+=("$n"); done < <(printf '%s' "$listed" | node -e 'for (const p of JSON.parse(require("fs").readFileSync(0, "utf8"))) console.log(p.name)')
-(cd "$box" && "$py" "$qa/oracle/scip-python-env.py" ${names[@]+"${names[@]}"} > "$box/environment.json")
-node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" "${ro[@]}" --rw "$box/out" --rw "$box/home" --env "HOME=$box/home" -- \
-  "$node_bin" "$tools/node_modules/.bin/scip-python" index . --project-name "$(basename "$repo")" --project-version 0 --environment "$box/environment.json" --output "$box/out/index.scip"
+node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" "${ro[@]}" --rw "$box/out" -- \
+  "$node_bin" "$tools/node_modules/.bin/scip-python" index . --project-name "$(basename "$repo")" --project-version 0 --output "$box/out/index.scip"
+{ [ -f "$box/out/index.scip" ] && [ ! -L "$box/out/index.scip" ]; } || { echo "scip-python.sh: no SCIP index (or not a plain file)" >&2; exit 1; }
 mv "$box/out/index.scip" "$out"

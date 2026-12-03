@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The stand-in scip-python records each run outside any sandbox mount; isolation is sandboxed-test.ts's.
-process.env.GRAPH_ASSAY_ISOLATION = 'none';
+process.env.GRAPH_ASSAY_INDEX_ISOLATION = 'none';
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-venv-')));
 try {
   const put = (f: string, t = '', mode = 0o644) => { const p = path.join(tmp, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, { mode }); return p; };
