@@ -1,0 +1,12 @@
+{
+ "issue": 3607,
+ "note": "#3607 variant: a JS local starts as a canvas and is reassigned a project value before the call; only the declaration is read, so the call no longer links.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "run",
+   "kind": "calls",
+   "to": "viewport.js:Viewport::translate"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+interface HTMLCanvasElement { snapshot(): string }

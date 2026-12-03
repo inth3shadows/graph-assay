@@ -1,0 +1,12 @@
+{
+ "issue": 3607,
+ "note": "Since #3524 (first bad 6fcc19ba), a method the project declares on a DOM type through a global augmentation is not linked from a call on document.createElement('canvas').",
+ "wrong": [],
+ "right": [
+  {
+   "from": "run",
+   "kind": "calls",
+   "to": "global.d.ts:HTMLCanvasElement::snapshot"
+  }
+ ]
+}

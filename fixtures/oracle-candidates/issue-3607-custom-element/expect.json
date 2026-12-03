@@ -1,0 +1,12 @@
+{
+ "issue": 3607,
+ "note": "#3607 variant: a custom element registered with customElements.define and HTMLElementTagNameMap; the call on document.createElement('my-panel') no longer links its class's method.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "run",
+   "kind": "calls",
+   "to": "panel.ts:Panel::launch"
+  }
+ ]
+}

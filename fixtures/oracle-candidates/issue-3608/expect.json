@@ -1,0 +1,18 @@
+{
+ "issue": 3608,
+ "note": "A canvas context chained straight onto a same-file factory call (createCanvas().getContext('2d')!) still takes the one-method guess #3524 stopped for the held-in-local form; predates #3524.",
+ "wrong": [
+  {
+   "from": "run",
+   "kind": "calls",
+   "to": "viewport.ts:Viewport::translate"
+  }
+ ],
+ "right": [
+  {
+   "from": "run",
+   "kind": "calls",
+   "to": "use.ts:createCanvas"
+  }
+ ]
+}

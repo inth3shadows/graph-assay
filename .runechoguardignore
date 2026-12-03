@@ -10,3 +10,7 @@ createInstance
 zz
 # An interface method in a Go self-test source (oracle/test/go-composite-literal-types/main.go).
 M
+# Methods the #3607/#3608 repros declare but never call by bare name (fixtures/oracle-candidates/issue-3607*, issue-3608).
+launch
+translate
+getRepo

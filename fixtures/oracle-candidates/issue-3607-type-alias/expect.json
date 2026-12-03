@@ -1,0 +1,12 @@
+{
+ "issue": 3607,
+ "note": "#3607 variant: a factory declared to return a type alias of a project class; the call on what the class's method returns no longer links.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "run",
+   "kind": "calls",
+   "to": "svc.ts:Repo::save"
+  }
+ ]
+}
