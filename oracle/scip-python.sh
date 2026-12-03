@@ -15,8 +15,11 @@ out=$2
 venv=${3:-$repo/.venv}
 qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
-# under TMPDIR, or /tmp when TMPDIR is somewhere the sandbox never binds (/run, /proc, /dev, /sys)
-tmp=${TMPDIR:-/tmp}; case "$tmp/" in /run/*|/var/run/*|/proc/*|/dev/*|/sys/*) tmp=/tmp ;; esac
+# under TMPDIR (its real path), or /tmp when TMPDIR is relative, missing, or somewhere the sandbox never
+# binds (/run, /proc, /dev, /sys)
+tmp=/tmp
+case ${TMPDIR:-} in /*) if t=$(cd "$TMPDIR" 2>/dev/null && pwd -P); then tmp=$t; fi ;; esac
+case "$tmp/" in /run/*|/var/run/*|/proc/*|/dev/*|/sys/*) tmp=/tmp ;; esac
 work=$(mktemp -d -p "$tmp" scip-py.XXXXXX)
 box=$(mktemp -d -p "$tmp" scip-py-box.XXXXXX)
 trap 'chmod -R u+rwx "${box:?}" 2>/dev/null; rm -rf "${work:?}" "${box:?}"' EXIT

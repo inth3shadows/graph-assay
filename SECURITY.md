@@ -58,7 +58,7 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   failed one (a private module) is a warning, as before, and scip-go loads what it can. When the
   repository tracks a go.mod, go.sum, go.work or go.work.sum as a link, nothing is downloaded and the
   host's toolchain is used, so no file is read or written through it; likewise (checked by reading the files as text, no go command run) when a go.work `use` or a
-  local `replace` names a directory outside the repository; the go files the download changed
+  local `replace` names a directory outside the repository (a quoted path go would decode differently counts as outside), and go reads only the repository's own go.work (`GOWORK`); the go files the download changed
   are put back as committed. Go keeps its own caches as for any go command (the checksum database under
   `GOPATH`, telemetry counters under `~/.config/go`). The interpreters scip-python consults are asked for their prefixes with
   `-I -S`, so no path file's code runs on the host.

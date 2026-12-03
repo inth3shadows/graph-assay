@@ -203,19 +203,20 @@ elif [ "$lang" = go ]; then
   gofiles=(':(glob)**/go.mod' ':(glob)**/go.sum' ':(glob)**/go.work' ':(glob)**/go.work.sum')
   # awk reads all of git's output (exiting early would SIGPIPE git and fail the pipeline under pipefail)
   linked=$(git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000" && !s { s = $0 } END { print s }')
-  # a go.work `use` or a local `replace` outside the copy would be read (and its modules fetched) on the host too
   # a go.work `use` or a local `replace` outside the copy would be read (and its modules fetched) on the
   # host too; read as text (oracle/go-outside.ts), no go command run, and only when no go file is a link
-  outside=; [ -n "$linked" ] || outside=$(node "$qa/oracle/go-outside.ts" .)
+  outside=; [ -n "$linked" ] || outside=$(node "$qa/oracle/go-outside.ts" .) || { echo "$name: checking go.work and replace paths FAILED"; exit 1; }
+  # only the repository's own go.work (none in a parent dir, none from the environment), on the host and inside
+  if [ -f go.work ]; then gowork=$PWD/go.work; else gowork=off; fi
   if [ -n "$linked" ] || [ -n "$outside" ]; then
     if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names $outside, outside the repository"; fi
     echo "$name: $why; modules not downloaded, the host's toolchain"
-    goroot=$(GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
+    goroot=$(GOWORK=$gowork GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
   else
-    goroot=$(GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
+    goroot=$(GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
       || { echo "$name: go env GOROOT FAILED (is go on PATH? the toolchain go.mod asks for?)"; logtail "$w/gomod.log"; exit 1; }
     if [ -f vendor/modules.txt ]; then :
-    elif ! GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; then
+    elif ! GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; then
       echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"
     fi
   fi
@@ -223,7 +224,7 @@ elif [ "$lang" = go ]; then
   while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(git ls-files -o -z -- "${gofiles[@]}")
   "${sandboxed[@]}" --ro "$goroot" --ro "$gomod" \
     --env "PATH=$goroot/bin:$PATH" --env "GOMODCACHE=$gomod" \
-    --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= -- \
+    --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= --env "GOWORK=$gowork" -- \
     "$tools/scip-go" --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-go FAILED"; logtail "$w/scip.log"; exit 1; }
   take_scip scip-go "$w/scip-out/index.scip"

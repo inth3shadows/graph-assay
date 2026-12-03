@@ -12,8 +12,9 @@ All notable changes to this project are recorded here. The format follows
   as the kernel walks it, and every hidden link on the way is made again inside the sandbox, so a
   `node_modules` link or path file through a symlinked directory resolves as on the host. Go modules are
   not downloaded on the host when a go.work `use` or a local `replace` (in go.work, go.mod or a used module) points outside the repository, read from the files as text (`oracle/go-outside.ts`). scip-typescript gets the overlay only when it writes a tsconfig.
-  `$HOME` reached through a symlink is hidden at its real path. scip-python's temp dirs live under
-  `/tmp`, whatever TMPDIR says.
+  `$HOME` reached through a symlink is hidden at its real path. scip-python's temp dirs fall back to
+  `/tmp` when TMPDIR is relative or (through links too) under `/run`, `/proc`, `/dev` or `/sys`. The host
+  go commands and scip-go read only the repository's own go.work (`GOWORK`).
 - The SCIP indexers run isolated (#8). scip-typescript, scip-go and scip-python go through
   `oracle/sandboxed.ts`: bubblewrap over the host filesystem read-only, with `$HOME`, `/tmp` and `/run`
   empty but for the paths each needs, no network, and a memory limit (`ORACLE_INDEX_MEMORY`, default 16g)

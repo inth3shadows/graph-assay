@@ -120,6 +120,19 @@ check('go-outside: a go.work use, or a local replace in go.work, go.mod or a use
     w('go.work', `go 1.22\nuse .\nreplace x => ${out}\n`); assert.equal(goOutside(repo), out);
     w('go.work', 'go 1.22\nuse ./sub\n'); w('sub/go.mod', 'module s\nreplace x => ../../outside\n'); assert.equal(goOutside(repo), '../../outside');
     fs.rmSync(path.join(repo, 'sub', 'go.mod')); fs.symlinkSync(out, path.join(repo, 'lnk')); w('go.work', 'use ./lnk\n'); assert.equal(goOutside(repo), './lnk');
+    // quoted paths as go reads them (round 2): `//` inside quotes is no comment, a space stays, an escape fails closed
+    fs.mkdirSync(path.join(tmp, 'out side'));
+    w('go.work', `go 1.22\nuse .\nuse "${out}//"\n`); assert.equal(goOutside(repo), `${out}//`);
+    w('go.work', 'go 1.22\nuse .\nreplace "x" => "../out side" // a comment\n'); assert.equal(goOutside(repo), '../out side');
+    w('go.work', 'go 1.22\nuse .\nreplace x => `../outside`\n'); assert.equal(goOutside(repo), '../outside');
+    for (const e of ['use "\\x2fetc"', 'use "../o\\x75tside"', 'replace x => "\\x2fetc"', 'use "../outside'])
+      assert.match(goOutside((w('go.work', `go 1.22\n${e}\n`), repo)) ?? '', /escape/, e);
+    w('go.work', 'go 1.22\r\nuse (\r\n\t. // here\r\n\t"./sub"\r\n)\r\n'); assert.equal(goOutside(repo), undefined);
+    // a link loop is not proven inside: it counts as outside
+    fs.symlinkSync('loop2', path.join(repo, 'loop1')); fs.symlinkSync('loop1', path.join(repo, 'loop2'));
+    w('go.work', 'use ./loop1\n'); assert.equal(goOutside(repo), './loop1');
+    // linear in the file: a long run of `/` before a CR (quadratic for a `//.*$` regex)
+    w('go.work', `go 1.22\n${'/'.repeat(200000)}\rx\n`); const t0 = Date.now(); goOutside(repo); assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
