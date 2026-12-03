@@ -53,6 +53,7 @@ if [ -d "$venv" ]; then
       case $p in ''|'#'*|import*) continue ;; esac
       case $p in /*) ;; *) p=$(dirname "$f")/$p ;; esac
       [ -d "$p" ] || continue
+      p=$(readlink -m -- "$(dirname "$p")")/$(basename "$p")
       ro+=(--ro-extra "$p")
       p=$(cd "$p" 2>/dev/null && pwd -P) || continue
       case "$p/" in "$root/"?*) ;; *) continue ;; esac

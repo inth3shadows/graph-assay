@@ -12,8 +12,8 @@ All notable changes to this project are recorded here. The format follows
   empty but for the paths each needs, no network, and a memory limit (`ORACLE_INDEX_MEMORY`, default 16g)
   in a systemd user scope; else `unshare -rn`; else unisolated with a warning. scip-go reads Go modules
   offline from `ORACLE_GOMODCACHE`, filled by `go mod download` on the host with the toolchain go.mod asks
-  for. scip-typescript writes a plain-JS project's inferred tsconfig into the throwaway copy, the only
-  repository path it may write. Nothing that is or leads to `$HOME`, `/tmp`, `/run`, `/proc`, `/dev` or
+  for. scip-typescript writes a plain-JS project's inferred tsconfig into a throwaway overlay of the copy;
+  the copy itself is never writable. Nothing that is or leads to `$HOME`, `/tmp`, `/run`, `/proc`, `/dev` or
   `/sys` is ever bound into the sandbox, and nothing in a dot-dir of `$HOME` that a `node_modules` link or a
   path file names. scip-java's container drops all
   capabilities, sets no-new-privileges, bounds processes and memory, and its image is pinned by digest.

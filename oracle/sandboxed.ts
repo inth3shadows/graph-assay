@@ -10,8 +10,10 @@
 // This is the pattern of modelbench's bench/review/sandbox.py. On Ubuntu 24.04 bwrap needs an AppArmor
 // profile that grants it user namespaces (SECURITY.md).
 //
-//   node oracle/sandboxed.ts [--ro P]... [--ro-extra P]... [--rw P]... [--env K=V]... [--memory 16g] [--nice] -- /abs/exe args...
+//   node oracle/sandboxed.ts [--ro P]... [--ro-extra P]... [--rw P]... [--overlay P]... [--env K=V]... [--memory 16g] [--nice] -- /abs/exe args...
 //
+// --overlay P: writable inside the sandbox, every write thrown away when it ends (bwrap >= 0.10's
+// --tmp-overlay); the host's P never changes. Under unshare or none the indexer writes P itself.
 // --ro-extra is for a path the repository or its installed packages name (a node_modules link's target, a
 // .pth line): it is not bound when its real path lies in a dot-dir directly under $HOME (~/.ssh, ~/.config).
 // No path is bound that is, or leads to, $HOME, /tmp, an ancestor of either, or anything under /run, /proc,
@@ -31,7 +33,7 @@ export const BACKENDS = ['bwrap', 'unshare', 'none'] as const;
 export type Backend = (typeof BACKENDS)[number];
 
 export function parse(args: string[]) {
-  const o = { ro: [] as string[], extra: [] as string[], rw: [] as string[], env: {} as Record<string, string>, memory: undefined as string | undefined, nice: false, argv: [] as string[] };
+  const o = { ro: [] as string[], extra: [] as string[], rw: [] as string[], overlay: [] as string[], env: {} as Record<string, string>, memory: undefined as string | undefined, nice: false, argv: [] as string[] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const val = () => { const v = args[++i]; if (v === undefined) throw new Error(`${a} needs a value`); return v; };
@@ -39,10 +41,11 @@ export function parse(args: string[]) {
     else if (a === '--ro') o.ro.push(path.resolve(val()));
     else if (a === '--ro-extra') o.extra.push(path.resolve(val()));
     else if (a === '--rw') o.rw.push(path.resolve(val()));
+    else if (a === '--overlay') o.overlay.push(path.resolve(val()));
     else if (a === '--env') { const v = val(); const eq = v.indexOf('='); if (eq < 1) throw new Error(`--env takes K=V; got ${v}`); o.env[v.slice(0, eq)] = v.slice(eq + 1); }
     else if (a === '--memory') {
       // the sizes docker's --memory takes too (scip-java gets the same value): 16g, 16G, 16gb, 1t
-      const m = /^([1-9][0-9]*)([kmgt]?)b?$/i.exec(val()); if (!m) throw new Error(`--memory takes a size such as 16g; got ${args[i]}`);
+      const m = /^([1-9][0-9]*)([kmgt])b?$/i.exec(val()); if (!m) throw new Error(`--memory takes a size such as 16g; got ${args[i]}`);
       o.memory = m[1] + m[2].toUpperCase();
     }
     else if (a === '--nice') o.nice = true;
@@ -60,7 +63,7 @@ export function backend(): Backend {
     return forced as Backend;
   }
   // the probe is the real run's sandbox, so a host where only part of bwrap works (no new procfs) falls back
-  if (works(['bwrap', ...bwrapArgs({ ro: [], rw: [], cwd: '/' }, ['true'])])) return 'bwrap';
+  if (works(['bwrap', ...bwrapArgs({ ro: [], rw: [], overlay: ['/usr'], cwd: '/' }, ['true'])])) return 'bwrap';
   if (works(['unshare', '-rn', 'true'])) return 'unshare';
   return 'none';
 }
@@ -68,7 +71,7 @@ export function backend(): Backend {
 const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
 const under = (p: string, d: string) => p === d || p.startsWith(d === '/' ? '/' : `${d}/`);
 /** Kept empty in the sandbox: binding one of these back, or an ancestor of one, would undo that. */
-const hiddenRoots = () => [os.homedir(), '/tmp'];
+const hiddenRoots = () => [...new Set([os.homedir(), real(os.homedir()), '/tmp', real('/tmp')])];
 /** Never bound, whatever names them: the session bus and the docker socket live under /run; /proc, /dev
  * and /sys are the sandbox's own. */
 const NEVER = ['/run', '/var/run', '/proc', '/dev', '/sys'];
@@ -79,37 +82,42 @@ export function refusal(p: string, extra = false): string | undefined {
     if (hiddenRoots().some((h) => under(h, q))) return `${q} is $HOME, /tmp or an ancestor`;
     if (NEVER.some((n) => under(q, n))) return `${q} is under ${NEVER.find((n) => under(q, n))}`;
   }
-  const rel = path.relative(os.homedir(), real(p));
-  if (extra && !rel.startsWith('..') && rel.startsWith('.')) return `${real(p)} is in a dot-dir of $HOME`;
+  const first = path.relative(real(os.homedir()), real(p)).split(path.sep)[0];
+  if (extra && first !== '..' && first.startsWith('.')) return `${real(p)} is in a dot-dir of $HOME`;
   return undefined;
 }
 export const bindable = (p: string) => refusal(p) === undefined;
 
 /** bubblewrap's arguments: the host read-only, $HOME, /tmp and /run empty, then each given path bound back
  * (parents before children, writable ones writable). A path reached through a link is bound at its real
- * path, and at the link's own path too where that would otherwise be hidden (under $HOME or /tmp, and in
- * no other bound dir or bound link, whatever the order given); a link inside a bound dir already leads to
- * its bound target. Each path left out is pushed onto `dropped`. */
-export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; cwd: string }, argv: string[], dropped: string[] = []): string[] {
-  const binds = new Map<string, boolean>(); // path -> writable
-  const links: [string, boolean][] = [];
-  for (const [list, rw, extra] of [[o.ro, false, false], [o.extra ?? [], false, true], [o.rw, true, false]] as const) {
+ * path, and where the link itself would be hidden (under $HOME or /tmp, and in no bound dir, whatever the
+ * order given) it is made again as a link to that real path, so `..` through it resolves as on the host; a
+ * link inside a bound dir already leads to its bound target. Each path left out is pushed onto `dropped`. */
+type Mode = 0 | 1 | 2; // read-only, writable, a throwaway overlay
+export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; overlay?: string[]; cwd: string }, argv: string[], dropped: string[] = []): string[] {
+  const binds = new Map<string, Mode>();
+  const set = (p: string, m: Mode) => binds.set(p, Math.max(m, binds.get(p) ?? 0) as Mode);
+  const links: [string, Mode][] = [];
+  for (const [list, m, extra] of [[o.ro, 0, false], [o.extra ?? [], 0, true], [o.rw, 1, false], [o.overlay ?? [], 2, false]] as const) {
     for (const p of list) {
       const why = refusal(p, extra);
       if (why) { dropped.push(`${p} (${why})`); continue; }
       const r = real(p);
-      binds.set(r, rw || binds.get(r) === true);
-      if (r !== p) links.push([p, rw]);
+      set(r, m);
+      if (r !== p) links.push([p, m]);
     }
   }
-  // shallow links first, so one inside another bound link is seen as already shown
-  for (const [p, rw] of links.sort(([a], [b]) => a.split('/').length - b.split('/').length)) {
-    const shown = [...binds.keys()].some((b) => b !== p && under(p, b)) || !hiddenRoots().some((h) => under(p, h));
-    if (!shown) binds.set(p, rw || binds.get(p) === true);
+  // shallow links first, so one inside another remade link is seen as already shown
+  const made = new Map<string, string>(); // link path -> its real path
+  for (const [p] of links.sort(([a], [b]) => a.split('/').length - b.split('/').length)) {
+    const shown = [...binds.keys(), ...made.keys()].some((b) => b !== p && under(p, b)) || !hiddenRoots().some((h) => under(p, h));
+    if (!shown) made.set(p, real(p));
   }
   const ordered = [...binds].sort(([a], [b]) => a.split('/').length - b.split('/').length || (a < b ? -1 : a > b ? 1 : 0));
+  const flag = (p: string, m: Mode) => (m === 2 ? ['--overlay-src', p, '--tmp-overlay', p] : [m === 1 ? '--bind' : '--ro-bind', p, p]);
   return ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', os.homedir(),
-    ...ordered.flatMap(([p, rw]) => [rw ? '--bind' : '--ro-bind', p, p]),
+    ...ordered.flatMap(([p, m]) => flag(p, m)),
+    ...[...made].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([p, r]) => ['--symlink', r, p]),
     '--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', '--chdir', o.cwd, '--', ...argv];
 }
 

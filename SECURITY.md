@@ -37,8 +37,9 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     repository copy, the tool's install, packages a `node_modules` links to outside the checkout (not a
     link the repository tracks) and, for Python, the `.venv`, the directories its path files name and the
     first `pip3` and `python3` on PATH with their interpreter's prefixes and user site-packages; no network;
-    its own PID and IPC namespaces. The only writable host paths are a fresh output dir and, for
-    scip-typescript, the throwaway copy (it writes an inferred tsconfig there, as unisolated). A path that
+    its own PID and IPC namespaces. The only writable host path is a fresh output dir; scip-typescript
+    writes a plain-JS project's inferred tsconfig into a throwaway overlay of the copy (bwrap 0.10 or
+    later; an older one falls back to `unshare`), so the copy the oracle and git read never changes. A path that
     is, or leads through a link to, `$HOME`, `/tmp`, one of their ancestors, or anything under `/run`,
     `/proc`, `/dev` or `/sys` is never bound back, and one that a `node_modules` link or a path file names
     is not bound when it lies in a dot-dir directly under `$HOME` (`~/.ssh`, `~/.config`); each path left
@@ -54,7 +55,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   failed one (a private module) is a warning, as before, and scip-go loads what it can. When the
   repository tracks a go.mod, go.sum, go.work or go.work.sum as a link, nothing is downloaded and the
   host's toolchain is used, so no file is read or written through it; the go files the download changed
-  are put back as committed. The interpreters scip-python consults are asked for their prefixes with
+  are put back as committed. Go keeps its own caches as for any go command (the checksum database under
+  `GOPATH`, telemetry counters under `~/.config/go`). The interpreters scip-python consults are asked for their prefixes with
   `-I -S`, so no path file's code runs on the host.
   **scip-java builds the project**, which runs that project's build plugins. It therefore runs only inside
   its own Docker image, pinned by digest, as your uid, with the repository mounted, no capabilities, no

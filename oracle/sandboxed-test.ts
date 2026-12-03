@@ -28,7 +28,7 @@ check('parse: refuses an unknown option, a missing value, `=V` and an indexer no
   assert.throws(() => parse(['--env', '=v', '--', '/bin/x']), /--env takes K=V/);
   assert.throws(() => parse(['--', 'x']), /absolute path/);
   assert.throws(() => parse(['--ro', '/a']), /absolute path/);
-  for (const m of ['16x', '0', '--privileged', '1.5g']) assert.throws(() => parse(['--memory', m, '--', '/bin/x']), /--memory takes a size/);
+  for (const m of ['16x', '0', '16', '--privileged', '1.5g']) assert.throws(() => parse(['--memory', m, '--', '/bin/x']), /--memory takes a size/);
 });
 
 check('bwrap: the host read-only, /tmp, /run and $HOME empty, given paths (and their real paths) bound back, parents first', () => {
@@ -39,10 +39,12 @@ check('bwrap: the host read-only, /tmp, /run and $HOME empty, given paths (and t
     const s = a.join(' ');
     assert.ok(s.startsWith(`--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs ${os.homedir()} `), s);
     for (const f of ['--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', `--chdir ${tmp} -- /bin/x`]) assert.ok(s.includes(f), f);
-    // the link and its target read-only, the output dir inside the target writable, after it; $HOME, its
+    // the link's target read-only, the output dir inside it writable, after it; $HOME, its
     // parents and a missing path never bound (they would undo the hiding, or fail)
     const binds = a.flatMap((x, i) => (x === '--ro-bind' || x === '--bind') && i > 2 ? [`${x} ${a[i + 1]}`] : []);
-    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'link')}`, `--ro-bind ${path.join(tmp, 'repo')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
+    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'repo')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
+    // the hidden link is made again as a link, so `..` through it resolves as on the host (round 4, R4-2)
+    assert.ok(s.includes(`--symlink ${path.join(tmp, 'repo')} ${path.join(tmp, 'link')} --unshare-net`), s);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -67,6 +69,11 @@ check('bwrap: nothing that is, or leads through a link to, $HOME, /tmp, an ances
     assert.deepEqual(one, two); assert.ok(!one.includes(path.join(tmp, 'lnkA', 'sub', 'l')));
     // what the repository names (--ro-extra) never brings in a dot-dir of $HOME, ~/.ssh or ~/.config (R3-1)
     assert.match(refusal(tmp, true) ?? '', /dot-dir of \$HOME/); assert.equal(refusal(tmp), undefined);
+    const dd = fs.mkdtempSync(path.join(os.homedir(), '..ga-'));
+    try { assert.match(refusal(dd, true) ?? '', /dot-dir/); } finally { fs.rmSync(dd, { recursive: true, force: true }); }
+    // --overlay: a throwaway overlay, after the read-only bind of the same path it overrides
+    const ov = bwrapArgs({ ro: [tmp], rw: [], overlay: [tmp], cwd: tmp }, ['/bin/x']).join(' ');
+    assert.ok(ov.includes(`--overlay-src ${tmp} --tmp-overlay ${tmp}`) && !ov.includes(`--ro-bind ${tmp} `), ov);
     const dropped: string[] = [];
     const e = bwrapArgs({ ro: [], extra: [path.join(tmp, 'real')], rw: [], cwd: tmp }, ['/bin/x'], dropped);
     assert.ok(!e.includes(path.join(tmp, 'real')) && dropped.length === 1, dropped.join());
@@ -96,7 +103,8 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
   assert.equal(lines.filter((l) => /\[ ! -L "\$(2|box\/out\/index\.scip)" \]/.test(l)).length, 2);
   assert.ok(lines.some((l) => /take_scip scip-java "\$w\/jvm-build\/index\.scip"/.test(l)));
   // scip-typescript infers a plain-JS tsconfig itself, into the throwaway copy, the one writable repo path
-  assert.ok(lines.some((l) => /--rw "\$w\/repo" -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
+  assert.ok(lines.some((l) => /--overlay "\$w\/repo" -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
+  assert.ok(!lines.some((l) => /--rw "\$w\/repo"/.test(l)), 'the copy is never writable on the host');
   // what node_modules links and path files name goes through --ro-extra; the interpreter probe runs no site code
   assert.ok(lines.some((l) => /links\+=\(--ro-extra "\$t"\)/.test(l)) && lines.some((l) => /ro\+=\(--ro-extra "\$p"\)/.test(l)));
   assert.ok(lines.some((l) => /"\$interp" -I -S -c/.test(l)));
@@ -114,6 +122,13 @@ if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status 
       assert.equal(r.status, 0, r.stderr);
       // $HOME holds only the bound dir's mount point
       assert.deepEqual(r.stdout.trim().split('\n').map((x) => x.trim()), ['ok', '0', '1', 'nobus', 'nonet']);
+      // an --overlay dir is writable inside, and the host's never changes (round 4: .git/config)
+      fs.mkdirSync(path.join(tmp, 'clone', '.git'), { recursive: true });
+      const o = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--ro', tmp, '--overlay', path.join(tmp, 'clone'), '--', '/bin/bash', '-c',
+        'echo x > tsconfig.json && echo "[core] fsmonitor = x" >> .git/config && cat tsconfig.json'],
+        { cwd: path.join(tmp, 'clone'), encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_INDEX_ISOLATION: 'bwrap' } });
+      assert.equal(o.status, 0, o.stderr); assert.equal(o.stdout.trim(), 'x');
+      assert.deepEqual(fs.readdirSync(path.join(tmp, 'clone')), ['.git']); assert.deepEqual(fs.readdirSync(path.join(tmp, 'clone', '.git')), []);
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   });
 } else console.log('skip  bwrap (real): bubblewrap does not run here');

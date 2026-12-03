@@ -171,7 +171,8 @@ if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
 elif [ "$lang" = ts ]; then
   # A plain-JS project (no tsconfig / jsconfig, e.g. express) gets an inferred one, which scip-typescript
-  # writes into the copy: the copy is a throwaway clone, writable in the sandbox; nothing else is.
+  # writes into the copy, as unisolated: under bwrap into a throwaway overlay of it, so the host's copy
+  # (its .git and .codegraph, the sources the oracle reads) never changes.
   infer=(); for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer=(--infer-tsconfig); done
   # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their
   # targets, every hop of the chain; not a link the repository itself tracks, and not a target in a dot-dir
@@ -180,17 +181,19 @@ elif [ "$lang" = ts ]; then
   while IFS= read -r -d '' l; do
     t=$(readlink -f "$l") || continue
     case "$t/" in "$real_src/"*) continue ;; esac
-    git -C "$src" ls-files --error-unmatch -- "${l#"$src"/}" >/dev/null 2>&1 && continue
+    git -C "$real_src" ls-files --error-unmatch -- ":(literal)${l#"$real_src"/}" >/dev/null 2>&1 && continue
+    # each hop at its physical path: its directory resolved, its own last component kept (it may be a link)
     h=$l
     for _ in $(seq 40); do
       [ -L "$h" ] || break
       t=$(readlink "$h"); case $t in /*) ;; *) t=$(dirname "$h")/$t ;; esac
+      t=$(readlink -m -- "$(dirname "$t")")/$(basename "$t")
       links+=(--ro-extra "$t"); h=$t
     done
-  done < <(find "$src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
+  done < <(find "$real_src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
     | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
-  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} --rw "$w/repo" -- \
+  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} --overlay "$w/repo" -- \
     "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} ${infer[@]+"${infer[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
   take_scip scip-typescript "$w/scip-out/index.scip"
