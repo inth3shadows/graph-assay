@@ -139,6 +139,32 @@ check('a rule switched off through Options changes only its own verdict',
   check('skip-composite-literal: without a comparable column any literal on the line counts (#59)',
     ctx.compositeLiteral({ kind: 'instantiates', sfile: 'main.go', line: 157, tname: 'T', tkind: 'struct' }));
 }
+// #59: the nearest-column pick compares columns only in one encoding. A UTF-8 subject column after
+// non-ASCII text is converted before the pick (a.go, a scip-go document in UTF-8 bytes); against a
+// document of unknown encoding (b.go) it is not compared at all, so any literal on the line counts.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oracle-enc-'));
+  try {
+    // UTF-16 columns: `T{}` at 17, `T(u)` at 22; UTF-8 bytes: 22 and 27 (each é is two bytes)
+    const src = 'package p\n\ntype T struct{}\n\nfunc f(u T) (string, T, T) {\n\treturn "ééééé", T{}, T(u)\n}\n';
+    const ref = (start: number) => ({ TypedRange: { SingleLineRange: { line: 5, start_character: start, end_character: start + 1 } }, symbol: 'scip-go gomod p . p/T#', symbol_roles: 0 });
+    fs.writeFileSync(path.join(dir, 'a.go'), src);
+    fs.writeFileSync(path.join(dir, 'b.go'), src);
+    fs.writeFileSync(path.join(dir, 'index.scip.json'), JSON.stringify({ metadata: { tool_info: { name: 'unknown-indexer' } }, documents: [
+      { language: 'go', relative_path: 'a.go', position_encoding: 1, occurrences: [ref(22), ref(27)] },
+      { language: 'go', relative_path: 'b.go', occurrences: [ref(17), ref(22)] },
+    ] }));
+    const snap = JSON.parse(fs.readFileSync(path.join(here, 'test', 'go-utf8-columns', 'snapshot.json'), 'utf8'));
+    Object.assign(snap, { files: [{ path: 'a.go', language: 'go' }, { path: 'b.go', language: 'go' }], nodes: [], edges: [], unresolved: [] });
+    snap.capabilities.columnEncoding = 'utf8';
+    fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify(snap));
+    const ctx = createContext({ repo: dir, scipFile: path.join(dir, 'index.scip.json'), lang: 'go', missing: false, redact: false,
+      allSites: false, show: 0, disabled: new Set(), exclude: '', snapshot: path.join(dir, 'snapshot.json') });
+    const lit = (sfile: string, col: number) => ctx.compositeLiteral({ kind: 'instantiates', sfile, line: 6, tname: 'T', tkind: 'struct', col });
+    check('skip-composite-literal: a UTF-8 subject column is converted before the nearest pick (#59)', lit('a.go', 22) && !lit('a.go', 27));
+    check('skip-composite-literal: a column against a document of unknown encoding is not compared (#59)', lit('b.go', 27));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
 // G6: a guessed literal edge is counted as guessed on the pair track, as on the call-site track, not as
 // skip-composite-literal.
 {
