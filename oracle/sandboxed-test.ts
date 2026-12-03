@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { bindable, bwrapArgs, parse, refusal } from './sandboxed.ts';
+import { bindable, bwrapArgs, parse, refusal, walk } from './sandboxed.ts';
 
 const here = import.meta.dirname;
 let n = 0;
@@ -80,6 +80,28 @@ check('bwrap: nothing that is, or leads through a link to, $HOME, /tmp, an ances
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+check('bwrap: a path through links (links inside link targets, `..` after a link) resolves as on the host (#122)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-walk-')));
+  try {
+    // proj/node_modules/dep -> ../../ws/dep, ws -> hop/shared (a link beside the project), and a `..` after a link
+    fs.mkdirSync(path.join(tmp, 'proj', 'node_modules'), { recursive: true }); fs.mkdirSync(path.join(tmp, 'hop', 'shared', 'dep'), { recursive: true });
+    fs.symlinkSync('hop/shared', path.join(tmp, 'ws')); fs.symlinkSync('../../ws/dep', path.join(tmp, 'proj', 'node_modules', 'dep'));
+    fs.mkdirSync(path.join(tmp, 'deep', 'a'), { recursive: true }); fs.symlinkSync(path.join(tmp, 'deep', 'a'), path.join(tmp, 'up'));
+    fs.mkdirSync(path.join(tmp, 'deep', 'x'));
+    const dep = path.join(tmp, 'proj', 'node_modules', 'dep');
+    assert.deepEqual(walk(dep), { real: path.join(tmp, 'hop', 'shared', 'dep'), links: [[path.join(tmp, 'ws'), path.join(tmp, 'hop', 'shared')], [dep, path.join(tmp, 'hop', 'shared', 'dep')]] });
+    assert.equal(walk(`${tmp}/up/../x`).real, path.join(tmp, 'deep', 'x'), '`..` after a link is the target\'s parent');
+    const a = bwrapArgs({ ro: [path.join(tmp, 'proj')], extra: [dep], rw: [], cwd: tmp }, ['/bin/x']).join(' ');
+    // the target bound; the hidden link the repository walks through (ws) made again; dep itself sits in a bound dir
+    assert.ok(a.includes(`--ro-bind ${path.join(tmp, 'hop', 'shared', 'dep')} `) && a.includes(`--symlink ${path.join(tmp, 'hop', 'shared')} ${path.join(tmp, 'ws')}`), a);
+    assert.ok(!a.includes(`--symlink ${path.join(tmp, 'hop', 'shared', 'dep')} ${dep}`), a);
+    // a loop is refused, not followed forever
+    fs.symlinkSync('l2', path.join(tmp, 'l1')); fs.symlinkSync('l1', path.join(tmp, 'l2'));
+    const dropped: string[] = []; bwrapArgs({ ro: [], extra: [path.join(tmp, 'l1')], rw: [], cwd: tmp }, ['/bin/x'], dropped);
+    assert.equal(dropped.length, 1);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 check('the indexer gets PATH, locale and the given --env only, and its exit status; stderr names the isolation', () => {
   const r = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--env', 'GIVEN=1', '--', '/bin/sh', '-c', 'echo "$GIVEN:${GA_SECRET:-none}:${PATH:+path}"; exit 3'],
     { encoding: 'utf8', env: { PATH: process.env.PATH, GA_SECRET: 'x', GRAPH_ASSAY_INDEX_ISOLATION: 'none' } });
@@ -106,7 +128,7 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
   assert.ok(lines.some((l) => /--overlay "\$w\/repo" -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
   assert.ok(!lines.some((l) => /--rw "\$w\/repo"/.test(l)), 'the copy is never writable on the host');
   // what node_modules links and path files name goes through --ro-extra; the interpreter probe runs no site code
-  assert.ok(lines.some((l) => /links\+=\(--ro-extra "\$t"\)/.test(l)) && lines.some((l) => /ro\+=\(--ro-extra "\$p"\)/.test(l)));
+  assert.ok(lines.some((l) => /links\+=\(--ro-extra "\$l"\)/.test(l)) && lines.some((l) => /ro\+=\(--ro-extra "\$p"\)/.test(l)));
   assert.ok(lines.some((l) => /"\$interp" -I -S -c/.test(l)));
 });
 
@@ -122,7 +144,8 @@ if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status 
       assert.equal(r.status, 0, r.stderr);
       // $HOME holds only the bound dir's mount point
       assert.deepEqual(r.stdout.trim().split('\n').map((x) => x.trim()), ['ok', '0', '1', 'nobus', 'nonet']);
-      // an --overlay dir is writable inside, and the host's never changes (round 4: .git/config)
+      // an --overlay dir is writable inside, and the host's never changes (round 4: .git/config); bwrap >= 0.11 only
+      if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--overlay-src', '/usr', '--tmp-overlay', '/usr', 'true']).status !== 0) { console.log('skip  bwrap (real) overlay: this bwrap has no --tmp-overlay'); return; }
       fs.mkdirSync(path.join(tmp, 'clone', '.git'), { recursive: true });
       const o = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--ro', tmp, '--overlay', path.join(tmp, 'clone'), '--', '/bin/bash', '-c',
         'echo x > tsconfig.json && echo "[core] fsmonitor = x" >> .git/config && cat tsconfig.json'],

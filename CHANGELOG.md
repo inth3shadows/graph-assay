@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Security
+- The indexer sandbox's round-5 follow-ups (#122). The overlay check (bwrap 0.11) applies only to
+  scip-typescript's run, so with an older bwrap scip-go and scip-python keep bubblewrap. A path is walked
+  as the kernel walks it, and every hidden link on the way is made again inside the sandbox, so a
+  `node_modules` link or path file through a symlinked directory resolves as on the host. Go modules are
+  not downloaded on the host when a go.work `use` or a local `replace` points outside the repository.
+  `$HOME` reached through a symlink is hidden at its real path. scip-python's temp dirs live under
+  `/tmp`, whatever TMPDIR says.
 - The SCIP indexers run isolated (#8). scip-typescript, scip-go and scip-python go through
   `oracle/sandboxed.ts`: bubblewrap over the host filesystem read-only, with `$HOME`, `/tmp` and `/run`
   empty but for the paths each needs, no network, and a memory limit (`ORACLE_INDEX_MEMORY`, default 16g)

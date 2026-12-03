@@ -175,21 +175,14 @@ elif [ "$lang" = ts ]; then
   # (its .git and .codegraph, the sources the oracle reads) never changes.
   infer=(); for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer=(--infer-tsconfig); done
   # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their
-  # targets, every hop of the chain; not a link the repository itself tracks, and not a target in a dot-dir
-  # of $HOME (sandboxed.ts --ro-extra)
+  # targets, sandboxed.ts remaking each link on the way; not a link the repository itself tracks, and not a
+  # target in a dot-dir of $HOME (--ro-extra)
   links=(); real_src=$(cd "$src" && pwd -P)
   while IFS= read -r -d '' l; do
     t=$(readlink -f "$l") || continue
     case "$t/" in "$real_src/"*) continue ;; esac
     git -C "$real_src" ls-files --error-unmatch -- ":(literal)${l#"$real_src"/}" >/dev/null 2>&1 && continue
-    # each hop at its physical path: its directory resolved, its own last component kept (it may be a link)
-    h=$l
-    for _ in $(seq 40); do
-      [ -L "$h" ] || break
-      t=$(readlink "$h"); case $t in /*) ;; *) t=$(dirname "$h")/$t ;; esac
-      t=$(readlink -m -- "$(dirname "$t")")/$(basename "$t")
-      links+=(--ro-extra "$t"); h=$t
-    done
+    links+=(--ro-extra "$l")
   done < <(find "$real_src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
     | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
@@ -206,9 +199,18 @@ elif [ "$lang" = go ]; then
   # Whatever go files the download wrote are put back as committed.
   gomod=$(cfg goModCache); mkdir -p "$gomod" "$w/scip-out"
   gofiles=(':(glob)**/go.mod' ':(glob)**/go.sum' ':(glob)**/go.work' ':(glob)**/go.work.sum')
-  linked=$(git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000"' | head -1)
-  if [ -n "$linked" ]; then
-    echo "$name: a go file is a link (${linked##*$'\t'}); modules not downloaded, the host's toolchain"
+  linked=$(git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000" { print; exit }')
+  # a go.work `use` or a local `replace` outside the copy would be read (and its modules fetched) on the host too
+  outside=$(GOMODCACHE=$gomod GOFLAGS='' node -e '
+    const cp = require("child_process"), fs = require("fs"), path = require("path"), root = fs.realpathSync(".");
+    const j = (args) => { try { return JSON.parse(cp.execFileSync("go", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { return {}; } };
+    const dirs = [...(fs.existsSync("go.work") ? (j(["work", "edit", "-json"]).Use ?? []).map((u) => u.DiskPath) : []),
+      ...(j(["mod", "edit", "-json"]).Replace ?? []).map((r) => r.New.Path).filter((p) => p.startsWith(".") || p.startsWith("/"))];
+    for (const d of dirs) { let r; try { r = fs.realpathSync(path.resolve(d)); } catch { continue; }
+      if (r !== root && !r.startsWith(root + "/")) { console.log(d); break; } }')
+  if [ -n "$linked" ] || [ -n "$outside" ]; then
+    if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names $outside, outside the repository"; fi
+    echo "$name: $why; modules not downloaded, the host's toolchain"
     goroot=$(GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
   else
     goroot=$(GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
@@ -238,7 +240,7 @@ else
   mv "$scip.tmp" "$scip"
 fi
 # how the indexer was isolated, on the terminal as well as in its log (SECURITY.md)
-if [ -f "$w/scip.log" ]; then grep -m1 '^\[graph-assay\] indexer isolation' "$w/scip.log" | sed "s/^\[graph-assay\]/$name:/" || true; fi
+if [ -f "$w/scip.log" ] && l=$(grep -m1 '^\[graph-assay\] indexer isolation' "$w/scip.log"); then echo "$name:${l#\[graph-assay\]}"; fi
 # The covering project is untracked scaffolding: take it out of the checkout before scoring.
 [ -z "$cover" ] || rm -f "${projects[0]}"
 
