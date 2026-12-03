@@ -207,9 +207,10 @@ elif [ "$lang" = go ]; then
   # host too; read as text (oracle/go-outside.ts), no go command run, and only when no go file is a link
   outside=; [ -n "$linked" ] || outside=$(node "$qa/oracle/go-outside.ts" .) || { echo "$name: checking go.work and replace paths FAILED"; exit 1; }
   # only the repository's own go.work (none in a parent dir, none from the environment), on the host and inside
-  if [ -f go.work ]; then gowork=$PWD/go.work; else gowork=off; fi
+  # (empty: go finds the repository's go.work itself, from its real or logical cwd alike)
+  if [ -f go.work ]; then gowork=; else gowork=off; fi
   if [ -n "$linked" ] || [ -n "$outside" ]; then
-    if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names $outside, outside the repository"; fi
+    if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names a directory outside the repository, or has a line not read plainly ($outside)"; fi
     echo "$name: $why; modules not downloaded, the host's toolchain"
     goroot=$(GOWORK=$gowork GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
   else

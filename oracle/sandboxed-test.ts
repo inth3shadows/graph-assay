@@ -113,26 +113,36 @@ check('go-outside: a go.work use, or a local replace in go.work, go.mod or a use
     w('go.mod', 'module r\n\ngo 1.99\n\nrequire x v1.0.0 // a go line newer than any Go: nothing is run to read it\n');
     assert.equal(goOutside(repo), undefined);
     w('go.mod', 'module r\nreplace (\n\tx => ./sub/inner // inside\n\ty v1 => y v2\n)\n'); assert.equal(goOutside(repo), undefined);
-    w('go.mod', `module r\nreplace x => "${out}"\n`); assert.equal(goOutside(repo), out);
+    w('go.mod', `module r\nreplace x => ${out}\n`); assert.equal(goOutside(repo), out);
     w('go.mod', 'module r\n');
     w('go.work', `go 1.22\nuse (\n\t.\n\t${out}\n)\n`); assert.equal(goOutside(repo), out);
     w('go.work', 'go 1.22\nuse ./sub\nuse ./missing\n'); assert.equal(goOutside(repo), undefined);
     w('go.work', `go 1.22\nuse .\nreplace x => ${out}\n`); assert.equal(goOutside(repo), out);
     w('go.work', 'go 1.22\nuse ./sub\n'); w('sub/go.mod', 'module s\nreplace x => ../../outside\n'); assert.equal(goOutside(repo), '../../outside');
     fs.rmSync(path.join(repo, 'sub', 'go.mod')); fs.symlinkSync(out, path.join(repo, 'lnk')); w('go.work', 'use ./lnk\n'); assert.equal(goOutside(repo), './lnk');
-    // quoted paths as go reads them (round 2): `//` inside quotes is no comment, a space stays, an escape fails closed
-    fs.mkdirSync(path.join(tmp, 'out side'));
-    w('go.work', `go 1.22\nuse .\nuse "${out}//"\n`); assert.equal(goOutside(repo), `${out}//`);
-    w('go.work', 'go 1.22\nuse .\nreplace "x" => "../out side" // a comment\n'); assert.equal(goOutside(repo), '../out side');
-    w('go.work', 'go 1.22\nuse .\nreplace x => `../outside`\n'); assert.equal(goOutside(repo), '../outside');
-    for (const e of ['use "\\x2fetc"', 'use "../o\\x75tside"', 'replace x => "\\x2fetc"', 'use "../outside'])
-      assert.match(goOutside((w('go.work', `go 1.22\n${e}\n`), repo)) ?? '', /escape/, e);
-    w('go.work', 'go 1.22\r\nuse (\r\n\t. // here\r\n\t"./sub"\r\n)\r\n'); assert.equal(goOutside(repo), undefined);
+    // strict (rounds 2-3): anything but the plain forms counts as outside, named by file and line
+    const odd = (t: string, f = 'go.work') => { w(f, t); const r = goOutside(repo); w(f, f === 'go.mod' ? 'module r\n' : 'go 1.22\nuse .\n'); return r; };
+    for (const t of [`use .\nuse "${out}//"`, 'use .\nreplace "x" => "../out side" // a comment', 'use .\nreplace x => `../outside`',
+      'use "\\x2fetc"', 'use "../o\\x75tside"', 'replace x => "\\x2fetc"', 'use "../outside',
+      'use .\nreplace a=>b => ../outside', 'use .\nreplace a => b=>../outside', 'use (\n\t./sub )\n', 'use (\n\t.\n', 'use ./a b',
+      'use ./sé', 'use ./a\x1b[31m', 'use .\nreplace x v1 v2 => ../outside', 'use .\nreplace x => ../outside v1 v2'])
+      assert.match(odd(`go 1.22\n${t}\n`) ?? '', /^go\.work (line \d+|\(a block not closed\))$/, t);
+    assert.equal(odd('go 1.22\nuse ()\nuse ./sub\nuse ../outside\n'), '../outside', 'an empty block closes');
+    assert.match(odd('module r\ngo 1.16\nrequire a=>b v1.0.0\nreplace a=>b => ../outside\n', 'go.mod') ?? '', /^go\.mod line 3$/);
+    // plain spellings still read: comments (quotes in them too), CRLF, empty blocks, other verbs' blocks
+    assert.equal(odd('go 1.22\r\nuse (\r\n\t. // "here"\r\n\t./sub\r\n)\r\nuse ( )\r\ngodebug (\r\n\tdefault=go1.21\r\n)\r\nreplace (\r\n\tx => y v1\r\n)\r\nuse "./sub"\r\n'), undefined);
+    assert.equal(odd('module "r"\nrequire (\n\tx v1.0.0 // indirect\n)\nretract [v1.0.0, v1.0.1] // "oops"\nreplace x v1.0.0 => ./sub v1\n', 'go.mod'), undefined);
+    // what it prints is printable ASCII only (the CLI)
+    w('go.work', 'use ./a\x1b]0;t\x07\n');
+    const cli = spawnSync(process.execPath, [path.join(here, 'go-outside.ts'), repo], { encoding: 'utf8' });
+    assert.equal(cli.status, 0, cli.stderr); assert.match(cli.stdout, /^[\x20-\x7e]*\n$/); w('go.work', 'go 1.22\nuse .\n');
     // a link loop is not proven inside: it counts as outside
     fs.symlinkSync('loop2', path.join(repo, 'loop1')); fs.symlinkSync('loop1', path.join(repo, 'loop2'));
     w('go.work', 'use ./loop1\n'); assert.equal(goOutside(repo), './loop1');
-    // linear in the file: a long run of `/` before a CR (quadratic for a `//.*$` regex)
-    w('go.work', `go 1.22\n${'/'.repeat(200000)}\rx\n`); const t0 = Date.now(); goOutside(repo); assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+    // linear in the file: a long run of `/` before a CR (quadratic for a `//.*$` regex), and many entries (one realpath each)
+    for (const t of [`go 1.22\n${'/'.repeat(200000)}\rx\n`, `go 1.22\n${'use ./sub\n'.repeat(200000)}`]) {
+      w('go.work', t); const t0 = Date.now(); goOutside(repo); assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+    }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 

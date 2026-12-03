@@ -1,97 +1,113 @@
 // The first directory outside the repository that a Go workspace would read (#122): a go.work `use`, or a
 // local `replace` (`=> ./x`, `=> ../x`, `=> /x`) in go.work, the root go.mod or a used module's go.mod.
 // oracle/run.sh downloads no modules on the host when there is one. It reads the files as text and runs no
-// go command, so nothing (no toolchain a go.mod names) is fetched to answer. A use dir that resolves outside
-// counts itself; its go.mod is not read.
+// go command, so nothing (no toolchain a go.mod names) is fetched to answer.
 //
-// The files are split into tokens as Go's own lexer does: a quoted string ("...", `...`) is one token, and
-// `//` starts a comment only outside one. A quoted path with an escape (`\x2f`) is not decoded: it counts as
-// outside, so a spelling this reader might take differently from go fails closed. Linear in the file size.
+// The reading is strict, not a copy of Go's parser: it accepts only the plain one-line forms below and
+// counts any other line as outside, so a spelling go might read differently fails closed.
+//   VERB ARGS             a directive (`use` and `replace` are read; other verbs are skipped)
+//   VERB (   ...   )      a block; one argument list per line, `)` alone closes it; `VERB ()` is empty
+//   use DIR               DIR one word
+//   replace OLD [V] => NEW [V]      each a word, `=>` standing alone
+// A "quoted" word of path characters without `//` is read as the bare word. A line with another quote, a backslash or a control character before any `//`, a `=>`, `(` or `)` anywhere
+// else, a word that is not printable ASCII, or a use / replace word with a character outside
+// [A-Za-z0-9._~+-/@:] is not plain. A path whose real path cannot be found for any reason but
+// ENOENT (a link loop, no permission) is not proven inside and counts as outside.
 //
-//   node oracle/go-outside.ts <repo dir>     prints that directory, or nothing
+//   node oracle/go-outside.ts <repo dir>     prints what it found (printable ASCII only), or nothing
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
 
-/** One line's tokens: quoted strings whole, `(`, `)` and `=>` apart, a `//` comment dropped. */
-export function tokens(line: string): string[] {
-  const out: string[] = [];
-  let i = 0;
-  while (i < line.length) {
-    const c = line[i];
-    if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
-    if (c === '/' && line[i + 1] === '/') break;
-    if (c === '(' || c === ')') { out.push(c); i++; continue; }
-    if (c === '=' && line[i + 1] === '>') { out.push('=>'); i += 2; continue; }
-    if (c === '"' || c === '`') {
-      let j = i + 1;
-      while (j < line.length && line[j] !== c) j += c === '"' && line[j] === '\\' ? 2 : 1;
-      out.push(line.slice(i, j + 1)); // an unterminated string keeps its open quote: unquote() fails it closed
-      i = j + 1;
+type Found = { dirs: string[]; odd?: string };
+const WORD = /^[\x21-\x7e]+$/;
+const plainWord = (w: string) => WORD.test(w) && !w.includes('=>') && !w.includes('(') && !w.includes(')');
+// a use / replace word: the characters of module paths, versions and ordinary dir names only
+const pathWord = (w: string) => /^[A-Za-z0-9._~+\-/@:]+$/.test(w);
+
+/** The `use` dirs or local `replace` targets of one go.work / go.mod, or the first line it cannot read plainly. */
+export function directives(text: string, verb: 'use' | 'replace', file: string): Found {
+  const dirs: string[] = [];
+  let block: string | undefined;
+  const lines = text.split('\n');
+  for (let n = 0; n < lines.length; n++) {
+    // a "quoted" word of path characters without `//` means its text to go: taken as the bare word
+    const raw = (lines[n].endsWith('\r') ? lines[n].slice(0, -1) : lines[n])
+      .replace(/"([A-Za-z0-9._~+\-/@:]*)"/g, (m, t: string) => (t && !t.includes('//') ? t : m));
+    const odd = { dirs, odd: `${file} line ${n + 1}` };
+    const ci = raw.indexOf('//');
+    const code = ci < 0 ? raw : raw.slice(0, ci); // go starts a comment at the first `//` outside a quote: none here
+    if (/["`\\]|[\x00-\x08\x0a-\x1f\x7f]/.test(code)) return odd;
+    const w = code.trim().split(/[ \t]+/).filter(Boolean);
+    if (!w.length) continue;
+    if (block !== undefined) {
+      if (w.length === 1 && w[0] === ')') { block = undefined; continue; }
+      if (block !== verb) { if (!w.every((x) => plainWord(x) || (block === 'replace' && x === '=>'))) return odd; continue; }
+      const d = entry(verb, w);
+      if (d === null) return odd;
+      if (d !== undefined) dirs.push(d);
       continue;
     }
-    let j = i;
-    while (j < line.length && !' \t\r()"`'.includes(line[j]) && !(line[j] === '=' && line[j + 1] === '>') && !(line[j] === '/' && line[j + 1] === '/')) j++;
-    out.push(line.slice(i, j));
-    i = j;
+    if (w.length === 2 && w[1] === '(' && plainWord(w[0])) { block = w[0]; continue; }
+    if (w.length === 2 && w[1] === '()' && plainWord(w[0])) continue;
+    if (w.length === 3 && w[1] === '(' && w[2] === ')' && plainWord(w[0])) continue;
+    if (w[0] !== verb) {
+      if (!plainWord(w[0]) || w.slice(1).some((x) => !plainWord(x) && !(w[0] === 'replace' && x === '=>'))) return odd;
+      continue;
+    }
+    const d = entry(verb, w.slice(1));
+    if (d === null) return odd;
+    if (d !== undefined) dirs.push(d);
   }
-  return out;
+  return block === undefined ? { dirs } : { dirs, odd: `${file} (a block not closed)` };
 }
 
-/** Each argument list of `verb x ...` and of every line of a `verb ( ... )` block. */
-function directives(text: string, verb: string): string[][] {
-  const out: string[][] = [];
-  let block = false;
-  for (const line of text.split('\n')) {
-    const t = tokens(line);
-    if (block) { if (t[0] === ')') block = false; else if (t.length) out.push(t); continue; }
-    if (t[0] !== verb) continue;
-    if (t[1] === '(') block = true; else if (t.length > 1) out.push(t.slice(1));
-  }
-  return out;
-}
-
-const ESCAPED: unique symbol = Symbol('escaped');
-type Dir = string | typeof ESCAPED;
-/** A token's text: quotes taken off; a "..." with an escape, or an unterminated string, is ESCAPED. */
-function unquote(t: string): Dir {
-  if (t.startsWith('`')) return t.length > 1 && t.endsWith('`') ? t.slice(1, -1) : ESCAPED;
-  if (t.startsWith('"')) return t.length > 1 && t.endsWith('"') && !t.includes('\\') ? t.slice(1, -1) : ESCAPED;
-  return t;
-}
-const local = (p: string) => p === '.' || p === '..' || p.startsWith('./') || p.startsWith('../') || p.startsWith('/');
-const replaced = (text: string): Dir[] => directives(text, 'replace').flatMap((a): Dir[] => {
+/** One argument list: the dir it names, undefined for a replace with a module (not a dir) target, null if not plain. */
+function entry(verb: 'use' | 'replace', a: string[]): string | undefined | null {
+  if (verb === 'use') return a.length === 1 && pathWord(a[0]) ? a[0] : null;
   const k = a.indexOf('=>');
-  if (k < 0 || k + 1 >= a.length) return [];
-  const to = unquote(a[k + 1]);
-  return to === ESCAPED || local(to) ? [to] : [];
-});
+  if (!(k === 1 || k === 2) || a.length < k + 2 || a.length > k + 3) return null;
+  if (!a.every((x, i) => i === k || pathWord(x))) return null;
+  const to = a[k + 1];
+  return to === '.' || to === '..' || to.startsWith('./') || to.startsWith('../') || to.startsWith('/') ? to : undefined;
+}
+
 const read = (f: string) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 
 export function goOutside(repo: string): string | undefined {
   const root = fs.realpathSync(repo);
-  const inside = (d: Dir, base: string) => {
-    if (d === ESCAPED) return false;
-    try {
-      const r = fs.realpathSync(path.resolve(base, d));
-      return r === root || r.startsWith(`${root}/`);
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === 'ENOENT'; // missing: nothing to read; a loop or EACCES: not proven inside
+  const seen = new Map<string, boolean>();
+  const inside = (d: string, base: string) => {
+    const p = path.resolve(base, d);
+    let v = seen.get(p);
+    if (v === undefined) {
+      try {
+        const r = fs.realpathSync(p);
+        v = r === root || r.startsWith(`${root}/`);
+      } catch (e) {
+        v = (e as NodeJS.ErrnoException).code === 'ENOENT'; // missing: nothing to read; a loop or EACCES: not proven inside
+      }
+      seen.set(p, v);
     }
+    return v;
   };
-  const show = (d: Dir) => (d === ESCAPED ? '(a quoted path with an escape)' : d);
   const work = read(path.join(repo, 'go.work'));
-  const uses = directives(work, 'use').map((a) => unquote(a[0]));
-  for (const u of uses) if (!inside(u, repo)) return show(u);
-  for (const d of replaced(work)) if (!inside(d, repo)) return show(d);
-  for (const dir of ['.', ...(uses as string[])]) {
+  const uses = directives(work, 'use', 'go.work');
+  if (uses.odd) return uses.odd;
+  for (const u of uses.dirs) if (!inside(u, repo)) return u;
+  const wr = directives(work, 'replace', 'go.work');
+  if (wr.odd) return wr.odd;
+  for (const d of wr.dirs) if (!inside(d, repo)) return d;
+  for (const dir of new Set(['.', ...uses.dirs])) {
     const base = path.resolve(repo, dir);
-    for (const d of replaced(read(path.join(base, 'go.mod')))) if (!inside(d, base)) return show(d);
+    const r = directives(read(path.join(base, 'go.mod')), 'replace', path.join(dir, 'go.mod'));
+    if (r.odd) return r.odd;
+    for (const d of r.dirs) if (!inside(d, base)) return d;
   }
   return undefined;
 }
 
 if (isMain(import.meta.url)) {
   const d = goOutside(process.argv[2] ?? '.');
-  if (d) console.log(d);
+  if (d) console.log(d.replace(/[^\x20-\x7e]/g, '?'));
 }
