@@ -581,7 +581,8 @@ scip-python 0.6.8 resolves a standard-library call on the host and not in the im
 environment is an input), and code-graph-rag within its own run-to-run variation.
 
 **Determinism:** code-graph-rag's guessed edges varied between runs of one build in one
-environment for 0.5.0 and 0.7.1; 0.7.180 did not vary. 0.5.0, three fresh indexes: ky 72,050 / 72,043 / 72,042 edges, requests 156 / 156 / 155
+environment for 0.5.0 and 0.7.1 (on the host); 0.7.180, measured in the reproduction image on the dev repos, did not
+vary, and 0.7.1 has not been repeated in the image. 0.5.0, three fresh indexes: ky 72,050 / 72,043 / 72,042 edges, requests 156 / 156 / 155
 guessed. 0.7.1 (2026-11-17, host, three fresh indexes of the dev work copies): ky 71,506 / 71,498 /
 71,505 exported relationships (3,637 / 3,629 / 3,636 guessed call edges), requests 3,498 every time
 (170 guessed). 0.7.180 (2026-12-01, in the image, three fresh indexes of each dev repo): identical every time, ky 71,595
@@ -607,7 +608,7 @@ PHP supports a single open block or a trailing closing tag (a fresh block holds 
 ambiguous mixed PHP/HTML templates fail explicitly rather than guessing the comment's lexical state.
 
 Canonical reproduction runs codegraph canaries.
-Peer canaries remain opt-in because code-graph-rag's guessed edges vary between runs. Baselines
+Peer canaries remain opt-in because code-graph-rag's guessed edges varied between runs (0.5.0, 0.7.1). Baselines
 retain canary results, and a `PASS` -> `FAIL`/`ERROR` transition regresses (the reverse improves);
 a missing canary run is incomparable. Fresh markers and anonymous directory names probe accidental
 leakage and fixture-directory dependence; they do not prove freedom from benchmark memorization.

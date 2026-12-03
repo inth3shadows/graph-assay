@@ -63,8 +63,8 @@ All notable changes to this project are recorded here. The format follows
   definition in every corpus file) for any adapter, counts against the subject's own output for codegraph
   (its SQLite store) and code-graph-rag (its JSON export), and compares code-graph-rag's edges with its
   export by endpoints, line and column. A subject with no count check says so in its verdict. Reports now list the corpus definitions each subject extracted.
-  code-graph-rag 0.7.1 is conformant; its columns are UTF-8 bytes (its adapter declares `unknown`, so the
-  oracle uses them only on ASCII lines; declaring `utf8` would change scores). `lib/conformance.ts` is a
+  code-graph-rag 0.7.1 is conformant; its columns are UTF-8 bytes (its adapter then declared `unknown`, so the
+  oracle used them only on ASCII lines; it declares `utf8` since SPEC v7.0). `lib/conformance.ts` is a
   scorer file, so `manifest.scorers.sha256` changes.
 - `tools/repro.ts --split heldout --publish`: the reproduction image can run the held-out split, which it
   refuses without `--publish` (SPEC §9), and refuses `--publish` on dev; the manifest records the split and
@@ -148,9 +148,10 @@ All notable changes to this project are recorded here. The format follows
   names 0.7.180, so its `adapterSha256` changes. The tables' determinism note carries 0.7.180's spread (none seen).
   `graph-assay conformance` in the image passes for both new builds (`adapter conformant`): codegraph v1.6.7's columns
   are UTF-16 and code-graph-rag 0.7.180's UTF-8, as each adapter declares. Fixture verdicts, in the image (Go checker on):
-  code-graph-rag's own set is unchanged except `g1-go-new-receiver`, FIXED with the checker on as 0.7.1 is in the same
-  image (`fixtures/cgr-candidates/README.md` gains a 0.7.180 column); on codegraph's
-  set, codegraph v1.6.7 moves 49 of 61 fixtures (BROKEN 55 to 8, FIXED 4 to 49) and code-graph-rag 0.7.180 moves
+  code-graph-rag's own set gives the same verdicts on 0.7.180 as on 0.7.1, each in its own image built at `fd05dcd`
+  (`g1-go-new-receiver` is FIXED on both with the checker on; `fixtures/cgr-candidates/README.md` gains a
+  0.7.180 column); on codegraph's
+  set, codegraph v1.6.7 moves 49 of 61 fixtures (BROKEN 55 to 8, FIXED 4 to 49, CHANGED 0 to 4) and code-graph-rag 0.7.180 moves
   `issue-2951` from CHANGED to FIXED and `n5-ts-barrel-member` from GUESSED to CHANGED.
 - SPEC v6.0 (#78): the `DEF_SLACK` exception (a node may start up to 2 lines below the definition, for
   `const x =\n (…) =>`) no longer applies when another subject node of the callee's name and a definition
