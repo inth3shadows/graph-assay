@@ -74,10 +74,10 @@ Design decisions:
   subject's output faithfully (a valid snapshot, counts against the subject's own output where
   conformance reads it and, for code-graph-rag, each edge's endpoints, line and column; site lines;
   the declared column encoding; a definition in every corpus file) and reports how the subject handles the awkward
-  cases. For codegraph f72c9d2e and 147fe290, columns are UTF-16 code units in TS and Python, and two
-  calls of one callee on a line are two edges. For code-graph-rag 0.7.1 the counts match its export and
-  columns are UTF-8 bytes; its adapter declares `columnEncoding: 'unknown'`, so the oracle uses its
-  columns only on ASCII lines. codebase-memory-mcp and code-review-graph run the generic checks and
+  cases. For codegraph f72c9d2e, 147fe290 and v1.6.7, columns are UTF-16 code units in TS and Python, and two
+  calls of one callee on a line are two edges. For code-graph-rag 0.7.1 and 0.7.180 the counts match its export and
+  columns are UTF-8 bytes, which its adapter declares (`columnEncoding: 'utf8'`, SPEC v7.0). v1.6.7 and 0.7.180 were
+  checked in the reproduction image on 2026-12-03. codebase-memory-mcp and code-review-graph run the generic checks and
   report no columns (no count check: conformance does not read their stores).
 - **Join by call site, not by symbol.** A codegraph edge carries the call's line and column. SCIP
   carries every reference occurrence with its range. Joining on file, line and called name, at the
@@ -580,8 +580,8 @@ host vs image: T1 and oracle noise identical, codegraph identical except one cli
 scip-python 0.6.8 resolves a standard-library call on the host and not in the image (the Python
 environment is an input), and code-graph-rag within its own run-to-run variation.
 
-**Determinism:** code-graph-rag's guessed edges vary between runs of one build in one
-environment. 0.5.0, three fresh indexes: ky 72,050 / 72,043 / 72,042 edges, requests 156 / 156 / 155
+**Determinism:** code-graph-rag's guessed edges varied between runs of one build in one
+environment for 0.5.0 and 0.7.1; 0.7.180 did not vary. 0.5.0, three fresh indexes: ky 72,050 / 72,043 / 72,042 edges, requests 156 / 156 / 155
 guessed. 0.7.1 (2026-11-17, host, three fresh indexes of the dev work copies): ky 71,506 / 71,498 /
 71,505 exported relationships (3,637 / 3,629 / 3,636 guessed call edges), requests 3,498 every time
 (170 guessed). 0.7.180 (2026-12-01, in the image, three fresh indexes of each dev repo): identical every time, ky 71,595

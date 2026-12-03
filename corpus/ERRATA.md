@@ -5,13 +5,16 @@
 ## 2026-12-01: the held-out repositories were not all unseen
 
 `v1.txt` says it was preregistered on 2026-11-05 "before any held-out repo was indexed or read". That is not true for
-httpx and cobra. No score changes; what the `heldout` label means does.
+httpx and cobra. No score changes; what the `heldout` label means does, and for codegraph from v1.6.4 on it matters more
+(see httpx below).
 
 - **httpx** (`b5addb64f0161ff6bfe94c124ef76f6a1fba5254`): on 2026-10-27 the maintainer of graph-assay indexed it with
   codegraph, at this commit, and compared its call edges with go-to-definition from jedi, a Python analysis library.
   colbymchenry/codegraph#2957, filed 2026-10-28, came from that, and its fix shipped in codegraph 1.6.4. An earlier
   codegraph change by the same maintainer (colbymchenry/codegraph#1926) was also checked on httpx. Treat codegraph's
-  httpx rows as development results.
+  httpx rows as development results. codegraph 147fe290 (the 2026-11-17 run) predates that fix; v1.6.4 and later,
+  including the v1.6.7 the reproduction now pins, contain it, so their httpx rows come from a build tuned on httpx
+  at this commit.
 - **cobra**: codegraph's own agent evaluation lists it, in a file last changed in July 2026, so it was known to that
   project. The maintainer also ran another tool's agent evaluation on cobra in July 2026, where agents read its code.
   No case was found of codegraph or graph-assay being tuned on it before 2026-11-05.

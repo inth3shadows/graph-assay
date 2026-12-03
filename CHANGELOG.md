@@ -136,14 +136,22 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 - `corpus/ERRATA.md`: corpus v1's claim that no held-out repository was indexed or read before 2026-11-05 is wrong for
-  httpx and cobra. No score changes, and the corpus files are unchanged.
+  httpx and cobra. No score changes, and the corpus files are unchanged. From codegraph v1.6.4 on (so the v1.6.7 pin),
+  codegraph's httpx rows come from a build that contains a fix made on httpx at the pinned commit.
 - The reproduction measures codegraph `v1.6.7` (`1dd70eb2`, was `147fe290`) and code-graph-rag 0.7.180 (was 0.7.1),
   in `Dockerfile` and `tools/setup.sh`; everything else is as on `main` at `fd05dcd` (SPEC v7.0), so the Nov 17 builds
   and these are scored by the same scorer and image recipe.
   `docker/requirements.lock` is re-resolved for 0.7.180 in the image's Python (wheels only, PyPI SHA256s; its
-  `tree-sitter` moves 0.26.0 to 0.27.0). The code-graph-rag adapter's logic needed no change: same `cgr start` flags,
+  `tree-sitter` moves 0.26.0 to 0.27.0, and grammars move too: `tree-sitter-c` 0.24.2 to 0.24.1, and
+  `tree-sitter-c-sharp`, `-php` and `-scala`). The code-graph-rag adapter's logic needed no change: same `cgr start` flags,
   same export shape (new edge property `import_scope` and node property `object_binding`, not read); its install comment
   names 0.7.180, so its `adapterSha256` changes. The tables' determinism note carries 0.7.180's spread (none seen).
+  `graph-assay conformance` in the image passes for both new builds (`adapter conformant`): codegraph v1.6.7's columns
+  are UTF-16 and code-graph-rag 0.7.180's UTF-8, as each adapter declares. Fixture verdicts, in the image (Go checker on):
+  code-graph-rag's own set is unchanged except `g1-go-new-receiver`, FIXED with the checker on as 0.7.1 is in the same
+  image (`fixtures/cgr-candidates/README.md` gains a 0.7.180 column); on codegraph's
+  set, codegraph v1.6.7 moves 49 of 61 fixtures (BROKEN 55 to 8, FIXED 4 to 49) and code-graph-rag 0.7.180 moves
+  `issue-2951` from CHANGED to FIXED and `n5-ts-barrel-member` from GUESSED to CHANGED.
 - SPEC v6.0 (#78): the `DEF_SLACK` exception (a node may start up to 2 lines below the definition, for
   `const x =\n (…) =>`) no longer applies when another subject node of the callee's name and a definition
   kind holds the definition: it starts there, or spans it from a decorator above (rule
@@ -160,15 +168,15 @@ All notable changes to this project are recorded here. The format follows
   identical pair sets in all 29 runs (23 cached work dirs across the four subjects, plus codegraph
   461a5d87's runs of mux, ky, express, click, requests and excalidraw; the two cached mux dirs predate
   the current oracle and were skipped).
-- The reproduction measures current builds: codegraph `147fe290` (upstream `main` on 2026-11-17, was
-  `f72c9d2e`) and code-graph-rag 0.7.1 (was 0.5.0), in `Dockerfile` and `tools/setup.sh`.
+- For the 2026-11-17 run, the reproduction measured codegraph `147fe290` (upstream `main` on 2026-11-17, was
+  `f72c9d2e`) and code-graph-rag 0.7.1 (was 0.5.0; both since replaced by the v1.6.7 / 0.7.180 pins above), in `Dockerfile` and `tools/setup.sh`.
   `docker/requirements.lock` is re-resolved for 0.7.1 in the image's Python (wheels only, PyPI
   SHA256s). The code-graph-rag adapter's logic needed no change: 0.7.1 takes the same `cgr start`
   flags, its export has the same shape, and the adapter test's source maps to the same snapshot; its
   install comment names 0.7.1 now, so its `adapterSha256` changes. Each tool's verdicts on its own
   fixture set are unchanged (`fixtures/cgr-candidates/README.md` gains a 0.7.1 column); on codegraph's
-  set, code-graph-rag 0.7.1 moves `n4-py-builtin` from GUESSED to FIXED. 0.7.1 is
-  still not deterministic on ky; the tables' note carries its numbers (TECHNICAL, Determinism). Edgediff's
+  set, code-graph-rag 0.7.1 moves `n4-py-builtin` from GUESSED to FIXED. 0.7.1 was
+  not deterministic on ky (TECHNICAL, Determinism). Edgediff's
   self-test pair stays `60b0d7a9 -> f72c9d2e`.
 - **SPEC v5.0** (major: it moves published numbers). The diagnostic-language gate (§9) weights the
   labelled sample's strata by their share of the tabled run's sites where SCIP answers instead of
