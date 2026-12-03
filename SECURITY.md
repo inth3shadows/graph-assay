@@ -34,24 +34,28 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   - bubblewrap (`bwrap`): the host filesystem read-only, so the indexer uses the host's own compilers,
     interpreters and packages and its index is the one an unisolated run makes; `$HOME`, `/tmp` and `/run`
     empty (the user's session bus and the docker socket live under `/run`) except the source checkout, the
-    repository copy, the tool's install, packages a `node_modules` links to outside the checkout and, for
-    Python, the `.venv`, the directories its path files name and the first `pip3` and `python3` on PATH
-    with their interpreter's prefixes and user site-packages; no network; its own PID and IPC namespaces;
-    and a fresh output dir as the only writable host path. A path that is, or leads through a link to,
-    `$HOME`, `/tmp`, one of their ancestors, or anything under `/run`, `/proc`, `/dev` or `/sys` is never
-    bound back, whatever names it (a path file in the repository's `.venv` included). The host takes only a
-    plain file from it, and the run prints which isolation it got. Where `systemd-run --user` works, a
+    repository copy, the tool's install, packages a `node_modules` links to outside the checkout (not a
+    link the repository tracks) and, for Python, the `.venv`, the directories its path files name and the
+    first `pip3` and `python3` on PATH with their interpreter's prefixes and user site-packages; no network;
+    its own PID and IPC namespaces. The only writable host paths are a fresh output dir and, for
+    scip-typescript, the throwaway copy (it writes an inferred tsconfig there, as unisolated). A path that
+    is, or leads through a link to, `$HOME`, `/tmp`, one of their ancestors, or anything under `/run`,
+    `/proc`, `/dev` or `/sys` is never bound back, and one that a `node_modules` link or a path file names
+    is not bound when it lies in a dot-dir directly under `$HOME` (`~/.ssh`, `~/.config`); each path left
+    out is logged. The host takes only a plain file from it, and the run prints which isolation it got. Where `systemd-run --user` works, a
     user scope caps its memory (`ORACLE_INDEX_MEMORY`, default 16g), and the indexer never gets the bus
     address. On Ubuntu 24.04 bubblewrap needs an AppArmor profile granting it user namespaces (for a
     Homebrew bwrap, a profile naming its binary under Homebrew's `Cellar/bubblewrap/*/bin/` with `userns,`); do not lift the system-wide restriction instead.
   - `unshare -rn`: no network, your file permissions.
   - Neither: unisolated, with a warning.
-  Go modules are downloaded first, on the host (`go mod download`, `GOTOOLCHAIN=local`, so a `toolchain`
-  line fetches nothing and a repository that needs a newer Go than yours fails), into graph-assay's own
-  module cache, which scip-go then reads offline; go.mod and go.sum are put back as committed afterwards.
-  The host writes the tsconfig scip-typescript would infer for a plain-JS project, with scip-typescript's
-  own function, and refuses a `tsconfig.json` the repository tracks as a link. Neither step runs
-  repository code.
+  Go modules are downloaded first, on the host (`go mod download`; no repository code runs), into
+  graph-assay's own module cache, with the Go toolchain go.mod asks for (fetched there too when newer than
+  yours); scip-go then reads them offline with that toolchain. A vendored repository needs no download; a
+  failed one (a private module) is a warning, as before, and scip-go loads what it can. When the
+  repository tracks a go.mod, go.sum, go.work or go.work.sum as a link, nothing is downloaded and the
+  host's toolchain is used, so no file is read or written through it; the go files the download changed
+  are put back as committed. The interpreters scip-python consults are asked for their prefixes with
+  `-I -S`, so no path file's code runs on the host.
   **scip-java builds the project**, which runs that project's build plugins. It therefore runs only inside
   its own Docker image, pinned by digest, as your uid, with the repository mounted, no capabilities, no
   new privileges, bounded processes and the same memory limit. It keeps network access, because Maven and

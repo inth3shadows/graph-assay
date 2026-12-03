@@ -47,7 +47,7 @@ for (const name of cases) {
     writeSnapshot(path.join(dir, 'snapshot.json'), snap);
     const scip = path.join(work, 'index.scip');
     if (spec.lang === 'go') {
-      // as oracle/run.sh: scip-go at the module root (the case holds a go.mod)
+      // as oracle/run.sh: scip-go at the module root (the case holds a go.mod); unsandboxed, since the cases are this repository's own self-test sources
       run(path.join(config.tools, 'scip-go'), ['--output', scip], { cwd: repo });
     } else if (spec.lang === 'python') {
       run('git', ['init', '-q'], { cwd: repo });

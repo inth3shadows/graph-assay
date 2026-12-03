@@ -170,45 +170,53 @@ scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
 elif [ "$lang" = ts ]; then
-  # A plain-JS project (no tsconfig / jsconfig, e.g. express) gets an inferred one. What scip-typescript's
-  # --infer-tsconfig would write into each project dir that lacks a tsconfig.json is written here, on the host,
-  # by its own inferTsconfig (it reads file names, runs nothing), since the sandbox cannot write the copy.
-  infer=; for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer=1; done
-  if [ -n "$infer" ]; then
-    for d in "${projects[@]:-.}"; do
-      # a tsconfig.json the repository tracks as a link is never written through (it could name any host path)
-      if [ -L "$d/tsconfig.json" ]; then echo "$name: $d/tsconfig.json is a link; refusing to write the inferred tsconfig through it"; exit 1; fi
-      if [ -d "$d" ] && [ ! -f "$d/tsconfig.json" ]; then
-        node -e 'process.stdout.write(require(process.argv[1]).inferTsconfig(require("path").resolve(process.argv[2])))' \
-          "$tools/node_modules/@sourcegraph/scip-typescript/dist/src/inferTsconfig.js" "$d" > "$w/tsconfig.tmp" \
-          || { echo "$name: inferring a tsconfig for $d FAILED"; exit 1; }
-        mv "$w/tsconfig.tmp" "$d/tsconfig.json"
-      fi
-    done
-  fi
-  # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their targets
-  links=()
+  # A plain-JS project (no tsconfig / jsconfig, e.g. express) gets an inferred one, which scip-typescript
+  # writes into the copy: the copy is a throwaway clone, writable in the sandbox; nothing else is.
+  infer=(); for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer=(--infer-tsconfig); done
+  # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their
+  # targets, every hop of the chain; not a link the repository itself tracks, and not a target in a dot-dir
+  # of $HOME (sandboxed.ts --ro-extra)
+  links=(); real_src=$(cd "$src" && pwd -P)
   while IFS= read -r -d '' l; do
     t=$(readlink -f "$l") || continue
-    case "$t/" in "$(cd "$src" && pwd -P)/"*) ;; *) links+=(--ro "$t") ;; esac
+    case "$t/" in "$real_src/"*) continue ;; esac
+    git -C "$src" ls-files --error-unmatch -- "${l#"$src"/}" >/dev/null 2>&1 && continue
+    h=$l
+    for _ in $(seq 40); do
+      [ -L "$h" ] || break
+      t=$(readlink "$h"); case $t in /*) ;; *) t=$(dirname "$h")/$t ;; esac
+      links+=(--ro-extra "$t"); h=$t
+    done
   done < <(find "$src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
     | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
-  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} -- \
-    "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
+  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} --rw "$w/repo" -- \
+    "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} ${infer[@]+"${infer[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
   take_scip scip-typescript "$w/scip-out/index.scip"
 elif [ "$lang" = go ]; then
-  # The modules come first, on the host and with the network (no repository code runs; GOTOOLCHAIN=local, so a
-  # go.mod `toolchain` line fetches nothing): scip-go then reads them offline. The copy's go.mod and go.sum
-  # stay as committed: sums the download adds are taken back out, so scip-go sees what it saw before.
-  gomod=$(cfg goModCache); goroot=$(GOTOOLCHAIN=local go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
-  mkdir -p "$gomod" "$w/scip-out"
-  GOMODCACHE=$gomod GOTOOLCHAIN=local GOFLAGS='' go mod download > "$w/gomod.log" 2>&1 \
-    || { echo "$name: go mod download FAILED"; logtail "$w/gomod.log"; exit 1; }
-  for f in go.mod go.sum; do
-    if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then git checkout -q -- "$f"; else rm -f -- "$f"; fi
-  done
+  # The modules come first, on the host and with the network, into graph-assay's own module cache (no
+  # repository code runs): scip-go then reads them offline. The toolchain is the one go.mod asks for, as
+  # unisolated (fetched into that cache if newer than the host's). A vendored repo needs no download; one
+  # that fails (a private or removed module) leaves scip-go to load what it can, as before. A go file the
+  # repository tracks as a link is never read or written through: no download, the host's toolchain.
+  # Whatever go files the download wrote are put back as committed.
+  gomod=$(cfg goModCache); mkdir -p "$gomod" "$w/scip-out"
+  gofiles=(':(glob)**/go.mod' ':(glob)**/go.sum' ':(glob)**/go.work' ':(glob)**/go.work.sum')
+  linked=$(git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000"' | head -1)
+  if [ -n "$linked" ]; then
+    echo "$name: a go file is a link (${linked##*$'\t'}); modules not downloaded, the host's toolchain"
+    goroot=$(GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
+  else
+    goroot=$(GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
+      || { echo "$name: go env GOROOT FAILED (is go on PATH? the toolchain go.mod asks for?)"; logtail "$w/gomod.log"; exit 1; }
+    if [ -f vendor/modules.txt ]; then :
+    elif ! GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; then
+      echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"
+    fi
+  fi
+  while IFS= read -r -d '' f; do git checkout -q -- "$f"; done < <(git diff --name-only -z -- "${gofiles[@]}")
+  while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(git ls-files -o -z -- "${gofiles[@]}")
   "${sandboxed[@]}" --ro "$goroot" --ro "$gomod" \
     --env "PATH=$goroot/bin:$PATH" --env "GOMODCACHE=$gomod" \
     --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= -- \

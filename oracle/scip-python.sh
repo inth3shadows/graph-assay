@@ -22,8 +22,8 @@ mkdir "$box/out"
 node_bin=$(readlink -f "$(command -v node)")
 # what scip-python reads besides the copy: the venv, the directories its path files name, and the first pip3
 # and python3 on PATH, which it asks which packages are installed: each one's directory, and the prefixes
-# and user site-packages directory of its interpreter (pip's from its #! line), as that interpreter reports them (run
-# from /, so nothing of the repository is imported)
+# and user site-packages directory of its interpreter (pip's from its #! line), as that interpreter reports
+# them: run isolated (-I) and without site processing (-S), so no path file's code runs on the host
 ro=(--ro "$work" --ro "$tools" --ro "$(dirname "$node_bin")")
 for c in pip3 pip python3 python; do
   p=$(command -v "$c") || continue
@@ -33,8 +33,9 @@ for c in pip3 pip python3 python; do
     interp=$(head -1 "$p" | sed -n 's/^#![[:space:]]*\([^[:space:]]*\).*/\1/p')
     case $interp in */env) interp=$(command -v "$(head -1 "$p" | awk '{print $2}')") || continue ;; esac ;;
   esac
+  case ${interp##*/} in python*) ;; *) continue ;; esac
   [ -x "$interp" ] || continue
-  while IFS= read -r q; do [ -n "$q" ] && ro+=(--ro "$q"); done < <(cd / && "$interp" -c 'import site, sys; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())' 2>/dev/null)
+  while IFS= read -r q; do [ -n "$q" ] && ro+=(--ro "$q"); done < <(cd / && "$interp" -I -S -c 'import site, sys; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())' 2>/dev/null)
 done
 (cd "$repo" && git ls-files -z) | rsync -a --from0 --files-from=- "$repo/" "$work/"
 venv_line='' extra='"src", "."'
@@ -52,7 +53,7 @@ if [ -d "$venv" ]; then
       case $p in ''|'#'*|import*) continue ;; esac
       case $p in /*) ;; *) p=$(dirname "$f")/$p ;; esac
       [ -d "$p" ] || continue
-      ro+=(--ro "$p")
+      ro+=(--ro-extra "$p")
       p=$(cd "$p" 2>/dev/null && pwd -P) || continue
       case "$p/" in "$root/"?*) ;; *) continue ;; esac
       rel=${p#"$root"/}

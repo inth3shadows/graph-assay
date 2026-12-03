@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { bindable, bwrapArgs, parse } from './sandboxed.ts';
+import { bindable, bwrapArgs, parse, refusal } from './sandboxed.ts';
 
 const here = import.meta.dirname;
 let n = 0;
@@ -17,7 +17,8 @@ check('parse: mounts resolved, K=V environment, memory, the indexer after `--`',
   const o = parse(['--ro', 'a', '--rw', '/w', '--env', 'GOFLAGS=', '--env', 'X=a=b', '--memory', '8g', '--nice', '--', '/bin/x', '--ro', 'y']);
   assert.deepEqual(o.ro, [path.resolve('a')]); assert.deepEqual(o.rw, ['/w']);
   assert.deepEqual(o.env, { GOFLAGS: '', X: 'a=b' }); assert.equal(o.memory, '8G'); assert.equal(o.nice, true);
-  assert.equal(parse(['--memory', '16G', '--', '/bin/x']).memory, '16G');
+  for (const [m, want] of [['16G', '16G'], ['16gb', '16G'], ['1t', '1T'], ['512M', '512M']]) assert.equal(parse(['--memory', m, '--', '/bin/x']).memory, want);
+  assert.deepEqual(parse(['--ro-extra', 'b', '--', '/bin/x']).extra, [path.resolve('b')]);
   assert.deepEqual(o.argv, ['/bin/x', '--ro', 'y']);
 });
 
@@ -41,7 +42,7 @@ check('bwrap: the host read-only, /tmp, /run and $HOME empty, given paths (and t
     // the link and its target read-only, the output dir inside the target writable, after it; $HOME, its
     // parents and a missing path never bound (they would undo the hiding, or fail)
     const binds = a.flatMap((x, i) => (x === '--ro-bind' || x === '--bind') && i > 2 ? [`${x} ${a[i + 1]}`] : []);
-    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'repo')}`, `--ro-bind ${path.join(tmp, 'link')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
+    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'link')}`, `--ro-bind ${path.join(tmp, 'repo')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -58,6 +59,17 @@ check('bwrap: nothing that is, or leads through a link to, $HOME, /tmp, an ances
     fs.mkdirSync(path.join(tmp, 'real')); fs.symlinkSync(path.join(tmp, 'real'), path.join(tmp, 'abs'));
     const a = bwrapArgs({ ro: [tmp, path.join(tmp, 'abs')], rw: [], cwd: tmp }, ['/bin/x']);
     assert.ok(!a.includes(path.join(tmp, 'abs')) && a.includes(path.join(tmp, 'real')));
+    // a link inside another hidden link: bound once, whichever order they come in (round 3, R3-4)
+    fs.mkdirSync(path.join(tmp, 'data', 'sub'), { recursive: true }); fs.mkdirSync(path.join(tmp, 'x'));
+    fs.symlinkSync(path.join(tmp, 'x'), path.join(tmp, 'data', 'sub', 'l')); fs.symlinkSync(path.join(tmp, 'data'), path.join(tmp, 'lnkA'));
+    const both = [path.join(tmp, 'lnkA', 'sub', 'l'), path.join(tmp, 'lnkA')];
+    const one = bwrapArgs({ ro: both, rw: [], cwd: tmp }, ['/bin/x']), two = bwrapArgs({ ro: [...both].reverse(), rw: [], cwd: tmp }, ['/bin/x']);
+    assert.deepEqual(one, two); assert.ok(!one.includes(path.join(tmp, 'lnkA', 'sub', 'l')));
+    // what the repository names (--ro-extra) never brings in a dot-dir of $HOME, ~/.ssh or ~/.config (R3-1)
+    assert.match(refusal(tmp, true) ?? '', /dot-dir of \$HOME/); assert.equal(refusal(tmp), undefined);
+    const dropped: string[] = [];
+    const e = bwrapArgs({ ro: [], extra: [path.join(tmp, 'real')], rw: [], cwd: tmp }, ['/bin/x'], dropped);
+    assert.ok(!e.includes(path.join(tmp, 'real')) && dropped.length === 1, dropped.join());
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -83,7 +95,11 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
   // scip-java's build output included, and never writes an inferred tsconfig through a tracked link (D2)
   assert.equal(lines.filter((l) => /\[ ! -L "\$(2|box\/out\/index\.scip)" \]/.test(l)).length, 2);
   assert.ok(lines.some((l) => /take_scip scip-java "\$w\/jvm-build\/index\.scip"/.test(l)));
-  assert.ok(lines.some((l) => /if \[ -L "\$d\/tsconfig\.json" \]; then .*refusing/.test(l)));
+  // scip-typescript infers a plain-JS tsconfig itself, into the throwaway copy, the one writable repo path
+  assert.ok(lines.some((l) => /--rw "\$w\/repo" -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
+  // what node_modules links and path files name goes through --ro-extra; the interpreter probe runs no site code
+  assert.ok(lines.some((l) => /links\+=\(--ro-extra "\$t"\)/.test(l)) && lines.some((l) => /ro\+=\(--ro-extra "\$p"\)/.test(l)));
+  assert.ok(lines.some((l) => /"\$interp" -I -S -c/.test(l)));
 });
 
 // A real run, where bubblewrap works (not in CI): no network, no session bus, nothing of $HOME but the given.
