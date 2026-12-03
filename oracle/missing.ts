@@ -19,10 +19,10 @@
 import type { Context } from './context.ts';
 import { pairTrack } from './pairs.ts';
 import type { Tally } from './report.ts';
-import { rangeOf, reLit, scipKind, unctor } from './symbols.ts';
+import { reLit, scipKind, unctor } from './symbols.ts';
 
 export function missing(ctx: Context): Tally {
-  const { on, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, excluded, skip, allSites, inTarget, nameMismatch } = ctx;
+  const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const nodesByFile = new Map();
   for (const n of snap.nodes) {
@@ -76,13 +76,15 @@ export function missing(ctx: Context): Tally {
   for (const doc of index.documents) {
     const file = doc.relative_path;
     for (const o of doc.occurrences ?? []) {
-      if ((o.symbol_roles ?? 0) & 1 || o.symbol.startsWith('local ')) continue;
-      const sym = unctor(o.symbol);
+      if ((o.symbol_roles ?? 0) & 1) continue;
+      // `local N` symbols are numbered per document (context.ts)
+      const sym = o.symbol.startsWith('local ') ? `${file}#${o.symbol}` : unctor(o.symbol);
       const kind = scipKind(sym);
-      if (kind !== 'method' && kind !== 'term' && kind !== 'type') continue;
+      // SPEC §1: a nested function or an object literal's method is a project definition (`nested-callable`).
+      if (kind !== 'method' && kind !== 'term' && kind !== 'type' && !(on('nested-callable') && nestedCallable(sym))) continue;
       const d = defs.get(sym);
       if (!d) continue;
-      const [l0, start, a, b] = rangeOf(o);
+      const [l0, start, a, b] = range16(file, o);
       if (b !== undefined) continue; // a reference spanning lines is not a call name
       const line = l0 + 1;
       const text = lineOf(file, line);
@@ -92,8 +94,13 @@ export function missing(ctx: Context): Tally {
       const isNew = !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(before);
       const isCall = PY ? /^\s*\(/.test(after) : /^\s*!?\s*(?:\?\.)?\s*(?:<[^()]*>)?\s*\(/.test(after);
       // SPEC §4: a decorator application (`@d`, `@d(...)`) is scored in its own column, never the headline.
-      const decorator = on('decorator-column') && /@\s*(?:[\w$]+\s*\.\s*)*$/.test(before);
+      // Python's `@` opens a decorator only at the start of a line; elsewhere it is matrix multiplication
+      // (`w @ proj(x)`: `proj(x)` is an ordinary call). TS/JS decorators may sit inline (`(@Inject(X) x`).
+      const decorator = on('decorator-column') && (PY && on('matmul-not-decorator') ? /^\s*@\s*(?:[\w$]+\s*\.\s*)*$/ : /@\s*(?:[\w$]+\s*\.\s*)*$/).test(before);
       if (!isNew && !isCall && !decorator) continue;
+      // SPEC §5: scip-python gives each later `def` of an `@overload`ed function as a reference to its first
+      // stub. `def get(` names a definition, so it is no call and no unit of either track.
+      if (on('skip-def-name') && PY && /\bdef\s+$/.test(before)) { skip('skip-def-name'); continue; }
       // A skipped call is out of both tracks: its function pair is skipped too, not judged (SPEC §3).
       const skipUnit = (why) => { skippedUnits.push({ file, line, sym }); return skip(why); };
       if (on('skip-type-without-new') && !PY && kind === 'type' && !isNew && skipUnit('skip-type-without-new')) continue; // `Matcher<Args<P>>(`: a type position, not a call
@@ -125,7 +132,8 @@ export function missing(ctx: Context): Tally {
   const used = new Set();
   // A `decorates` edge holds the decorator from either end.
   const asSource = (e) => ({ ...e, tname: e.ssimple, tkind: e.skind, tfile: e.sfile, tstart: e.sstart, tend: e.send });
-  const holds = (u, e) => inTarget(u.d, e, u.name, u.sym);
+  // SPEC §4: an edge to an overloaded function's implementation holds its definition too.
+  const holds = (u, e) => inTarget(u.d, e, u.name, u.sym) || holdsOverloadImpl(u.d, e, u.name);
   const hits = (u, k) => [
     ...(edgesAt.get(`${u.file}:${u.line + k}`) ?? []).filter((e) => holds(u, e)),
     ...(u.decorator ? (decoratesAt.get(`${u.file}:${u.line + k}`) ?? []).filter((e) => holds(u, e) || holds(u, asSource(e))) : []),

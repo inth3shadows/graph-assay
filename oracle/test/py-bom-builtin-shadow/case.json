@@ -1,0 +1,11 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "expect": [
+  {
+   "at": "shadow.py:6",
+   "name": "ReferenceError",
+   "key": "noise:scip-builtin-shadowed"
+  }
+ ]
+}

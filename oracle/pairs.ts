@@ -13,17 +13,19 @@
 // (by name and span, nearest its start). A caller or target is left unmapped when every same-named
 // definition near it belongs to another subject node (def-slack-own-node); `unmappedEdges` counts it.
 // A constructor stands for its class (§4) on both sides.
-import { braces } from './braces.ts';
 import type { Context } from './context.ts';
-import { CTOR, defName, rangeOf, scipKind, unctor } from './symbols.ts';
+import { CTOR, defName, scipKind, unctor } from './symbols.ts';
 
 /** A call-site reference the missing check considered (or skipped), as the pair track reads it. */
 export interface Unit { file: string; line: number; sym: string; decorator?: boolean }
 
 export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
-  const { on, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere } = ctx;
+  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const name = (sym) => {
+    // a nested callable's name is its source token (`sha256` for `sha2560:`), never the symbol's with digits cut
+    const own = on('nested-callable') ? nestedCallable(sym) : null;
+    if (own) return own;
     let n = defName(sym);
     if (!n) return null;
     n = n.replace(/^<(?:get|set)>/, '').replace(/^<(?:constructor|init)>$/, 'constructor');
@@ -32,7 +34,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const nameOk = (sym, n) => { const d = name(sym); return d === n || (CTOR.has(d) && CTOR.has(n)); };
   // A constructor's symbol (`X#__init__().`, TS `X#`<constructor>`().` before unctor) becomes its class's.
   const canon = (sym) => { const s = unctor(sym); if (!CTOR.has(name(s))) return s; const c = s.replace(/[^#]+$/, ''); return c.endsWith('#') ? c : s; };
-  const { braceRange, lineStarts } = braces(fileText, GO_LIKE);
+  const { braceRange, lineStarts } = ctx.lex;
   const containers = new Map();
   const callerRanges = { enclosing: 0, braces: 0 };
   for (const doc of index.documents) {
@@ -41,7 +43,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
       if (!((o.symbol_roles ?? 0) & 1) || o.symbol.startsWith('local ')) continue;
       const kind = scipKind(o.symbol);
       if (!['method', 'type', 'term', 'meta'].includes(kind)) continue;
-      const [l0, , a, b] = rangeOf(o);
+      const [l0, , a, b] = range16(file, o);
       const er = o.enclosing_range;
       let range = null; let src = 'enclosing';
       if (er?.length) range = [er[0] + 1, (er.length === 4 ? er[2] : er[0]) + 1];
@@ -84,8 +86,15 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   };
   const defsIn = new Map();
   for (const [sym, list] of defs) {
-    if (sym.includes('#local ') || !['method', 'type', 'term'].includes(scipKind(sym))) continue;
-    for (const x of list) (defsIn.get(x.file) ?? defsIn.set(x.file, []).get(x.file)).push({ sym, line: x.line });
+    // SPEC §1: a nested function or an object literal's method is a target too (`nested-callable`, as missing.ts).
+    if (!(on('nested-callable') && nestedCallable(sym)) && (sym.includes('#local ') || !['method', 'type', 'term'].includes(scipKind(sym)))) continue;
+    for (const x of list) {
+      const here = defsIn.get(x.file) ?? defsIn.set(x.file, []).get(x.file);
+      here.push({ sym, line: x.line });
+      // SPEC §4: the later stubs and the implementation of an `@overload`ed function are that function too (C1).
+      const nm = name(sym);
+      if (on('ok-overload-set') && PY && nm) for (const l of overloadSet(x.file, x.line, nm)) here.push({ sym, line: l });
+    }
   }
   const mapTarget = (e) => {
     if (!scipFiles.has(e.tfile)) return null;
@@ -136,6 +145,8 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     if (!c) { unmappedEdges.caller++; continue; }
     if (!d) { unmappedEdges.target++; continue; }
     if (e.prov != null) { guessed.add(key(c, d)); continue; }
+    // SPEC §5: a read of a Python property is no pair. Without a site line, a pair the oracle has is a call.
+    if (propertyRead(e) && (e.line != null || !oracle.has(key(c, d)))) { skippedEdges['skip-property-read'] = (skippedEdges['skip-property-read'] ?? 0) + 1; continue; }
     subject.set(key(c, d), [c, d]);
     if (!voiced.has(key(c, d)) && answers(c, d, e.tname)) voiced.add(key(c, d));
   }

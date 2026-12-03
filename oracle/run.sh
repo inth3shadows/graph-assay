@@ -84,7 +84,71 @@ if [ "$lang" = ts ] && [ $# -eq 0 ] && [ -f tsconfig.json ]; then
   cover=tracked-files-2
   projects=("$(node "$qa/oracle/ts-cover.ts" . 2> "$w/ts-cover.log")")
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover | sha256 | cut -c1-16)
+# A Python repo is indexed against the source checkout's .venv, when it has one (#4): the clone never
+# holds it, so third-party imports would not resolve. What it holds is part of the cache key: the
+# interpreter version, the names in site-packages (with each distribution's version) and the path files.
+# A path file naming a directory adds that directory's Python sources by content (they can change while
+# every name stays the same): an editable sibling outside the checkout, or an untracked directory inside
+# it (pip puts VCS editables in .venv/src; a directory only staged, not committed). One the cloned commit
+# holds is indexed from the copy (scip-python.sh), so the commit already keys it, except for the files in it the
+# commit lacks (a generated `_version.py`, a submodule's sources), which pyright reads from the checkout. Virtualenvs, .git and caches under it are skipped. Whatever cannot be
+# read is named in the key and in a warning, never a silent exit.
+venv='' venv_state=''
+sha_cmd=(sha256sum); command -v sha256sum >/dev/null || sha_cmd=(shasum -a 256)
+venv_warn() { echo "unreadable $1"; echo "oracle/run.sh: warning: cannot read $1 (noted in the SCIP cache key)" >&2; }
+venv_sources() {
+  (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \) -prune \
+      -o -type f \( -name '*.py' -o -name '*.pyi' \) -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r "${sha_cmd[@]}") || venv_warn "$1"
+}
+# The Python files under directory $1 that the indexed commit lacks ($2: the directory's path in the clone),
+# by content: pyright reads them from the checkout through the path file, since the copy has none (Y5).
+venv_untracked() {
+  # names keep their `./`, so `-lead.py` is never an option; xargs fails if any file cannot be read (B3)
+  (cd "$w/repo/${2:-.}" && git -c core.quotePath=false ls-files | sed 's|^|./|') > "$w/venv-tracked.txt" 2>/dev/null || { venv_warn "$1"; return 0; }
+  (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \
+      -o -name .tox -o -name .nox \) -prune -o -type f \( -name '*.py' -o -name '*.pyi' \) -print 2>/dev/null | LC_ALL=C sort \
+    | awk 'FILENAME == ARGV[1] { t[$0] = 1; next } !($0 in t)' "$w/venv-tracked.txt" - \
+    | tr '\n' '\0' | xargs -0 -r "${sha_cmd[@]}") || venv_warn "$1"
+}
+venv_listing() {
+  grep -i '^version' "$venv/pyvenv.cfg" 2>/dev/null || true
+  local d f p q root rel
+  root=$(cd "$src" && pwd -P)
+  for d in "$venv"/lib*/python*/site-packages; do
+    [ -d "$d" ] || continue
+    basename "$(dirname "$d")"
+    (cd "$d" && LC_ALL=C ls -1A | LC_ALL=C sort) || venv_warn "$d"
+    for f in "$d"/*.pth; do
+      [ -f "$f" ] || continue
+      if ! cat "$f" 2>/dev/null; then venv_warn "$f"; continue; fi
+      while IFS= read -r p || [ -n "$p" ]; do
+        case $p in ''|'#'*|import*) continue ;; esac
+        case $p in /*) ;; *) p=$d/$p ;; esac
+        [ -d "$p" ] || continue
+        q=$p
+        if ! p=$(cd "$q" 2>/dev/null && pwd -P); then venv_warn "$q"; continue; fi
+        # tracked means in the indexed clone ($w/repo, the commit), not merely staged in the checkout
+        case "$p/" in "$root/"*)
+          rel=${p#"$root"}; rel=${rel#/}
+          # scip-python.sh does not remap a path holding `"` or `\`: pyright reads all of it from the checkout (B5)
+          case $rel in *'"'*|*'\'*) ;; *)
+            if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
+              echo "path-file directory $p (files the commit lacks)"; venv_untracked "$p" "$rel"; continue
+            fi ;;
+          esac ;;
+        esac
+        echo "path-file directory $p"
+        venv_sources "$p"
+      done < "$f"
+    done
+  done
+  return 0
+}
+if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
+  venv=$src/.venv
+  venv_state=venv-$(venv_listing | sha256 | cut -c1-16)
+fi
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $venv_state | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
@@ -105,7 +169,7 @@ elif [ "$lang" = jvm ]; then
     || { echo "$name: scip-java FAILED"; logtail "$w/scip.log"; exit 1; }
   mv "$w/jvm-build/index.scip" "$scip"; rm -rf "$w/jvm-build"
 else
-  bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" > "$w/scip.log" 2>&1 \
+  bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" ${venv:+"$venv"} > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-python FAILED"; logtail "$w/scip.log"; rm -f "$scip.tmp"; exit 1; }
   mv "$scip.tmp" "$scip"
 fi

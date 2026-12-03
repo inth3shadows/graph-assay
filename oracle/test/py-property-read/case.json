@@ -1,0 +1,15 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "patch": [
+  { "op": "add", "from": { "name": "reads" }, "to": { "name": "text", "start": 7 }, "line": 5 },
+  { "op": "add", "from": { "name": "reads_cached" }, "to": { "name": "body", "kind": "method" }, "line": 9 },
+  { "op": "add", "from": { "name": "calls_hook" }, "to": { "name": "hook", "kind": "method" }, "line": 13 }
+ ],
+ "expect": [
+  { "at": "use.py:5", "name": "text", "absent": true },
+  { "at": "use.py:9", "name": "body", "absent": true },
+  { "at": "use.py:13", "name": "hook", "key": "ok|" },
+  { "at": "use.py:17", "name": "plain", "key": "ok|" }
+ ]
+}

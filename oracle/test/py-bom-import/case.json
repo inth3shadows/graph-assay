@@ -1,0 +1,25 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "patch": [
+  {
+   "op": "add",
+   "from": {
+    "name": "go"
+   },
+   "to": {
+    "name": "other",
+    "file": "lib.py"
+   },
+   "line": 5,
+   "ref": "fetch_q"
+  }
+ ],
+ "expect": [
+  {
+   "at": "use.py:5",
+   "name": "fetch_q",
+   "key": "wrong-target|"
+  }
+ ]
+}

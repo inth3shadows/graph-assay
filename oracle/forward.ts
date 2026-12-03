@@ -7,8 +7,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 export function forward(ctx: Context): Tally {
-  const { on, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding, fileText, lineOf, LANGS, PY,
-    CALL_KINDS, excluded, skip, allSites, inTarget, nameMismatch, compositeLiteral } = ctx;
+  const { on, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
+    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, compositeLiteral, bindsModule } = ctx;
   const ALLSITES = ctx.opts.allSites;
   for (const e of allEdges) {
     if (!CALL_KINDS.has(e.kind) || !LANGS.has(e.slang)) continue;
@@ -28,6 +28,8 @@ export function forward(ctx: Context): Tally {
     if (on('skip-framework-self-site') && e.sfile === e.tfile && e.line === e.tstart && skip('skip-framework-self-site')) continue;
     // SPEC §5: a Go composite literal `T{...}` is not a call.
     if (compositeLiteral(e) && skip('skip-composite-literal')) continue;
+    // SPEC §5: a read of a Python property is no call site of the oracle's.
+    if (propertyRead(e) && skip('skip-property-read')) continue;
     // A file the SCIP index didn't cover (outside the tsconfig's include).
     if (!scipFiles.has(e.sfile)) {
       buckets['outside-scip'] = (buckets['outside-scip'] ?? 0) + 1;
@@ -71,8 +73,9 @@ export function forward(ctx: Context): Tally {
     } else {
       // Nearest column, when the subject's columns are in the oracle's encoding (or the line is ASCII, where
       // every encoding agrees); otherwise the oracle's document order.
-      if (e.col != null && (subjectEncoding === docEncoding.get(e.sfile) || /^[\x00-\x7f]*$/.test(text))) {
-        cands = cands.sort((x, y) => Math.abs(x.start - e.col) - Math.abs(y.start - e.col));
+      const col = columnOf(e);
+      if (col != null) {
+        cands = cands.sort((x, y) => Math.abs(x.start - col) - Math.abs(y.start - col));
       }
       const r = cands[0];
       scip = unctor(r.symbol);
@@ -83,23 +86,23 @@ export function forward(ctx: Context): Tally {
       else if (on('receiver-fallback') && receiverFallback) verdict = 'receiver-fallback';
       else if (!d) verdict = r.symbol.includes('#local ') ? 'scip-local-undefined' : 'external';
       else if (r.symbol.includes('#local ')) {
-        // A local binding: an alias of a module's export when bound from a
-        // dynamic import or require; otherwise codegraph linked a name the
-        // code shadows locally.
+        // A local binding: an alias of a module's export when bound from a dynamic import or require;
+        // otherwise the subject linked a name the code shadows locally. With `local-module-alias-binding` the
+        // local's own declaration is read from the syntax tree (ts-ast.ts): its initializer holds the import and
+        // is no function. Without it, the v6 reading: an import or require before the first `;` of the 9 lines.
         const bound = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => lineOf(d[0].file, d[0].line + k)).join(' ');
-        verdict = on('local-module-alias') && /^[^;]*\b(import|require)\(/.test(bound) ? 'local-module-alias' : 'local-shadow';
+        verdict = on('local-module-alias') && (on('local-module-alias-binding') ? bindsModule(r.symbol) : /^[^;]*\b(import|require)\(/.test(bound)) ? 'local-module-alias' : 'local-shadow';
       } else verdict = 'wrong-target';
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
       if (verdict !== 'ok' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {
-        if (on('ok-other-column') && cands.slice(1).some((c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), e, member, unctor(c.symbol)))) verdict = 'ok-other-column';
-        // SPEC §4 overload set, Python: scip-python defines an `@overload`ed function at its first stub;
-        // a subject may keep only the implementation. Same file, same name, every SCIP definition an
-        // `@overload` stub above the target.
-        else if (on('ok-overload-set') && PY && d && member === e.tname && d.every((x) => x.file === e.tfile && x.line < e.tstart
-          && /^\s*@(?:[\w.]+\.)?overload\b/.test(lineOf(x.file, x.line - 1)))) verdict = 'ok-overload-set';
+        // the same target as the first comparison: the class, after `ctor-init` (#42)
+        if (on('ok-other-column') && cands.slice(1).some((c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol)))) verdict = 'ok-other-column';
+        // SPEC §4 overload set, Python: the target is a later stub or the implementation of the `@overload` stubs SCIP defines.
+        else if (holdsOverloadImpl(d, e, member)) verdict = 'ok-overload-set';
         else if (on('noise:scip-shorthand-property') && scipKind(scip) === 'meta' && d && d.some((x) => new RegExp(`^\\s*[{,]?\\s*${reLit(member)}\\s*[,}]?\\s*$`).test(lineOf(x.file, x.line)))) verdict = 'noise:scip-shorthand-property';
         else if (on('noise:scip-builtin-shadowed') && PY && verdict === 'external' && /python-stdlib .*builtins\//.test(scip) && e.tfile === e.sfile
-          && new RegExp(`^(class|def)\\s+${reLit(member)}\\b`, 'm').test(fileText(e.sfile))) verdict = 'noise:scip-builtin-shadowed';
+          // a byte order mark stays in Python's text for its columns, not for this search (round 6, B1)
+          && new RegExp(`^(class|def)\\s+${reLit(member)}\\b`, 'm').test(fileText(e.sfile).replace(/^\uFEFF/, ''))) verdict = 'noise:scip-builtin-shadowed';
         else if (on('noise:pytest-fixture-param') && PY && scipKind(scip) === 'parameter' && isPytestFixture(e.tfile, e.tstart)) verdict = 'noise:pytest-fixture-param';
         else if (on('noise:scip-unresolved-module') && verdict === 'external' && /\/__init__:$/.test(scip)) verdict = 'noise:scip-unresolved-module';
         else if (on('noise:external-target-outside-scip') && verdict === 'external' && !scipFiles.has(e.tfile)) verdict = 'noise:external-target-outside-scip';
@@ -129,7 +132,8 @@ function python(ctx: Context) {
   const pyImports = (file: string) => {
     if (pyImportCache.has(file)) return pyImportCache.get(file);
     let text = '';
-    try { text = fs.readFileSync(path.join(repo, file), 'utf8'); } catch {}
+    // without a byte order mark, so an import on line 1 is seen (round 6, B2)
+    try { text = fs.readFileSync(path.join(repo, file), 'utf8').replace(/^\uFEFF/, ''); } catch {}
     const here = path.dirname(file).split('/').filter((x) => x && x !== '.');
     const mod = (spec: string) => {
       const dots = spec.match(/^\.*/)[0].length;

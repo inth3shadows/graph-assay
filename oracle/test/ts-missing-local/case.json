@@ -1,0 +1,14 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "patch": [{ "op": "drop", "at": "nested.ts:22", "kind": "calls" }],
+ "expect": [
+  { "at": "nested.ts:8", "name": "inner", "key": "missing|found|ts|local" },
+  { "at": "nested.ts:8", "name": "arrow", "key": "missing|found|ts|local" },
+  { "at": "nested.ts:8", "name": "max", "absent": true },
+  { "at": "nested.ts:17", "name": "list", "key": "missing|found|ts|local" },
+  { "at": "nested.ts:17", "name": "count", "key": "missing|found|ts|meta" },
+  { "at": "nested.ts:22", "name": "hidden", "key": "missing|no-ref|ts|local" }
+ ],
+ "pairCounts": { "oracle": 5, "matched": 4 }
+}

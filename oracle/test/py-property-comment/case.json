@@ -1,0 +1,41 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "note": "SPEC \u00a75 skip-property-read: @property is seen across a comment or a blank line before its def (round 7, C4).",
+ "patch": [
+  {
+   "op": "add",
+   "from": {
+    "name": "reads"
+   },
+   "to": {
+    "name": "size",
+    "kind": "method"
+   },
+   "line": 5
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "reads"
+   },
+   "to": {
+    "name": "width",
+    "kind": "method"
+   },
+   "line": 5
+  }
+ ],
+ "expect": [
+  {
+   "at": "use.py:5",
+   "name": "size",
+   "absent": true
+  },
+  {
+   "at": "use.py:5",
+   "name": "width",
+   "absent": true
+  }
+ ]
+}

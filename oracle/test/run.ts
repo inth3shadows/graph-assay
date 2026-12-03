@@ -79,7 +79,7 @@ function prepare(name) {
         n.start = p.start ?? n.start; n.end = p.end ?? n.end; n.kind = p.kind ?? n.kind; n.name = p.name ?? n.name;
         if (n.start > n.end) throw new Error(`${name}: patch: span gives ${n.name} start ${n.start} > end ${n.end}`);
       }
-      else if (p.op === 'add') snap.edges.push({ kind: 'calls', src: node(p.from).id, dst: node(p.to).id, line: p.line, col: null, provenance: p.provenance ?? null, ref: p.to.name, resolvedBy: null });
+      else if (p.op === 'add') snap.edges.push({ kind: 'calls', src: node(p.from).id, dst: node(p.to).id, line: p.line, col: null, provenance: p.provenance ?? null, ref: p.ref ?? p.to.name, resolvedBy: null });
       else throw new Error(`${name}: unknown patch op ${p.op}`);
     }
     if (spec.dropLines) {

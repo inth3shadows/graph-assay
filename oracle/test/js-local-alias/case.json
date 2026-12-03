@@ -1,0 +1,8 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "patch": [{ "op": "retarget", "at": "app.js:13", "to": { "name": "load", "start": 4 } }],
+ "expect": [
+  { "at": "app.js:13", "name": "load", "key": "local-shadow" }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "inputs": "py-overload-scope",
+ "note": "SPEC §4 in recall and on the pair track: an edge to a later @overload stub (ctx.py:9) finds the call and matches the pair (round 7, C1).",
+ "patch": [
+  { "op": "retarget", "at": "use.py:5", "to": { "name": "get", "start": 9 } }
+ ],
+ "expect": [
+  { "at": "use.py:5", "name": "get", "key": "missing|found|" }
+ ],
+ "pairs": {
+  "matched": ["right -> get"]
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "subject": "code-graph-rag",
+ "inputs": "py-overload",
+ "expect": [
+  { "at": "use.py:5", "name": "current", "key": "missing|found|" },
+  { "at": "use.py:6", "name": "plain", "key": "missing|found|" }
+ ],
+ "pairs": { "matched": ["run -> current", "run -> plain"], "disagrees": ["!run -> current"] }
+}

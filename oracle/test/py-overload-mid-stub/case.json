@@ -1,0 +1,12 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "inputs": "py-overload-scope",
+ "note": "SPEC §4: an edge to any @overload stub matches, the later ones too (round 7, C1): use.py:5 points at First.get's second stub (ctx.py:9).",
+ "patch": [
+  { "op": "retarget", "at": "use.py:5", "to": { "name": "get", "start": 9 } }
+ ],
+ "expect": [
+  { "at": "use.py:5", "name": "get", "key": "ok-overload-set" }
+ ]
+}

@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v6.0)
+# Code-graph accuracy: scoring semantics (SPEC v7.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-11-24. Results produced under it record `SPEC v6.0`. Results
-produced under SPEC v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-01. Results produced under it record `SPEC v7.0`. Results
+produced under SPEC v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -15,7 +15,14 @@ v5.0 changes the diagnostic-language rule (§9): the labelled sample's strata ar
 share of the tabled run's sites, and a heavy stratum with too few labels makes a language diagnostic.
 v6.0 narrows `DEF_SLACK` (§2) with rule `def-slack-own-node` (§5): the slack no longer applies when
 another subject node of the callee's name, of a kind that can be a definition, holds `D`. A fixture prompted it (#78); on the dev
-split it changed no verdict.
+split it changed no verdict. v7.0 applies the Python overload equivalence (§4) in recall and on the function-pair track, as
+precision already did; ties the implementation to its own stubs (`ok-overload-set`, §5), so another class's
+method of the name no longer matches; and adds `skip-def-name` (§5), prompted by a dev result (click). It also sets Python property reads aside on both tracks
+(`skip-property-read`, §5): the oracle's call sites hold no reads, so it does not say whether one is a call.
+It reads a Go literal's type as a whole (`skip-composite-literal`, §5) and indexes Python against the source checkout's `.venv` when it has one.
+Recall and the function-pair track count calls to a nested function, a function value bound to a local, and an object literal's
+method (`nested-callable`, §5), as precision already did; Python's `@` is a decorator only at the start of a line
+(`matmul-not-decorator`, §5); and `local-module-alias` needs the local's binding to be the import (`local-module-alias-binding`, §5).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -55,11 +62,12 @@ TECHNICAL.md and are not part of this specification.
 - **Lines** are 1-based. A node's span `[start, end]` is inclusive at both ends.
 - **Site `S`**: the file and line of the callee's name token at the call (`m` in `a.b.m(1)`, `X`
   in `new X()`). For a subject edge, the site is the edge's own `line`.
-- **Column**: 0-based, in the oracle's position encoding (scip-typescript and scip-python use
-  UTF-16 code units, scip-go UTF-8 bytes; each run records the encodings). Columns only tell apart
-  several calls on one line (§6). Columns in different encodings are never compared: when the
-  subject's encoding differs from the oracle's or is unknown, columns are used only on a line of
-  ASCII text, where every encoding agrees, and otherwise the oracle's document order decides.
+- **Column**: 0-based, compared in UTF-16 code units (scip-typescript and scip-python record those,
+  scip-go UTF-8 bytes; each run records the encodings). Columns only tell apart
+  several calls on one line (§6). The oracle's columns are converted to UTF-16 code units when its index records UTF-8 or
+  UTF-32 ones, so the token is read where it is. A subject's columns are converted to UTF-16
+  code units in the same way when it declares UTF-8 or code points. When the subject's or the oracle's encoding is unknown,
+  columns are used only on a line of ASCII text, where every encoding agrees, and otherwise the oracle's document order decides.
 - **Callee `D`**: the definition the call reaches, given by its file, the line of its name token and
   its oracle symbol.
 - **Target match.** A subject's target node holds `D` when both of these are true:
@@ -121,7 +129,7 @@ TECHNICAL.md and are not part of this specification.
 - Function-pair recall is the number of oracle pairs that some non-guessed subject edge maps to
   (source mapped to `C`, target holding `D`), divided by the number of oracle pairs.
 - An edge recorded at its target's own declaration (`skip-framework-self-site`) forms no pair, as
-  on the call-site track, and so does a Go composite literal (`skip-composite-literal`). Edges with an endpoint the oracle never indexed form no pair. Both are
+  on the call-site track, and so do a Go composite literal (`skip-composite-literal`) and a Python property read (`skip-property-read`). Edges with an endpoint the oracle never indexed form no pair. Both are
   counted and shown.
 - Pairs carried only by decorator sites go to the decorators column (§4), pairs carried only by
   skipped sites are skipped (§7), and oracle pairs that only guessed edges carry are counted as
@@ -136,7 +144,7 @@ TECHNICAL.md and are not part of this specification.
 | Case | Rule |
 |---|---|
 | Constructor | An edge to class `X` carries a constructor call `X()` / `new X()`. A node named `constructor`, `__init__` or `__new__` satisfies the §2 name condition for any definition its span holds, and a class node satisfies it for its own constructor. In precision, a Python edge to `__init__` is compared at the class name against the class's span (rule `ctor-init`), unless the site calls `__init__` by name (`super().__init__()`); whether a call is qualified is read from the site's text, never from the subject's reference. On the function-pair track a constructor stands for its class. Inherited constructors are not in this version for the oracle (§13); PyCG's matching is in §9. |
-| Overloads | When the oracle defines a callee at several places (TypeScript overload signatures, Python `@overload` stubs), an edge to any of them, or to the implementation, matches (`ok-overload-set` for the Python stub case). |
+| Overloads | When the oracle defines a callee at several places (TypeScript overload signatures, Python `@overload` stubs), an edge to any of them, or to the implementation, matches (`ok-overload-set` for the Python stub case). In Python the implementation is the first `def` of the name after the stub, at the stub's indentation and in its block, with no `@overload` decorator; a stub with none (a `Protocol`) has no implementation. On the function-pair track it is the same definition as its stubs. |
 | Declaration target | An edge that resolves to a bodiless declaration (a `.d.ts` file, a type-literal or interface member) is tagged `@decl`. It counts in the headline and is also reported in its own column. |
 | Decorator | A decorator application `@d` matches an edge from `C` (the definition or file enclosing the decorator line) to `d`, or a `decorates` edge in either direction between `d` and the decorated definition. Decorator sites are scored only in their own **decorators** column, never in the headline. |
 | Multi-line call | Strict: the site line must match. Tolerant: in recall, a subject edge to `D` within `W` = 3 lines of `S` matches (`found-other-line`). In precision, another occurrence of the callee on the same line agrees (`ok-other-column`). |
@@ -204,6 +212,9 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `callee-name` | both | §2 name condition |
 | `def-slack-own-node` | both | §2 `DEF_SLACK`: no slack when another subject node of the callee's name and a definition kind holds `D` (starts at or below `D`'s line above the target, or spans it from above); also on the function-pair track |
 | `one-edge-per-unit` | missing | §6 assignment |
+| `nested-callable` | missing and function pairs | §1: a call to a function nested in another or bound to a local (scip-typescript and scip-go `local N`), or to an object literal's function property (`name0:`), is a unit and a pair target, as forward scores it. Every definition line of the symbol must define a callable of its name: a function, class or method declaration, or a variable, object literal property or class field (a quoted or private name too) initialised with a function, func literal or arrow (Go `:=`), or with one bound by `.bind(...)`. In TS/JS this is read from the file's syntax tree. A type annotation binds nothing, and a parameter is never a unit: a function-typed or defaulted parameter (`(fn: () => T, cb = () => 1) =>`), a `let f: () => T;` with no initializer, a local that binds another value (`const max = Math.max`), and a Go local bound to a func literal called on the spot (`h := func() T {...}()`, which binds its result) are no units. On the function-pair track the target's name is its source token, without quotes (`sha256`, not the symbol's `sha2560`; `q` for `'q': () => 1`) |
+| `matmul-not-decorator` | missing, Python | §4 decorator: `@` opens a decorator only at the start of a line; elsewhere (`w @ proj(x)`) it is matrix multiplication and the call after it is in the headline. An `@` inside a string, comment or docstring opens none |
+| `local-module-alias-binding` | forward | `local-module-alias` needs the local's own binding to be the import: read from the file's syntax tree, the local is a variable (destructured or not) whose initializer is not a function and holds a `require(...)`, `module.require(...)` or dynamic `import(...)` call outside any nested function (`(await import('m')).f`, `__importDefault(require('m'))`, `c ? require('a') : g` are aliases). A local function, a parameter, and a variable bound to anything else are `local-shadow`, whatever the lines after it hold |
 | `ctor-init` | forward | §4 constructor: a Python `__init__` target is compared as its class |
 | `ok-overload-set`, `ok-other-column`, `local-module-alias`, `cross-file-unimported`, `found-other-line`, `decl-tag` | as in the verdict tables | produce the verdict or tag of the same name |
 | `receiver-fallback` | forward | produces the forward verdict; the missing-direction cause of that name is a plain verdict, not a rule |
@@ -215,8 +226,10 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `noise:scip-unresolved-module` | forward | the oracle points at a module symbol because it could not resolve the import |
 | `noise:external-target-outside-scip` | forward | the oracle says external, but never indexed the subject's target file |
 | `skip-framework-self-site` | forward | an edge recorded at its target's own declaration (a framework route) is skipped |
+| `skip-def-name` | missing, Python | a name right after `def` is a definition, not a call (scip-python gives each later `def` of an overloaded function as a reference to its first stub) |
+| `skip-property-read` | forward and pairs, Python | an edge to a property (`@property`, `@cached_property`, or a `.getter` / `.setter` / `.deleter`) at a line that never calls its name is skipped; without a site line, an edge to a property forms a pair only where the oracle has that pair |
 | `skip-type-without-new` | missing, not Python | a type followed by `(` without `new` is not a call (a TS type position, a Go conversion `T(x)`) |
-| `skip-composite-literal` | forward and function pairs, Go | a Go composite literal is no call: a subject `instantiates` edge to a type (not a function or method) whose own site reference, nearest its column where columns compare, is a type (a function-local type included) inside a type expression that reaches `{` (`T{`, `&T{`, `pkg.T{`, `G[map[K]V]{`, `[]T{`, `map[T]struct{}{`, `[]func() T{`, `map[string]func(T) error{`; a conversion `T(x)` is not one), and is not in a signature: between a function declaration's or func literal's `func` and its body's `{`, read from the source file, lexed whole, never from the subject's caller. A func type inside another type (`[]func() T`, `chan func() T`) and one without a body (`var f func() T = g`) have no signature span. Forward, the edge is skipped (counted in the waterfall); on the function-pair track it makes no pair, so it is neither subject-only nor an oracle disagreement. A guessed edge stays counted as guessed. The missing direction takes only `name(` sites and needs no rule |
+| `skip-composite-literal` | forward and function pairs, Go | a Go composite literal is no call: a subject `instantiates` edge to a type (not a function or method) whose own site reference, nearest its column where columns compare, is a type (a function-local type included) inside the type expression of a literal, read as a Go type over as many lines as it spans and followed by the literal's `{` (`T{`, `&T{`, `pkg.T{`, `G[map[K]V]{`, `[]T{`, `map[T]struct{}{`, `[]func() T{`, `map[string]func(T) error{`, `[]struct{ a T }{`, `[](func() T){`; an array length is not part of it; a conversion `T(x)` is not one), and is not in a signature: between a function declaration's or func literal's `func` and its body's `{`, read from the source file, lexed whole, never from the subject's caller. A func type inside another type (`[]func() T`, `chan func() T`, `chan<- func() T`) and one without a body (`var f func() T = g`) have no signature span. Forward, the edge is skipped (counted in the waterfall); on the function-pair track it makes no pair, so it is neither subject-only nor an oracle disagreement. A guessed edge stays counted as guessed. The missing direction takes only `name(` sites and needs no rule |
 | `skip-method-shorthand` | missing, not Python | an object literal's method shorthand opening is not a call (the pattern occurs only in TS/JS) |
 | `skip-external-module-binding` | missing, not Python | the definition is a binding of an installed package's `require` (TS/JS only in practice) |
 | `skip-module-member-alias` | missing, not Python | the definition is a binding to a member of a required module, where the oracle stops (TS/JS only in practice) |

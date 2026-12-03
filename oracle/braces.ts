@@ -66,12 +66,12 @@ export function braces(fileText: (file: string) => string, goLike: boolean) {
     }
     return -1;
   };
-  // Skip balanced (...) starting at t[i] === '('; returns the index after `)`, or -1.
-  const skipParens = (t: string, i: number) => {
+  // Skip a balanced group starting at t[i] === '(' (Go/JVM: or '['); returns the index after its end, or -1.
+  const skipGroup = (t: string, i: number) => {
     let d = 0; let prev = '';
     for (let j = i; j < t.length;) {
       const k = skipLex(t, j, prev); if (k !== j) { j = k; prev = 'x'; continue; }
-      if (t[j] === '(') d++; else if (t[j] === ')' && --d === 0) return j + 1;
+      if (t[j] === '(' || (GO_LIKE && t[j] === '[')) d++; else if ((t[j] === ')' || (GO_LIKE && t[j] === ']')) && --d === 0) return j + 1;
       if (!/\s/.test(t[j])) prev = t[j];
       j++;
     }
@@ -91,13 +91,13 @@ export function braces(fileText: (file: string) => string, goLike: boolean) {
     if (!GO_LIKE) { const m = /^[\w$]*/.exec(t.slice(i, i + 200)); i += m[0].length; ws(); }
     if (GO_LIKE && t[i] === '[') { let d = 0; for (; i < t.length; i++) { if (t[i] === '[') d++; else if (t[i] === ']' && --d === 0) { i++; break; } } ws(); }
     if (t[i] !== '(') return null;
-    i = skipParens(t, i); if (i < 0) return null;
+    i = skipGroup(t, i); if (i < 0) return null;
     let open = -1;
     if (!GO_LIKE) { while (i < t.length && /\s/.test(t[i])) i++; if (t[i] === '{') open = i; } else {
       for (let n = 0; i < t.length && n < 400; n++) {
         const c = t[i];
         if (c === '\n') return null;
-        if (c === '(') { i = skipParens(t, i); if (i < 0) return null; continue; }
+        if (c === '(') { i = skipGroup(t, i); if (i < 0) return null; continue; }
         if (c === '{') {
           if (/\b(?:interface|struct)\s*$/.test(t.slice(Math.max(from, i - 20), i))) { const k = skipBlock(t, i); if (k < 0) return null; i = k; continue; }
           open = i; break;
@@ -109,5 +109,5 @@ export function braces(fileText: (file: string) => string, goLike: boolean) {
     const close = skipBlock(t, open);
     return close < 0 ? null : [lineAt(file, open), lineAt(file, close - 1)];
   };
-  return { braceRange, lineStarts, skipLex, skipBlock };
+  return { braceRange, lineStarts, skipLex, skipBlock, skipGroup };
 }

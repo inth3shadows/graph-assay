@@ -1,0 +1,42 @@
+{
+ "lang": "go",
+ "mode": "forward",
+ "note": "#59: skip-composite-literal reads the type of a literal as a Go type (oracle/go-types.ts). codegraph's literal edges here are all skipped: in a table test's elements (14), after a struct result type (41), in a func literal sent on a channel (49), in an index (69) and as a call's argument before a block (72, 75). No subject emits an edge at a type inside a literal's multi-line, struct, interface, func or parenthesised type, or at the local `key` after a multi-line group member (62): tracks-test checks those in-process, with the controls (result types, conversions).",
+ "expect": [
+  {
+   "at": "main.go:7",
+   "name": "T",
+   "absent": true
+  },
+  {
+   "at": "main.go:14",
+   "name": "T",
+   "absent": true
+  },
+  {
+   "at": "main.go:41",
+   "name": "T",
+   "absent": true
+  },
+  {
+   "at": "main.go:49",
+   "name": "T",
+   "absent": true
+  },
+  {
+   "at": "main.go:69",
+   "name": "U",
+   "absent": true
+  },
+  {
+   "at": "main.go:72",
+   "name": "T",
+   "absent": true
+  },
+  {
+   "at": "main.go:75",
+   "name": "U",
+   "absent": true
+  }
+ ]
+}

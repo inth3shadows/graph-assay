@@ -1,0 +1,29 @@
+{
+ "lang": "go",
+ "mode": "missing",
+ "note": "SPEC §1 nested-callable, Go: g := func(){...} is a unit; h := func() T {...}() binds the literal's result, a value, so no unit or pair (round 7, C2).",
+ "expect": [
+  {
+   "at": "main.go:12",
+   "name": "g",
+   "key": "missing|target-not-a-node|go|local"
+  },
+  {
+   "at": "main.go:12",
+   "name": "h",
+   "absent": true
+  },
+  {
+   "at": "main.go:11",
+   "name": "k",
+   "absent": true
+  }
+ ],
+ "pairs": {
+  "oracle": [
+   "Run -> g",
+   "!Run -> h",
+   "!Run -> k"
+  ]
+ }
+}

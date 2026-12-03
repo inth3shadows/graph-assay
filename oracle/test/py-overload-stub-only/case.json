@@ -1,0 +1,23 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "inputs": "py-overload-scope",
+ "note": "SPEC §4: a later stub of a set with no implementation (a Protocol) matches too (round 8).",
+ "patch": [
+  {
+   "op": "retarget",
+   "at": "use.py:13",
+   "to": {
+    "name": "only",
+    "start": 25
+   }
+  }
+ ],
+ "expect": [
+  {
+   "at": "use.py:13",
+   "name": "only",
+   "key": "ok-overload-set"
+  }
+ ]
+}

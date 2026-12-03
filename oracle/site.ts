@@ -32,7 +32,7 @@ export function resolveBase(target: string, work: string) {
 export const MEANING = {
   ok: "the subject's target is SCIP's definition",
   'ok-other-column': "another SCIP reference on the line resolves to the subject's target",
-  'ok-overload-set': "SCIP defines the function at an `@overload` stub; the subject's target is the implementation (SPEC §4)",
+  'ok-overload-set': "SCIP defines the function at an `@overload` stub; the subject's target is a later stub or the implementation (SPEC §4)",
   'receiver-fallback': 'the subject linked the call to its receiver object (codegraph convention for an unresolved member)',
   'local-module-alias': 'SCIP stops at a local alias bound from import()/require(); the subject followed it',
   'wrong-target': "SCIP resolves the call to a different definition than the subject's target",

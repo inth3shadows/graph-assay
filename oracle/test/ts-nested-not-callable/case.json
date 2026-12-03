@@ -1,0 +1,102 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "expect": [
+  {
+   "at": "p.ts:5",
+   "name": "fn",
+   "absent": true
+  },
+  {
+   "at": "p.ts:9",
+   "name": "onSelect",
+   "absent": true
+  },
+  {
+   "at": "p.ts:15",
+   "name": "release",
+   "absent": true
+  },
+  {
+   "at": "p.ts:20",
+   "name": "twice",
+   "key": "missing|found|ts|local"
+  },
+  {
+   "at": "p.ts:30",
+   "name": "sha256",
+   "key": "missing|found|ts|meta"
+  },
+  {
+   "at": "p.ts:30",
+   "name": "count",
+   "key": "missing|found|ts|meta"
+  },
+  {
+   "at": "p.ts:35",
+   "name": "fn",
+   "absent": true
+  },
+  {
+   "at": "p.ts:35",
+   "name": "inner",
+   "key": "missing|"
+  },
+  {
+   "at": "p.ts:36",
+   "name": "a",
+   "absent": true
+  },
+  {
+   "at": "p.ts:36",
+   "name": "cb",
+   "absent": true
+  },
+  {
+   "at": "p.ts:37",
+   "name": "release",
+   "absent": true
+  },
+  {
+   "at": "p.ts:37",
+   "name": "other",
+   "key": "missing|"
+  },
+  {
+   "at": "p.ts:39",
+   "name": "q",
+   "key": "missing|found|ts|meta"
+  },
+  {
+   "at": "p.ts:44",
+   "name": "h",
+   "key": "missing|target-not-a-node|ts|local"
+  }
+ ],
+ "pairs": {
+  "matched": [
+   "useHash -> sha256",
+   "useHash -> count",
+   "typed -> twice",
+   "run -> #p"
+  ],
+  "oracle": [
+   "!useHash -> sha",
+   "!withRetry -> fn",
+   "!waiter -> release",
+   "!onPick -> onSelect",
+   "wrap -> inner",
+   "lets -> other",
+   "!wrap -> fn",
+   "!g2 -> a",
+   "!g2 -> cb",
+   "!lets -> release",
+   "quoted -> q",
+   "bound -> h",
+   "!quoted -> 'q'"
+  ]
+ },
+ "pairCounts": {
+  "oracle": 8
+ }
+}

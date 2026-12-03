@@ -8,3 +8,5 @@ Infinity
 createInstance
 # A function declared inside a namespace in the #97 frozen store (lib/test/adapters/codebase-memory-mcp-file-only/ts-ns/src/onlyns.ts).
 zz
+# An interface method in a Go self-test source (oracle/test/go-composite-literal-types/main.go).
+M
