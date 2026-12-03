@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Fixtures for colbymchenry/codegraph#3607 (five calls on DOM values the project extends that #3524 stopped
+  linking: a global augmentation, an extended interface, a custom element, a reassigned JS local, a
+  type-alias factory) and #3608 (a canvas context chained onto a same-file factory still takes the
+  one-method guess). On codegraph `main` all six read BROKEN.
 - code-graph-rag runs with its Go type checker. Its default (`GO_FRONTEND=auto`) adds `go/types` call
   facts when Go 1.27.2 or newer is on PATH; the adapter's PATH had no Go and the image's Go was 1.25.4,
   so every earlier run used its tree-sitter fallback. The image adds Go 1.27.2 for code-graph-rag

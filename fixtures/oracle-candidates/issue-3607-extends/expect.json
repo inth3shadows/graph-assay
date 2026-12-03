@@ -1,0 +1,12 @@
+{
+ "issue": 3607,
+ "note": "#3607 variant: the DOM type is declared to extend a project interface; the call on the element no longer links that interface's method.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "run",
+   "kind": "calls",
+   "to": "snap.d.ts:Snapshotting::snapshot"
+  }
+ ]
+}
