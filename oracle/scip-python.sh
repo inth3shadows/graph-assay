@@ -19,13 +19,22 @@ work=$(mktemp -d -p "${TMPDIR:-/tmp}" scip-py.XXXXXX)
 box=$(mktemp -d -p "${TMPDIR:-/tmp}" scip-py-box.XXXXXX)
 trap 'chmod -R u+rwx "${box:?}" 2>/dev/null; rm -rf "${work:?}" "${box:?}"' EXIT
 mkdir "$box/out"
-node_bin=$(command -v node); node_bin=$(cd "$(dirname "$node_bin")" && pwd -P)/$(basename "$node_bin")
-# what scip-python reads besides the copy: the venv, the directories its path files name, the first pip3 and
-# python3 on PATH (it asks them which packages are installed) and the user's site-packages
-ro=(--ro "$work" --ro "$tools" --ro "$HOME/.local/lib")
+node_bin=$(readlink -f "$(command -v node)")
+# what scip-python reads besides the copy: the venv, the directories its path files name, and the first pip3
+# and python3 on PATH, which it asks which packages are installed: each one's directory, and the prefixes
+# and user site-packages directory of its interpreter (pip's from its #! line), as that interpreter reports them (run
+# from /, so nothing of the repository is imported)
+ro=(--ro "$work" --ro "$tools" --ro "$(dirname "$node_bin")")
 for c in pip3 pip python3 python; do
   p=$(command -v "$c") || continue
-  ro+=(--ro "$(dirname "$p")" --ro "$(cd "$(dirname "$p")" && cd "$(dirname "$(readlink -f "$p")")/.." && pwd -P)")
+  ro+=(--ro "$(dirname "$p")" --ro "$(dirname "$(readlink -f "$p")")")
+  interp=$p
+  case $c in pip*)
+    interp=$(head -1 "$p" | sed -n 's/^#![[:space:]]*\([^[:space:]]*\).*/\1/p')
+    case $interp in */env) interp=$(command -v "$(head -1 "$p" | awk '{print $2}')") || continue ;; esac ;;
+  esac
+  [ -x "$interp" ] || continue
+  while IFS= read -r q; do [ -n "$q" ] && ro+=(--ro "$q"); done < <(cd / && "$interp" -c 'import site, sys; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())' 2>/dev/null)
 done
 (cd "$repo" && git ls-files -z) | rsync -a --from0 --files-from=- "$repo/" "$work/"
 venv_line='' extra='"src", "."'

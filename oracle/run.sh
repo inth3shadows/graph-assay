@@ -4,8 +4,8 @@
 #   go:  scip-go at the repo root (needs go.mod there and `go` on PATH)
 #   jvm: scip-java in Docker (oracle/scip-java.sh); it BUILDS the project (Maven/Gradle)
 # scip-typescript, scip-go and scip-python run isolated (oracle/sandboxed.ts; SECURITY.md): under bwrap the
-# host's toolchain read-only, no network, and of $HOME only the source checkout, the copy and the tool's
-# install readable, a fresh output dir writable (and $HOME and /tmp as empty scratch). Go modules are downloaded first, on the host.
+# host's toolchain read-only, no network, and of $HOME only what each indexer needs readable (SECURITY.md),
+# a fresh output dir writable ($HOME and /tmp empty scratch). Go modules are downloaded first, on the host.
 #
 # The repo is cloned at its HEAD commit (uncommitted changes are not seen).
 # SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool
@@ -33,15 +33,16 @@ if [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w
 else build=${CGQA_BUILD:-$(node "$qa/lib/subjects/index.ts" "$subject" default-build)}; w=$(cfg work)/w-$name-$subject; fi
 tools=$(cfg tools)
 scip_cache=$(cfg scipCache)
-# an indexer runs sandboxed: its executable by absolute path (node's install readable, wherever it is), its
+# an indexer runs sandboxed: its executable by its real path (that directory readable, wherever it is), its
 # output in a fresh dir of its own, which must hold a plain file when it is done
-node_bin=$(command -v node); node_bin=$(cd "$(dirname "$node_bin")" && pwd -P)/$(basename "$node_bin")
-sandboxed=(node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" --ro "$(dirname "$(dirname "$node_bin")")"
+node_bin=$(readlink -f "$(command -v node)")
+sandboxed=(node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" --ro "$(dirname "$node_bin")"
   --ro "$tools" --ro "$w/repo" --rw "$w/scip-out")
+# the index file $2 (from indexer $1), moved into the cache only if it is a plain file: a link the indexer
+# (or a build it ran) left there would be followed on the host
 take_scip() {
-  local f=$w/scip-out/index.scip
-  { [ -f "$f" ] && [ ! -L "$f" ]; } || { echo "$name: $1 wrote no SCIP index (or not a plain file)"; exit 1; }
-  mv "$f" "$scip.tmp"; mv "$scip.tmp" "$scip"
+  { [ -f "$2" ] && [ ! -L "$2" ]; } || { echo "$name: $1 wrote no SCIP index (or not a plain file)"; exit 1; }
+  mv "$2" "$scip.tmp"; mv "$scip.tmp" "$scip"
 }
 [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
 case $lang in ts|python|go|jvm) ;; *) echo "$name: language must be ts, python, go or jvm" >&2; exit 2;; esac
@@ -175,42 +176,58 @@ elif [ "$lang" = ts ]; then
   infer=; for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer=1; done
   if [ -n "$infer" ]; then
     for d in "${projects[@]:-.}"; do
+      # a tsconfig.json the repository tracks as a link is never written through (it could name any host path)
+      if [ -L "$d/tsconfig.json" ]; then echo "$name: $d/tsconfig.json is a link; refusing to write the inferred tsconfig through it"; exit 1; fi
       if [ -d "$d" ] && [ ! -f "$d/tsconfig.json" ]; then
         node -e 'process.stdout.write(require(process.argv[1]).inferTsconfig(require("path").resolve(process.argv[2])))' \
-          "$tools/node_modules/@sourcegraph/scip-typescript/dist/src/inferTsconfig.js" "$d" > "$d/tsconfig.json"
+          "$tools/node_modules/@sourcegraph/scip-typescript/dist/src/inferTsconfig.js" "$d" > "$w/tsconfig.tmp" \
+          || { echo "$name: inferring a tsconfig for $d FAILED"; exit 1; }
+        mv "$w/tsconfig.tmp" "$d/tsconfig.json"
       fi
     done
   fi
+  # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their targets
+  links=()
+  while IFS= read -r -d '' l; do
+    t=$(readlink -f "$l") || continue
+    case "$t/" in "$(cd "$src" && pwd -P)/"*) ;; *) links+=(--ro "$t") ;; esac
+  done < <(find "$src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
+    | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
-  "${sandboxed[@]}" --ro "$src" -- \
+  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} -- \
     "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
-  take_scip scip-typescript
+  take_scip scip-typescript "$w/scip-out/index.scip"
 elif [ "$lang" = go ]; then
   # The modules come first, on the host and with the network (no repository code runs; GOTOOLCHAIN=local, so a
   # go.mod `toolchain` line fetches nothing): scip-go then reads them offline. The copy's go.mod and go.sum
-  # must stay as committed.
-  gomod=$(cfg goModCache); goroot=$(GOTOOLCHAIN=local go env GOROOT); mkdir -p "$gomod" "$w/scip-out"
+  # stay as committed: sums the download adds are taken back out, so scip-go sees what it saw before.
+  gomod=$(cfg goModCache); goroot=$(GOTOOLCHAIN=local go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
+  mkdir -p "$gomod" "$w/scip-out"
   GOMODCACHE=$gomod GOTOOLCHAIN=local GOFLAGS='' go mod download > "$w/gomod.log" 2>&1 \
     || { echo "$name: go mod download FAILED"; logtail "$w/gomod.log"; exit 1; }
-  git diff --quiet -- go.mod go.sum || { echo "$name: go mod download changed go.mod or go.sum"; exit 1; }
+  for f in go.mod go.sum; do
+    if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then git checkout -q -- "$f"; else rm -f -- "$f"; fi
+  done
   "${sandboxed[@]}" --ro "$goroot" --ro "$gomod" \
     --env "PATH=$goroot/bin:$PATH" --env "GOMODCACHE=$gomod" \
     --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= -- \
     "$tools/scip-go" --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-go FAILED"; logtail "$w/scip.log"; exit 1; }
-  take_scip scip-go
+  take_scip scip-go "$w/scip-out/index.scip"
 elif [ "$lang" = jvm ]; then
   # scip-java writes <repo>/index.scip; index a throwaway copy so the build's output stays out of $w/repo.
   rm -rf "$w/jvm-build"; cp -a "$w/repo" "$w/jvm-build"; rm -rf "$w/jvm-build/.codegraph"
   bash "$qa/oracle/scip-java.sh" "$w/jvm-build" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-java FAILED"; logtail "$w/scip.log"; exit 1; }
-  mv "$w/jvm-build/index.scip" "$scip"; rm -rf "$w/jvm-build"
+  take_scip scip-java "$w/jvm-build/index.scip"; rm -rf "$w/jvm-build"
 else
   bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" ${venv:+"$venv"} > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-python FAILED"; logtail "$w/scip.log"; rm -f "$scip.tmp"; exit 1; }
   mv "$scip.tmp" "$scip"
 fi
+# how the indexer was isolated, on the terminal as well as in its log (SECURITY.md)
+if [ -f "$w/scip.log" ]; then grep -m1 '^\[graph-assay\] indexer isolation' "$w/scip.log" | sed "s/^\[graph-assay\]/$name:/" || true; fi
 # The covering project is untracked scaffolding: take it out of the checkout before scoring.
 [ -z "$cover" ] || rm -f "${projects[0]}"
 

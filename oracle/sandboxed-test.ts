@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { bwrapArgs, parse } from './sandboxed.ts';
+import { bindable, bwrapArgs, parse } from './sandboxed.ts';
 
 const here = import.meta.dirname;
 let n = 0;
@@ -41,7 +41,23 @@ check('bwrap: the host read-only, /tmp, /run and $HOME empty, given paths (and t
     // the link and its target read-only, the output dir inside the target writable, after it; $HOME, its
     // parents and a missing path never bound (they would undo the hiding, or fail)
     const binds = a.flatMap((x, i) => (x === '--ro-bind' || x === '--bind') && i > 2 ? [`${x} ${a[i + 1]}`] : []);
-    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'link')}`, `--ro-bind ${path.join(tmp, 'repo')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
+    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'repo')}`, `--ro-bind ${path.join(tmp, 'link')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('bwrap: nothing that is, or leads through a link to, $HOME, /tmp, an ancestor, /run, /proc, /dev or /sys is bound (round 2, D1)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.ga-bind-')));
+  try {
+    for (const [name, target] of [['home', os.homedir()], ['up', path.dirname(os.homedir())], ['tmp', '/tmp'], ['proc', '/proc']]) fs.symlinkSync(target, path.join(tmp, name));
+    for (const p of ['home', 'up', 'tmp', 'proc'].map((x) => path.join(tmp, x))) assert.equal(bindable(p), false, p);
+    for (const p of ['/run', `/run/user/${process.getuid?.()}`, '/var/run', '/proc', '/proc/self', '/dev', '/sys', '/', '/tmp', os.homedir()]) assert.equal(bindable(p), false, p);
+    assert.equal(bindable(tmp), true);
+    const b = bwrapArgs({ ro: [path.join(tmp, 'home'), '/run/user'], rw: [], cwd: tmp }, ['/bin/x']);
+    assert.ok(!b.some((x, i) => /^--(ro-)?bind$/.test(b[i - 1] ?? '') && (x === os.homedir() || x.startsWith('/run') || x.startsWith(tmp))), b.join(' '));
+    // a link inside a bound dir is not bound again at its own path (bwrap cannot mount onto it); its target is (D4)
+    fs.mkdirSync(path.join(tmp, 'real')); fs.symlinkSync(path.join(tmp, 'real'), path.join(tmp, 'abs'));
+    const a = bwrapArgs({ ro: [tmp, path.join(tmp, 'abs')], rw: [], cwd: tmp }, ['/bin/x']);
+    assert.ok(!a.includes(path.join(tmp, 'abs')) && a.includes(path.join(tmp, 'real')));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -63,8 +79,11 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
     assert.match(hits[0], /sandboxed(\.ts"?|\[@\]})/, `${re} runs outside the sandbox`);
     assert.match(hits[0], /--output "\$(w\/scip-out|box\/out)\/index\.scip"/, `${re} writes outside its own output dir`);
   }
-  // the host never moves what the indexer left unless it is a plain file (a planted link would be followed)
-  assert.equal(lines.filter((l) => /\[ ! -L "\$(f|box\/out\/index\.scip)" \]/.test(l)).length, 2);
+  // the host never moves what an indexer left unless it is a plain file (a planted link would be followed),
+  // scip-java's build output included, and never writes an inferred tsconfig through a tracked link (D2)
+  assert.equal(lines.filter((l) => /\[ ! -L "\$(2|box\/out\/index\.scip)" \]/.test(l)).length, 2);
+  assert.ok(lines.some((l) => /take_scip scip-java "\$w\/jvm-build\/index\.scip"/.test(l)));
+  assert.ok(lines.some((l) => /if \[ -L "\$d\/tsconfig\.json" \]; then .*refusing/.test(l)));
 });
 
 // A real run, where bubblewrap works (not in CI): no network, no session bus, nothing of $HOME but the given.

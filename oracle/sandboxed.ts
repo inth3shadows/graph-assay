@@ -49,25 +49,42 @@ export function backend(): Backend {
     if (!(BACKENDS as readonly string[]).includes(forced)) throw new Error(`GRAPH_ASSAY_INDEX_ISOLATION must be one of ${BACKENDS.join(', ')}; got ${forced}`);
     return forced as Backend;
   }
-  if (works(['bwrap', '--ro-bind', '/', '/', '--unshare-net', 'true'])) return 'bwrap';
+  // the probe is the real run's sandbox, so a host where only part of bwrap works (no new procfs) falls back
+  if (works(['bwrap', ...bwrapArgs({ ro: [], rw: [], cwd: '/' }, ['true'])])) return 'bwrap';
   if (works(['unshare', '-rn', 'true'])) return 'unshare';
   return 'none';
 }
 
 const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
-/** A path that is $HOME, /tmp or one of their ancestors (`/`, `/home`) is never bound: it would undo the hiding. */
-const hides = (p: string) => [os.homedir(), '/tmp'].some((h) => h === p || h.startsWith(p === '/' ? '/' : `${p}/`));
+const under = (p: string, d: string) => p === d || p.startsWith(d === '/' ? '/' : `${d}/`);
+/** Kept empty in the sandbox: binding one of these back, or an ancestor of one, would undo that. */
+const hiddenRoots = () => [os.homedir(), '/tmp'];
+/** Never bound, whatever names them: the session bus and the docker socket live under /run; /proc, /dev
+ * and /sys are the sandbox's own. */
+const NEVER = ['/run', '/var/run', '/proc', '/dev', '/sys'];
+/** Whether a path, as given or through the links that lead to it, may be bound back. */
+export const bindable = (p: string) => [p, real(p)].every((q) => fs.existsSync(q) && !hiddenRoots().some((h) => under(h, q)) && !NEVER.some((n) => under(q, n)));
 
-/** bubblewrap's arguments: the host read-only, $HOME and /tmp empty, then each given path (and its real
- * path, when a link leads there) bound back, parents before children, writable ones writable. */
+/** bubblewrap's arguments: the host read-only, $HOME, /tmp and /run empty, then each given path bound back
+ * (parents before children, writable ones writable). A path reached through a link is bound at its real
+ * path, and at the link's path too where the link itself would be hidden (under $HOME or /tmp, and in no
+ * other bound dir); a link inside a bound dir already leads to its bound target. */
 export function bwrapArgs(o: { ro: string[]; rw: string[]; cwd: string }, argv: string[]): string[] {
   const binds = new Map<string, boolean>(); // path -> writable
+  const links: [string, boolean][] = [];
   for (const [list, rw] of [[o.ro, false], [o.rw, true]] as const) {
-    for (const p of list) for (const q of new Set([p, real(p)])) if (!hides(q) && fs.existsSync(q)) binds.set(q, rw || binds.get(q) === true);
+    for (const p of list) {
+      if (!bindable(p)) continue;
+      const r = real(p);
+      binds.set(r, rw || binds.get(r) === true);
+      if (r !== p) links.push([p, rw]);
+    }
+  }
+  for (const [p, rw] of links) {
+    const shown = [...binds.keys()].some((b) => b !== p && under(p, b)) || !hiddenRoots().some((h) => under(p, h));
+    if (!shown) binds.set(p, rw || binds.get(p) === true);
   }
   const ordered = [...binds].sort(([a], [b]) => a.split('/').length - b.split('/').length);
-  // /run empty too: the user's session bus there (/run/user/<uid>/bus) would let the indexer start a process
-  // outside the sandbox (`systemd-run --user`), and the docker socket is root-equivalent
   return ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', os.homedir(),
     ...ordered.flatMap(([p, rw]) => [rw ? '--bind' : '--ro-bind', p, p]),
     '--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', '--chdir', o.cwd, '--', ...argv];
