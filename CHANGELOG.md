@@ -6,6 +6,25 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+- The SCIP indexers run isolated (#8). scip-typescript, scip-go and scip-python go through
+  `oracle/sandboxed.ts`: bubblewrap over the host filesystem read-only, with `$HOME`, `/tmp` and `/run`
+  empty but for the paths each needs, no network, and a memory limit (`ORACLE_INDEX_MEMORY`, default 16g)
+  in a systemd user scope; else `unshare -rn`; else unisolated with a warning. scip-go reads Go modules
+  offline from `ORACLE_GOMODCACHE`, filled by `go mod download` on the host with the toolchain go.mod asks
+  for. scip-typescript writes a plain-JS project's inferred tsconfig into a throwaway overlay of the copy;
+  the copy itself is never writable. Nothing that is or leads to `$HOME`, `/tmp`, `/run`, `/proc`, `/dev` or
+  `/sys` is ever bound into the sandbox, and nothing in a dot-dir of `$HOME` that a `node_modules` link or a
+  path file names. scip-java's container drops all
+  capabilities, sets no-new-privileges, bounds processes and memory, and its image is pinned by digest.
+  The indexes are unchanged: on fourteen test repositories (TS with a typed dependency, workspace links in
+  `node_modules`, a `file:` dependency and an `npm link` chain from outside the checkout, plain JS; Python
+  with and without a `.venv`, a path file, a path file through a link; Go with a module dependency, cgo, an
+  empty go.sum, a vendored private module and a go.mod newer than the installed Go) and a Maven project,
+  every document, occurrence and symbol matches the unsandboxed run. A first version on the subjects' docker image changed four of them (no gcc,
+  no host Python, dangling workspace links, a read-only repo for the inferred tsconfig) and was dropped.
+  Every cached SCIP index is re-made once, since `scip-python.sh` is part of the cache key.
+
 ### Added
 - Fixtures for colbymchenry/codegraph#3607 (five calls on DOM values the project extends that #3524 stopped
   linking: a global augmentation, an extended interface, a custom element, a reassigned JS local, a

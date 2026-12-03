@@ -29,8 +29,39 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     network access and your file permissions; code-graph-rag refuses to run.
   `GRAPH_ASSAY_ISOLATION=unshare|docker|none` picks one explicitly.
 - **The SCIP indexers.** scip-typescript, scip-python and scip-go type-check the code without running
-  it. **scip-java builds the project**, which runs that project's build plugins. It therefore runs
-  only inside its Docker image, as your uid, with the repository mounted.
+  it. They still parse untrusted input, so `oracle/run.sh` runs each through `oracle/sandboxed.ts`, the
+  first of these that works (`GRAPH_ASSAY_INDEX_ISOLATION=bwrap|unshare|none` picks one):
+  - bubblewrap (`bwrap`): the host filesystem read-only, so the indexer uses the host's own compilers,
+    interpreters and packages and its index is the one an unisolated run makes; `$HOME`, `/tmp` and `/run`
+    empty (the user's session bus and the docker socket live under `/run`) except the source checkout, the
+    repository copy, the tool's install, packages a `node_modules` links to outside the checkout (not a
+    link the repository tracks) and, for Python, the `.venv`, the directories its path files name and the
+    first `pip3` and `python3` on PATH with their interpreter's prefixes and user site-packages; no network;
+    its own PID and IPC namespaces. The only writable host path is a fresh output dir; scip-typescript
+    writes a plain-JS project's inferred tsconfig into a throwaway overlay of the copy (bwrap 0.10 or
+    later; an older one falls back to `unshare`), so the copy the oracle and git read never changes. A path that
+    is, or leads through a link to, `$HOME`, `/tmp`, one of their ancestors, or anything under `/run`,
+    `/proc`, `/dev` or `/sys` is never bound back, and one that a `node_modules` link or a path file names
+    is not bound when it lies in a dot-dir directly under `$HOME` (`~/.ssh`, `~/.config`); each path left
+    out is logged. The host takes only a plain file from it, and the run prints which isolation it got. Where `systemd-run --user` works, a
+    user scope caps its memory (`ORACLE_INDEX_MEMORY`, default 16g), and the indexer never gets the bus
+    address. On Ubuntu 24.04 bubblewrap needs an AppArmor profile granting it user namespaces (for a
+    Homebrew bwrap, a profile naming its binary under Homebrew's `Cellar/bubblewrap/*/bin/` with `userns,`); do not lift the system-wide restriction instead.
+  - `unshare -rn`: no network, your file permissions.
+  - Neither: unisolated, with a warning.
+  Go modules are downloaded first, on the host (`go mod download`; no repository code runs), into
+  graph-assay's own module cache, with the Go toolchain go.mod asks for (fetched there too when newer than
+  yours); scip-go then reads them offline with that toolchain. A vendored repository needs no download; a
+  failed one (a private module) is a warning, as before, and scip-go loads what it can. When the
+  repository tracks a go.mod, go.sum, go.work or go.work.sum as a link, nothing is downloaded and the
+  host's toolchain is used, so no file is read or written through it; the go files the download changed
+  are put back as committed. Go keeps its own caches as for any go command (the checksum database under
+  `GOPATH`, telemetry counters under `~/.config/go`). The interpreters scip-python consults are asked for their prefixes with
+  `-I -S`, so no path file's code runs on the host.
+  **scip-java builds the project**, which runs that project's build plugins. It therefore runs only inside
+  its own Docker image, pinned by digest, as your uid, with the repository mounted, no capabilities, no
+  new privileges, bounded processes and the same memory limit. It keeps network access, because Maven and
+  Gradle download the project's dependencies.
 - **Corpus setup.** Dependencies install with `npm ci --ignore-scripts` / `npm install --ignore-scripts`,
   so package install scripts do not run.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model

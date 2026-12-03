@@ -5,18 +5,43 @@
 # package's imports resolve instead of becoming unresolved locals. A clone has no
 # .venv (it is untracked): run.sh gives the source checkout's as the third argument.
 # The venv is read in place, never copied or linked among the indexed files.
+# scip-python runs isolated (oracle/sandboxed.ts; SECURITY.md): under bwrap the host's Python, pip and
+# packages read-only, no network, and of $HOME and /tmp only the copy, the venv, the directories its path
+# files name, the user's site-packages and the tool's install readable.
 # Usage: scip-python.sh <repo dir> <out.scip> [venv dir]
 set -euo pipefail
 repo=$(cd "$1" && pwd)
 out=$2
 venv=${3:-$repo/.venv}
-tools=$(node "$(cd "$(dirname "$0")/.." && pwd)/lib/config.ts" tools)
+qa=$(cd "$(dirname "$0")/.." && pwd)
+tools=$(node "$qa/lib/config.ts" tools)
 work=$(mktemp -d -p "${TMPDIR:-/tmp}" scip-py.XXXXXX)
-trap 'rm -rf "${work:?}"' EXIT
+box=$(mktemp -d -p "${TMPDIR:-/tmp}" scip-py-box.XXXXXX)
+trap 'chmod -R u+rwx "${box:?}" 2>/dev/null; rm -rf "${work:?}" "${box:?}"' EXIT
+mkdir "$box/out"
+node_bin=$(readlink -f "$(command -v node)")
+# what scip-python reads besides the copy: the venv, the directories its path files name, and the first pip3
+# and python3 on PATH, which it asks which packages are installed: each one's directory, and the prefixes
+# and user site-packages directory of its interpreter (pip's from its #! line), as that interpreter reports
+# them: run isolated (-I) and without site processing (-S), so no path file's code runs on the host
+ro=(--ro "$work" --ro "$tools" --ro "$(dirname "$node_bin")")
+for c in pip3 pip python3 python; do
+  p=$(command -v "$c") || continue
+  ro+=(--ro "$(dirname "$p")" --ro "$(dirname "$(readlink -f "$p")")")
+  interp=$p
+  case $c in pip*)
+    interp=$(head -1 "$p" | sed -n 's/^#![[:space:]]*\([^[:space:]]*\).*/\1/p')
+    case $interp in */env) interp=$(command -v "$(head -1 "$p" | awk '{print $2}')") || continue ;; esac ;;
+  esac
+  case ${interp##*/} in python*) ;; *) continue ;; esac
+  [ -x "$interp" ] || continue
+  while IFS= read -r q; do [ -n "$q" ] && ro+=(--ro "$q"); done < <(cd / && "$interp" -I -S -c 'import site, sys; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())' 2>/dev/null)
+done
 (cd "$repo" && git ls-files -z) | rsync -a --from0 --files-from=- "$repo/" "$work/"
 venv_line='' extra='"src", "."'
 if [ -d "$venv" ]; then
   venv_line="\"venvPath\": \"$(cd "$(dirname "$venv")" && pwd)\", \"venv\": \"$(basename "$venv")\","
+  ro+=(--ro "$venv")
   # An editable install of the project itself (a path file naming a directory of the checkout the venv sits
   # in, `python/` for a `python/mypkg` layout) would resolve the project's own imports to that checkout,
   # outside the indexed copy. The copy's same directory goes first in extraPaths, which pyright searches
@@ -28,6 +53,8 @@ if [ -d "$venv" ]; then
       case $p in ''|'#'*|import*) continue ;; esac
       case $p in /*) ;; *) p=$(dirname "$f")/$p ;; esac
       [ -d "$p" ] || continue
+      p=$(readlink -m -- "$(dirname "$p")")/$(basename "$p")
+      ro+=(--ro-extra "$p")
       p=$(cd "$p" 2>/dev/null && pwd -P) || continue
       case "$p/" in "$root/"?*) ;; *) continue ;; esac
       rel=${p#"$root"/}
@@ -40,4 +67,7 @@ cat > "$work/pyrightconfig.json" <<EOF
 { $venv_line "extraPaths": [$extra] }
 EOF
 cd "$work"
-nice -n 10 "$tools/node_modules/.bin/scip-python" index . --project-name "$(basename "$repo")" --project-version 0 --output "$out"
+node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" "${ro[@]}" --rw "$box/out" -- \
+  "$node_bin" "$tools/node_modules/.bin/scip-python" index . --project-name "$(basename "$repo")" --project-version 0 --output "$box/out/index.scip"
+{ [ -f "$box/out/index.scip" ] && [ ! -L "$box/out/index.scip" ]; } || { echo "scip-python.sh: no SCIP index (or not a plain file)" >&2; exit 1; }
+mv "$box/out/index.scip" "$out"

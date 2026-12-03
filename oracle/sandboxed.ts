@@ -1,0 +1,142 @@
+// Run one SCIP indexer isolated (#8, SECURITY.md), over the host's own toolchain so its index is the one
+// an unisolated run makes. The first of these that works, or GRAPH_ASSAY_INDEX_ISOLATION=bwrap|unshare|none:
+//   bwrap    bubblewrap: the host filesystem read-only, $HOME and /tmp empty and writable (thrown away after)
+//            except the paths given here (--ro read-only, --rw writable), its own network (loopback only), PID and IPC namespaces.
+//            The indexer sees the same compilers, interpreters and packages as the host, and none of the
+//            user's files it was not given (~/.ssh, credentials, other repositories).
+//   unshare  `unshare -rn`: no network; the indexer keeps the user's file permissions.
+//   none     no isolation, with a warning (macOS, or neither works).
+// --memory caps it through a systemd user scope (MemoryMax, no swap) where `systemd-run --user` works.
+// This is the pattern of modelbench's bench/review/sandbox.py. On Ubuntu 24.04 bwrap needs an AppArmor
+// profile that grants it user namespaces (SECURITY.md).
+//
+//   node oracle/sandboxed.ts [--ro P]... [--ro-extra P]... [--rw P]... [--overlay P]... [--env K=V]... [--memory 16g] [--nice] -- /abs/exe args...
+//
+// --overlay P: writable inside the sandbox, every write thrown away when it ends (bwrap >= 0.10's
+// --tmp-overlay); the host's P never changes. Under unshare or none the indexer writes P itself.
+// --ro-extra is for a path the repository or its installed packages name (a node_modules link's target, a
+// .pth line): it is not bound when its real path lies in a dot-dir directly under $HOME (~/.ssh, ~/.config).
+// No path is bound that is, or leads to, $HOME, /tmp, an ancestor of either, or anything under /run, /proc,
+// /dev or /sys; each path left out is named on stderr.
+//
+// The indexer sees PATH, HOME, locale and TZ from the caller, and each --env on top. Its output streams through;
+// the exit status is its own (1 when it was killed). The isolation used goes to stderr first, so the
+// indexer's log records it.
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { isMain } from '../lib/main.ts';
+
+const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ)$/;
+export const BACKENDS = ['bwrap', 'unshare', 'none'] as const;
+export type Backend = (typeof BACKENDS)[number];
+
+export function parse(args: string[]) {
+  const o = { ro: [] as string[], extra: [] as string[], rw: [] as string[], overlay: [] as string[], env: {} as Record<string, string>, memory: undefined as string | undefined, nice: false, argv: [] as string[] };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const val = () => { const v = args[++i]; if (v === undefined) throw new Error(`${a} needs a value`); return v; };
+    if (a === '--') { o.argv = args.slice(i + 1); break; }
+    else if (a === '--ro') o.ro.push(path.resolve(val()));
+    else if (a === '--ro-extra') o.extra.push(path.resolve(val()));
+    else if (a === '--rw') o.rw.push(path.resolve(val()));
+    else if (a === '--overlay') o.overlay.push(path.resolve(val()));
+    else if (a === '--env') { const v = val(); const eq = v.indexOf('='); if (eq < 1) throw new Error(`--env takes K=V; got ${v}`); o.env[v.slice(0, eq)] = v.slice(eq + 1); }
+    else if (a === '--memory') {
+      // the sizes docker's --memory takes too (scip-java gets the same value): 16g, 16G, 16gb, 1t
+      const m = /^([1-9][0-9]*)([kmgt])b?$/i.exec(val()); if (!m) throw new Error(`--memory takes a size such as 16g; got ${args[i]}`);
+      o.memory = m[1] + m[2].toUpperCase();
+    }
+    else if (a === '--nice') o.nice = true;
+    else throw new Error(`unknown option ${a}`);
+  }
+  if (!o.argv.length || !path.isAbsolute(o.argv[0])) throw new Error('give the indexer after `--`, its executable as an absolute path');
+  return o;
+}
+
+const works = (cmd: string[]) => spawnSync(cmd[0], cmd.slice(1), { stdio: 'ignore', timeout: 10_000 }).status === 0;
+export function backend(): Backend {
+  const forced = process.env.GRAPH_ASSAY_INDEX_ISOLATION;
+  if (forced) {
+    if (!(BACKENDS as readonly string[]).includes(forced)) throw new Error(`GRAPH_ASSAY_INDEX_ISOLATION must be one of ${BACKENDS.join(', ')}; got ${forced}`);
+    return forced as Backend;
+  }
+  // the probe is the real run's sandbox, so a host where only part of bwrap works (no new procfs) falls back
+  if (works(['bwrap', ...bwrapArgs({ ro: [], rw: [], overlay: ['/usr'], cwd: '/' }, ['true'])])) return 'bwrap';
+  if (works(['unshare', '-rn', 'true'])) return 'unshare';
+  return 'none';
+}
+
+const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
+const under = (p: string, d: string) => p === d || p.startsWith(d === '/' ? '/' : `${d}/`);
+/** Kept empty in the sandbox: binding one of these back, or an ancestor of one, would undo that. */
+const hiddenRoots = () => [...new Set([os.homedir(), real(os.homedir()), '/tmp', real('/tmp')])];
+/** Never bound, whatever names them: the session bus and the docker socket live under /run; /proc, /dev
+ * and /sys are the sandbox's own. */
+const NEVER = ['/run', '/var/run', '/proc', '/dev', '/sys'];
+/** Why a path, as given or through the links that lead to it, may not be bound; undefined when it may. */
+export function refusal(p: string, extra = false): string | undefined {
+  for (const q of new Set([p, real(p)])) {
+    if (!fs.existsSync(q)) return 'does not exist';
+    if (hiddenRoots().some((h) => under(h, q))) return `${q} is $HOME, /tmp or an ancestor`;
+    if (NEVER.some((n) => under(q, n))) return `${q} is under ${NEVER.find((n) => under(q, n))}`;
+  }
+  const first = path.relative(real(os.homedir()), real(p)).split(path.sep)[0];
+  if (extra && first !== '..' && first.startsWith('.')) return `${real(p)} is in a dot-dir of $HOME`;
+  return undefined;
+}
+export const bindable = (p: string) => refusal(p) === undefined;
+
+/** bubblewrap's arguments: the host read-only, $HOME, /tmp and /run empty, then each given path bound back
+ * (parents before children, writable ones writable). A path reached through a link is bound at its real
+ * path, and where the link itself would be hidden (under $HOME or /tmp, and in no bound dir, whatever the
+ * order given) it is made again as a link to that real path, so `..` through it resolves as on the host; a
+ * link inside a bound dir already leads to its bound target. Each path left out is pushed onto `dropped`. */
+type Mode = 0 | 1 | 2; // read-only, writable, a throwaway overlay
+export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; overlay?: string[]; cwd: string }, argv: string[], dropped: string[] = []): string[] {
+  const binds = new Map<string, Mode>();
+  const set = (p: string, m: Mode) => binds.set(p, Math.max(m, binds.get(p) ?? 0) as Mode);
+  const links: [string, Mode][] = [];
+  for (const [list, m, extra] of [[o.ro, 0, false], [o.extra ?? [], 0, true], [o.rw, 1, false], [o.overlay ?? [], 2, false]] as const) {
+    for (const p of list) {
+      const why = refusal(p, extra);
+      if (why) { dropped.push(`${p} (${why})`); continue; }
+      const r = real(p);
+      set(r, m);
+      if (r !== p) links.push([p, m]);
+    }
+  }
+  // shallow links first, so one inside another remade link is seen as already shown
+  const made = new Map<string, string>(); // link path -> its real path
+  for (const [p] of links.sort(([a], [b]) => a.split('/').length - b.split('/').length)) {
+    const shown = [...binds.keys(), ...made.keys()].some((b) => b !== p && under(p, b)) || !hiddenRoots().some((h) => under(p, h));
+    if (!shown) made.set(p, real(p));
+  }
+  const ordered = [...binds].sort(([a], [b]) => a.split('/').length - b.split('/').length || (a < b ? -1 : a > b ? 1 : 0));
+  const flag = (p: string, m: Mode) => (m === 2 ? ['--overlay-src', p, '--tmp-overlay', p] : [m === 1 ? '--bind' : '--ro-bind', p, p]);
+  return ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', os.homedir(),
+    ...ordered.flatMap(([p, m]) => flag(p, m)),
+    ...[...made].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([p, r]) => ['--symlink', r, p]),
+    '--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', '--chdir', o.cwd, '--', ...argv];
+}
+
+if (isMain(import.meta.url)) {
+  let o: ReturnType<typeof parse>; let how: Backend;
+  try { o = parse(process.argv.slice(2)); how = backend(); } catch (e) { console.error(`sandboxed.ts: ${(e as Error).message}`); process.exit(2); }
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k, v]) => PASS_ENV.test(k) && v !== undefined)) as Record<string, string>, ...o.env };
+  const dropped: string[] = [];
+  let cmd = how === 'bwrap' ? ['bwrap', ...bwrapArgs({ ...o, cwd: process.cwd() }, o.argv, dropped)] : how === 'unshare' ? ['unshare', '-rn', ...o.argv] : o.argv;
+  if (o.nice) cmd = ['nice', '-n', '10', ...cmd];
+  // systemd-run reaches the user's manager through the session bus; the indexer never gets its address
+  const scoped = o.memory && works(['systemd-run', '--user', '--scope', '--quiet', 'true']);
+  const bus = Object.fromEntries(['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
+  if (scoped) cmd = ['systemd-run', '--user', '--scope', '--quiet', '-p', `MemoryMax=${o.memory}`, '-p', 'MemorySwapMax=0', '--',
+    'env', '-u', 'XDG_RUNTIME_DIR', '-u', 'DBUS_SESSION_BUS_ADDRESS', ...cmd];
+  console.error(`[graph-assay] indexer isolation: ${how}${o.memory ? (scoped ? `, memory ${o.memory}` : ', no memory limit (systemd-run --user unavailable)') : ''}`);
+  for (const d of dropped) console.error(`[graph-assay] not bound into the sandbox: ${d}`);
+  if (how === 'none') console.error('[graph-assay] the indexer runs unisolated, with network access: neither bwrap nor unshare -rn works here (SECURITY.md)');
+  const r = spawnSync(cmd[0], cmd.slice(1), { stdio: 'inherit', env: scoped ? { ...env, ...bus } : env });
+  if (r.error) console.error(`sandboxed.ts: ${r.error.message}`);
+  process.exit(r.status ?? 1);
+}

@@ -31,6 +31,8 @@ export const config = {
   /** oracle work dirs, w-<name>/ */
   work: pick('ORACLE_WORK', 'work', path.join(oracleCache, 'work')),
   scipCache: pick('ORACLE_SCIP_CACHE', 'scipCache', path.join(oracleCache, 'scip')),
+  /** Go modules the SCIP Go indexer reads offline, downloaded first by oracle/run.sh (#8) */
+  goModCache: pick('ORACLE_GOMODCACHE', 'goModCache', path.join(oracleCache, 'gomod')),
   baselines: pick('ORACLE_BASELINES', 'baselines', path.join(oracleCache, 'baselines')),
   builds: pick('ORACLE_BUILDS', 'builds', path.join(oracleCache, 'builds')),
   bench: pick('ORACLE_BENCH', 'bench', path.join(oracleCache, 'bench')),

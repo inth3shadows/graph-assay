@@ -1,0 +1,142 @@
+// oracle/sandboxed.ts and the indexer scripts that use it (#8): option parsing, bubblewrap's mounts, the
+// environment and exit status passed through (backend none, hermetic), every SCIP indexer in run.sh and
+// scip-python.sh run through it, and scip-java's container hardened and pinned. Where bwrap works, a real
+// run sees no network, no session bus and none of $HOME but what it was given.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { bindable, bwrapArgs, parse, refusal } from './sandboxed.ts';
+
+const here = import.meta.dirname;
+let n = 0;
+const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    ${name}`); };
+
+check('parse: mounts resolved, K=V environment, memory, the indexer after `--`', () => {
+  const o = parse(['--ro', 'a', '--rw', '/w', '--env', 'GOFLAGS=', '--env', 'X=a=b', '--memory', '8g', '--nice', '--', '/bin/x', '--ro', 'y']);
+  assert.deepEqual(o.ro, [path.resolve('a')]); assert.deepEqual(o.rw, ['/w']);
+  assert.deepEqual(o.env, { GOFLAGS: '', X: 'a=b' }); assert.equal(o.memory, '8G'); assert.equal(o.nice, true);
+  for (const [m, want] of [['16G', '16G'], ['16gb', '16G'], ['1t', '1T'], ['512M', '512M']]) assert.equal(parse(['--memory', m, '--', '/bin/x']).memory, want);
+  assert.deepEqual(parse(['--ro-extra', 'b', '--', '/bin/x']).extra, [path.resolve('b')]);
+  assert.deepEqual(o.argv, ['/bin/x', '--ro', 'y']);
+});
+
+check('parse: refuses an unknown option, a missing value, `=V` and an indexer not given by absolute path', () => {
+  assert.throws(() => parse(['--net', '--', '/bin/x']), /unknown option --net/);
+  assert.throws(() => parse(['--ro']), /--ro needs a value/);
+  assert.throws(() => parse(['--env', '=v', '--', '/bin/x']), /--env takes K=V/);
+  assert.throws(() => parse(['--', 'x']), /absolute path/);
+  assert.throws(() => parse(['--ro', '/a']), /absolute path/);
+  for (const m of ['16x', '0', '16', '--privileged', '1.5g']) assert.throws(() => parse(['--memory', m, '--', '/bin/x']), /--memory takes a size/);
+});
+
+check('bwrap: the host read-only, /tmp, /run and $HOME empty, given paths (and their real paths) bound back, parents first', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-bwrap-')));
+  try {
+    fs.mkdirSync(path.join(tmp, 'repo', 'out'), { recursive: true }); fs.symlinkSync(path.join(tmp, 'repo'), path.join(tmp, 'link'));
+    const a = bwrapArgs({ ro: [path.join(tmp, 'link'), '/', path.dirname(os.homedir()), os.homedir(), '/missing'], rw: [path.join(tmp, 'repo', 'out')], cwd: tmp }, ['/bin/x']);
+    const s = a.join(' ');
+    assert.ok(s.startsWith(`--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs ${os.homedir()} `), s);
+    for (const f of ['--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', `--chdir ${tmp} -- /bin/x`]) assert.ok(s.includes(f), f);
+    // the link's target read-only, the output dir inside it writable, after it; $HOME, its
+    // parents and a missing path never bound (they would undo the hiding, or fail)
+    const binds = a.flatMap((x, i) => (x === '--ro-bind' || x === '--bind') && i > 2 ? [`${x} ${a[i + 1]}`] : []);
+    assert.deepEqual(binds, [`--ro-bind ${path.join(tmp, 'repo')}`, `--bind ${path.join(tmp, 'repo', 'out')}`]);
+    // the hidden link is made again as a link, so `..` through it resolves as on the host (round 4, R4-2)
+    assert.ok(s.includes(`--symlink ${path.join(tmp, 'repo')} ${path.join(tmp, 'link')} --unshare-net`), s);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('bwrap: nothing that is, or leads through a link to, $HOME, /tmp, an ancestor, /run, /proc, /dev or /sys is bound (round 2, D1)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.ga-bind-')));
+  try {
+    for (const [name, target] of [['home', os.homedir()], ['up', path.dirname(os.homedir())], ['tmp', '/tmp'], ['proc', '/proc']]) fs.symlinkSync(target, path.join(tmp, name));
+    for (const p of ['home', 'up', 'tmp', 'proc'].map((x) => path.join(tmp, x))) assert.equal(bindable(p), false, p);
+    for (const p of ['/run', `/run/user/${process.getuid?.()}`, '/var/run', '/proc', '/proc/self', '/dev', '/sys', '/', '/tmp', os.homedir()]) assert.equal(bindable(p), false, p);
+    assert.equal(bindable(tmp), true);
+    const b = bwrapArgs({ ro: [path.join(tmp, 'home'), '/run/user'], rw: [], cwd: tmp }, ['/bin/x']);
+    assert.ok(!b.some((x, i) => /^--(ro-)?bind$/.test(b[i - 1] ?? '') && (x === os.homedir() || x.startsWith('/run') || x.startsWith(tmp))), b.join(' '));
+    // a link inside a bound dir is not bound again at its own path (bwrap cannot mount onto it); its target is (D4)
+    fs.mkdirSync(path.join(tmp, 'real')); fs.symlinkSync(path.join(tmp, 'real'), path.join(tmp, 'abs'));
+    const a = bwrapArgs({ ro: [tmp, path.join(tmp, 'abs')], rw: [], cwd: tmp }, ['/bin/x']);
+    assert.ok(!a.includes(path.join(tmp, 'abs')) && a.includes(path.join(tmp, 'real')));
+    // a link inside another hidden link: bound once, whichever order they come in (round 3, R3-4)
+    fs.mkdirSync(path.join(tmp, 'data', 'sub'), { recursive: true }); fs.mkdirSync(path.join(tmp, 'x'));
+    fs.symlinkSync(path.join(tmp, 'x'), path.join(tmp, 'data', 'sub', 'l')); fs.symlinkSync(path.join(tmp, 'data'), path.join(tmp, 'lnkA'));
+    const both = [path.join(tmp, 'lnkA', 'sub', 'l'), path.join(tmp, 'lnkA')];
+    const one = bwrapArgs({ ro: both, rw: [], cwd: tmp }, ['/bin/x']), two = bwrapArgs({ ro: [...both].reverse(), rw: [], cwd: tmp }, ['/bin/x']);
+    assert.deepEqual(one, two); assert.ok(!one.includes(path.join(tmp, 'lnkA', 'sub', 'l')));
+    // what the repository names (--ro-extra) never brings in a dot-dir of $HOME, ~/.ssh or ~/.config (R3-1)
+    assert.match(refusal(tmp, true) ?? '', /dot-dir of \$HOME/); assert.equal(refusal(tmp), undefined);
+    const dd = fs.mkdtempSync(path.join(os.homedir(), '..ga-'));
+    try { assert.match(refusal(dd, true) ?? '', /dot-dir/); } finally { fs.rmSync(dd, { recursive: true, force: true }); }
+    // --overlay: a throwaway overlay, after the read-only bind of the same path it overrides
+    const ov = bwrapArgs({ ro: [tmp], rw: [], overlay: [tmp], cwd: tmp }, ['/bin/x']).join(' ');
+    assert.ok(ov.includes(`--overlay-src ${tmp} --tmp-overlay ${tmp}`) && !ov.includes(`--ro-bind ${tmp} `), ov);
+    const dropped: string[] = [];
+    const e = bwrapArgs({ ro: [], extra: [path.join(tmp, 'real')], rw: [], cwd: tmp }, ['/bin/x'], dropped);
+    assert.ok(!e.includes(path.join(tmp, 'real')) && dropped.length === 1, dropped.join());
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('the indexer gets PATH, locale and the given --env only, and its exit status; stderr names the isolation', () => {
+  const r = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--env', 'GIVEN=1', '--', '/bin/sh', '-c', 'echo "$GIVEN:${GA_SECRET:-none}:${PATH:+path}"; exit 3'],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, GA_SECRET: 'x', GRAPH_ASSAY_INDEX_ISOLATION: 'none' } });
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(r.stdout.trim(), '1:none:path');
+  assert.match(r.stderr, /indexer isolation: none/);
+});
+
+// A shell command with its continuation lines joined.
+const commands = (file: string) => fs.readFileSync(path.join(here, file), 'utf8').replace(/\\\n\s*/g, ' ').split('\n');
+check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python through sandboxed.ts, writing a fresh dir', () => {
+  const lines = [...commands('run.sh'), ...commands('scip-python.sh')];
+  for (const re of [/scip-typescript" index/, /"\$tools\/scip-go" --output/, /scip-python" index/]) {
+    const hits = lines.filter((l) => re.test(l) && !/^\s*#/.test(l));
+    assert.equal(hits.length, 1, `${re}: ${hits.length} invocations`);
+    assert.match(hits[0], /sandboxed(\.ts"?|\[@\]})/, `${re} runs outside the sandbox`);
+    assert.match(hits[0], /--output "\$(w\/scip-out|box\/out)\/index\.scip"/, `${re} writes outside its own output dir`);
+  }
+  // the host never moves what an indexer left unless it is a plain file (a planted link would be followed),
+  // scip-java's build output included, and never writes an inferred tsconfig through a tracked link (D2)
+  assert.equal(lines.filter((l) => /\[ ! -L "\$(2|box\/out\/index\.scip)" \]/.test(l)).length, 2);
+  assert.ok(lines.some((l) => /take_scip scip-java "\$w\/jvm-build\/index\.scip"/.test(l)));
+  // scip-typescript infers a plain-JS tsconfig itself, into the throwaway copy, the one writable repo path
+  assert.ok(lines.some((l) => /--overlay "\$w\/repo" -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
+  assert.ok(!lines.some((l) => /--rw "\$w\/repo"/.test(l)), 'the copy is never writable on the host');
+  // what node_modules links and path files name goes through --ro-extra; the interpreter probe runs no site code
+  assert.ok(lines.some((l) => /links\+=\(--ro-extra "\$t"\)/.test(l)) && lines.some((l) => /ro\+=\(--ro-extra "\$p"\)/.test(l)));
+  assert.ok(lines.some((l) => /"\$interp" -I -S -c/.test(l)));
+});
+
+// A real run, where bubblewrap works (not in CI): no network, no session bus, nothing of $HOME but the given.
+if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status === 0) {
+  check('bwrap (real): no network, no session bus, an empty $HOME and /run, a given dir readable', () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.ga-bwrap-')));
+    try {
+      fs.writeFileSync(path.join(tmp, 'given'), 'ok');
+      const script = 'cat given; echo; ls -A /run | wc -l; ls -A ~ | wc -l; echo "${DBUS_SESSION_BUS_ADDRESS:-nobus}"; (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null && echo net || echo nonet';
+      const r = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--ro', tmp, '--', '/bin/bash', '-c', script],
+        { cwd: tmp, encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_INDEX_ISOLATION: 'bwrap' } });
+      assert.equal(r.status, 0, r.stderr);
+      // $HOME holds only the bound dir's mount point
+      assert.deepEqual(r.stdout.trim().split('\n').map((x) => x.trim()), ['ok', '0', '1', 'nobus', 'nonet']);
+      // an --overlay dir is writable inside, and the host's never changes (round 4: .git/config)
+      fs.mkdirSync(path.join(tmp, 'clone', '.git'), { recursive: true });
+      const o = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--ro', tmp, '--overlay', path.join(tmp, 'clone'), '--', '/bin/bash', '-c',
+        'echo x > tsconfig.json && echo "[core] fsmonitor = x" >> .git/config && cat tsconfig.json'],
+        { cwd: path.join(tmp, 'clone'), encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_INDEX_ISOLATION: 'bwrap' } });
+      assert.equal(o.status, 0, o.stderr); assert.equal(o.stdout.trim(), 'x');
+      assert.deepEqual(fs.readdirSync(path.join(tmp, 'clone')), ['.git']); assert.deepEqual(fs.readdirSync(path.join(tmp, 'clone', '.git')), []);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+} else console.log('skip  bwrap (real): bubblewrap does not run here');
+
+check('scip-java runs without capabilities or new privileges, with bounded processes and memory, from a digest-pinned image', () => {
+  const s = commands('scip-java.sh').join('\n');
+  for (const f of ['--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096', '--memory "$mem" --memory-swap "$mem"']) assert.ok(s.includes(f), f);
+  assert.match(s, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
+});
+
+console.log(`${n}/${n} sandboxed checks`);
