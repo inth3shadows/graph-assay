@@ -1,17 +1,35 @@
 {
  "lang": "go",
  "mode": "missing",
- "note": "SPEC §1 nested-callable, Go: in a tuple assignment the invoked-literal test does not apply, so g (bound to a func literal) stays a unit (round 8).",
+ "note": "SPEC §1 nested-callable, Go tuple assignments: a name is a unit only when its own value is a func literal not called on the spot; one value on the right goes to every name (rounds 8, 9: D2, E1).",
  "expect": [
   {
    "at": "main.go:6",
    "name": "g",
    "key": "missing|target-not-a-node|go|local"
+  },
+  {
+   "at": "main.go:13",
+   "name": "get",
+   "absent": true
+  },
+  {
+   "at": "main.go:13",
+   "name": "f",
+   "key": "missing|target-not-a-node|go|local"
+  },
+  {
+   "at": "main.go:13",
+   "name": "a",
+   "key": "missing|target-not-a-node|go|local"
   }
  ],
  "pairs": {
   "oracle": [
-   "Run -> g"
+   "Run -> g",
+   "!Run2 -> get",
+   "Run2 -> f",
+   "Run2 -> a"
   ]
  }
 }

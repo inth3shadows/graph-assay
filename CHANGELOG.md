@@ -299,7 +299,7 @@ All notable changes to this project are recorded here. The format follows
   Recall and the pair track count calls to nested functions, function values bound to locals and object literal methods
   (`nested-callable`): forward already scored their edges, but recall and the pairs dropped every `local N` and `name0:`
   callee, so the two rates were over different calls. Only a function bound to the name counts, read from the TS/JS syntax tree: a local
-  that binds another value (`const max = Math.max`), any parameter, a `let f: () => T;` with no initializer and a Go local bound to a func literal called on the spot (`h := func() T {...}()`, outside a tuple assignment) are no units.
+  that binds another value (`const max = Math.max`), any parameter, a `let f: () => T;` with no initializer and a Go local bound to a func literal called on the spot (`h := func() T {...}()`) are no units. A Go name in a tuple assignment takes the expression at its own position, or the only one (`n, get := func() (int, F) {...}()`).
   Dev (rerun indexes): call-site precision unchanged; Python unchanged. Recall strict, codegraph / code-graph-rag: express
   100.0% to 100.0% (+27 units, all found) and 97.6% to 97.8%; ky 74.2% to 74.4% (+24, all found) and 51.0% to 51.4%; mux 96.0%
   to 92.7% and 72.1% to 69.6% (+46 Go closures bound with `:=`, which neither tool makes a node for: `target-not-a-node`). Pair

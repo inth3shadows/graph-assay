@@ -382,35 +382,57 @@ export function createContext(opts: Options) {
     const ds = localDefs.get(sym) ?? [];
     return ds.length > 0 && ds.every((d) => bindingAt(d.file, d.line, d.col) === 'module');
   };
-  // Go: whether the local named at (line, col) is bound to a func literal called on the spot
-  // (`h := func() T {...}()`), which binds the literal's result, a value (review round 7, C2). The body's
-  // `}` must be followed by `(` on the same line: a newline after `}` ends the statement in Go.
+  // Go: what the local named at (line, col) is bound to, read from its own assignment (`a, b := x, y`,
+  // `var a, b = x, y`): 'callable' for a func literal, 'value' for anything else, including a func literal
+  // called on the spot (`h := func() T {...}()` binds its result). Each name takes the expression at its
+  // position; with one expression on the right, every name takes it (`n, get := func() (int, F) {...}()`).
+  // null when the local is not on the left of `=` / `:=` on its own line, or the right side cannot be read:
+  // the caller then keeps the plain pattern. Review rounds 7-9 (C2, D2, E1).
   const goLex = braces(fileText, true);
-  const invokedLiteral = (file: string, line: number, col: number): boolean => {
+  const NAME = '[\\p{L}\\p{N}_]+';
+  const goBinding = (file: string, line: number, col: number): 'callable' | 'value' | null => {
     const t = fileText(file); const starts = goLex.lineStarts(file);
-    if (!(line >= 1 && line <= starts.length)) return false;
-    const m = /^[\p{L}\p{N}_]*\s*(?::=|=)\s*func\s*/u.exec(t.slice(starts[line - 1] + col, starts[line - 1] + col + 400));
-    if (!m) return false;
-    // a tuple assignment (`x, g := func() {...}(), func() {...}`): the first literal may be another name's, so
-    // the local keeps the plain reading (review round 8)
-    if (/,\s*$/.test(t.slice(starts[line - 1], starts[line - 1] + col))) return false;
-    let i = starts[line - 1] + col + m[0].length;
-    if (t[i] !== '(') return false;
-    i = goLex.skipGroup(t, i);
-    // the results, up to the body's `{` (a `{` right after interface or struct is a type)
-    for (let n = 0; i >= 0 && i < t.length && n < 400; n++) {
-      if (t[i] === '(') { i = goLex.skipGroup(t, i); continue; }
-      if (t[i] === '{') {
-        if (/\b(?:interface|struct)\s*$/.test(t.slice(Math.max(0, i - 20), i))) { i = goLex.skipBlock(t, i); continue; }
-        const close = goLex.skipBlock(t, i);
-        if (close < 0) return false;
-        let j = close; while (t[j] === ' ' || t[j] === '\t') j++;
-        return t[j] === '(';
-      }
-      if (t[i] === '\n') return false;
+    if (!(line >= 1 && line <= starts.length)) return null;
+    const pos = starts[line - 1] + col;
+    const idx = (new RegExp(`(?:${NAME}\\s*,\\s*)*$`, 'u').exec(t.slice(starts[line - 1], pos))![0].match(/,/g) ?? []).length;
+    const lhs = new RegExp(`^${NAME}(?:\\s*,\\s*${NAME})*\\s*(?::=|=(?!=))`, 'u').exec(t.slice(pos, pos + 400));
+    if (!lhs) return null;
+    // the right side's top-level expressions, up to the statement's end (a newline or `;` outside brackets;
+    // a newline after a top-level `,` continues the list)
+    const exprs: [number, number][] = [];
+    let i = pos + lhs[0].length; let from = i; let depth = 0;
+    while (i < t.length) {
+      const k = goLex.skipLex(t, i, 'x'); if (k !== i) { i = k; continue; }
+      const c = t[i];
+      if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth--; }
+      else if (depth === 0 && c === ',') { exprs.push([from, i]); i++; while (i < t.length && /\s/.test(t[i])) i++; from = i; continue; }
+      else if (depth === 0 && (c === '\n' || c === ';')) break;
       i++;
     }
-    return false;
+    exprs.push([from, i]);
+    const own = exprs.length === 1 ? exprs[0] : exprs[idx];
+    if (!own) return null;
+    const [s0, end] = own;
+    let j = s0; while (j < end && /\s/.test(t[j])) j++;
+    const fn = /^func\s*/.exec(t.slice(j, j + 10));
+    if (!fn) return 'value';
+    j += fn[0].length;
+    if (t[j] !== '(') return null;
+    j = goLex.skipGroup(t, j);
+    // the results, up to the body's `{` (a `{` right after interface or struct is a type)
+    for (let n = 0; j >= 0 && j < end && n < 400; n++) {
+      if (t[j] === '(') { j = goLex.skipGroup(t, j); continue; }
+      if (t[j] === '{') {
+        if (/\b(?:interface|struct)\s*$/.test(t.slice(Math.max(s0, j - 20), j))) { j = goLex.skipBlock(t, j); continue; }
+        const close = goLex.skipBlock(t, j);
+        if (close < 0) return null;
+        let q = close; while (t[q] === ' ' || t[q] === '\t') q++;
+        return t[q] === '(' ? 'value' : 'callable';
+      }
+      j++;
+    }
+    return null;
   };
   const callableDef = new Map<string, string | null>();
   const nestedCallable = (sym: string): string | null => {
@@ -434,7 +456,8 @@ export function createContext(opts: Options) {
     // TS/JS definitions are read from the syntax tree; Go and Python ones by the patterns above
     const ds = localDefs.get(sym) ?? [];
     const v = re && ds.length > 0 && ds.every((d) => TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
-      : re.test(lineOf(d.file, d.line)) && !(GO_LIKE && invokedLiteral(d.file, d.line, d.col))) ? name : null;
+      : /\.go$/.test(d.file) ? (goBinding(d.file, d.line, d.col) ?? (re.test(lineOf(d.file, d.line)) ? 'callable' : 'value')) === 'callable'
+      : re.test(lineOf(d.file, d.line))) ? name : null;
     callableDef.set(sym, v);
     return v;
   };
