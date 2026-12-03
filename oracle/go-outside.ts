@@ -51,15 +51,16 @@ function directives(text: string, verb: string): string[][] {
   return out;
 }
 
-const ESCAPED = Symbol('escaped');
+const ESCAPED: unique symbol = Symbol('escaped');
+type Dir = string | typeof ESCAPED;
 /** A token's text: quotes taken off; a "..." with an escape, or an unterminated string, is ESCAPED. */
-function unquote(t: string): string | typeof ESCAPED {
+function unquote(t: string): Dir {
   if (t.startsWith('`')) return t.length > 1 && t.endsWith('`') ? t.slice(1, -1) : ESCAPED;
   if (t.startsWith('"')) return t.length > 1 && t.endsWith('"') && !t.includes('\\') ? t.slice(1, -1) : ESCAPED;
   return t;
 }
 const local = (p: string) => p === '.' || p === '..' || p.startsWith('./') || p.startsWith('../') || p.startsWith('/');
-const replaced = (text: string) => directives(text, 'replace').flatMap((a) => {
+const replaced = (text: string): Dir[] => directives(text, 'replace').flatMap((a): Dir[] => {
   const k = a.indexOf('=>');
   if (k < 0 || k + 1 >= a.length) return [];
   const to = unquote(a[k + 1]);
@@ -69,7 +70,7 @@ const read = (f: string) => { try { return fs.readFileSync(f, 'utf8'); } catch {
 
 export function goOutside(repo: string): string | undefined {
   const root = fs.realpathSync(repo);
-  const inside = (d: string | typeof ESCAPED, base: string) => {
+  const inside = (d: Dir, base: string) => {
     if (d === ESCAPED) return false;
     try {
       const r = fs.realpathSync(path.resolve(base, d));
@@ -78,7 +79,7 @@ export function goOutside(repo: string): string | undefined {
       return (e as NodeJS.ErrnoException).code === 'ENOENT'; // missing: nothing to read; a loop or EACCES: not proven inside
     }
   };
-  const show = (d: string | typeof ESCAPED) => (d === ESCAPED ? '(a quoted path with an escape)' : d);
+  const show = (d: Dir) => (d === ESCAPED ? '(a quoted path with an escape)' : d);
   const work = read(path.join(repo, 'go.work'));
   const uses = directives(work, 'use').map((a) => unquote(a[0]));
   for (const u of uses) if (!inside(u, repo)) return show(u);
