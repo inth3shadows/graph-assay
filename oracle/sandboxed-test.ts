@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { bindable, bwrapArgs, parse, refusal, walk } from './sandboxed.ts';
+import { goOutside } from './go-outside.ts';
 
 const here = import.meta.dirname;
 let n = 0;
@@ -19,6 +20,7 @@ check('parse: mounts resolved, K=V environment, memory, the indexer after `--`',
   assert.deepEqual(o.env, { GOFLAGS: '', X: 'a=b' }); assert.equal(o.memory, '8G'); assert.equal(o.nice, true);
   for (const [m, want] of [['16G', '16G'], ['16gb', '16G'], ['1t', '1T'], ['512M', '512M']]) assert.equal(parse(['--memory', m, '--', '/bin/x']).memory, want);
   assert.deepEqual(parse(['--ro-extra', 'b', '--', '/bin/x']).extra, [path.resolve('b')]);
+  assert.deepEqual(parse(['--ro', '/a/l/../b', '--', '/bin/x']).ro, ['/a/l/../b'], '`..` kept for the kernel-style walk');
   assert.deepEqual(o.argv, ['/bin/x', '--ro', 'y']);
 });
 
@@ -102,6 +104,41 @@ check('bwrap: a path through links (links inside link targets, `..` after a link
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+check('go-outside: a go.work use, or a local replace in go.work, go.mod or a used module, outside the repository (#122)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-goout-')));
+  try {
+    const repo = path.join(tmp, 'repo'), out = path.join(tmp, 'outside');
+    fs.mkdirSync(path.join(repo, 'sub', 'inner'), { recursive: true }); fs.mkdirSync(out);
+    const w = (f: string, t: string) => fs.writeFileSync(path.join(repo, f), t);
+    w('go.mod', 'module r\n\ngo 1.99\n\nrequire x v1.0.0 // a go line newer than any Go: nothing is run to read it\n');
+    assert.equal(goOutside(repo), undefined);
+    w('go.mod', 'module r\nreplace (\n\tx => ./sub/inner // inside\n\ty v1 => y v2\n)\n'); assert.equal(goOutside(repo), undefined);
+    w('go.mod', `module r\nreplace x => "${out}"\n`); assert.equal(goOutside(repo), out);
+    w('go.mod', 'module r\n');
+    w('go.work', `go 1.22\nuse (\n\t.\n\t${out}\n)\n`); assert.equal(goOutside(repo), out);
+    w('go.work', 'go 1.22\nuse ./sub\nuse ./missing\n'); assert.equal(goOutside(repo), undefined);
+    w('go.work', `go 1.22\nuse .\nreplace x => ${out}\n`); assert.equal(goOutside(repo), out);
+    w('go.work', 'go 1.22\nuse ./sub\n'); w('sub/go.mod', 'module s\nreplace x => ../../outside\n'); assert.equal(goOutside(repo), '../../outside');
+    fs.rmSync(path.join(repo, 'sub', 'go.mod')); fs.symlinkSync(out, path.join(repo, 'lnk')); w('go.work', 'use ./lnk\n'); assert.equal(goOutside(repo), './lnk');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// (in a dir the sandbox shows, /var/tmp: a $HOME link under /tmp is hidden with /tmp and is made again)
+check('bwrap: $HOME that is a link (relative too) is hidden at its real path and never made again (#123 F1)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'ga-homelink-')));
+  try {
+    fs.mkdirSync(path.join(tmp, 'data', 'u', 'proj'), { recursive: true }); fs.symlinkSync('data/u', path.join(tmp, 'home'));
+    const home = path.join(tmp, 'home');
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `import { bwrapArgs } from ${JSON.stringify(path.join(here, 'sandboxed.ts'))}; console.log(JSON.stringify(bwrapArgs({ ro: [${JSON.stringify(path.join(home, 'proj'))}], rw: [], cwd: '/' }, ['/bin/x'])))`],
+      { encoding: 'utf8', env: { ...process.env, HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    const a = (JSON.parse(r.stdout) as string[]).join(' ');
+    assert.ok(a.includes(`--tmpfs ${path.join(tmp, 'data', 'u')} `) && !a.includes(`--symlink ${path.join(tmp, 'data', 'u')} ${home}`), a);
+    assert.ok(a.includes(`--ro-bind ${path.join(tmp, 'data', 'u', 'proj')} `), a);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 check('the indexer gets PATH, locale and the given --env only, and its exit status; stderr names the isolation', () => {
   const r = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--env', 'GIVEN=1', '--', '/bin/sh', '-c', 'echo "$GIVEN:${GA_SECRET:-none}:${PATH:+path}"; exit 3'],
     { encoding: 'utf8', env: { PATH: process.env.PATH, GA_SECRET: 'x', GRAPH_ASSAY_INDEX_ISOLATION: 'none' } });
@@ -125,7 +162,11 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
   assert.equal(lines.filter((l) => /\[ ! -L "\$(2|box\/out\/index\.scip)" \]/.test(l)).length, 2);
   assert.ok(lines.some((l) => /take_scip scip-java "\$w\/jvm-build\/index\.scip"/.test(l)));
   // scip-typescript infers a plain-JS tsconfig itself, into the throwaway copy, the one writable repo path
-  assert.ok(lines.some((l) => /--overlay "\$w\/repo" -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
+  assert.ok(lines.some((l) => /\[ \$\{#infer\[@\]\} -eq 0 \] \|\| overlay=\(--overlay "\$w\/repo"\)/.test(l)), 'the overlay only when a tsconfig is inferred');
+  assert.ok(lines.some((l) => /\$\{overlay\[@\]\+"\$\{overlay\[@\]\}"\} -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
+  // under pipefail, the go-link check reads all of git's output (stopping early SIGPIPEs git; set -e then ends the run)
+  const linked = lines.filter((l) => /^\s*linked=\$\(git ls-files/.test(l));
+  assert.equal(linked.length, 1); assert.ok(!/\|\s*head\b|\bexit\b/.test(linked[0]), linked[0]);
   assert.ok(!lines.some((l) => /--rw "\$w\/repo"/.test(l)), 'the copy is never writable on the host');
   // what node_modules links and path files name goes through --ro-extra; the interpreter probe runs no site code
   assert.ok(lines.some((l) => /links\+=\(--ro-extra "\$l"\)/.test(l)) && lines.some((l) => /ro\+=\(--ro-extra "\$p"\)/.test(l)));

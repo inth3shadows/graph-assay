@@ -34,17 +34,18 @@ const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ)$/;
 export const BACKENDS = ['bwrap', 'unshare', 'none'] as const;
 export type Backend = (typeof BACKENDS)[number];
 
+/** A path made absolute with `..` kept: through a link it means the link target's parent, as the kernel walks it. */
+const abs = (v: string) => (path.isAbsolute(v) ? v : `${process.cwd()}/${v}`);
 export function parse(args: string[]) {
   const o = { ro: [] as string[], extra: [] as string[], rw: [] as string[], overlay: [] as string[], env: {} as Record<string, string>, memory: undefined as string | undefined, nice: false, argv: [] as string[] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const val = () => { const v = args[++i]; if (v === undefined) throw new Error(`${a} needs a value`); return v; };
     if (a === '--') { o.argv = args.slice(i + 1); break; }
-    else if (a === '--ro') o.ro.push(path.resolve(val()));
-    // as given, `..` kept: through a link it means the link target's parent, as the kernel walks it
-    else if (a === '--ro-extra') { const v = val(); o.extra.push(path.isAbsolute(v) ? v : `${process.cwd()}/${v}`); }
-    else if (a === '--rw') o.rw.push(path.resolve(val()));
-    else if (a === '--overlay') o.overlay.push(path.resolve(val()));
+    else if (a === '--ro') o.ro.push(abs(val()));
+    else if (a === '--ro-extra') o.extra.push(abs(val()));
+    else if (a === '--rw') o.rw.push(abs(val()));
+    else if (a === '--overlay') o.overlay.push(abs(val()));
     else if (a === '--env') { const v = val(); const eq = v.indexOf('='); if (eq < 1) throw new Error(`--env takes K=V; got ${v}`); o.env[v.slice(0, eq)] = v.slice(eq + 1); }
     else if (a === '--memory') {
       // the sizes docker's --memory takes too (scip-java gets the same value): 16g, 16G, 16gb, 1t
@@ -140,7 +141,9 @@ export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; ove
   // shallow links first, so one inside another remade link is seen as already shown
   const made = new Map<string, string>();
   for (const [p, to] of [...links].sort(([a], [b]) => a.split('/').length - b.split('/').length)) {
-    const shown = [...binds.keys(), ...made.keys()].some((b) => b !== p && under(p, b)) || !hiddenRoots().some((h) => under(p, h));
+    // only a link inside a hidden root needs making; $HOME or /tmp itself, or an ancestor, is a link on the
+    // host's read-only root already (making it again would collide with it)
+    const shown = [...binds.keys(), ...made.keys()].some((b) => b !== p && under(p, b)) || !hiddenRoots().some((h) => h !== p && under(p, h));
     if (!shown) made.set(p, to);
   }
   const ordered = [...binds].sort(([a], [b]) => a.split('/').length - b.split('/').length || (a < b ? -1 : a > b ? 1 : 0));

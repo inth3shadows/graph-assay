@@ -186,7 +186,9 @@ elif [ "$lang" = ts ]; then
   done < <(find "$real_src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
     | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
-  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} --overlay "$w/repo" -- \
+  # the overlay (bwrap >= 0.11) only when scip-typescript writes a tsconfig
+  overlay=(); [ ${#infer[@]} -eq 0 ] || overlay=(--overlay "$w/repo")
+  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} ${overlay[@]+"${overlay[@]}"} -- \
     "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} ${infer[@]+"${infer[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
   take_scip scip-typescript "$w/scip-out/index.scip"
@@ -199,15 +201,12 @@ elif [ "$lang" = go ]; then
   # Whatever go files the download wrote are put back as committed.
   gomod=$(cfg goModCache); mkdir -p "$gomod" "$w/scip-out"
   gofiles=(':(glob)**/go.mod' ':(glob)**/go.sum' ':(glob)**/go.work' ':(glob)**/go.work.sum')
-  linked=$(git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000" { print; exit }')
+  # awk reads all of git's output (exiting early would SIGPIPE git and fail the pipeline under pipefail)
+  linked=$(git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000" && !s { s = $0 } END { print s }')
   # a go.work `use` or a local `replace` outside the copy would be read (and its modules fetched) on the host too
-  outside=$(GOMODCACHE=$gomod GOFLAGS='' node -e '
-    const cp = require("child_process"), fs = require("fs"), path = require("path"), root = fs.realpathSync(".");
-    const j = (args) => { try { return JSON.parse(cp.execFileSync("go", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { return {}; } };
-    const dirs = [...(fs.existsSync("go.work") ? (j(["work", "edit", "-json"]).Use ?? []).map((u) => u.DiskPath) : []),
-      ...(j(["mod", "edit", "-json"]).Replace ?? []).map((r) => r.New.Path).filter((p) => p.startsWith(".") || p.startsWith("/"))];
-    for (const d of dirs) { let r; try { r = fs.realpathSync(path.resolve(d)); } catch { continue; }
-      if (r !== root && !r.startsWith(root + "/")) { console.log(d); break; } }')
+  # a go.work `use` or a local `replace` outside the copy would be read (and its modules fetched) on the
+  # host too; read as text (oracle/go-outside.ts), no go command run, and only when no go file is a link
+  outside=; [ -n "$linked" ] || outside=$(node "$qa/oracle/go-outside.ts" .)
   if [ -n "$linked" ] || [ -n "$outside" ]; then
     if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names $outside, outside the repository"; fi
     echo "$name: $why; modules not downloaded, the host's toolchain"

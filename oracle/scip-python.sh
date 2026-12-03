@@ -15,9 +15,10 @@ out=$2
 venv=${3:-$repo/.venv}
 qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
-# under /tmp, whatever TMPDIR says: the sandbox hides /tmp and binds these back (a TMPDIR under /run never is)
-work=$(mktemp -d -p /tmp scip-py.XXXXXX)
-box=$(mktemp -d -p /tmp scip-py-box.XXXXXX)
+# under TMPDIR, or /tmp when TMPDIR is somewhere the sandbox never binds (/run, /proc, /dev, /sys)
+tmp=${TMPDIR:-/tmp}; case "$tmp/" in /run/*|/var/run/*|/proc/*|/dev/*|/sys/*) tmp=/tmp ;; esac
+work=$(mktemp -d -p "$tmp" scip-py.XXXXXX)
+box=$(mktemp -d -p "$tmp" scip-py-box.XXXXXX)
 trap 'chmod -R u+rwx "${box:?}" 2>/dev/null; rm -rf "${work:?}" "${box:?}"' EXIT
 mkdir "$box/out"
 node_bin=$(readlink -f "$(command -v node)")

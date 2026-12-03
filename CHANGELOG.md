@@ -11,7 +11,7 @@ All notable changes to this project are recorded here. The format follows
   scip-typescript's run, so with an older bwrap scip-go and scip-python keep bubblewrap. A path is walked
   as the kernel walks it, and every hidden link on the way is made again inside the sandbox, so a
   `node_modules` link or path file through a symlinked directory resolves as on the host. Go modules are
-  not downloaded on the host when a go.work `use` or a local `replace` points outside the repository.
+  not downloaded on the host when a go.work `use` or a local `replace` (in go.work, go.mod or a used module) points outside the repository, read from the files as text (`oracle/go-outside.ts`). scip-typescript gets the overlay only when it writes a tsconfig.
   `$HOME` reached through a symlink is hidden at its real path. scip-python's temp dirs live under
   `/tmp`, whatever TMPDIR says.
 - The SCIP indexers run isolated (#8). scip-typescript, scip-go and scip-python go through
