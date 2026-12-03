@@ -3,6 +3,9 @@
 # Usage: oracle/run.sh <name> <src repo> <ts|python|go|jvm> [ts project dirs...]
 #   go:  scip-go at the repo root (needs go.mod there and `go` on PATH)
 #   jvm: scip-java in Docker (oracle/scip-java.sh); it BUILDS the project (Maven/Gradle)
+# scip-typescript, scip-go and scip-python run under the subjects' isolation (oracle/sandboxed.ts,
+# lib/sandbox.ts; SECURITY.md): no network, and under docker only the copy, its dependencies and the
+# tool's install readable, its output dir and HOME writable. Go modules are downloaded first, on the host.
 #
 # The repo is cloned at its HEAD commit (uncommitted changes are not seen).
 # SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool
@@ -15,6 +18,8 @@
 #   ORACLE_WORK        work dirs, w-<name>/   (default ${XDG_CACHE_HOME:-~/.cache}/graph-assay/oracle/work)
 #   ORACLE_SCIP_CACHE  cached .scip files     (default ${XDG_CACHE_HOME:-~/.cache}/graph-assay/oracle/scip)
 #   ORACLE_TOOLS       scip-typescript/python/go install (default: lib/config.ts tools)
+#   ORACLE_GOMODCACHE  Go modules scip-go reads offline (default: lib/config.ts goModCache)
+#   ORACLE_INDEX_MEMORY  each SCIP indexer's memory limit under docker (default 16g)
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
@@ -28,6 +33,9 @@ if [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w
 else build=${CGQA_BUILD:-$(node "$qa/lib/subjects/index.ts" "$subject" default-build)}; w=$(cfg work)/w-$name-$subject; fi
 tools=$(cfg tools)
 scip_cache=$(cfg scipCache)
+# an indexer runs sandboxed: its executable by absolute path, its output in a fresh dir of its own
+node_bin=$(command -v node); node_bin=$(cd "$(dirname "$node_bin")" && pwd -P)/$(basename "$node_bin")
+sandboxed=(node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" --rw "$w/scip-out" --rw "$w/scip-home" --env "HOME=$w/scip-home")
 [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
 case $lang in ts|python|go|jvm) ;; *) echo "$name: language must be ts, python, go or jvm" >&2; exit 2;; esac
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
@@ -39,9 +47,10 @@ rm -rf "$w"; mkdir -p "$w/home" "$scip_cache"
 git clone -q --no-hardlinks "$src" "$w/repo"
 sha=$(git -C "$w/repo" rev-parse HEAD)
 cd "$w/repo"
-# scip-typescript needs the dependencies' types; borrow the source checkout's node_modules.
+# scip-typescript needs the dependencies' types; borrow the source checkout's node_modules (read-only in the sandbox).
+deps=()
 for d in . "$@"; do
-  if [ -d "$src/$d/node_modules" ] && [ ! -e "$d/node_modules" ]; then ln -s "$src/$d/node_modules" "$d/node_modules"; fi
+  if [ -d "$src/$d/node_modules" ] && [ ! -e "$d/node_modules" ]; then ln -s "$src/$d/node_modules" "$d/node_modules"; deps+=(--ro "$src/$d/node_modules"); fi
 done
 
 # index.time: wall seconds and peak RSS (KB) of the subject's index, for the resource columns (SPEC §7)
@@ -155,13 +164,25 @@ if [ -s "$scip" ]; then
 elif [ "$lang" = ts ]; then
   # a plain-JS project (no tsconfig / jsconfig, e.g. express) gets an inferred one
   infer=(); for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer=(--infer-tsconfig); done
-  nice -n 10 node --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} ${infer[@]+"${infer[@]}"} --output "$scip.tmp" > "$w/scip.log" 2>&1 \
-    || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; rm -f "$scip.tmp"; exit 1; }
-  mv "$scip.tmp" "$scip"
+  mkdir -p "$w/scip-out" "$w/scip-home"
+  "${sandboxed[@]}" --ro "$w/repo" --ro "$tools" ${deps[@]+"${deps[@]}"} -- \
+    "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} ${infer[@]+"${infer[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
+    || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
+  mv "$w/scip-out/index.scip" "$scip.tmp" && mv "$scip.tmp" "$scip"
 elif [ "$lang" = go ]; then
-  nice -n 10 "$tools/scip-go" --output "$scip.tmp" > "$w/scip.log" 2>&1 \
-    || { echo "$name: scip-go FAILED"; logtail "$w/scip.log"; rm -f "$scip.tmp"; exit 1; }
-  mv "$scip.tmp" "$scip"
+  # The modules come first, on the host and with the network (no repository code runs; GOTOOLCHAIN=local, so a
+  # go.mod `toolchain` line fetches nothing): scip-go then reads them offline. The copy's go.mod and go.sum
+  # must stay as committed.
+  gomod=$(cfg goModCache); goroot=$(go env GOROOT); mkdir -p "$gomod" "$w/scip-out" "$w/scip-home"
+  GOMODCACHE=$gomod GOTOOLCHAIN=local GOFLAGS='' go mod download > "$w/gomod.log" 2>&1 \
+    || { echo "$name: go mod download FAILED"; logtail "$w/gomod.log"; exit 1; }
+  git diff --quiet -- go.mod go.sum || { echo "$name: go mod download changed go.mod or go.sum"; exit 1; }
+  "${sandboxed[@]}" --ro "$w/repo" --ro "$goroot" --ro "$gomod" \
+    --env "PATH=$goroot/bin:/usr/bin:/bin" --env "GOMODCACHE=$gomod" --env "GOCACHE=$w/scip-home/gocache" \
+    --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= -- \
+    "$tools/scip-go" --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
+    || { echo "$name: scip-go FAILED"; logtail "$w/scip.log"; exit 1; }
+  mv "$w/scip-out/index.scip" "$scip.tmp" && mv "$scip.tmp" "$scip"
 elif [ "$lang" = jvm ]; then
   # scip-java writes <repo>/index.scip; index a throwaway copy so the build's output stays out of $w/repo.
   rm -rf "$w/jvm-build"; cp -a "$w/repo" "$w/jvm-build"; rm -rf "$w/jvm-build/.codegraph"

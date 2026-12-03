@@ -50,6 +50,13 @@ try {
     assert.ok(plan([exe], { ...opts, nice: true }).args.join(' ').endsWith(`timeout -k 10 35 nice -n 10 ${exe}`));
   });
 
+  check('docker: a memory limit (the SCIP indexers\') bounds swap too; a subject has none; a malformed one is refused (#8)', () => {
+    const a = plan([exe], { ...opts, memory: '16g' }).args;
+    assert.ok(a.join(' ').includes('--memory 16g --memory-swap 16g'));
+    assert.ok(!plan([exe], opts).args.some((x) => x.startsWith('--memory')));
+    for (const bad of ['16x', '0', '--privileged', '']) assert.match((sandbox.dockerPlan([exe], { ...opts, memory: bad }, 'n') as any).error, /memory limit must be a size/);
+  });
+
   check('docker: mounts are the rw paths, the ro paths and the executable by itself; system dirs are refused', () => {
     const m = mounts(plan([exe], { ...opts, ro: [path.join(tmp, 'lib')] }).args);
     assert.deepEqual(m, [`type=bind,source=${work},target=${work}`, `type=bind,source=${home},target=${home}`,

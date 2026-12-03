@@ -29,8 +29,20 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     network access and your file permissions; code-graph-rag refuses to run.
   `GRAPH_ASSAY_ISOLATION=unshare|docker|none` picks one explicitly.
 - **The SCIP indexers.** scip-typescript, scip-python and scip-go type-check the code without running
-  it. **scip-java builds the project**, which runs that project's build plugins. It therefore runs
-  only inside its Docker image, as your uid, with the repository mounted.
+  it. They still parse untrusted input, so `oracle/run.sh` runs each through the subjects' isolation
+  (`oracle/sandboxed.ts` over `lib/sandbox.ts`, the same backends): no network, and in the container only
+  the repository copy, its dependencies (the source checkout's `node_modules`, the `.venv` and the
+  directories its path files name, the Go module cache and Go install) and the tool's install readable,
+  and only a fresh output dir and HOME writable, under a memory limit (`ORACLE_INDEX_MEMORY`, default
+  16g). Two steps that need the host run before, on the host, and run no repository code: Go modules are
+  downloaded (`go mod download`, `GOTOOLCHAIN=local`, so a `toolchain` line fetches nothing) into
+  graph-assay's own module cache, which scip-go then reads offline; and scip-python's package list is
+  read from the first `pip3` and `python3` on PATH, as scip-python itself does
+  (`oracle/scip-python-env.py`). With neither unshare nor the image, the indexers run unisolated, as the
+  subjects do, with the same warning. **scip-java builds the project**, which runs that project's build
+  plugins. It therefore runs only inside its own Docker image, pinned by digest, as your uid, with the
+  repository mounted, no capabilities, no new privileges, bounded processes and the same memory limit.
+  It keeps network access, because Maven and Gradle download the project's dependencies.
 - **Corpus setup.** Dependencies install with `npm ci --ignore-scripts` / `npm install --ignore-scripts`,
   so package install scripts do not run.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model

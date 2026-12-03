@@ -65,6 +65,8 @@ export type RunOptions = {
   /** Paths it must read besides the executable (mounted by itself): the indexed dir, the subject's install. */ ro: string[];
   /** The executable is a Python venv's script: mount the venv and check its interpreter. */ venv?: boolean;
   /** Refuse to run without isolation. */ require?: boolean;
+  /** The docker backend's memory limit (`--memory`, swap included), such as `8g`; unshare and none have none.
+   * Only the SCIP indexers set one (oracle/sandboxed.ts): a subject over a limit would fail its repository. */ memory?: string;
 };
 export type RunResult = { status: number | null; signal: ReturnType<typeof spawnSync>['signal']; stdout: string; stderr: string; error?: Error; isolation: Backend };
 const failed = (how: Backend, stderr: string): RunResult => ({ status: 1, signal: null, stdout: '', stderr: `[graph-assay] ${stderr}`, isolation: how });
@@ -124,6 +126,7 @@ export function run(argv: string[], o: RunOptions): RunResult {
  */
 export function dockerPlan(argv: string[], o: RunOptions, name: string): { args: string[]; clientEnv: Record<string, string>; name: string } | { error: string } {
   const uid = process.getuid?.() ?? 0; const gid = process.getgid?.() ?? 0;
+  if (o.memory !== undefined && !/^[1-9][0-9]*[bkmg]?$/.test(o.memory)) return { error: `the memory limit must be a size such as 8g; got ${JSON.stringify(o.memory)}` };
   const exe = real(argv[0]);
   const ro = [...o.ro, ...extraRo()];
   if (o.venv && fs.existsSync(argv[0])) {
@@ -179,6 +182,7 @@ export function dockerPlan(argv: string[], o: RunOptions, name: string): { args:
     clientEnv: { ...Object.fromEntries(passed.map((k) => [k, env[k]])), ...dockerEnv() },
     args: ['run', '--rm', '--init', '--pull', 'never', '--name', name, '--label', 'graph-assay.sandbox=1', '--network', 'none', '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp', '--pids-limit', '4096', '--user', `${uid}:${gid}`,
+      ...(o.memory ? ['--memory', o.memory, '--memory-swap', o.memory] : []),
       '--workdir', path.resolve(o.cwd),
       ...ordered.flatMap(([dst, b]) => ['--mount', `type=bind,source=${b.src},target=${dst}${b.ro ? ',readonly' : ''}`]),
       ...(env.PATH ? ['--env', `PATH=${env.PATH}`] : []), ...passed.flatMap((k) => ['--env', k]),
