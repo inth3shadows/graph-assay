@@ -297,7 +297,7 @@ try {
   const writeT1 = ({ skip = null, pycgSpec = SPEC_VERSION, errors = 0, replay = {}, pycg = {} }: { skip?: string | null; pycgSpec?: string; errors?: number; replay?: any; pycg?: any } = {}) => {
     fs.rmSync(t1, { recursive: true, force: true });
     for (const tag of ['cg', 'cgr']) {
-      if (skip !== `replay-${tag}`) write(path.join(t1, `replay-${tag}.json`), { spec: SPEC_VERSION, results: [{ verdict: 'FIXED' }], ...replay });
+      if (skip !== `replay-${tag}`) write(path.join(t1, `replay-${tag}.json`), { spec: SPEC_VERSION, results: [{ verdict: 'FIXED' }], ...(tag === 'cg' ? { canaries: { x: { status: 'PASS' } } } : {}), ...replay });
       if (skip !== `pycg-${tag}`) write(path.join(t1, `pycg-${tag}.json`), { spec: pycgSpec, only: [], snippets: 1 + errors, categories: { x: { snippets: 1 + errors, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors } }, results: [{ name: 'x/a', expected: 1, hit: 1, misses: [], guessOnly: [], extra: [] }, ...(errors ? [{ name: 'x/b', error: 'index failed' }] : [])], ...pycg });
     }
   };
@@ -329,6 +329,11 @@ try {
       ['replay results missing', { replay: { results: undefined } }, /replay-cg\.json.*(no results|empty)/],
       ['replay ERROR verdict', { replay: { results: [{ verdict: 'ERROR' }] } }, /replay-cg\.json.*ERROR/],
       ['replay error field', { replay: { results: [{ verdict: 'FIXED', error: 'boom' }] } }, /replay-cg\.json.*ERROR/],
+      // #114: codegraph's replay must have run with --canary, every canary PASS
+      ['codegraph canary FAIL', { replay: { canaries: { x: { status: 'PASS' }, y: { status: 'FAIL' } } } }, /replay-cg\.json \(canary not PASS: y FAIL\)/],
+      ['codegraph canaries null', { replay: { canaries: null } }, /replay-cg\.json \(no canaries/],
+      ['codegraph canaries empty', { replay: { canaries: {} } }, /replay-cg\.json \(no canaries/],
+      ['codegraph canary ERROR', { replay: { canaries: { x: { status: 'ERROR', error: 'boom' } } } }, /replay-cg\.json \(canary not PASS: x ERROR\)/],
       ['pycg results empty', { pycg: { results: [] } }, /no results in: .*pycg-cg\.json/],
       ['pycg results missing', { pycg: { results: undefined } }, /no results in: .*pycg-cg\.json/],
       ['pycg filtered', { pycg: { only: ['cat/clean'] } }, /category filter.*pycg-cg\.json/],
@@ -341,6 +346,51 @@ try {
       assert.equal(r.status, 2, `${name}: ${r.stderr}`); assert.match(r.stderr, re, name);
     }
     writeT1(); assert.doesNotMatch(tables(work, ['--strict', '--t1', t1]).stderr, /need T1/);
+  });
+  check('held-out tables name the rows the corpus errata mark, matched by repo and commit, per subject, changing no score (#124)', () => {
+    fabricate(work, { missingDir: `${repos[2]}-code-graph-rag` });
+    // the dev repos relabelled heldout, in a corpus.txt like the one tools/repro.ts writes, in a directory with no errata
+    const dir = path.join(tmp, 'errata-corpus'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+    const all = readRepos(path.join(qa, 'corpus/v1.txt'), 'dev').filter((r) => repos.includes(r.name));
+    const sha = Object.fromEntries(all.map((r) => [r.name, r.sha]));
+    const rows = fs.readFileSync(path.join(qa, 'corpus/v1.txt'), 'utf8').split('\n').filter((l) => repos.includes(l.split(/\s+/)[0])).map((l) => l.replace(/\sdev\s/, ' heldout '));
+    const corpusTxt = path.join(dir, 'corpus.txt'); fs.writeFileSync(corpusTxt, rows.join('\n') + '\n');
+    const errata = path.join(tmp, 'errata.json');
+    const run = (entries, extra = []) => { write(errata, { entries }); return tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata, ...extra]); };
+    const r = run([
+      { rows: [[repos[0], sha[repos[0]]]], subjects: ['codegraph'], label: 'a development result' },
+      { rows: repos.slice(0, 3).map((n) => [n, sha[n]]), subjects: '*', label: 'not a blind test' },
+      { rows: [[repos[1], '0'.repeat(40)]], subjects: '*', label: 'another commit' },
+      { rows: [['not-in-corpus', sha[repos[0]]]], subjects: '*', label: 'no such row' }]);
+    assert.equal(r.status, 0, r.stderr);
+    // per subject, the rows it ran (code-graph-rag has no repos[2] run), with no claim about averaging
+    assert.match(r.md, new RegExp(`Corpus errata[^\\n]*change no score\\):\\*\\*\\n- codegraph: ${repos[0]}: a development result\\.\\n- codegraph: ${repos.slice(0, 3).join(', ')}; code-graph-rag: ${repos.slice(0, 2).join(', ')}: not a blind test\\.\\n\\n`));
+    assert.doesNotMatch(r.md, /stay in the averages|\(every subject\)/);
+    assert.doesNotMatch(r.md, /another commit|no such row/);
+    // a run left out (code-graph-rag on repos[2]) is not named as kept in the averages
+    assert.deepEqual(r.json.errata[1].rows.filter(([s, n]) => n === repos[2]), [['codegraph', repos[2]]]);
+    assert.match(r.json.errataFile.sha256, /^[0-9a-f]{64}$/);
+    // the averages are the ones without errata
+    write(path.join(tmp, 'empty-errata.json'), { entries: [] });
+    const none = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'empty-errata.json')]);
+    assert.doesNotMatch(none.md, /Corpus errata/); assert.deepEqual(none.json.errata, []);
+    assert.deepEqual(none.json.subjects, r.json.subjects);
+    // a malformed file is refused by name, not a stack trace
+    for (const bad of [[{ rows: [[repos[0], sha[repos[0]]]], subjects: 'codegraph', label: 'x' }], [{ rows: [], subjects: '*', label: 'x' }], [{ rows: [[repos[0]]], subjects: '*', label: 'x' }], [{ rows: [[repos[0], sha[repos[0]]]], subjects: '*' }]]) {
+      const b = run(bad); assert.equal(b.status, 2, JSON.stringify(bad)); assert.match(b.stderr, /errata\.json: entry 1 needs rows/);
+    }
+    // a file asked for that does not exist, and an unknown subject, are refused too
+    { const m = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'no-such-errata.json')]); assert.equal(m.status, 2); assert.match(m.stderr, /no-such-errata\.json: not found/); }
+    { const m = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata']); assert.equal(m.status, 2); assert.match(m.stderr, /--errata needs a file/); }
+    { const b = run([{ rows: [[repos[0], sha[repos[0]]]], subjects: ['code-graph-rg'], label: 'x' }]); assert.equal(b.status, 2); assert.match(b.stderr, /entry 1 needs/); }
+    write(errata, { entries: {} }); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /needs an entries array/);
+    fs.writeFileSync(errata, '{'); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /errata\.json: not JSON/);
+  });
+  check('corpus/errata.json: every row is a corpus v1 row at its pinned commit (#124)', () => {
+    const v1 = readRepos(path.join(qa, 'corpus/v1.txt'));
+    const doc = JSON.parse(fs.readFileSync(path.join(qa, 'corpus/errata.json'), 'utf8'));
+    for (const e of doc.entries) for (const [n, c] of e.rows) assert(v1.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a corpus v1 row`);
+    // that it reaches the image and the published held-out tables is tools/repro-test.ts's held-out run
   });
   check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
     fabricate(work);

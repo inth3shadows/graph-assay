@@ -5,6 +5,7 @@
 //
 // Usage: node bench/tables.ts [--corpus corpus/v1.txt] [--split dev] [--t1 <dir>] [--noise <noise.json>] [--t3 <dir>]
 //                              [--subjects a,b,...] [--md out.md] [--json out.json] [--seed 1] [--canonical | --strict]
+//                              [--errata corpus/errata.json]
 //   --subjects: which subjects to table (lib/subjects/names.ts). Default: every subject with a work dir
 //   for the split; with none, every subject with a T1 or T3 file; with neither, every subject. With
 //   --canonical the subjects are codegraph and code-graph-rag, the reproduction's (SPEC §10); any other
@@ -34,6 +35,7 @@
 // repo-cluster bootstrap, over the repos every subject ran (SPEC §8). A failed subject run is scored.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
 import { SUBJECT_NAMES, TAG, workSuffix, parseSubjects } from '../lib/subjects/names.ts';
@@ -46,7 +48,10 @@ import { SPEC_VERSION } from '../lib/spec.ts';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
-const corpus = opt('--corpus', CORPUS); const split = opt('--split', 'dev');
+const corpus = opt('--corpus', CORPUS); const errataGiven = args.includes('--errata'); const defaultErrata = path.join(path.dirname(CORPUS), 'errata.json');
+const errataArg = opt('--errata', defaultErrata);
+if (typeof errataArg !== 'string' || !errataArg || errataArg.startsWith('--')) { console.error('tables: --errata needs a file'); process.exit(2); }
+const errataFile = path.resolve(errataArg); const split = opt('--split', 'dev');
 const t3Dir = opt('--t3', null);
 const t1Dir = opt('--t1', null); const noiseFile = opt('--noise', null);
 const canonical = (() => { const i = args.indexOf('--canonical'); if (i < 0) return false; args.splice(i, 1); return true; })();
@@ -199,6 +204,39 @@ const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}
   'Edge tiers lead (decision 2026-11-05); T0 question accuracy is experimental and not shown here. Both T2 tracks (SPEC §3), side by side, never combined.',
   `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/tables.ts\`. ${canonical ? 'Canonical: reproduced in the Docker image by `tools/repro.ts` (`manifest.json` records every input; SPEC §10).' : 'Development run: canonical tables come only from `tools/repro.ts` in the Docker image (SPEC §10); this machine\'s Python environment can resolve the standard library differently.'}`, ''];
 md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
+// Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
+// entry's rows, matched by repository name and pinned commit, are named here and in the JSON for every tabled
+// subject that ran them; the note changes no score and claims nothing about averaging (#124). Read from the repository's corpus/
+// directory, not next to --corpus: the reproduction tables a corpus.txt copy of the rows it indexed.
+{
+  const file = errataFile;
+  const fail = (why: string) => { console.error(`${file}: ${why}`); process.exit(2); };
+  let entries: any[] = [];
+  // a file asked for, or the repository's own under --canonical, must exist: a missing one would drop the note silently
+  if (!fs.existsSync(file) && (errataGiven || canonical)) fail('not found');
+  if (fs.existsSync(file)) {
+    let doc: any; try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`not JSON (${(e as Error).message})`); }
+    if (!doc || !Array.isArray(doc.entries)) fail('needs an entries array');
+    doc.entries.forEach((e: any, i: number) => {
+      const rowsOk = Array.isArray(e?.rows) && e.rows.length && e.rows.every((r: any) => Array.isArray(r) && r.length === 2 && r.every((x: any) => typeof x === 'string' && x));
+      const subjectsOk = e?.subjects === '*' || (Array.isArray(e?.subjects) && e.subjects.length && e.subjects.every((x: any) => SUBJECT_NAMES.includes(x)));
+      if (!rowsOk || !subjectsOk || typeof e?.label !== 'string' || !e.label) fail(`entry ${i + 1} needs rows ([[repo, commit], ...]), subjects ("*" or a list of ${SUBJECT_NAMES.join(', ')}) and a label`);
+    });
+    entries = doc.entries;
+    result.errataFile = { file: file === defaultErrata ? path.relative(path.dirname(path.dirname(CORPUS)), file) : file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+  }
+  result.errata = entries.map((e) => {
+    const subjects = Object.keys(SUBJECTS).filter((s) => e.subjects === '*' || e.subjects.includes(s));
+    // a row this table has, for a subject that ran it (a run left out is named under "Not run", not here)
+    const marked = subjects.flatMap((s) => repos.filter((r) => e.rows.some(([n, c]) => n === r.name && c === r.sha) && workDir(r.name, SUBJECTS[s].sfx)).map((r) => [s, r.name]));
+    return { rows: marked, label: e.label };
+  }).filter((e) => e.rows.length);
+  // Per subject, the rows it ran: the note marks rows and claims nothing about averaging, which the usual rules
+  // decide (a run missing for one subject, a diagnostic language) and the sections below report.
+  const bySubject = (rows: string[][]) => [...new Set(rows.map(([s]) => s))].map((s) => `${s}: ${rows.filter(([x]) => x === s).map(([, r]) => r).join(', ')}`).join('; ');
+  if (result.errata.length) md.push(`**Corpus errata (\`${result.errataFile.file}\`${file === defaultErrata ? ', from `corpus/ERRATA.md`' : ''}; they mark rows and change no score):**`,
+    ...result.errata.map((e) => `- ${bySubject(e.rows)}: ${e.label}.`), '');
+}
 md.push('Adapter hashes (from recorded inputs): ' + Object.entries<any>(result.subjects).map(([s, v]) => `${s}: ${v.adapterHashes.length ? v.adapterHashes.map((h) => h ?? 'unknown (legacy)').join(', ') : 'no inputs'}`).join('; '), '');
 if (result.missingRuns.length) md.push(`**Not run (left out of every subject's averages):** ${result.missingRuns.join(', ')}`, '');
 for (const [s, v] of Object.entries<any>(result.subjects)) if (v.failed.length) md.push(`**${s} failed (scored as misses, SPEC §8):** ${v.failed.join(', ')}`, '');
@@ -213,7 +251,7 @@ md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs th
   ...(zeroNotes.length ? ['', `Left out for a zero denominator (SPEC §9): ${zeroNotes.join('; ')}.`] : []),
   ...Object.entries<any>(result.subjects).filter(([, v]) => v.noSiteLines.length).map(([s, v]) => `\n${s} records no site lines: no call-site score for ${v.noSiteLines.join(', ')} (SPEC §3).`),
   ...(result.otherSpec.length ? ['', `**Inputs scored under another spec version (development only):** ${result.otherSpec.join(', ')}.`] : []),
-  ...(result.subjects['code-graph-rag'] ? ['', 'The guessed edges of code-graph-rag have varied between runs of one build (0.7.180: every dev repo identical over three runs, ky 71,595 edges; 0.7.1: ky 71,498–71,506, requests identical; 0.5.0: ky 72,042–72,050, requests 0–2 guessed edges), which can move a site in or out of guess-only; on 0.5.0 scores moved by about 0.1 point (SPEC §10).'] : []),
+  ...(result.subjects['code-graph-rag'] ? ['', 'The guessed edges of code-graph-rag have varied between runs of one build in earlier releases (0.7.180: identical over three runs on the dev repos only, in the reproduction image, ky 71,595 edges; held-out repos not repeated; 0.7.1: ky 71,498–71,506, requests identical; 0.5.0: ky 72,042–72,050, requests 0–2 guessed edges), which can move a site in or out of guess-only; on 0.5.0 scores moved by about 0.1 point (SPEC §10).'] : []),
   ...(result.noiseNotGated.length ? ['', `Not gated by the oracle-noise rule (SPEC §9), kept in the averages: ${result.noiseNotGated.map((x) => `${x.language} (${x.reason}: recall 0, precision undefined)`).join(', ')}.`] : []),
   ...(diagnostic.size ? ['', `Diagnostic, left out of the averages (SPEC §9: stratum-weighted oracle-noise lower bound under ${pct(DIAGNOSTIC_FLOOR)}, or a stratum with at least ${pct(MIN_STRATUM_WEIGHT)} of the weight and under ${MIN_STRATUM_LABELS} labelled answers): ${diagNote}.`] : noiseFile ? [] : ['', 'No oracle-noise file given: no language is checked for diagnostic status.']),
   '', '## T2 compiler agreement (function-pair track)', '', '| subject | precision (macro) | precision (micro) | recall (macro) | recall (micro) |', '|---|---|---|---|---|',
@@ -258,7 +296,16 @@ if (t1Dir) {
     const badReplay = [
       ...replays.filter(([, d]) => d.spec !== SPEC_VERSION).map(([f, d]) => `${f} (SPEC ${d.spec ?? 'unrecorded'}, need ${SPEC_VERSION})`),
       ...replays.filter(([, d]) => !Array.isArray(d.results) || !d.results.length).map(([f]) => `${f} (no results)`),
-      ...replays.filter(([, d]) => (d.results ?? []).some((r) => r.error || r.verdict === 'ERROR')).map(([f]) => `${f} (ERROR result)`)];
+      ...replays.filter(([, d]) => (d.results ?? []).some((r) => r.error || r.verdict === 'ERROR')).map(([f]) => `${f} (ERROR result)`),
+      // codegraph's replay runs with --canary (tools/repro.ts), which exits 1 unless every canary is PASS: a replay
+      // made without it (canaries null) or with a failed canary is no evidence either (#114)
+      ...replays.filter(([f]) => SUBJECTS.codegraph && f === `replay-${SUBJECTS.codegraph.tag}.json`)
+        .flatMap(([f, d]) => {
+          const c = d.canaries;
+          if (!c || typeof c !== 'object' || !Object.keys(c).length) return [`${f} (no canaries: run the replay with --canary)`];
+          const bad = Object.entries<any>(c).filter(([, v]) => v?.status !== 'PASS').map(([k, v]) => `${k} ${v?.status ?? 'missing'}`);
+          return bad.length ? [`${f} (canary not PASS: ${bad.join(', ')})`] : [];
+        })];
     if (badReplay.length) { console.error(`${evidence} tables need complete T1 replay results; refused: ${badReplay.join('; ')}`); process.exit(2); }
     const emptyPycg = pycgs.filter(([, d]) => !Array.isArray(d.results) || !d.results.length).map(([f]) => f);
     if (emptyPycg.length) { console.error(`${evidence} tables need T1 PyCG results; no results in: ${emptyPycg.join(', ')}`); process.exit(2); }

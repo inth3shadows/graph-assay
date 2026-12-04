@@ -1,0 +1,20 @@
+{
+ "note": "Machine-readable form of corpus/ERRATA.md (#124). bench/tables.ts names the rows of each entry it tables, matched by repository name and pinned commit (so corpus v2, which repeats v1's rows, and the reproduction's corpus.txt copy match too); the note changes no score. subjects: \"*\" or a list.",
+ "entries": [
+  {
+   "rows": [["httpx", "b5addb64f0161ff6bfe94c124ef76f6a1fba5254"], ["cobra", "adbc8813901bba65827259daa8e22ff94ec1f30e"], ["got", "6b5aafc1cd538998728be6f45c65b0f80bae01b2"]],
+   "subjects": "*",
+   "label": "not a blind test: held-out in corpus v1 means not used as a dev repository, and earlier held-out results prompted scorer rules (scip-name-mismatch, skip-composite-literal); a blind run needs new repositories (#108)"
+  },
+  {
+   "rows": [["httpx", "b5addb64f0161ff6bfe94c124ef76f6a1fba5254"]],
+   "subjects": ["codegraph"],
+   "label": "a development result: indexed with codegraph at this commit before the corpus was registered, and a codegraph fix came from it (colbymchenry/codegraph#2957, shipped in codegraph 1.6.4)"
+  },
+  {
+   "rows": [["cobra", "adbc8813901bba65827259daa8e22ff94ec1f30e"]],
+   "subjects": ["codegraph"],
+   "label": "known to the codegraph project before the corpus was registered (its own agent evaluation lists it); no tuning on it was found"
+  }
+ ]
+}

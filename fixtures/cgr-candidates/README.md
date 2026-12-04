@@ -6,6 +6,10 @@ codegraph's regression set and the input of the canonical replay.
 
     node fixtures/replay.mts --subject code-graph-rag --root fixtures/cgr-candidates default
 
+The 0.7.180 column ran with code-graph-rag's Go type checker on, as the reproduction image runs it: on the host, set
+`CGQA_CGR_GO` (a Go install) and `CGQA_CGR_GOMODCACHE` (a module cache) too, or `g1-go-new-receiver` replays as
+CHANGED instead of FIXED (TECHNICAL.md, code-graph-rag adapter). The earlier columns ran with the checker off.
+
 | fixture | triage shape | sites | 0.5.0 | main cbbef181 | 0.7.1 | 0.7.180, Go checker on | upstream |
 |---|---|---|---|---|---|---|---|
 | `cgr1-ts-type-member-node` | #1 `missing\|target-not-a-node\|ts\|term@decl` (ky) | 881 | GUESSED | GUESSED | GUESSED | GUESSED | vitali87/code-graph-rag#3603 |
