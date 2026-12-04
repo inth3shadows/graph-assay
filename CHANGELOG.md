@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A non-root run of the Docker reproduction recorded `versions.codegraph: null` in its manifest: git refused the
+  root-owned `/opt/codegraph` checkout ("dubious ownership"). The image now trusts that checkout for every uid, and
+  `tools/repro-test.ts` checks it (#133).
+
 ### Security
 - The Docker reproduction runs as uid 1000, not root (#10). `docker run --user "$(id -u):$(id -g)"`
   writes the results as your user; the image's tools stay root-owned and read-only to the run.
