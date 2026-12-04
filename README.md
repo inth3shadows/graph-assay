@@ -13,14 +13,18 @@ built on it confidently wrong, and these defects rarely show up in the tool's ow
 
 **Status.** SPEC v7.0 is in force. Two tools are measured:
 [codegraph](https://github.com/colbymchenry/codegraph) and
-[code-graph-rag](https://github.com/vitali87/code-graph-rag). The compiler oracle covers
+[code-graph-rag](https://github.com/vitali87/code-graph-rag). Their results are published in
+[results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12):
+codegraph v1.6.7 and code-graph-rag 0.7.180 (the latest releases, and the pins here), plus the
+2026-11-17 builds re-scored, all under SPEC v7.0; corrections to the corpus are in
+[corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
 TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 68 codegraph
 repros (67 name the upstream issue or PR they reproduce, 61 distinct), plus 4 for code-graph-rag. Adapters for
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures
 (codebase-memory-mcp also has 2 repros of its own; code-review-graph none yet) but have not had an
-oracle run yet. Benchmark tables
-are not published yet: each tool's maintainers see their results first.
+oracle run yet. Their maintainers see their results first, two weeks before anything about their tool
+is published.
 
 **Intent.** graph-assay is built for tool maintainers first. Run it on a pull request, replay the
 fixtures before a release, and file what it finds. The tables are the reporting layer, not the

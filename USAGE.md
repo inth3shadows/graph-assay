@@ -79,6 +79,6 @@ project.
 **Can I add another tool?** Yes, by writing one adapter that indexes a folder and exports the
 graph in the shared format. The Technical Reference describes the contract.
 
-**Where are the scores?** Each tool's maintainers see their results before the tables are published.
+**Where are the scores?** In the release [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (codegraph and code-graph-rag, SPEC v7.0). A tool's maintainers see their results before its tables are published.
 
 See the [README](README.md) for an overview and the [Technical Reference](TECHNICAL.md) for details.

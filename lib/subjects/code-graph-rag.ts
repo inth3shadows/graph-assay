@@ -1,6 +1,6 @@
 // The code-graph-rag subject (`cgr`, https://github.com/vitali87/code-graph-rag, MIT): index a
 // directory offline in a sandboxed HOME, and map its JSON export to a snapshot v1. Install:
-// tools/setup.sh (PyPI 0.7.1 with treesitter-full, hash-locked by docker/requirements.lock; without
+// tools/setup.sh (PyPI 0.7.180 with treesitter-full, hash-locked by docker/requirements.lock; without
 // treesitter-full, TS and Go files become bare File nodes). Pins: TECHNICAL.md, Docker reproduction.
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
