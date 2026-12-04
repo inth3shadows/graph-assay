@@ -1,7 +1,7 @@
 {
- "codegraph": "db6f38f0db95cfcaa7c67ca7060e31aaa60b514a",
- "recordedAt": "2026-12-03",
- "graphAssay": "d2d1625b9b2d8e2d4498882579910dbc0fb2242e",
+ "codegraph": "f580bd4452229125a55562bc37e2ea13ce169897",
+ "recordedAt": "2026-12-04",
+ "graphAssay": "bc238603f86da3e9c414251e8c47e63247b24c44",
  "erroring": [],
  "results": [
   {
@@ -219,6 +219,48 @@
    "issue": 3473,
    "verdict": "FIXED",
    "detail": ""
+  },
+  {
+   "name": "issue-3572",
+   "issue": 3572,
+   "verdict": "BROKEN",
+   "detail": "missing viaImport -calls-> src/types.ts:Client::extend"
+  },
+  {
+   "name": "issue-3607",
+   "issue": 3607,
+   "verdict": "BROKEN",
+   "detail": "missing run -calls-> global.d.ts:HTMLCanvasElement::snapshot"
+  },
+  {
+   "name": "issue-3607-custom-element",
+   "issue": 3607,
+   "verdict": "BROKEN",
+   "detail": "missing run -calls-> panel.ts:Panel::launch"
+  },
+  {
+   "name": "issue-3607-extends",
+   "issue": 3607,
+   "verdict": "BROKEN",
+   "detail": "missing run -calls-> snap.d.ts:Snapshotting::snapshot"
+  },
+  {
+   "name": "issue-3607-js-reassign",
+   "issue": 3607,
+   "verdict": "BROKEN",
+   "detail": "missing run -calls-> viewport.js:Viewport::translate"
+  },
+  {
+   "name": "issue-3607-type-alias",
+   "issue": 3607,
+   "verdict": "BROKEN",
+   "detail": "missing run -calls-> svc.ts:Repo::save"
+  },
+  {
+   "name": "issue-3608",
+   "issue": 3608,
+   "verdict": "BROKEN",
+   "detail": "run -calls-> viewport.ts:Viewport::translate"
   },
   {
    "name": "j1-java-overload",
