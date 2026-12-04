@@ -272,8 +272,8 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
 // Reported breakdown only (#109): call-site precision by the resolution tier a subject's snapshot edges record
 // (`resolvedBy`), per repo. Changes no average; a subject with no tier on any scored edge adds no row.
 {
-  const tierRows = Object.entries<any>(result.subjects).flatMap(([s, { rows }]) => rows.filter((x) => x.tiers && !x.failed).flatMap((x) =>
-    Object.entries<any>(x.tiers).sort(([a], [b]) => a.localeCompare(b)).map(([tier, c]) => `| ${s} | ${x.repo} | ${tier === '-' ? '(none recorded)' : tier} | ${c.scored} | ${c.ok} | ${c.wrong} | ${pct(c.scored ? c.ok / c.scored : NaN)} |`)));
+  const tierRows = Object.entries<any>(result.subjects).flatMap(([s, { rows }]) => rows.filter((x) => x.tiers).flatMap((x) =>
+    Object.entries<any>(x.tiers).sort(([a], [b]) => a.localeCompare(b)).map(([tier, c]) => `| ${s} | ${x.repo}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${tier === '-' ? '(none recorded)' : String(tier).replace(/\|/g, '\\|')} | ${c.scored} | ${c.ok} | ${c.wrong} | ${pct(c.scored ? c.ok / c.scored : NaN)} |`)));
   if (tierRows.length) md.push('', '## Call-site precision by resolution tier', '',
     'Reported only, for subjects whose snapshot edges record a tier (`resolvedBy`); no average, score or skipped-edge rule uses it. Scored, ok and precision are strict (SPEC §3-§5), so a repo\'s tiers sum to its scored count above; wrong counts mismatches, and the rest of scored is tolerant matches and noise verdicts.', '',
     '| subject | repo | tier | scored | ok | wrong | precision strict |', '|---|---|---|---|---|---|---|', ...tierRows);

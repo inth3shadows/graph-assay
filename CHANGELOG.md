@@ -7,7 +7,7 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
-- Tables: call-site precision by resolution tier (`resolvedBy`, e.g. code-review-graph's EXTRACTED / INFERRED) per subject and repo, with scored, ok and wrong counts, in `tables.md` and `tables.json` (#109). A reported breakdown only: no average, score or rule changes, and subjects that record no tier print nothing new.
+- Tables: call-site precision by resolution tier (`resolvedBy`, e.g. code-review-graph's EXTRACTED / INFERRED) per subject and repo, with scored, ok and wrong counts, in `tables.md` and `tables.json` (#109). A reported breakdown only: no average, score or rule changes, and subjects that record no tier print nothing new. Every subject that records `resolvedBy` gets rows, including codegraph's and code-graph-rag's resolution strategies; diagnostic-language repos are marked.
 
 ### Security
 - The Docker reproduction runs as uid 1000, not root (#10). `docker run --user "$(id -u):$(id -g)"`

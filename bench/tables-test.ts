@@ -141,7 +141,7 @@ try {
     assert.ok(json.subjects.codegraph.rows.every((x) => !('tiers' in x)));
     assert.ok(json.subjects['code-graph-rag'].rows.slice(1).every((x) => !('tiers' in x)));
     assert.match(md, /## Call-site precision by resolution tier/);
-    assert.match(md, new RegExp(`\\| code-graph-rag \\| ${repos[0]} \\| INFERRED \\| 4 \\| 1 \\| 2 \\| 25\\.0% \\|`));
+    assert.match(md, new RegExp(`\\| code-graph-rag \\| ${repos[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\| INFERRED \\| 4 \\| 1 \\| 2 \\| 25\\.0% \\|`));
     assert.equal((md.match(/^\| code-graph-rag \| \S+ \| (EXTRACTED|INFERRED) \|/gm) ?? []).length, 2);
     assert.equal(json.subjects['code-graph-rag'].agg['precision strict'].micro > 0, true);
     fabricate(work);
