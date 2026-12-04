@@ -48,7 +48,7 @@ import { SPEC_VERSION } from '../lib/spec.ts';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
-const corpus = opt('--corpus', CORPUS); const errataFile = opt('--errata', path.join(path.dirname(CORPUS), 'errata.json')); const split = opt('--split', 'dev');
+const corpus = opt('--corpus', CORPUS); const errataGiven = args.includes('--errata'); const errataFile = path.resolve(opt('--errata', path.join(path.dirname(CORPUS), 'errata.json'))); const split = opt('--split', 'dev');
 const t3Dir = opt('--t3', null);
 const t1Dir = opt('--t1', null); const noiseFile = opt('--noise', null);
 const canonical = (() => { const i = args.indexOf('--canonical'); if (i < 0) return false; args.splice(i, 1); return true; })();
@@ -203,31 +203,36 @@ const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}
 md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
 // Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
 // entry's rows, matched by repository name and pinned commit, are named here and in the JSON for every tabled
-// subject that ran them, and stay in the averages; no score changes (#124). Read from the repository's corpus/
+// subject that ran them; the note changes no score and claims nothing about averaging (#124). Read from the repository's corpus/
 // directory, not next to --corpus: the reproduction tables a corpus.txt copy of the rows it indexed.
 {
   const file = errataFile;
   const fail = (why: string) => { console.error(`${file}: ${why}`); process.exit(2); };
   let entries: any[] = [];
+  // a file asked for, or the repository's own under --canonical, must exist: a missing one would drop the note silently
+  if (!fs.existsSync(file) && (errataGiven || canonical)) fail('not found');
   if (fs.existsSync(file)) {
     let doc: any; try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`not JSON (${(e as Error).message})`); }
     if (!doc || !Array.isArray(doc.entries)) fail('needs an entries array');
     doc.entries.forEach((e: any, i: number) => {
       const rowsOk = Array.isArray(e?.rows) && e.rows.length && e.rows.every((r: any) => Array.isArray(r) && r.length === 2 && r.every((x: any) => typeof x === 'string' && x));
-      const subjectsOk = e?.subjects === '*' || (Array.isArray(e?.subjects) && e.subjects.length && e.subjects.every((x: any) => typeof x === 'string'));
-      if (!rowsOk || !subjectsOk || typeof e?.label !== 'string' || !e.label) fail(`entry ${i + 1} needs rows ([[repo, commit], ...]), subjects ("*" or a list) and a label`);
+      const subjectsOk = e?.subjects === '*' || (Array.isArray(e?.subjects) && e.subjects.length && e.subjects.every((x: any) => SUBJECT_NAMES.includes(x)));
+      if (!rowsOk || !subjectsOk || typeof e?.label !== 'string' || !e.label) fail(`entry ${i + 1} needs rows ([[repo, commit], ...]), subjects ("*" or a list of ${SUBJECT_NAMES.join(', ')}) and a label`);
     });
     entries = doc.entries;
-    result.errataFile = { file: path.basename(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+    result.errataFile = { file: path.relative(path.dirname(path.dirname(CORPUS)), file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
   }
   result.errata = entries.map((e) => {
     const subjects = Object.keys(SUBJECTS).filter((s) => e.subjects === '*' || e.subjects.includes(s));
     // a row this table has, for a subject that ran it (a run left out is named under "Not run", not here)
     const marked = subjects.flatMap((s) => repos.filter((r) => e.rows.some(([n, c]) => n === r.name && c === r.sha) && workDir(r.name, SUBJECTS[s].sfx)).map((r) => [s, r.name]));
-    return { subjects: [...new Set(marked.map(([s]) => s))], repos: [...new Set(marked.map(([, r]) => r))], every: e.subjects === '*', rows: marked, label: e.label };
+    return { rows: marked, label: e.label };
   }).filter((e) => e.rows.length);
-  if (result.errata.length) md.push('**Corpus errata (`corpus/ERRATA.md`; these rows stay in the averages):**',
-    ...result.errata.map((e) => `- ${e.every ? `${e.repos.join(', ')} (every subject)` : e.rows.map(([s, r]) => `${s} ${r}`).join(', ')}: ${e.label}.`), '');
+  // Per subject, the rows it ran: the note marks rows and claims nothing about averaging, which the usual rules
+  // decide (a run missing for one subject, a diagnostic language) and the sections below report.
+  const bySubject = (rows: string[][]) => [...new Set(rows.map(([s]) => s))].map((s) => `${s}: ${rows.filter(([x]) => x === s).map(([, r]) => r).join(', ')}`).join('; ');
+  if (result.errata.length) md.push(`**Corpus errata (\`${result.errataFile.file}\`, from \`corpus/ERRATA.md\`; they mark rows and change no score):**`,
+    ...result.errata.map((e) => `- ${bySubject(e.rows)}: ${e.label}.`), '');
 }
 md.push('Adapter hashes (from recorded inputs): ' + Object.entries<any>(result.subjects).map(([s, v]) => `${s}: ${v.adapterHashes.length ? v.adapterHashes.map((h) => h ?? 'unknown (legacy)').join(', ') : 'no inputs'}`).join('; '), '');
 if (result.missingRuns.length) md.push(`**Not run (left out of every subject's averages):** ${result.missingRuns.join(', ')}`, '');

@@ -346,8 +346,8 @@ All notable changes to this project are recorded here. The format follows
 - Held-out tables name the rows the corpus errata mark (`corpus/errata.json`, the machine-readable `corpus/ERRATA.md`,
   matched by repository and pinned commit): every held-out row of corpus v1 is not a blind test, codegraph's httpx row is
   a development result, and cobra was known to the codegraph project before registration. The reproduction's published
-  held-out tables carry the note, and the tables' JSON records the errata file's sha256. The rows stay in the averages;
-  no score changes (#124).
+  held-out tables carry the note, per subject, and the tables' JSON records the errata file's sha256. The note changes
+  no score (#124).
 - The tables' code-graph-rag determinism note says 0.7.180 was repeated on the dev repos only; the code-graph-rag fixture
   README says its 0.7.180 column needs the Go checker; TECHNICAL gives the current reason peer canaries stay opt-in (#134).
 - A non-root run of the Docker reproduction recorded `versions.codegraph: null` in its manifest: git refused the

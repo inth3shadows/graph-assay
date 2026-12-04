@@ -310,8 +310,8 @@ try{
   const t=read(path.join(out,'tables.json'));assert.equal(t.split,'heldout');assert.deepEqual([...t.repos].sort(),held,'tables do not cover the held-out split');
   // #124: the published held-out tables name the corpus errata rows (read from the image's corpus/errata.json, matched
   // by repo and commit in the run's corpus.txt), and record which errata file they read
-  {const md=fs.readFileSync(path.join(out,'tables.md'),'utf8');assert.match(md,/Corpus errata/);assert.match(md,/- codegraph httpx: a development result/);
-   assert.match(md,/httpx, cobra, got \(every subject\): not a blind test/);assert.equal(t.errata.length,3);assert.match(t.errataFile.sha256,/^[0-9a-f]{64}$/);}
+  {const md=fs.readFileSync(path.join(out,'tables.md'),'utf8');assert.match(md,/Corpus errata/);assert.match(md,/- codegraph: httpx: a development result/);
+   assert.match(md,/- codegraph: httpx, cobra, got; code-graph-rag: httpx, cobra, got: not a blind test/);assert.doesNotMatch(md,/stay in the averages/);assert.equal(t.errata.length,3);assert.match(t.errataFile.sha256,/^[0-9a-f]{64}$/);}
   // #58: a held-out table says its oracle-noise rates come from the dev-labelled sample.
   for(const txt of [fs.readFileSync(path.join(out,'tables.md'),'utf8'),read(path.join(out,'manifest.json')).noise,r.stdout])assert.match(txt,/labelled sample is drawn from the dev split only/);
   // PR #107 review F5: the sentence is true only while every labelled item is from a dev repo; this fails when one is not.

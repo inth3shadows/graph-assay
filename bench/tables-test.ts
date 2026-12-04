@@ -363,19 +363,25 @@ try {
       { rows: [[repos[1], '0'.repeat(40)]], subjects: '*', label: 'another commit' },
       { rows: [['not-in-corpus', sha[repos[0]]]], subjects: '*', label: 'no such row' }]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.md, new RegExp(`Corpus errata[^\\n]*\\n- codegraph ${repos[0]}: a development result\\.\\n- ${repos.slice(0, 3).join(', ')} \\(every subject\\): not a blind test\\.\\n\\n`));
+    // per subject, the rows it ran (code-graph-rag has no repos[2] run), with no claim about averaging
+    assert.match(r.md, new RegExp(`Corpus errata[^\\n]*change no score\\):\\*\\*\\n- codegraph: ${repos[0]}: a development result\\.\\n- codegraph: ${repos.slice(0, 3).join(', ')}; code-graph-rag: ${repos.slice(0, 2).join(', ')}: not a blind test\\.\\n\\n`));
+    assert.doesNotMatch(r.md, /stay in the averages|\(every subject\)/);
     assert.doesNotMatch(r.md, /another commit|no such row/);
     // a run left out (code-graph-rag on repos[2]) is not named as kept in the averages
     assert.deepEqual(r.json.errata[1].rows.filter(([s, n]) => n === repos[2]), [['codegraph', repos[2]]]);
     assert.match(r.json.errataFile.sha256, /^[0-9a-f]{64}$/);
     // the averages are the ones without errata
-    const none = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'no-such-errata.json')]);
+    write(path.join(tmp, 'empty-errata.json'), { entries: [] });
+    const none = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'empty-errata.json')]);
     assert.doesNotMatch(none.md, /Corpus errata/); assert.deepEqual(none.json.errata, []);
     assert.deepEqual(none.json.subjects, r.json.subjects);
     // a malformed file is refused by name, not a stack trace
     for (const bad of [[{ rows: [[repos[0], sha[repos[0]]]], subjects: 'codegraph', label: 'x' }], [{ rows: [], subjects: '*', label: 'x' }], [{ rows: [[repos[0]]], subjects: '*', label: 'x' }], [{ rows: [[repos[0], sha[repos[0]]]], subjects: '*' }]]) {
       const b = run(bad); assert.equal(b.status, 2, JSON.stringify(bad)); assert.match(b.stderr, /errata\.json: entry 1 needs rows/);
     }
+    // a file asked for that does not exist, and an unknown subject, are refused too
+    assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'no-such-errata.json')]).stderr, /no-such-errata\.json: not found/);
+    { const b = run([{ rows: [[repos[0], sha[repos[0]]]], subjects: ['code-graph-rg'], label: 'x' }]); assert.equal(b.status, 2); assert.match(b.stderr, /entry 1 needs/); }
     write(errata, { entries: {} }); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /needs an entries array/);
     fs.writeFileSync(errata, '{'); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /errata\.json: not JSON/);
   });
