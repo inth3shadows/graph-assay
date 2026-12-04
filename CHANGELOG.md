@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `tools/repro.ts --corpus v1|v3` (default v1) (#149). `--split heldout --publish --corpus v3` indexes corpus v3's nine held-out
+  repositories and records v3's sha256 in the manifest; without the option the run reads v1 as before.
+
 ### Security
 - The Docker reproduction runs as uid 1000, not root (#10). `docker run --user "$(id -u):$(id -g)"`
   writes the results as your user; the image's tools stay root-owned and read-only to the run.

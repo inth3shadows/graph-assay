@@ -15,21 +15,31 @@ import { readPins } from '../lib/pins.ts';
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 // The corpus is read once: the usage and the selection come from the same rows.
-const corpusRepos = readRepos(CORPUS);
+// --corpus picks the preregistered file (default v1, so the published 2026-12 reproduction stays reproducible; v3 is the next held-out set, #149).
+const CORPORA = ['v1', 'v3'];
+// Read before the option loop (the usage lists the chosen corpus's repos); given twice it is refused, not first- or last-wins,
+// so a wrapper that appends --corpus never silently runs the other corpus.
+const ci = args.indexOf('--corpus');
+if (ci >= 0 && args.indexOf('--corpus', ci + 1) >= 0) throw new Error('--corpus given more than once');
+const corpusName = ci < 0 ? 'v1' : args[ci + 1];
+if (ci >= 0 && (!corpusName || corpusName.startsWith('--'))) throw new Error(`--corpus needs a value (${CORPORA.join(' or ')})`);
+if (!CORPORA.includes(corpusName)) throw new Error(`--corpus: unknown ${corpusName} (use ${CORPORA.join(' or ')})`);
+const CORPUS_FILE = corpusName === 'v1' ? CORPUS : path.join(path.dirname(CORPUS), `${corpusName}.txt`);
+const corpusRepos = readRepos(CORPUS_FILE);
 // --help says which split each repo is in (#58).
 const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === sp).map((r) => r.name))].join('|');
 // Canonical tables cover these two (bench/tables.ts --canonical); a --subjects set with others added is a development run.
 const CANONICAL = ['codegraph', 'code-graph-rag'];
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')} and must include both; with others added it gives development tables, dev split only`;
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')} and must include both; with others added it gives development tables, dev split only`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
-const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--subjects': CANONICAL.join(',') };
+const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--corpus': 'v1', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
 let publish = false;
 while (args.length) {
   const k = args.shift();
   if (k === '--publish') { publish = true; continue; }
   const v = args.shift();
-  if (!['--split', '--repo', '--out', '--subjects'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
+  if (!['--split', '--repo', '--out', '--subjects', '--corpus'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
   opts[k] = v;
 }
 const split = opts['--split'];
@@ -100,7 +110,7 @@ const note = `Oracle noise is recomputed from the committed labels snapshot (lab
 // SPEC §10 run identity beyond the per-file hashes: corpus version, effective subject timeout,
 // expectation schema and labelling protocol (each oracle output records its position encodings).
 const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPEC_VERSION, snapshotSchema: 'graph-assay/snapshot@1', expectationSchema: 'graph-assay/expect@1',
-  corpus: { file: path.relative(qa, CORPUS), sha256: hash(CORPUS) }, split, publish, subjectTimeoutMs: 600_000,
+  corpus: { file: path.relative(qa, CORPUS_FILE), sha256: hash(CORPUS_FILE) }, split, publish, subjectTimeoutMs: 600_000,
   labellingProtocol: hash(path.join(qa, 'labels', 'protocol.json')),
   adapters: Object.fromEntries(subjects.map((name) => [name, adapterHash(name)])), canonical,
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
@@ -163,7 +173,9 @@ try {
       `t3-${tag}`, { allowedExitCodes: [0, 1] });
   }
   // The corpus file lists only the repos this run indexed, so a --repo subset's tables cover that subset, never the whole split.
-  const corpus = path.join(out, 'corpus.txt');
+  // Named for its corpus beyond v1 (corpus-v3.txt), so the tables' heading and `corpus` field say which corpus (SPEC §12);
+  // v1 keeps corpus.txt, as the published reproduction wrote it.
+  const corpus = path.join(out, corpusName === 'v1' ? 'corpus.txt' : `corpus-${corpusName}.txt`);
   fs.writeFileSync(corpus, repos.map((r) => [r.name, r.url, r.sha, r.language, r.license, r.split, r.category, r.setup, r.exclude.length ? r.exclude.join(',') : '-'].join(' ')).join('\n') + '\n');
   const data = path.join(qa, 'labels', 'data');
   const samples = fs.readdirSync(data).sort().flatMap((d) => [path.join(data, d, 'items.jsonl'), path.join(data, d)]);
