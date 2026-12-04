@@ -19,14 +19,16 @@ const key = (c) => `${c.file}:${c.line}`;
 const order = (id, cands) => [...cands].sort((a, b) => createHash('sha256').update(`${id}|${key(a)}`).digest('hex')
   .localeCompare(createHash('sha256').update(`${id}|${key(b)}`).digest('hex')));
 
-/** A labeller's copy of the item's repo: cached per source dir and per HIDE set, with HIDE removed. */
+/** A labeller's copy of the item's repo: cached per source dir and per HIDE set, with HIDE removed. Links are
+ * copied as written (verbatimSymlinks), so a relative link inside the repository leads within the copy, as it does
+ * on the host and in the labeller sandbox alike (#9); the cache key names that, so an older copy is not reused. */
 export function repoCopy(src) {
-  const hide = createHash('sha256').update([...HIDE].sort().join('\n')).digest('hex').slice(0, 8);
+  const hide = createHash('sha256').update(`${[...HIDE].sort().join('\n')}\nlinks: verbatim`).digest('hex').slice(0, 8);
   const name = `${createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12)}-${hide}`;
   const dst = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${name}`);
   if (!fs.existsSync(dst)) {
     fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.cpSync(src, `${dst}.tmp`, { recursive: true, filter: (p) => !HIDE.has(path.basename(p)) });
+    fs.cpSync(src, `${dst}.tmp`, { recursive: true, verbatimSymlinks: true, filter: (p) => !HIDE.has(path.basename(p)) });
     fs.renameSync(`${dst}.tmp`, dst);
   }
   return dst;

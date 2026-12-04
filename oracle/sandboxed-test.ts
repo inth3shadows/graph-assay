@@ -168,6 +168,15 @@ check('bwrap: $HOME that is a link (relative too) is hidden at its real path and
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+check('bwrap: net (the labellers, #9) keeps the network and binds the resolver /etc/resolv.conf leads to under /run; indexers never get it', () => {
+  const off = bwrapArgs({ ro: [], rw: [], cwd: '/' }, ['/bin/x']), on = bwrapArgs({ ro: [], rw: [], cwd: '/', net: true }, ['/bin/x']);
+  assert.ok(off.includes('--unshare-net') && !on.includes('--unshare-net'));
+  let r = ''; try { r = fs.realpathSync('/etc/resolv.conf'); } catch { /* none */ }
+  const bound = on.join(' ').includes(`--ro-bind ${r} ${r}`);
+  assert.equal(bound, r.startsWith('/run/'), r);
+  assert.ok(!off.join(' ').includes(`--ro-bind ${r} ${r}`) || !r.startsWith('/run/'));
+});
+
 check('the indexer gets PATH, locale and the given --env only, and its exit status; stderr names the isolation', () => {
   const r = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--env', 'GIVEN=1', '--', '/bin/sh', '-c', 'echo "$GIVEN:${GA_SECRET:-none}:${PATH:+path}"; exit 3'],
     { encoding: 'utf8', env: { PATH: process.env.PATH, GA_SECRET: 'x', GRAPH_ASSAY_INDEX_ISOLATION: 'none' } });

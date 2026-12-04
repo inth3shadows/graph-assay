@@ -124,7 +124,7 @@ export function walk(p: string): { real: string; links: [string, string][] } {
  * through it, resolves as on the host; a link inside a bound dir is there already. Each path left out is
  * pushed onto `dropped`. */
 type Mode = 0 | 1 | 2; // read-only, writable, a throwaway overlay
-export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; overlay?: string[]; cwd: string }, argv: string[], dropped: string[] = []): string[] {
+export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; overlay?: string[]; cwd: string; net?: boolean }, argv: string[], dropped: string[] = []): string[] {
   const binds = new Map<string, Mode>();
   const set = (p: string, m: Mode) => binds.set(p, Math.max(m, binds.get(p) ?? 0) as Mode);
   const links = new Map<string, string>(); // link path -> where it leads
@@ -153,7 +153,15 @@ export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; ove
     // a remade link's target exists even when nothing under it is bound, so `..` can step back out of it
     ...[...new Set([...made.values()].filter((t) => hiddenRoots().some((h) => under(t, h)) && !binds.has(t)))].sort().flatMap((t) => ['--dir', t]),
     ...[...made].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([p, r]) => ['--symlink', r, p]),
-    '--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', '--chdir', o.cwd, '--', ...argv];
+    // net (the labellers, #9): the host's network, and the resolver file /etc/resolv.conf leads to when /run hides it
+    ...(o.net ? resolver() : ['--unshare-net']), '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', '--chdir', o.cwd, '--', ...argv];
+}
+
+/** /etc/resolv.conf's real file, bound read-only when it lies under /run (systemd-resolved's stub), else nothing. */
+function resolver(): string[] {
+  let r: string;
+  try { r = fs.realpathSync('/etc/resolv.conf'); } catch { return []; }
+  return under(r, '/run') ? ['--ro-bind', r, r] : [];
 }
 
 if (isMain(import.meta.url)) {
