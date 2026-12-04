@@ -138,8 +138,11 @@ if (isMain(import.meta.url)) {
     console.log(lines.join('\n'));
   }
   const corpusName = runName.replace(/^pub-/, '');
-  const row = (await import('../differential/builds.ts')).readRepos(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'corpus', 'v2.txt'), 'all').find((r) => r.name === corpusName);
+  // v2 holds v1's rows plus the regression split; v3 holds the next held-out rows (#149). The hint names the file the row came from.
+  const { readRepos } = await import('../differential/builds.ts');
+  const corpusDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'corpus');
+  const [rowFile, row] = ['v2.txt', 'v3.txt'].map((f) => [f, readRepos(path.join(corpusDir, f), 'all').find((r) => r.name === corpusName)] as const).find(([, r]) => r) ?? [null, undefined];
   console.log('\nre-run this repo\'s oracle (seconds once its SCIP index is cached):');
-  if (row) console.log(`  node differential/builds.ts --fetch <dest> corpus/v2.txt all   # ${row.name} @ ${row.sha.slice(0, 12)}`);
+  if (row) console.log(`  node differential/builds.ts --fetch <dest> corpus/${rowFile} all   # ${row.name} @ ${row.sha.slice(0, 12)}`);
   for (const [subj] of subjects) console.log(`  CGQA_SUBJECT=${subj} ORACLE_ALLSITES=1 bash oracle/run.sh ${runName} ${row ? `<dest>/${row.name}` : '<src repo>'} ${row ? LANG[row.language] : '<ts|python|go>'}`);
 }

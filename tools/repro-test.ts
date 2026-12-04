@@ -330,12 +330,17 @@ try{
   assert.equal(m.status,'complete');assert.deepEqual(fs.readdirSync(path.join(out,'repos')).sort(),held,'fetched repos are not v3\'s held-out rows');
   assert.deepEqual(m.repos.map(x=>x.name).sort(),held);assert.deepEqual(m.corpus,{file:path.join('corpus','v3.txt'),sha256:sh(V3)});
   assert.notEqual(m.corpus.sha256,sh(CORPUS));assert.equal(sh(V3),sh(path.join(context,'corpus','v3.txt')));
-  assert.deepEqual(readRepos(path.join(out,'corpus.txt')).map(x=>x.name).sort(),held,'the tables\' corpus copy is not v3\'s');
+  assert.deepEqual(readRepos(path.join(out,'corpus-v3.txt')).map(x=>x.name).sort(),held,'the tables\' corpus copy is not v3\'s');
+  assert.equal(read(path.join(out,'tables.json')).corpus,'corpus-v3.txt','the tables do not name corpus v3');assert.match(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/corpus corpus-v3\.txt/);
   assert.deepEqual([...read(path.join(out,'tables.json')).repos].sort(),held);
   // the default is v1, and an unknown corpus is refused before anything is created
   assert.equal(read(path.join(tmp,'heldout','manifest.json')).corpus.sha256,sh(CORPUS));
   const bad=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v9','--out',path.join(tmp,'bad-corpus')],{cwd:qa,encoding:'utf8'});
   assert.notEqual(bad.status,0);assert.match(bad.stderr,/--corpus: unknown v9/);assert(!fs.existsSync(path.join(tmp,'bad-corpus')));
+  // given twice, either order, it is refused; without a value it says so
+  for(const argv of [['--corpus','v1','--corpus','v3'],['--corpus','v3','--split','heldout','--corpus','v1'],['--corpus'],['--corpus','--help']]){
+   const x=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),...argv,'--out',path.join(tmp,'bad-corpus2')],{cwd:qa,encoding:'utf8'});
+   assert.notEqual(x.status,0,argv.join(' '));assert.match(x.stderr,/--corpus (given more than once|needs a value)/,argv.join(' '));assert(!fs.existsSync(path.join(tmp,'bad-corpus2')));}
   // v3 held-out keeps the canonical-subjects-only refusal
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--subjects','codegraph,code-graph-rag,codebase-memory-mcp','--out',path.join(tmp,'v3-nc')],{cwd:qa,encoding:'utf8'}).stderr,/canonical subjects only/);
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--help'],{cwd:qa,encoding:'utf8'}).stdout,/heldout: urllib3\|falcon\|typer/);

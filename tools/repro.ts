@@ -17,8 +17,12 @@ const args = process.argv.slice(2);
 // The corpus is read once: the usage and the selection come from the same rows.
 // --corpus picks the preregistered file (default v1, so the published 2026-12 reproduction stays reproducible; v3 is the next held-out set, #149).
 const CORPORA = ['v1', 'v3'];
+// Read before the option loop (the usage lists the chosen corpus's repos); given twice it is refused, not first- or last-wins,
+// so a wrapper that appends --corpus never silently runs the other corpus.
 const ci = args.indexOf('--corpus');
+if (ci >= 0 && args.indexOf('--corpus', ci + 1) >= 0) throw new Error('--corpus given more than once');
 const corpusName = ci < 0 ? 'v1' : args[ci + 1];
+if (ci >= 0 && (!corpusName || corpusName.startsWith('--'))) throw new Error(`--corpus needs a value (${CORPORA.join(' or ')})`);
 if (!CORPORA.includes(corpusName)) throw new Error(`--corpus: unknown ${corpusName} (use ${CORPORA.join(' or ')})`);
 const CORPUS_FILE = corpusName === 'v1' ? CORPUS : path.join(path.dirname(CORPUS), `${corpusName}.txt`);
 const corpusRepos = readRepos(CORPUS_FILE);
@@ -169,7 +173,9 @@ try {
       `t3-${tag}`, { allowedExitCodes: [0, 1] });
   }
   // The corpus file lists only the repos this run indexed, so a --repo subset's tables cover that subset, never the whole split.
-  const corpus = path.join(out, 'corpus.txt');
+  // Named for its corpus beyond v1 (corpus-v3.txt), so the tables' heading and `corpus` field say which corpus (SPEC §12);
+  // v1 keeps corpus.txt, as the published reproduction wrote it.
+  const corpus = path.join(out, corpusName === 'v1' ? 'corpus.txt' : `corpus-${corpusName}.txt`);
   fs.writeFileSync(corpus, repos.map((r) => [r.name, r.url, r.sha, r.language, r.license, r.split, r.category, r.setup, r.exclude.length ? r.exclude.join(',') : '-'].join(' ')).join('\n') + '\n');
   const data = path.join(qa, 'labels', 'data');
   const samples = fs.readdirSync(data).sort().flatMap((d) => [path.join(data, d, 'items.jsonl'), path.join(data, d)]);

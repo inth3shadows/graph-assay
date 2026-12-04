@@ -348,7 +348,7 @@ Nothing deploys. The oracle tools live outside the repo: `tools/setup-oracle-too
 
 ## Docker reproduction
 
-`Dockerfile` and `tools/repro.ts` reproduce the v1 call-site tables, **dev** split by default. `--corpus v1|v3` (default v1) picks the preregistered corpus file: its rows drive fetch, index and tables, its sha256 is the manifest's `corpus.sha256`, and the `corpus.txt` the tables read is its rows; `--split heldout --publish --corpus v3` runs v3's nine held-out repos. It uses
+`Dockerfile` and `tools/repro.ts` reproduce the v1 call-site tables, **dev** split by default. `--corpus v1|v3` (default v1) picks the preregistered corpus file: its rows drive fetch, index and tables, its sha256 is the manifest's `corpus.sha256`, and the copy the tables read holds the rows of that corpus this run indexed (`corpus.txt` for v1, `corpus-v3.txt` for v3, so the tables name their corpus); `--corpus` given twice is refused; `--split heldout --publish --corpus v3` runs v3's nine held-out repos. It uses
 the existing oracle, replay, PyCG and `bench/tables.ts`. The image supports
 Linux amd64; Python wheel hashes and SCIP binary checksums deliberately target
 that platform. No new harness runtime dependencies are added. `rsync` is needed by
