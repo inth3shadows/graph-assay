@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Install the oracle's pinned SCIP tools into ORACLE_TOOLS (idempotent):
-#   scip-typescript 0.5.2 and scip-python 0.6.8 (npm), and the scip CLI v0.10.0
-#   (sourcegraph/scip release, sha256-checked) as $ORACLE_TOOLS/scip, and scip-go v0.2.8
+#   scip-typescript and scip-python (npm), and the scip CLI (sourcegraph/scip release,
+#   sha256-checked) as $ORACLE_TOOLS/scip, and scip-go, at pins.env's versions
 #   (go install, when `go` is on PATH) as $ORACLE_TOOLS/scip-go. scip-java runs from its Docker image.
 # Usage: tools/setup-oracle-tools.sh      Env: ORACLE_TOOLS (default: lib/config.ts tools)
 set -euo pipefail
 qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
-# The same pins the Docker reproduction uses (docker/package-lock.json, Dockerfile checksums).
-SCIP_LINUX_AMD64_SHA256=eeb28ebbff443c01609fb1691809958f3f0c7a8651af689a5bc8560061cd8ab0
-TS=0.5.2 PY=0.6.8 SCIP=v0.10.0 GO=v0.2.8
+# The same pins the Docker reproduction uses (pins.env; docker/package-lock.json locks the npm tools).
+# read one by one: nothing in pins.env is sourced
+pin() { "$qa/tools/pins-args" --get "$1"; }
+SCIP_LINUX_AMD64_SHA256=$(pin SCIP_SHA256)
+TS=$(pin SCIP_TYPESCRIPT_VERSION)
+PY=$(pin SCIP_PYTHON_VERSION)
+SCIP=$(pin SCIP_VERSION)
+GO=$(pin SCIP_GO_VERSION)
 mkdir -p "$tools"; cd "$tools"
 [ -f package.json ] || echo '{"name":"graph-assay-oracle-tools","private":true}' > package.json
 have() { node -p "try{require('./node_modules/@sourcegraph/$1/package.json').version}catch{''}"; }

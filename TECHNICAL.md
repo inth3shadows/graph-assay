@@ -169,6 +169,7 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `corpus/v2.txt` | v1's rows unchanged plus a `regression` split (effect, vscode at pinned commits): large TypeScript code bases for build-vs-build graph diffs only (`builds.ts --fetch <dest> corpus/v2.txt regression`). Never in the tables: they break v1's size rule and would dominate a micro average. |
 | `benchmarks/pycg.ts` | Indexes each PyCG micro-benchmark snippet and reports per-category recall (expected project edges present) and extra edges. `--subject` picks the tool; names map through definition spans, not qname format. Guessed edges (any provenance) never count as hits or extras; expected edges only a guess would satisfy are counted per category as `guessOnly` (SPEC §4). `PYCG_VERBOSE=1` also lists passing snippets. Fails closed: a category that matches no snippet, or an empty snippet set, exits 2 (naming the unknown categories); a snippet whose indexing failed (`ERROR`) exits 1 after writing the JSON; a snippet that scores below full recall (`FAIL`) is a measurement and exits 0. The JSON records `snippets`, the number run, so a partial run is visible. The JSON records the category filter as `only` (`[]` for a full run). |
 | `tools/fetch-benchmarks.sh` | Clones the third-party benchmarks at pinned commits into `~/.cache/graph-assay/oracle/bench/`. |
+| `pins.env`, `tools/pins-args`, `lib/pins.ts` | The reproduction's pins in one file (#10): base image digests, the Debian snapshot date, SCIP tool versions and checksums, the codegraph and PyCG commits, the code-graph-rag and codebase-memory-mcp versions and checksums. `KEY=value` lines only. The Dockerfile reads them as build args (`tools/pins-args` prints them, and `--check` makes the build refuse an arg that differs from the file); `tools/setup.sh`, `tools/setup-oracle-tools.sh` and `tools/fetch-benchmarks.sh` read single pins with `tools/pins-args --get KEY`, so no shell sources the file (it must be printable ASCII, every line `KEY=value` with a plain value); `tools/repro.ts` reads it with `lib/pins.ts` and hashes it into the manifest. `tools/repro-test.ts` fails when a commit or sha256, a pin's value or the start of a commit is written in any of those readers, when one names a pin other than to read it, when one sources the file, when a Dockerfile `ARG` is not a pin, when a pin is read by nothing, and when the npm and code-graph-rag locks disagree with it. |
 
 ### Oracle buckets
 
@@ -366,11 +367,14 @@ labelled sample is all dev repos, so a held-out run's `tables.md`, manifest and 
 | SCIP decoder | `0.10.0`; archive SHA256 `eeb28ebbff443c01609fb1691809958f3f0c7a8651af689a5bc8560061cd8ab0` | Existing machine's `scip --version`; checksum from the [public release asset API](https://api.github.com/repos/scip-code/scip/releases/tags/v0.10.0). Required by `lib/scip.ts` for `scip print --json`. |
 | codegraph | upstream commit `147fe290bf944d8ce380d85bdeb55e90142723c0` | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph/commit/147fe290bf944d8ce380d85bdeb55e90142723c0), upstream `main` as of 2026-11-17 (committed 2026-11-16). Until then the pin was `f72c9d2e`, which stays edgediff's known build pair. `npm ci` uses that commit's lock, then `npm run build`; WASM extraction (`CODEGRAPH_KERNEL=0`). |
 | code-graph-rag | `0.7.1`, `treesitter-full` | [PyPI release](https://pypi.org/project/code-graph-rag/0.7.1/), the latest release on 2026-11-17 (until then `0.5.0`, SPEC's subject spike). `docker/requirements.lock` holds the transitive versions and PyPI wheel SHA256s that `pip install --dry-run --only-binary=:all: --report` resolved in the Python image above (CPython 3.12/amd64) on 2026-11-17. `--require-hashes --only-binary=:all:` rejects drift and source builds. Provider SDKs are upstream dependencies; the runner invokes no model. |
-| codebase-memory-mcp | `0.12.1`; archive SHA256 `8453015145f072c1b9b019cbdd02cea8cc6f18cc5e116036dd20992631c638c7` | [Release v0.12.1](https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1) linux-amd64 asset; checksum from the release's `checksums.txt`. `tools/setup.sh` checks it before extraction (`--no-cbm` skips; other platforms are not pinned). In the Docker image (the release's `-portable` asset, SHA256 `8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1`, as the plain one needs glibc 2.38) for `--subjects` dev runs; not a canonical subject yet. |
+| codebase-memory-mcp | `0.12.1`; archive SHA256 `8453015145f072c1b9b019cbdd02cea8cc6f18cc5e116036dd20992631c638c7` (portable build, in the image: `8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1`) | [Release v0.12.1](https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1) linux-amd64 asset; checksum from the release's `checksums.txt`. `tools/setup.sh` checks it before extraction (`--no-cbm` skips; other platforms are not pinned). In the Docker image (the release's `-portable` asset, SHA256 `8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1`, as the plain one needs glibc 2.38) for `--subjects` dev runs; not a canonical subject yet. |
 | code-review-graph | `2.4.0`, core (no extras) | [PyPI release](https://pypi.org/project/code-review-graph/2.4.0/). `docker/crg-requirements.lock` pins every dependency with all of its PyPI wheel hashes (`uv pip compile --generate-hashes`, resolved for CPython 3.12 x86_64); `tools/setup.sh` installs it with `--require-hashes --only-binary=:all:` (`--no-crg` skips; needs Python 3.11+ on Linux or macOS). Each lock installs into a fresh `venv-<first 12 hex of the lock's sha256>`, `venv` links to it only after pip succeeds, and venvs of earlier locks are then removed. `setup.sh` checks every part's platform before installing anything. No embeddings or enrichment. In the Docker image for `--subjects` dev runs; not a canonical subject yet. |
 | Corpus | SHAs in `corpus/v1.txt` | Preregistered inputs, unchanged. Ky's and got's upstreams have no lock: `docker/ky-package-lock.json` freezes the dev benchmark's installed tree (npm's hidden lock plus the pinned repo's root package metadata); `docker/got-package-lock.json` was resolved from got's `package.json` at the pinned commit with `npm install --package-lock-only --ignore-scripts --before=2026-10-30T08:45:40Z` (that commit's date), so the held-out entry was never indexed to make it. Installed with `npm ci --ignore-scripts`; no corpus build scripts run. Every other entry needs no setup; `tools/repro.ts` refuses an `npm` entry without a lock before fetching anything. |
 | PyCG | `8d5dc40837803beef1d8d379fbf2cdad6cd94641` | Same public source pin as `tools/fetch-benchmarks.sh`; snippets are input data. |
 | Bootstrap | seed `1`, 2000 resamples | Existing `bench/tables.ts` defaults; the runner passes the seed explicitly. |
+
+The values above are set in `pins.env`, the one place to change them; this table records where each came from.
+codebase-memory-mcp's image build uses its portable linux-amd64 asset (`CBM_PORTABLE_SHA256`), since the image's glibc is 2.36; `tools/setup.sh` uses the plain one (`CBM_SHA256`).
 
 All three image digests were resolved from Docker Hub on 2026-11-06. Immutable
 digests, release checksums and committed dependency locks govern rebuilds; tags
@@ -401,9 +405,9 @@ this path. It covers the whole labelled sample whatever `--repo` selects. `--spl
 Run it from a clean clone (Linux amd64):
 
 ```sh
-docker build --platform linux/amd64 -t graph-assay-repro .
+tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
 mkdir -p repro-results
-docker run --rm --security-opt seccomp=unconfined \
+docker run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined \
   -v "$PWD/repro-results:/results" graph-assay-repro --split dev
 ```
 
@@ -415,6 +419,12 @@ Each run needs an empty output directory. Results land under `/results`:
 `tables.md`, `tables.json`, `t1/`, `t3/`, the oracle `work/`, `logs/` and `manifest.json`.
 code-graph-rag's adapter isolates indexing with `unshare -rn`, which Docker's default seccomp
 policy blocks; hence `seccomp=unconfined`. No host credentials or Docker socket are mounted.
+The image runs as uid 1000, not root; `--user "$(id -u):$(id -g)"` runs it as you, so `/results`
+is written as your user. `HOME` and the caches are under `/tmp` in the container, writable by any uid;
+the tools and the checkout under `/opt` are root-owned and read-only to the run. A build without
+the pins fails at its first `FROM`, and the build checks that every pin it took equals `pins.env`
+(`tools/pins-args --check`), so the `pins.env` a manifest hashes is the one the image was built from.
+Mount a host directory at `/results` (a bind mount, as above: a new named volume is root-owned and the run cannot write it); it must be writable by the run's uid, and the run says so up front if not.
 
 ## Maintenance Commands
 

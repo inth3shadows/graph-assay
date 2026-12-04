@@ -4,6 +4,8 @@
 #   pycg  PyCG micro-benchmark (Apache-2.0), scored by benchmarks/pycg.ts
 # The checkouts are data: nothing in them is run.
 set -euo pipefail
+qa=$(cd "$(dirname "$0")/.." && pwd)
+pycg_commit=$("$qa/tools/pins-args" --get PYCG_COMMIT) # pins.env, read without sourcing it
 bench=${XDG_CACHE_HOME:-$HOME/.cache}/graph-assay/oracle/bench
 mkdir -p "$bench"
 fetch() { # name url sha
@@ -13,4 +15,4 @@ fetch() { # name url sha
   git -C "$d" -c advice.detachedHead=false checkout -q "$3"
   echo "$1: $(git -C "$d" rev-parse --short HEAD) in $d"
 }
-fetch pycg https://github.com/vitsalis/PyCG.git 8d5dc40837803beef1d8d379fbf2cdad6cd94641
+fetch pycg https://github.com/vitsalis/PyCG.git "$pycg_commit"

@@ -1,14 +1,22 @@
 # linux/amd64 only: the wheel lock and SCIP release checksums target that platform.
-# Pins and provenance: TECHNICAL.md, "Docker reproduction".
-FROM --platform=linux/amd64 python:3.12.12-bookworm@sha256:c0abd0758831ad99b7a29e0c1a875da9c4abb9a2e3f21e2eeb585dbcadfb6cd0 AS python
-FROM --platform=linux/amd64 golang:1.25.4-bookworm@sha256:e17419604b6d1f9bc245694425f0ec9b1b53685c80850900a376fb10cb0f70cb AS go
-# code-graph-rag's Go type checker asks for Go 1.27.2 or newer; scip-go keeps the image's Go above.
-FROM --platform=linux/amd64 golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS cgrgo
-FROM --platform=linux/amd64 node:22.23.2-bookworm@sha256:dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844
+# Every pin comes from pins.env as a build arg (#10):
+#   tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
+# Each ARG is declared just before the step that uses it, so a changed pin rebuilds from that step on,
+# as a changed literal would; a build without the pins fails at the first one. TECHNICAL.md, "Docker reproduction".
+ARG PYTHON_IMAGE
+ARG GO_IMAGE
+ARG CGR_GO_IMAGE
+ARG NODE_IMAGE
+FROM --platform=linux/amd64 ${PYTHON_IMAGE} AS python
+FROM --platform=linux/amd64 ${GO_IMAGE} AS go
+# code-graph-rag's Go type checker asks for Go 1.27.2 or newer (CGR_GO_IMAGE); scip-go keeps GO_IMAGE's Go.
+FROM --platform=linux/amd64 ${CGR_GO_IMAGE} AS cgrgo
+FROM --platform=linux/amd64 ${NODE_IMAGE}
 
 # A dated Debian archive pins the complete apt dependency closure.
-RUN rm -f /etc/apt/sources.list.d/* && \
-    printf 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20251118T000000Z bookworm main\n' > /etc/apt/sources.list && \
+ARG DEBIAN_SNAPSHOT
+RUN test -n "$DEBIAN_SNAPSHOT" && rm -f /etc/apt/sources.list.d/* && \
+    printf 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/%s bookworm main\n' "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list && \
     apt-get update && apt-get install -y --no-install-recommends rsync time util-linux && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=python /usr/local/ /usr/local/
@@ -23,11 +31,16 @@ ENV PATH="/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin" \
 
 COPY docker/package*.json /opt/oracle-tools/
 RUN cd /opt/oracle-tools && npm ci --ignore-scripts --no-audit --no-fund
-RUN curl -fsSL https://github.com/scip-code/scip-go/releases/download/v0.2.8/scip-go-linux-amd64.tar.gz -o /tmp/scip-go.tgz && \
-    echo '22d6d55b85341c650e92fc278a62cc4c57dc5800c386e199c2b999f8605dd32a  /tmp/scip-go.tgz' | sha256sum -c - && \
+ARG SCIP_GO_VERSION
+ARG SCIP_GO_SHA256
+ARG SCIP_VERSION
+ARG SCIP_SHA256
+RUN test -n "$SCIP_GO_VERSION" -a -n "$SCIP_GO_SHA256" -a -n "$SCIP_VERSION" -a -n "$SCIP_SHA256" && \
+    curl -fsSL https://github.com/scip-code/scip-go/releases/download/$SCIP_GO_VERSION/scip-go-linux-amd64.tar.gz -o /tmp/scip-go.tgz && \
+    echo "$SCIP_GO_SHA256  /tmp/scip-go.tgz" | sha256sum -c - && \
     tar -xzf /tmp/scip-go.tgz -C /opt/oracle-tools scip-go && \
-    curl -fsSL https://github.com/scip-code/scip/releases/download/v0.10.0/scip-linux-amd64.tar.gz -o /tmp/scip.tgz && \
-    echo 'eeb28ebbff443c01609fb1691809958f3f0c7a8651af689a5bc8560061cd8ab0  /tmp/scip.tgz' | sha256sum -c - && \
+    curl -fsSL https://github.com/scip-code/scip/releases/download/$SCIP_VERSION/scip-linux-amd64.tar.gz -o /tmp/scip.tgz && \
+    echo "$SCIP_SHA256  /tmp/scip.tgz" | sha256sum -c - && \
     tar -xzf /tmp/scip.tgz -C /opt/oracle-tools scip && rm /tmp/scip*.tgz
 COPY docker/requirements.lock /opt/requirements.lock
 RUN python3 -m venv /opt/subjects/cgr/venv && \
@@ -36,22 +49,41 @@ RUN python3 -m venv /opt/subjects/cgr/venv && \
 RUN cd /opt/subjects/cgr/venv/lib/python3.12/site-packages/codebase_rag/parsers/go_frontend/gotypes && \
     GOMODCACHE=$CGQA_CGR_GOMODCACHE /opt/subjects/cgr/go/bin/go mod download all
 
-RUN git init -q /opt/codegraph && \
-    git -C /opt/codegraph fetch -q --depth 1 https://github.com/colbymchenry/codegraph.git 147fe290bf944d8ce380d85bdeb55e90142723c0 && \
+ARG CODEGRAPH_COMMIT
+RUN test -n "$CODEGRAPH_COMMIT" && git init -q /opt/codegraph && \
+    git -C /opt/codegraph fetch -q --depth 1 https://github.com/colbymchenry/codegraph.git "$CODEGRAPH_COMMIT" && \
     git -C /opt/codegraph checkout -q --detach FETCH_HEAD && \
     cd /opt/codegraph && npm ci --no-audit --no-fund && npm run build
 
-# codebase-memory-mcp and code-review-graph at tools/setup.sh's versions (TECHNICAL.md; codebase-memory-mcp's
+# codebase-memory-mcp and code-review-graph at pins.env's versions (TECHNICAL.md; codebase-memory-mcp's
 # portable build, as the plain one needs glibc 2.38 and this image has 2.36); after the canonical
 # subjects, so their layers never rebuild for these.
-RUN mkdir -p /opt/subjects/codebase-memory-mcp && \
-    curl -fsSL https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz -o /tmp/cbm.tgz && \
-    echo '8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1  /tmp/cbm.tgz' | sha256sum -c - && \
+ARG CBM_VERSION
+ARG CBM_PORTABLE_SHA256
+RUN test -n "$CBM_VERSION" -a -n "$CBM_PORTABLE_SHA256" && mkdir -p /opt/subjects/codebase-memory-mcp && \
+    curl -fsSL https://github.com/DeusData/codebase-memory-mcp/releases/download/v$CBM_VERSION/codebase-memory-mcp-linux-amd64-portable.tar.gz -o /tmp/cbm.tgz && \
+    echo "$CBM_PORTABLE_SHA256  /tmp/cbm.tgz" | sha256sum -c - && \
     tar -xzf /tmp/cbm.tgz -C /opt/subjects/codebase-memory-mcp codebase-memory-mcp LICENSE && rm /tmp/cbm.tgz
 COPY docker/crg-requirements.lock /opt/crg-requirements.lock
 RUN python3 -m venv /opt/subjects/code-review-graph/venv && \
     /opt/subjects/code-review-graph/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /opt/crg-requirements.lock
 
+# The image is what pins.env says: every build arg the Dockerfile took must equal its pin there, and the file
+# must parse (tools/pins-args --check), so the pins.env the manifest hashes is the one the image was built from.
+ARG PYTHON_IMAGE
+ARG GO_IMAGE
+ARG CGR_GO_IMAGE
+ARG NODE_IMAGE
+COPY pins.env tools/pins-args /opt/pins/
+# Not root (#10): uid 1000, or the caller's own with `docker run --user "$(id -u):$(id -g)"`, which writes
+# /results as the host user (mounted there; nothing else is writable at /results). HOME and the caches are
+# writable by any uid, and so are the directories of code-graph-rag's Go module cache, which the run adds each Go repo's modules
+# to; the image's tools and this checkout stay root-owned and read-only to the run.
+RUN /opt/pins/pins-args --check /opt/pins/pins.env && \
+    mkdir -p -m 1777 /tmp/home /tmp/cache && mkdir -p /opt/graph-assay && \
+    find "$CGQA_CGR_GOMODCACHE" -type d -exec chmod a+rwx {} +
+ENV HOME=/tmp/home XDG_CACHE_HOME=/tmp/cache
+USER 1000:1000
 WORKDIR /opt/graph-assay
 COPY . .
 ENTRYPOINT ["node", "tools/repro.ts"]

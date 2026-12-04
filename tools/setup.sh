@@ -10,10 +10,14 @@
 # python3. --no-sandbox skips building the sandbox image (needs docker; Linux only).
 set -euo pipefail
 qa=$(cd "$(dirname "$0")/.." && pwd)
-CG_PIN=147fe290bf944d8ce380d85bdeb55e90142723c0 CGR_VERSION=0.7.1
-# codebase-memory-mcp release binary (linux-amd64 only); sha256 from the release's checksums.txt
-CBM_VERSION=0.12.1 CBM_SHA256=8453015145f072c1b9b019cbdd02cea8cc6f18cc5e116036dd20992631c638c7
-cg=$CG_PIN do_cg=1 do_cgr=1 do_cbm=1 do_crg=1 do_scip=1 do_sandbox=1 dry=0 unlocked=0
+# The reproduction's pins (codegraph commit, code-graph-rag and codebase-memory-mcp versions and checksum)
+# The reproduction's pins, read one by one: nothing in pins.env is sourced (#10)
+pin() { "$qa/tools/pins-args" --get "$1"; }
+cg=$(pin CODEGRAPH_COMMIT)
+cgr_version=$(pin CGR_VERSION)
+cbm_version=$(pin CBM_VERSION)
+cbm_sha256=$(pin CBM_SHA256)
+do_cg=1 do_cgr=1 do_cbm=1 do_crg=1 do_scip=1 do_sandbox=1 dry=0 unlocked=0
 py=python3; [ -x /usr/bin/python3.12 ] && py=/usr/bin/python3.12
 while [ $# -gt 0 ]; do
   case $1 in
@@ -39,7 +43,7 @@ locked=0
 if [ "$do_cgr" = 1 ]; then
   [ "$("$py" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')" = 3.12 ] && [ "$(uname -m)" = x86_64 ] && locked=1
   if [ "$locked" != 1 ] && [ "$unlocked" != 1 ]; then
-    echo "setup: the hash-locked code-graph-rag install needs Python 3.12 on x86_64; pass --unlocked to install $CGR_VERSION with floating dependencies, or --no-cgr" >&2
+    echo "setup: the hash-locked code-graph-rag install needs Python 3.12 on x86_64; pass --unlocked to install $cgr_version with floating dependencies, or --no-cgr" >&2
     exit 1
   fi
 fi
@@ -66,7 +70,7 @@ if [ "$do_cg" = 1 ]; then
 fi
 if [ "$do_cgr" = 1 ]; then
   venv=$subjects/cgr/venv
-  step "code-graph-rag $CGR_VERSION -> $venv"
+  step "code-graph-rag $cgr_version -> $venv"
   # Re-running venv over an existing one keeps its old interpreter links: start fresh (--clear) only when
   # one leads elsewhere than $py (compared link by link, not resolved: /usr/bin/python3 resolves to
   # python3.12 on the host but is missing in the sandbox image) or dangles, so an ordinary re-run keeps
@@ -86,21 +90,21 @@ if [ "$do_cgr" = 1 ]; then
   if [ "$locked" = 1 ]; then
     run "$venv/bin/pip" install -q --only-binary=:all: --require-hashes -r "$qa/docker/requirements.lock"
   else
-    echo "setup: --unlocked: installing code-graph-rag $CGR_VERSION with floating dependencies" >&2
-    run "$venv/bin/pip" install -q "code-graph-rag[treesitter-full]==$CGR_VERSION"
+    echo "setup: --unlocked: installing code-graph-rag $cgr_version with floating dependencies" >&2
+    run "$venv/bin/pip" install -q "code-graph-rag[treesitter-full]==$cgr_version"
   fi
 fi
 if [ "$do_cbm" = 1 ]; then
   dest=$subjects/codebase-memory-mcp
-  step "codebase-memory-mcp $CBM_VERSION -> $dest"
+  step "codebase-memory-mcp $cbm_version -> $dest"
   if [ "$dry" = 1 ]; then
-    echo "  would run: download v$CBM_VERSION linux-amd64, check sha256 $CBM_SHA256, extract the binary"
+    echo "  would run: download v$cbm_version linux-amd64, check sha256 $cbm_sha256, extract the binary"
   else
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     curl -fsSL --retry 3 --max-time 300 -o "$tmp/cbm.tar.gz" \
-      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v$CBM_VERSION/codebase-memory-mcp-linux-amd64.tar.gz"
+      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v$cbm_version/codebase-memory-mcp-linux-amd64.tar.gz"
     got=$(sha256sum "$tmp/cbm.tar.gz" | awk '{print $1}')
-    [ "$got" = "$CBM_SHA256" ] || { echo "setup: codebase-memory-mcp checksum mismatch: got $got" >&2; exit 1; }
+    [ "$got" = "$cbm_sha256" ] || { echo "setup: codebase-memory-mcp checksum mismatch: got $got" >&2; exit 1; }
     mkdir -p "$dest"
     tar xzf "$tmp/cbm.tar.gz" -C "$dest" codebase-memory-mcp LICENSE
   fi
