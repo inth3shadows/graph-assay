@@ -79,8 +79,8 @@ export const exe = (cmd: string) => fs.realpathSync(onPath(cmd));
 
 /** How to start CLI `cmd` in the sandbox: the argv before its arguments, and what to bind read-only. A native
  * binary runs as itself. A script runs under the interpreter its `#!` line names (`/usr/bin/env X` looked up on
- * PATH), with the package around it bound (the nearest dir holding package.json, else the script's dir): an npm
- * install of codex or Claude Code. A shell-script wrapper is refused, since what it runs is not known. */
+ * PATH), with the package around it bound (the outermost node_modules it lies in, else the nearest dir holding
+ * package.json, else the script's dir): an npm install of codex or Claude Code. A shell-script wrapper is refused, since what it runs is not known. */
 export function cli(cmd: string): { argv: string[]; ro: string[] } {
   const real = exe(cmd);
   const fd = fs.openSync(real, 'r'); const b = Buffer.alloc(256); const n = fs.readSync(fd, b, 0, 256, 0); fs.closeSync(fd);
@@ -92,8 +92,11 @@ export function cli(cmd: string): { argv: string[]; ro: string[] } {
   if (!interp || /^(sh|bash|dash|zsh|ksh|fish)$/.test(path.basename(interp)))
     throw new Error(`${cmd} (${real}) is a shell-script wrapper; the labeller sandbox cannot tell what it runs: put the CLI itself first on PATH`);
   const ip = path.isAbsolute(interp) ? fs.realpathSync(interp) : exe(interp);
-  let pkg = path.dirname(real);
-  while (pkg !== '/' && !fs.existsSync(path.join(pkg, 'package.json'))) pkg = path.dirname(pkg);
+  // inside node_modules: that whole tree (the outermost node_modules), since a hoisted install (pnpm, yarn, a
+  // project's own) keeps the CLI's platform package beside it, not in it; else the nearest package.json dir
+  const parts = real.split('/'); const top = parts.indexOf('node_modules');
+  let pkg = top > 0 ? parts.slice(0, top + 1).join('/') : path.dirname(real);
+  if (top <= 0) while (pkg !== '/' && !fs.existsSync(path.join(pkg, 'package.json'))) pkg = path.dirname(pkg);
   return { argv: [ip, real], ro: [ip, pkg === '/' ? path.dirname(real) : pkg] };
 }
 /** python3 as found on PATH (a venv's bin/python3 stays the venv's) and what it needs bound: its prefix, base
@@ -103,7 +106,8 @@ export function pythonCli(): { argv: string[]; ro: string[] } {
   const r = spawnSync(f, ['-c', 'import sys, site; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())'], { cwd: '/', encoding: 'utf8', timeout: 30_000 });
   if (r.status !== 0) throw new Error(`python3 (${f}) does not run: ${(r.stderr || '').trim().slice(-200)}`);
   const dirs = r.stdout.split('\n').map((l) => l.trim()).filter((d) => path.isAbsolute(d) && fs.existsSync(d));
-  return { argv: [f], ro: [...new Set([...dirs, fs.realpathSync(f)])] };
+  // f itself too: a link on PATH (not a venv) is remade in the sandbox, so argv[0] resolves there as here
+  return { argv: [f], ro: [...new Set([...dirs, f, fs.realpathSync(f)])] };
 }
 /** A failed start as sh() reports one: this labeller's failure, not the run's. */
 const failed = (e: unknown) => Promise.resolve({ code: null, signal: null, out: '', err: (e as Error).message });

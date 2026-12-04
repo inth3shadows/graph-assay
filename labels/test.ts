@@ -2,7 +2,7 @@
 // Hermetic checks for the labelling harness's pure parts: answer parsing, truth rules, the
 // candidate shuffle (stable per item, independent of input order) and the Wilson interval.
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -225,6 +225,13 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     fs.writeFileSync(path.join(tmp, 'pkg', 'bin', 'tool.js'), '#!/usr/bin/env node\n', { mode: 0o755 }); fs.symlinkSync(path.join(tmp, 'pkg', 'bin', 'tool.js'), path.join(bin, 'jstool'));
     const j = cli('jstool');
     check('cli: an npm script runs under node with its package bound (K1, K4)', j.argv[0] === fs.realpathSync(process.execPath) && j.argv[1] === path.join(tmp, 'pkg', 'bin', 'tool.js') && j.ro.includes(path.join(tmp, 'pkg')));
+    // R2: a hoisted install (pnpm, yarn, project-local): the platform package is a sibling, so the whole
+    // node_modules the CLI lives in is bound, not only its own package
+    const nm = path.join(tmp, 'proj', 'node_modules'); const hp = path.join(nm, '@o', 'cx');
+    fs.mkdirSync(path.join(hp, 'bin'), { recursive: true }); fs.writeFileSync(path.join(hp, 'package.json'), '{}');
+    fs.mkdirSync(path.join(nm, '@o', 'cx-linux-x64'), { recursive: true });
+    fs.writeFileSync(path.join(hp, 'bin', 'cx.js'), '#!/usr/bin/env node\n', { mode: 0o755 }); fs.symlinkSync(path.join(hp, 'bin', 'cx.js'), path.join(bin, 'hoisted'));
+    check('cli: an npm script inside node_modules binds that whole node_modules, its platform package included (round 2, R2)', cli('hoisted').ro.includes(nm));
     fs.copyFileSync('/bin/true', path.join(bin, 'nativetool'));
     check('cli: a native binary runs as itself', cli('nativetool').argv.join() === path.join(bin, 'nativetool'));
     fake('wraptool', '#!/bin/sh\nexec /somewhere/else "$@"\n');
@@ -293,6 +300,15 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
           check('sandbox (bwrap): python3 from a venv on PATH keeps the venv (K3)', v.status === 0 && v.stdout.trim() === venv);
         } finally { process.env.PATH = p0; fs.rmSync(venv, { recursive: true, force: true }); }
       } else console.log('skip  sandbox (bwrap): python3 -m venv does not work here');
+      // R1: python3 on PATH as a plain link under $HOME (not a venv) still starts in the sandbox
+      const ld = path.join(repo, '..', `${path.basename(repo)}-pylink`); fs.mkdirSync(ld);
+      fs.symlinkSync(fs.realpathSync(execFileSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).trim()), path.join(ld, 'python3'));
+      const p1 = process.env.PATH; process.env.PATH = `${ld}:${p1}`;
+      try {
+        const c = pythonCli();
+        const v = spawnSync('bwrap', boxedArgs([...c.argv, '-c', 'print(1)'], repo, c.ro, []), { encoding: 'utf8' });
+        check('sandbox (bwrap): python3 on PATH as a link under $HOME starts (round 2, R1)', v.status === 0 && v.stdout.trim() === '1');
+      } finally { process.env.PATH = p1; fs.rmSync(ld, { recursive: true, force: true }); }
     } finally { for (const m of marks) fs.rmSync(m, { force: true }); fs.rmSync(repo, { recursive: true, force: true }); }
   } else console.log('skip  sandbox (bwrap): bwrap does not work here');
   fs.rmSync(tmp, { recursive: true, force: true });
