@@ -15,8 +15,8 @@
 // reads the list from the CLI's own structured output instead, never from the model (#9): opus and the harness
 // labellers. Codex has none (its --json names no tools), so sol and astra rest on the probe.
 // With isolation.mode 'bwrap' (labels/run.ts sets it where bwrap works) each labeller process runs in
-// oracle/sandboxed.ts's sandbox with the network kept: the host read-only, $HOME and /tmp empty, and only its
-// repository copy, its CLI and its own credentials bound back (#9, SECURITY.md).
+// oracle/sandboxed.ts's sandbox with the network kept: the host read-only, $HOME, /tmp and /run empty, and only its
+// repository copy, its CLI and its own credentials bound back there; the rest of the host stays readable (#9, SECURITY.md).
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -65,14 +65,48 @@ export function sandboxWorks(): 'bwrap' | 'host' {
   const r = spawnSync('bwrap', boxedArgs(['/bin/true'], '/usr', [], []), { stdio: 'ignore', timeout: 10_000 });
   return r.status === 0 ? 'bwrap' : 'host';
 }
-/** The real path of a command on PATH (inside the sandbox nothing under $HOME resolves through its links). */
-export function exe(cmd: string): string {
+/** The first `cmd` on PATH as found (onPath) or as its real path (exe): inside the sandbox nothing under $HOME
+ * resolves through its links. A relative PATH entry is skipped. */
+export function onPath(cmd: string): string {
   for (const d of (process.env.PATH ?? '').split(':')) {
-    const f = path.join(d || '.', cmd);
-    try { fs.accessSync(f, fs.constants.X_OK); return fs.realpathSync(f); } catch { /* next */ }
+    if (!path.isAbsolute(d)) continue;
+    const f = path.join(d, cmd);
+    try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return f; } catch { /* next */ }
   }
   throw new Error(`${cmd} is not on PATH`);
 }
+export const exe = (cmd: string) => fs.realpathSync(onPath(cmd));
+
+/** How to start CLI `cmd` in the sandbox: the argv before its arguments, and what to bind read-only. A native
+ * binary runs as itself. A script runs under the interpreter its `#!` line names (`/usr/bin/env X` looked up on
+ * PATH), with the package around it bound (the nearest dir holding package.json, else the script's dir): an npm
+ * install of codex or Claude Code. A shell-script wrapper is refused, since what it runs is not known. */
+export function cli(cmd: string): { argv: string[]; ro: string[] } {
+  const real = exe(cmd);
+  const fd = fs.openSync(real, 'r'); const b = Buffer.alloc(256); const n = fs.readSync(fd, b, 0, 256, 0); fs.closeSync(fd);
+  const head = b.subarray(0, n).toString('latin1');
+  if (!head.startsWith('#!')) return { argv: [real], ro: [real] };
+  const words = head.slice(2).split('\n')[0].trim().split(/\s+/);
+  let interp = words[0];
+  if (path.basename(interp) === 'env') interp = words.slice(1).find((w) => !w.startsWith('-')) ?? '';
+  if (!interp || /^(sh|bash|dash|zsh|ksh|fish)$/.test(path.basename(interp)))
+    throw new Error(`${cmd} (${real}) is a shell-script wrapper; the labeller sandbox cannot tell what it runs: put the CLI itself first on PATH`);
+  const ip = path.isAbsolute(interp) ? fs.realpathSync(interp) : exe(interp);
+  let pkg = path.dirname(real);
+  while (pkg !== '/' && !fs.existsSync(path.join(pkg, 'package.json'))) pkg = path.dirname(pkg);
+  return { argv: [ip, real], ro: [ip, pkg === '/' ? path.dirname(real) : pkg] };
+}
+/** python3 as found on PATH (a venv's bin/python3 stays the venv's) and what it needs bound: its prefix, base
+ * prefix and user site, asked of the interpreter itself. */
+export function pythonCli(): { argv: string[]; ro: string[] } {
+  const f = onPath('python3');
+  const r = spawnSync(f, ['-c', 'import sys, site; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())'], { cwd: '/', encoding: 'utf8', timeout: 30_000 });
+  if (r.status !== 0) throw new Error(`python3 (${f}) does not run: ${(r.stderr || '').trim().slice(-200)}`);
+  const dirs = r.stdout.split('\n').map((l) => l.trim()).filter((d) => path.isAbsolute(d) && fs.existsSync(d));
+  return { argv: [f], ro: [...new Set([...dirs, fs.realpathSync(f)])] };
+}
+/** A failed start as sh() reports one: this labeller's failure, not the run's. */
+const failed = (e: unknown) => Promise.resolve({ code: null, signal: null, out: '', err: (e as Error).message });
 /** Run argv (argv[0] absolute) as a labeller process: in the sandbox with cwd (the repository copy) and `ro` bound
  * read-only and `rw` writable, the network kept; on the host as it is. A path the sandbox would leave out fails the
  * call rather than running without it. */
@@ -82,11 +116,14 @@ export function boxedArgs(argv: string[], cwd: string, ro: string[], rw: string[
   if (dropped.length) throw new Error(`not bound into the labeller sandbox: ${dropped.join('; ')}`);
   return a;
 }
-function boxed(argv: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
-  if (isolation.mode === 'host') return sh(argv[0], argv.slice(1), { cwd, ...o });
-  let a: string[];
-  try { a = boxedArgs(argv, cwd, ro, rw); } catch (e) { return Promise.resolve({ code: null, signal: null, out: '', err: (e as Error).message }); }
-  return sh('bwrap', a, { cwd, ...o });
+/** Run CLI `cmd` with `args` as a labeller process: on the host by name, as before; in the sandbox through cli()
+ * (or pythonCli()), with cwd, `ro` and `rw` bound. Any failure to start is returned, never thrown. */
+function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
+  if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o });
+  try {
+    const c = cmd === 'python3' ? pythonCli() : cli(cmd);
+    return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw), { cwd, ...o });
+  } catch (e) { return failed(e); }
 }
 const home = () => process.env.HOME ?? os.homedir();
 const codexHome = () => process.env.CODEX_HOME ?? path.join(home(), '.codex');
@@ -100,14 +137,20 @@ const codexOverrides = () => {
     '-c', 'features.hooks=false'];
 };
 
-/** codex's argv (node, the CLI, its arguments) and what the sandbox binds for it: node, the codex package, its
- * config read-only and its login (auth.json) writable in place, since codex rotates the refresh token in it. */
+/** codex's arguments and what the sandbox binds for it beyond the CLI: its config read-only and its login
+ * (auth.json) writable in place, since codex rotates the refresh token in it. In the sandbox CODEX_HOME must lie
+ * under $HOME (codex writes its sessions there, in the sandbox's empty home) and the login must be auth.json or
+ * OPENAI_API_KEY: a keyring is out of reach. */
 function codexRun(model: string, cwd: string, out: string, prompt: string) {
-  const js = exe('codex'); const node = fs.realpathSync(process.execPath); const h = codexHome();
-  const argv = [node, js, 'exec', '-m', model, '-c', 'model_reasoning_effort=high', ...codexOverrides(),
+  const h = codexHome(); const auth = path.join(h, 'auth.json');
+  if (isolation.mode === 'bwrap') {
+    const hr = fs.realpathSync(home());
+    if (!fs.realpathSync(h).startsWith(`${hr}/`)) throw new Error(`CODEX_HOME ${h} is outside $HOME: the labeller sandbox would leave it read-only`);
+    if (!fs.existsSync(auth) && !process.env.OPENAI_API_KEY) throw new Error(`no ${auth} and no OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
+  }
+  const args = ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...codexOverrides(),
     '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', out, prompt];
-  const auth = path.join(h, 'auth.json'); // absent when OPENAI_API_KEY is the login
-  return { argv, ro: [node, path.dirname(path.dirname(js)), path.join(h, 'config.toml')], rw: [...(fs.existsSync(auth) ? [auth] : []), path.dirname(out)],
+  return { args, ro: [path.join(h, 'config.toml')], rw: [...(fs.existsSync(auth) ? [auth] : []), path.dirname(out)],
     env: { ...envWith('OPENAI_API_KEY'), CODEX_HOME: h } };
 }
 
@@ -117,8 +160,9 @@ const codexLabeller = (model) => ({
   async ask(cwd, prompt) {
     const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-codex-')), 'last.txt');
     try {
-      const c = codexRun(model, cwd, out, prompt);
-      const r = await boxed(c.argv, { cwd, env: c.env, ro: c.ro, rw: c.rw });
+      let c: ReturnType<typeof codexRun>;
+      try { c = codexRun(model, cwd, out, prompt); } catch (e) { return { ok: false, text: '', error: (e as Error).message, served_by: [model] }; }
+      const r = await run('codex', c.args, { cwd, env: c.env, ro: c.ro, rw: c.rw });
       const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
     } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
@@ -134,9 +178,8 @@ async function claude(cwd: string, rest: string[], o: ShOpts = {}) {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-home-'));
   try {
     const env = { PATH: process.env.PATH, HOME: h, CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? '', LANG: 'C.UTF-8' };
-    const bin = isolation.mode === 'host' ? 'claude' : exe('claude');
-    return await boxed([bin, '-p', '--model', 'claude-opus-5-5', '--effort', 'high', '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob', ...rest],
-      { cwd, env, ro: isolation.mode === 'host' ? [] : [bin], rw: [h], ...o });
+    return await run('claude', ['-p', '--model', 'claude-opus-5-5', '--effort', 'high', '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob', ...rest],
+      { cwd, env, rw: [h], ...o });
   } finally { fs.rmSync(h, { recursive: true, force: true }); }
 }
 
@@ -166,11 +209,10 @@ export const LABELLERS = {
 };
 /** labels/harness_label.py under python3 with the harness checkout (CGQA_HARNESS) on PYTHONPATH and the gateway key. */
 async function harness(cwd: string, args: string[], rw: string[], o: ShOpts = {}) {
-  if (!HARNESS) throw new Error('the harness labeller needs CGQA_HARNESS (a checkout of the harness runtime)');
+  if (!HARNESS) return failed(new Error('the harness labeller needs CGQA_HARNESS (a checkout of the harness runtime)'));
   const env = { ...envWith('HARNESS_GATEWAY_KEY', 'HARNESS_GATEWAY'), PYTHONPATH: HARNESS };
-  const py = isolation.mode === 'host' ? 'python3' : exe('python3');
   const script = path.join(here, 'harness_label.py');
-  return boxed([py, script, ...args], { cwd, env, ro: isolation.mode === 'host' ? [] : [path.dirname(path.dirname(py)), script, HARNESS], rw, ...o });
+  return run('python3', [script, ...args], { cwd, env, ro: [script, HARNESS], rw, ...o });
 }
 
 // The gateway deployment each must be served by (Synthetic); harness raises on any other.

@@ -13,13 +13,14 @@ import { parseAnswer, question, repoCopy, repoOf, unstub } from './questions.ts'
 
 const args = process.argv.slice(2);
 // Labellers read untrusted repository text with file-reading tools; a prompt injection there could
-// steer them to read other local files. Where bubblewrap works each labeller runs in a sandbox that shows it only
-// its repository copy, its CLI and its own credentials (#9). Elsewhere run them only where that cannot reach
+// steer them to read other local files. Where bubblewrap works each labeller runs in a sandbox where $HOME, /tmp and
+// /run hold only its repository copy, its CLI and its own credentials (the rest of the host stays readable, #9). Elsewhere run them only where that cannot reach
 // anything (a container or VM: GRAPH_ASSAY_LABEL_SANDBOX=1), or say explicitly that you accept the risk. SECURITY.md.
 const unsafeAt = args.indexOf('--unsafe-host'); if (unsafeAt >= 0) args.splice(unsafeAt, 1);
 try { isolation.mode = sandboxWorks(); } catch (e) { console.error(`labels/run.ts: ${(e as Error).message}`); process.exit(2); }
 if (isolation.mode === 'host' && process.env.GRAPH_ASSAY_LABEL_SANDBOX !== '1' && unsafeAt < 0) {
-  console.error('labels/run.ts: refusing to run labellers on this host: bubblewrap does not work here. Run inside a container or VM with GRAPH_ASSAY_LABEL_SANDBOX=1, or pass --unsafe-host to accept the risk (see SECURITY.md).');
+  const why = process.env.GRAPH_ASSAY_LABEL_ISOLATION === 'none' ? 'GRAPH_ASSAY_LABEL_ISOLATION=none turns the labeller sandbox off' : 'bubblewrap does not work here';
+  console.error(`labels/run.ts: refusing to run labellers on this host: ${why}. Run inside a container or VM with GRAPH_ASSAY_LABEL_SANDBOX=1, or pass --unsafe-host to accept the risk (see SECURITY.md).`);
   process.exit(2);
 }
 console.error(`labeller isolation: ${isolation.mode === 'bwrap' ? 'bwrap (repository copy, CLI and its credentials only; network kept)' : 'none (the caller\'s container, or --unsafe-host)'}`);
@@ -46,7 +47,8 @@ if (tiebreak) {
 
 for (const name of labellers) {
   // the model's own answer (the protocol's probe), then the CLI's structured tool list (#9): both must pass
-  const p = await probe(name);
+  // a labeller that cannot start fails alone; the run goes on to the next
+  const p = await probe(name).catch((e) => ({ ok: false, tools: [] as string[], offending: [] as string[], error: (e as Error).message }));
   const s = p.ok && LABELLERS[name].tools ? await toolList(name) : null; // codex: no structured list (#9)
   fs.writeFileSync(path.join(outDir, `probe-${name}.json`), JSON.stringify({ ...p, isolation: isolation.mode, structured: s }, null, 1));
   if (!p.ok) { console.error(`${name}: probe FAILED (${p.error ?? `offending tools: ${p.offending.join(', ')}`}); not labelling`); process.exitCode = 1; continue; }
@@ -62,7 +64,7 @@ for (const name of labellers) {
       const repo = repoCopy(repoOf(item));
       const { prompt, letters } = question(item, repo);
       const t0 = Date.now();
-      const r = await LABELLERS[name].ask(repo, prompt);
+      const r = await LABELLERS[name].ask(repo, prompt).catch((e) => ({ ok: false, text: '', error: (e as Error).message, served_by: [] }));
       const a = r.ok ? parseAnswer(r.text, letters) : null;
       const row = labelRow(item, name, r, a, Date.now() - t0);
       fs.appendFileSync(file, `${JSON.stringify(row)}\n`);

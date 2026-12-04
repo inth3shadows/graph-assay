@@ -72,10 +72,14 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine.
   A prompt injection in a corpus file could steer a labeller to read other local files, so where
   bubblewrap works (`oracle/sandboxed.ts`, the indexers' sandbox with the network kept) each labeller
-  process sees the host read-only with `$HOME` and `/tmp` empty, and only its repository copy, its CLI
-  and its own credentials bound back: Claude Code's token in its environment; for Codex, its
-  `config.toml` read-only and its `auth.json` writable (Codex rotates the login in it), so a labeller
-  can read its own login and nothing else of yours (#9). Elsewhere `labels/run.ts` refuses to start
+  process sees `$HOME`, `/tmp` and `/run` empty, with only its repository copy, its CLI and its own
+  credentials bound back: Claude Code's token in its environment; for Codex, its `config.toml`
+  read-only and its `auth.json` writable (Codex rotates the login in it), so a labeller can read its own
+  login and nothing else of yours under those three (#9). The rest of the host filesystem stays
+  readable, as for the indexers (`/etc`, `/opt`, `/srv`, `/mnt`, `/var`, other users' readable files):
+  keep data you would not send to a model provider out of those places, or label in a container. The
+  network is the host's, so a labeller with a shell tool (Codex) can reach services listening on
+  localhost. Elsewhere `labels/run.ts` refuses to start
   unless `GRAPH_ASSAY_LABEL_SANDBOX=1` says it runs in a container or VM, or `--unsafe-host` accepts the
   risk. Before labelling, each labeller's tool list is checked twice: the model's own answer, and for
   opus and the harness labellers the CLI's structured output (Claude Code's `stream-json` init event,

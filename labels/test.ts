@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { HARNESS_TOOLS, LABELLERS, boxedArgs, isolation, labelRow, parseProbe, probe, sandboxWorks, toolList } from './labellers.ts';
+import { HARNESS_TOOLS, LABELLERS, boxedArgs, cli, isolation, labelRow, parseProbe, probe, pythonCli, sandboxWorks, toolList } from './labellers.ts';
 import { config } from '../lib/config.ts';
 import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
 import { noiseGate, wilson } from './score.ts';
@@ -217,6 +217,37 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     fake('codex', "#!/usr/bin/env node\nconst a = process.argv.slice(2); require('fs').writeFileSync(a[a.indexOf('-o') + 1], a.join(' '));\n");
     const r = await LABELLERS.sol.ask(tmp, 'q');
     check('codex: hooks, MCP servers, apps, web search and image generation are off for a labeller', r.ok && ['features.hooks=false', 'mcp_servers.kb.enabled=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
+    // K1: on the host the CLI runs by name, whatever it is (here a shell script), as before #9
+    fake('codex', '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo native > "$2"\n');
+    check('codex: on the host a non-JavaScript codex runs as itself (round 1, K1)', (await LABELLERS.sol.ask(tmp, 'q')).text === 'native');
+    // cli(): how each kind of install starts in the sandbox
+    fs.mkdirSync(path.join(tmp, 'pkg', 'bin'), { recursive: true }); fs.writeFileSync(path.join(tmp, 'pkg', 'package.json'), '{}');
+    fs.writeFileSync(path.join(tmp, 'pkg', 'bin', 'tool.js'), '#!/usr/bin/env node\n', { mode: 0o755 }); fs.symlinkSync(path.join(tmp, 'pkg', 'bin', 'tool.js'), path.join(bin, 'jstool'));
+    const j = cli('jstool');
+    check('cli: an npm script runs under node with its package bound (K1, K4)', j.argv[0] === fs.realpathSync(process.execPath) && j.argv[1] === path.join(tmp, 'pkg', 'bin', 'tool.js') && j.ro.includes(path.join(tmp, 'pkg')));
+    fs.copyFileSync('/bin/true', path.join(bin, 'nativetool'));
+    check('cli: a native binary runs as itself', cli('nativetool').argv.join() === path.join(bin, 'nativetool'));
+    fake('wraptool', '#!/bin/sh\nexec /somewhere/else "$@"\n');
+    let w = ''; try { cli('wraptool'); } catch (e) { w = (e as Error).message; }
+    check('cli: a shell-script wrapper is refused with a reason, not run half-bound (K4)', /shell-script wrapper/.test(w));
+    // K2: in the sandbox a missing CLI is that labeller's failure, returned, never thrown
+    isolation.mode = 'bwrap'; const p0 = process.env.PATH; process.env.PATH = bin;
+    try {
+      const t = await toolList('opus').catch((e) => ({ ok: true, error: `threw ${e}` }));
+      fs.rmSync(path.join(bin, 'claude'));
+      const m = await LABELLERS.opus.ask(tmp, 'q').then((x) => x, (e) => ({ ok: true, error: `threw ${e}` }));
+      check('sandbox: a missing CLI fails that labeller with a message and throws nothing (K2)', !t.ok && !m.ok && /not on PATH/.test(String(m.error)));
+      // K7: CODEX_HOME outside $HOME, and no auth.json and no API key (a keyring login), are refused up front
+      const out = await LABELLERS.sol.ask(tmp, 'q');
+      check('sandbox: a CODEX_HOME outside $HOME is refused with the reason (K7)', !out.ok && /outside \$HOME/.test(String(out.error)));
+      fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true });
+      const kh = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'cgqa-l9-codex-')); fs.writeFileSync(path.join(kh, 'config.toml'), '');
+      const key = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY; process.env.CODEX_HOME = kh;
+      try {
+        const k = await LABELLERS.sol.ask(tmp, 'q');
+        check('sandbox: a codex login with no auth.json and no OPENAI_API_KEY (a keyring) is refused with the reason (K7)', !k.ok && /keyring/.test(String(k.error)));
+      } finally { fs.rmSync(kh, { recursive: true, force: true }); if (key !== undefined) process.env.OPENAI_API_KEY = key; process.env.CODEX_HOME = ch; }
+    } finally { process.env.PATH = p0; isolation.mode = 'host'; }
   } finally {
     isolation.mode = was; process.env.PATH = saved.PATH;
     if (saved.CODEX_HOME === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = saved.CODEX_HOME;
@@ -230,16 +261,38 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   // the gate: forced isolation values, and no labelling on the host without the caller's word
   const run = (env) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'none.jsonl'), path.join(tmp, 'out')], { encoding: 'utf8', env: { ...process.env, ...env } });
   const h = run({ GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '' });
-  check('gate: without the sandbox and without GRAPH_ASSAY_LABEL_SANDBOX or --unsafe-host it refuses', h.status === 2 && /bubblewrap does not work here/.test(h.stderr));
+  check('gate: without the sandbox and without GRAPH_ASSAY_LABEL_SANDBOX or --unsafe-host it refuses, naming the cause', h.status === 2 && /GRAPH_ASSAY_LABEL_ISOLATION=none turns the labeller sandbox off/.test(h.stderr));
   check('gate: an unknown GRAPH_ASSAY_LABEL_ISOLATION stops it', run({ GRAPH_ASSAY_LABEL_ISOLATION: 'docker' }).status === 2);
-  // where bwrap works: a process in the sandbox reads its repository copy and nothing planted under $HOME or /tmp
-  if (sandboxWorks() === 'bwrap') {
+  // K6: a relative link inside a repository is copied as written, so it leads within the copy
+  {
+    const src = path.join(tmp, 'linkrepo'); fs.mkdirSync(path.join(src, 'lib'), { recursive: true }); fs.writeFileSync(path.join(src, 'lib', 'a.ts'), 'x');
+    fs.symlinkSync('lib', path.join(src, 'l'));
+    const copy = repoCopy(src);
+    try { check('copy: a relative link inside the repository stays relative (K6)', fs.readlinkSync(path.join(copy, 'l')) === 'lib'); } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+  }
+  // where bwrap works (the real probe, not a forced value): a process in the sandbox reads its repository copy and
+  // nothing planted under $HOME or /tmp
+  const forced = process.env.GRAPH_ASSAY_LABEL_ISOLATION; delete process.env.GRAPH_ASSAY_LABEL_ISOLATION;
+  const works = sandboxWorks() === 'bwrap';
+  if (forced !== undefined) process.env.GRAPH_ASSAY_LABEL_ISOLATION = forced;
+  if (works) {
+    fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true });
     const repo = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'cgqa-l9-repo-')); fs.writeFileSync(path.join(repo, 'a.txt'), 'in-repo\n');
     const marks = [path.join(os.homedir(), `.cgqa-l9-mark-${process.pid}`), path.join(tmp, 'mark')];
     for (const m of marks) fs.writeFileSync(m, 'PLANTED\n');
     try {
       const r = spawnSync('bwrap', boxedArgs(['/bin/sh', '-c', `cat a.txt; cat ${marks.join(' ')} 2>/dev/null; true`], repo, [], []), { encoding: 'utf8' });
       check('sandbox (bwrap): the repository copy is readable, files planted under $HOME and /tmp are not', r.status === 0 && r.stdout.includes('in-repo') && !r.stdout.includes('PLANTED'));
+      // K3: python3 from a venv on PATH runs as that venv inside the sandbox
+      const venv = path.join(repo, '..', `${path.basename(repo)}-venv`);
+      if (spawnSync('python3', ['-m', 'venv', '--without-pip', venv]).status === 0) {
+        const p0 = process.env.PATH; process.env.PATH = `${path.join(venv, 'bin')}:${p0}`;
+        try {
+          const c = pythonCli();
+          const v = spawnSync('bwrap', boxedArgs([...c.argv, '-c', 'import sys; print(sys.prefix)'], repo, c.ro, []), { encoding: 'utf8' });
+          check('sandbox (bwrap): python3 from a venv on PATH keeps the venv (K3)', v.status === 0 && v.stdout.trim() === venv);
+        } finally { process.env.PATH = p0; fs.rmSync(venv, { recursive: true, force: true }); }
+      } else console.log('skip  sandbox (bwrap): python3 -m venv does not work here');
     } finally { for (const m of marks) fs.rmSync(m, { force: true }); fs.rmSync(repo, { recursive: true, force: true }); }
   } else console.log('skip  sandbox (bwrap): bwrap does not work here');
   fs.rmSync(tmp, { recursive: true, force: true });
