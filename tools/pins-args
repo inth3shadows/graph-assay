@@ -1,10 +1,26 @@
 #!/bin/sh
 # Print pins.env as docker build arguments, one `--build-arg KEY=value` per pin:
-#   docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
+#   args=$(tools/pins-args) && docker build --platform linux/amd64 $args -t graph-assay-repro .
 # Refuses a line that is not KEY=value with a plain value, so nothing in pins.env reaches the shell.
+# --check [file]: in the image build, fail unless the file parses and every pin set in the environment (the
+# build args the Dockerfile declared) equals its value in the file.
 set -eu
-f=$(dirname "$0")/../pins.env
-grep -v -e '^#' -e '^$' "$f" | while IFS= read -r l; do
-  printf '%s\n' "$l" | grep -Eqx '[A-Z][A-Z0-9_]*=[A-Za-z0-9.:@/_-]+' || { echo "pins.env: not KEY=value: $l" >&2; exit 1; }
-  printf -- '--build-arg %s\n' "$l"
-done
+check=0
+if [ "${1-}" = --check ]; then check=1; shift; fi
+f=${1:-$(dirname "$0")/../pins.env}
+tab=$(printf '\t'); cr=$(printf '\r')
+grep -v -e '^#' -e '^$' "$f" > /dev/null || { echo "pins.env: no pins in $f" >&2; exit 1; }
+grep -v -e '^#' -e '^$' "$f" | {
+  bad=0 seen=' '
+  while IFS= read -r l; do
+    case $l in *"$cr"*|*"$tab"*|*' '*) echo "pins.env: not KEY=value: $l" >&2; exit 1;; esac
+    printf '%s\n' "$l" | grep -Eqx '[A-Z][A-Z0-9_]*=[A-Za-z0-9.:@/_-]+' || { echo "pins.env: not KEY=value: $l" >&2; exit 1; }
+    k=${l%%=*} v=${l#*=}
+    case $seen in *" $k "*) echo "pins.env: $k is set twice" >&2; exit 1;; esac
+    seen="$seen$k "
+    if [ $check = 0 ]; then printf -- '--build-arg %s\n' "$l"
+    elif got=$(printenv "$k") && [ "$got" != "$v" ]; then echo "pins: build arg $k=$got, but pins.env has $v" >&2; bad=1
+    fi
+  done
+  exit $bad
+}

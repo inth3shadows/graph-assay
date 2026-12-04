@@ -9,6 +9,7 @@ qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
 # The same pins the Docker reproduction uses (pins.env; docker/package-lock.json locks the npm tools).
 # shellcheck source=../pins.env
+"$qa/tools/pins-args" > /dev/null # refuses a line that is not KEY=value, before the shell reads it
 . "$qa/pins.env"
 SCIP_LINUX_AMD64_SHA256=$SCIP_SHA256
 TS=$SCIP_TYPESCRIPT_VERSION PY=$SCIP_PYTHON_VERSION SCIP=$SCIP_VERSION GO=$SCIP_GO_VERSION

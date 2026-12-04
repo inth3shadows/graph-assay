@@ -1,6 +1,6 @@
 # linux/amd64 only: the wheel lock and SCIP release checksums target that platform.
 # Every pin comes from pins.env as a build arg (#10):
-#   docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
+#   args=$(tools/pins-args) && docker build --platform linux/amd64 $args -t graph-assay-repro .
 # Each ARG is declared just before the step that uses it, so a changed pin rebuilds from that step on,
 # as a changed literal would; a build without the pins fails at the first one. TECHNICAL.md, "Docker reproduction".
 ARG PYTHON_IMAGE
@@ -68,9 +68,20 @@ COPY docker/crg-requirements.lock /opt/crg-requirements.lock
 RUN python3 -m venv /opt/subjects/code-review-graph/venv && \
     /opt/subjects/code-review-graph/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /opt/crg-requirements.lock
 
+# The image is what pins.env says: every build arg the Dockerfile took must equal its pin there, and the file
+# must parse (tools/pins-args --check), so the pins.env the manifest hashes is the one the image was built from.
+ARG PYTHON_IMAGE
+ARG GO_IMAGE
+ARG CGR_GO_IMAGE
+ARG NODE_IMAGE
+COPY pins.env tools/pins-args /opt/pins/
 # Not root (#10): uid 1000, or the caller's own with `docker run --user "$(id -u):$(id -g)"`, which writes
-# /results as the host user. HOME and the caches are under /tmp, writable by any uid; the image's tools and
-# this checkout stay root-owned and read-only to the run.
+# /results as the host user. HOME, the caches and /results (when nothing is mounted there) are writable by any
+# uid, and so are the directories of code-graph-rag's Go module cache, which the run adds each Go repo's modules
+# to; the image's tools and this checkout stay root-owned and read-only to the run.
+RUN /opt/pins/pins-args --check /opt/pins/pins.env && \
+    mkdir -p -m 1777 /tmp/home /tmp/cache /results && mkdir -p /opt/graph-assay && \
+    find "$CGQA_CGR_GOMODCACHE" -type d -exec chmod a+rwx {} +
 ENV HOME=/tmp/home XDG_CACHE_HOME=/tmp/cache
 USER 1000:1000
 WORKDIR /opt/graph-assay

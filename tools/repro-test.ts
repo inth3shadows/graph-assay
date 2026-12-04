@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readPins } from '../lib/pins.ts';
+import { PINS_FILE, readPins } from '../lib/pins.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
@@ -142,14 +142,25 @@ try{
   const pins=readPins();const df=fs.readFileSync(path.join(qa,'Dockerfile'),'utf8');
   // no commit (40 hex) or sha256 (64 hex) written anywhere else the reproduction reads its pins
   const readers=['Dockerfile','tools/setup.sh','tools/setup-oracle-tools.sh','tools/fetch-benchmarks.sh','tools/repro.ts'];
-  for(const f of readers){const lits=fs.readFileSync(path.join(qa,f),'utf8').match(/\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b/g)??[];assert.deepEqual(lits,[],`${f} writes a pin itself; put it in pins.env`);}
+  // (comment lines aside); nor any pin's value, nor a 7-character prefix of a commit or checksum, in any case;
+  // nor an assignment to a pin's name (round 1, A2)
+  const code=(f)=>fs.readFileSync(path.join(qa,f),'utf8').split('\n').filter((l)=>!/^\s*(#|\/\/)/.test(l)).join('\n');
+  for(const f of readers){const c=code(f);const lc=c.toLowerCase();
+   const lits=c.match(/(?<![0-9a-f])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9a-f])/gi)??[];assert.deepEqual(lits,[],`${f} writes a pin itself; put it in pins.env`);
+   for(const [k,v] of Object.entries(pins)){
+    for(const h of [v,...(v.match(/[0-9a-f]{40,64}/g)??[]).map((x)=>x.slice(0,7))])assert(!lc.includes(h.toLowerCase()),`${f} writes ${k}'s value (${h}) itself; read it from pins.env`);
+    assert(!new RegExp(`(^|[\\s;&|(])(export\\s+)?${k}=`,'m').test(c),`${f} assigns ${k}; only pins.env sets it`);}}
   // the Dockerfile's FROM lines take no literal image, and every ARG it declares is a pin
   for(const l of df.split('\n').filter((x)=>/^FROM\s/i.test(x)))assert.match(l,/^FROM --platform=linux\/amd64 \$\{[A-Z_]+\}( AS \w+)?$/,`Dockerfile: ${l}`);
   const args=[...df.matchAll(/^ARG ([A-Z0-9_]+)$/gm)].map((m)=>m[1]);assert(args.length>10,'Dockerfile declares its pins as ARGs');
   for(const a of args)assert(a in pins,`Dockerfile ARG ${a} is not in pins.env`);
+  // and each ARG is used, not only declared (round 1, A2)
+  const dfCode=code('Dockerfile').split('\n').filter((l)=>!/^ARG /.test(l)).join('\n');
+  for(const a of args)assert(new RegExp(`\\$\\{?${a}\\b`).test(dfCode),`Dockerfile declares ARG ${a} but never uses it`);
   // no pin unused: each is read by the Dockerfile, a script or repro.ts
-  const all=readers.map((f)=>fs.readFileSync(path.join(qa,f),'utf8')).join('\n');
-  for(const k of Object.keys(pins))assert(new RegExp(`\\b${k}\\b`).test(all),`pins.env ${k} is read by nothing`);
+  // a read is `$K`, `${K}` or `.K` in code, not a mention in a comment or an ARG declaration (round 1, P7, A2)
+  const all=readers.map(code).join('\n').split('\n').filter((l)=>!/^ARG /.test(l)).join('\n');
+  for(const k of Object.keys(pins))assert(new RegExp(`(\\$\\{?|\\.)${k}\\b`).test(all),`pins.env ${k} is read by nothing`);
   // tools/pins-args hands the Dockerfile exactly pins.env
   const r=spawnSync(path.join(qa,'tools','pins-args'),{encoding:'utf8'});assert.equal(r.status,0,r.stderr);
   assert.deepEqual(r.stdout.trim().split('\n'),Object.entries(pins).map(([k,v])=>`--build-arg ${k}=${v}`));
@@ -157,6 +168,17 @@ try{
   const lock=JSON.parse(fs.readFileSync(path.join(qa,'docker','package-lock.json'),'utf8')).packages;
   assert.equal(lock['node_modules/@sourcegraph/scip-typescript'].version,pins.SCIP_TYPESCRIPT_VERSION);assert.equal(lock['node_modules/@sourcegraph/scip-python'].version,pins.SCIP_PYTHON_VERSION);
   assert.match(fs.readFileSync(path.join(qa,'docker','requirements.lock'),'utf8'),new RegExp(`^code-graph-rag\\[treesitter-full\\]==${pins.CGR_VERSION.replace(/\./g,'\\.')} `,'m'));
+  // TECHNICAL.md's pin table documents the pins: every commit or sha256 in it is one of pins.env's (round 1, P6)
+  {const t=fs.readFileSync(path.join(qa,'TECHNICAL.md'),'utf8');const i=t.indexOf('| Component | Pin |');assert(i>0,'TECHNICAL.md pin table');
+   const table=t.slice(i,t.indexOf('\n\n',i));const vals=Object.values(pins).join(' ');
+   for(const h of table.match(/\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b/g)??[])assert(vals.includes(h),`TECHNICAL.md pin table has ${h}, which is not in pins.env`);}
+  // the build refuses a build arg that differs from pins.env, a duplicate key and a malformed line (round 1, P2, P3)
+  {const pa=path.join(qa,'tools','pins-args');const run=(args,env={})=>spawnSync(pa,args,{encoding:'utf8',env:{PATH:process.env.PATH,...env}});
+   assert.equal(run(['--check',PINS_FILE],{CODEGRAPH_COMMIT:pins.CODEGRAPH_COMMIT}).status,0);
+   const d=run(['--check',PINS_FILE],{CODEGRAPH_COMMIT:'0'.repeat(40)});assert.notEqual(d.status,0);assert.match(d.stderr,/build arg CODEGRAPH_COMMIT/);
+   const dup=path.join(tmp,'dup-pins.env');write(dup,'A=1\nA=2\n');assert.match(run(['--check',dup]).stderr,/set twice/);assert.throws(()=>readPins(dup),/set twice/);
+   const sp=path.join(tmp,'sp-pins.env');write(sp,'A=1\nB=x y\n');assert.notEqual(run([sp]).status,0);
+   const cr=path.join(tmp,'cr-pins.env');write(cr,'A=1\r\n');assert.notEqual(run([cr]).status,0);assert.throws(()=>readPins(cr),/not KEY=value/);}
   // the context the image is built from carries pins.env (repro.ts reads it there)
   assert(fs.existsSync(path.join(context,'pins.env')),'Docker context missing pins.env');
   // a malformed line is refused

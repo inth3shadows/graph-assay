@@ -65,6 +65,10 @@ for (const r of repos.filter((x) => x.setup === 'npm')) {
 const out = path.resolve(opts['--out']);
 if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`Output must be empty (prevents mixing runs): ${out}`);
 fs.mkdirSync(out, { recursive: true });
+// The image runs as uid 1000 (#10): an output dir it cannot write fails here, with the fix, not mid-run.
+try { fs.accessSync(out, fs.constants.W_OK); } catch {
+  throw new Error(`Output ${out} is not writable by uid ${process.getuid?.()}: run the image with --user "$(id -u):$(id -g)" so it writes as the owner of the mounted directory`);
+}
 for (const d of ['logs', 'work', 'scip', 't1', 't3']) fs.mkdirSync(path.join(out, d));
 const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_CACHE: path.join(out, 'scip'),
   PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };

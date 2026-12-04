@@ -169,7 +169,7 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `corpus/v2.txt` | v1's rows unchanged plus a `regression` split (effect, vscode at pinned commits): large TypeScript code bases for build-vs-build graph diffs only (`builds.ts --fetch <dest> corpus/v2.txt regression`). Never in the tables: they break v1's size rule and would dominate a micro average. |
 | `benchmarks/pycg.ts` | Indexes each PyCG micro-benchmark snippet and reports per-category recall (expected project edges present) and extra edges. `--subject` picks the tool; names map through definition spans, not qname format. Guessed edges (any provenance) never count as hits or extras; expected edges only a guess would satisfy are counted per category as `guessOnly` (SPEC §4). `PYCG_VERBOSE=1` also lists passing snippets. Fails closed: a category that matches no snippet, or an empty snippet set, exits 2 (naming the unknown categories); a snippet whose indexing failed (`ERROR`) exits 1 after writing the JSON; a snippet that scores below full recall (`FAIL`) is a measurement and exits 0. The JSON records `snippets`, the number run, so a partial run is visible. The JSON records the category filter as `only` (`[]` for a full run). |
 | `tools/fetch-benchmarks.sh` | Clones the third-party benchmarks at pinned commits into `~/.cache/graph-assay/oracle/bench/`. |
-| `pins.env`, `tools/pins-args`, `lib/pins.ts` | The reproduction's pins in one file (#10): base image digests, the Debian snapshot date, SCIP tool versions and checksums, the codegraph and PyCG commits, the code-graph-rag and codebase-memory-mcp versions and checksums. `KEY=value` lines only. The Dockerfile reads them as build args (`tools/pins-args` prints them); `tools/setup.sh`, `tools/setup-oracle-tools.sh` and `tools/fetch-benchmarks.sh` source the file; `tools/repro.ts` reads it with `lib/pins.ts` and hashes it into the manifest. `tools/repro-test.ts` fails when a commit or sha256 is written in any of those readers, when a Dockerfile `ARG` is not a pin, when a pin is read by nothing, and when the npm and code-graph-rag locks disagree with it. |
+| `pins.env`, `tools/pins-args`, `lib/pins.ts` | The reproduction's pins in one file (#10): base image digests, the Debian snapshot date, SCIP tool versions and checksums, the codegraph and PyCG commits, the code-graph-rag and codebase-memory-mcp versions and checksums. `KEY=value` lines only. The Dockerfile reads them as build args (`tools/pins-args` prints them, and `--check` makes the build refuse an arg that differs from the file); `tools/setup.sh`, `tools/setup-oracle-tools.sh` and `tools/fetch-benchmarks.sh` source the file; `tools/repro.ts` reads it with `lib/pins.ts` and hashes it into the manifest. `tools/repro-test.ts` fails when a commit or sha256 is written in any of those readers, when a Dockerfile `ARG` is not a pin, when a pin is read by nothing, and when the npm and code-graph-rag locks disagree with it. |
 
 ### Oracle buckets
 
@@ -405,7 +405,7 @@ this path. It covers the whole labelled sample whatever `--repo` selects. `--spl
 Run it from a clean clone (Linux amd64):
 
 ```sh
-docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
+args=$(tools/pins-args) && docker build --platform linux/amd64 $args -t graph-assay-repro .
 mkdir -p repro-results
 docker run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined \
   -v "$PWD/repro-results:/results" graph-assay-repro --split dev
@@ -422,7 +422,9 @@ policy blocks; hence `seccomp=unconfined`. No host credentials or Docker socket 
 The image runs as uid 1000, not root; `--user "$(id -u):$(id -g)"` runs it as you, so `/results`
 is written as your user. `HOME` and the caches are under `/tmp` in the container, writable by any uid;
 the tools and the checkout under `/opt` are root-owned and read-only to the run. A build without
-`$(tools/pins-args)` fails at its first `FROM`.
+the pins fails at its first `FROM`, and the build checks that every pin it took equals `pins.env`
+(`tools/pins-args --check`), so the `pins.env` a manifest hashes is the one the image was built from.
+A directory mounted at `/results` must be writable by the run's uid; the run says so up front if not.
 
 ## Maintenance Commands
 
