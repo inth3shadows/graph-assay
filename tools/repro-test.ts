@@ -148,8 +148,11 @@ try{
   for(const f of readers){const c=code(f);const lc=c.toLowerCase();
    const lits=c.match(/(?<![0-9a-f])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9a-f])/gi)??[];assert.deepEqual(lits,[],`${f} writes a pin itself; put it in pins.env`);
    for(const [k,v] of Object.entries(pins)){
-    for(const h of [v,...(v.match(/[0-9a-f]{40,64}/g)??[]).map((x)=>x.slice(0,7))])assert(!lc.includes(h.toLowerCase()),`${f} writes ${k}'s value (${h}) itself; read it from pins.env`);
-    assert(!new RegExp(`(^|[\\s;&|(])(export\\s+)?${k}=`,'m').test(c),`${f} assigns ${k}; only pins.env sets it`);}}
+    // a value on token boundaries (0.6.8 is not in 20.6.8: round 2, B8)
+    const esc=(x)=>x.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&');
+    for(const h of [v,...(v.match(/[0-9a-f]{40,64}/g)??[]).map((x)=>x.slice(0,7))])assert(!new RegExp(`(?<![\\w.])${esc(h.toLowerCase())}(?![\\w])`).test(lc),`${f} writes ${k}'s value (${h}) itself; read it from pins.env`);
+    // `K=`, `K+=`, `export K=`, `printf -v K`, `read ... K` (round 2, B7)
+    assert(!new RegExp(`(^|[\\s;&|(])(export\\s+)?${k}\\+?=|-v\\s+${k}\\b|\\bread\\b[^\\n]*\\b${k}\\b`,'m').test(c),`${f} assigns ${k}; only pins.env sets it`);}}
   // the Dockerfile's FROM lines take no literal image, and every ARG it declares is a pin
   for(const l of df.split('\n').filter((x)=>/^FROM\s/i.test(x)))assert.match(l,/^FROM --platform=linux\/amd64 \$\{[A-Z_]+\}( AS \w+)?$/,`Dockerfile: ${l}`);
   const args=[...df.matchAll(/^ARG ([A-Z0-9_]+)$/gm)].map((m)=>m[1]);assert(args.length>10,'Dockerfile declares its pins as ARGs');
@@ -178,7 +181,29 @@ try{
    const d=run(['--check',PINS_FILE],{CODEGRAPH_COMMIT:'0'.repeat(40)});assert.notEqual(d.status,0);assert.match(d.stderr,/build arg CODEGRAPH_COMMIT/);
    const dup=path.join(tmp,'dup-pins.env');write(dup,'A=1\nA=2\n');assert.match(run(['--check',dup]).stderr,/set twice/);assert.throws(()=>readPins(dup),/set twice/);
    const sp=path.join(tmp,'sp-pins.env');write(sp,'A=1\nB=x y\n');assert.notEqual(run([sp]).status,0);
-   const cr=path.join(tmp,'cr-pins.env');write(cr,'A=1\r\n');assert.notEqual(run([cr]).status,0);assert.throws(()=>readPins(cr),/not KEY=value/);}
+   const cr=path.join(tmp,'cr-pins.env');write(cr,'A=1\r\n');assert.notEqual(run([cr]).status,0);assert.throws(()=>readPins(cr),/not printable ASCII/);}
+  // the build checks its pins: COPY of both files, then the --check RUN, every pin ARG declared before it, and
+  // every FROM's ARG redeclared in the final stage, so the check sees it (round 2, C1)
+  {const ls=df.split('\n');const last=ls.findLastIndex((l)=>/^FROM\s/i.test(l));
+   const cp=ls.findIndex((l)=>l==='COPY pins.env tools/pins-args /opt/pins/');const ck=ls.findIndex((l)=>/^RUN \/opt\/pins\/pins-args --check \/opt\/pins\/pins\.env /.test(l));
+   assert(cp>last&&ck>cp,'Dockerfile: COPY pins.env tools/pins-args /opt/pins/, then RUN /opt/pins/pins-args --check, in the final stage');
+   ls.forEach((l,i)=>{if(/^ARG /.test(l))assert(i<ck,`Dockerfile: ${l} comes after the pins check, which then cannot see it`);});
+   // and each pin the Dockerfile uses is declared before its first use in that stage
+   for(const k of Object.keys(pins)){const use=ls.findIndex((l)=>!/^ARG /.test(l)&&new RegExp(`\\$\\{?${k}\\b`).test(l));if(use<0)continue;
+    const st=ls.slice(0,use+1).findLastIndex((l)=>/^FROM\s/i.test(l));const decl=ls.findIndex((l,i)=>l===`ARG ${k}`&&(i<use)&&(/^FROM\s/i.test(ls[use])?true:i>st));
+    assert(decl>=0,`Dockerfile uses ${k} without declaring ARG ${k} before it`);}
+   const fromArgs=ls.slice(0,last+1).flatMap((l)=>[.../\$\{([A-Z0-9_]+)\}/.exec(l)??[]].slice(1)).filter((x)=>/^FROM/i.test(ls.find((l)=>l.includes(`\${${x}}`))??''));
+   const stageArgs=new Set(ls.slice(last+1,ck).flatMap((l)=>[.../^ARG[ ]([A-Z0-9_]+)$/.exec(l)??[]].slice(1)));
+   assert(fromArgs.length===4,`FROM args: ${fromArgs}`);for(const a of fromArgs)assert(stageArgs.has(a),`Dockerfile: the final stage does not redeclare ARG ${a}, so the pins check never compares it`);}
+  // TECHNICAL.md's Docker reproduction section names every pin's value (versions and tags without their v or
+  // digest), so a bumped pin leaves no stale value there (round 2, B3)
+  {const t=fs.readFileSync(path.join(qa,'TECHNICAL.md'),'utf8');const i=t.indexOf('| Component | Pin |');const sec=t.slice(i,t.indexOf('\n## ',i));
+   for(const [k,v] of Object.entries(pins))for(const part of v.split('@'))assert(sec.includes(part.replace(/^v(?=\d)/,'').replace(/^[a-z]+:(?!.*sha256)/,'')),`TECHNICAL.md's Docker reproduction section does not name ${k} (${part})`);}
+  // a NUL or non-ASCII byte is refused before anything reads the file (round 2, B1)
+  {const pa=path.join(qa,'tools','pins-args');for(const [n,b] of [['nul','A=1\n$(id)\0\nB=2\n'],['ff','A=1\nB=$(id) # caf\xff\n']]){
+    const f=path.join(tmp,`${n}-pins.env`);fs.writeFileSync(f,Buffer.from(b,'latin1'));
+    const r=spawnSync(pa,[f],{encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C.UTF-8'}});assert.notEqual(r.status,0,`${n}: ${r.stdout}`);assert.match(r.stderr,/not printable ASCII/);
+    assert.throws(()=>readPins(f),/not printable ASCII/);}}
   // the context the image is built from carries pins.env (repro.ts reads it there)
   assert(fs.existsSync(path.join(context,'pins.env')),'Docker context missing pins.env');
   // a malformed line is refused

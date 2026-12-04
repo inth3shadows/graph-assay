@@ -45,7 +45,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 - `pins.env`: the reproduction's pins in one file (#10). The Dockerfile reads them as build args
-  (`args=$(tools/pins-args) && docker build --platform linux/amd64 $args …`; a build without them, or with one that differs from the file, fails), the setup
+  (`tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) …`; a build without them, or with one that differs from the file, fails), the setup
   scripts source it, and every manifest records its sha256. `tools/repro-test.ts` fails on a pin written
   anywhere else. No pin changed.
 - A fixture for colbymchenry/codegraph#3572: a local set by a method call on a const imported from another

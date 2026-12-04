@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Install the oracle's pinned SCIP tools into ORACLE_TOOLS (idempotent):
-#   scip-typescript 0.5.2 and scip-python 0.6.8 (npm), and the scip CLI v0.10.0
-#   (sourcegraph/scip release, sha256-checked) as $ORACLE_TOOLS/scip, and scip-go v0.2.8
+#   scip-typescript and scip-python (npm), and the scip CLI (sourcegraph/scip release,
+#   sha256-checked) as $ORACLE_TOOLS/scip, and scip-go, at pins.env's versions
 #   (go install, when `go` is on PATH) as $ORACLE_TOOLS/scip-go. scip-java runs from its Docker image.
 # Usage: tools/setup-oracle-tools.sh      Env: ORACLE_TOOLS (default: lib/config.ts tools)
 set -euo pipefail
 qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
 # The same pins the Docker reproduction uses (pins.env; docker/package-lock.json locks the npm tools).
-# shellcheck source=../pins.env
 "$qa/tools/pins-args" > /dev/null # refuses a line that is not KEY=value, before the shell reads it
+# shellcheck source=../pins.env
 . "$qa/pins.env"
 SCIP_LINUX_AMD64_SHA256=$SCIP_SHA256
 TS=$SCIP_TYPESCRIPT_VERSION PY=$SCIP_PYTHON_VERSION SCIP=$SCIP_VERSION GO=$SCIP_GO_VERSION

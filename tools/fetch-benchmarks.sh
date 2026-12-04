@@ -4,9 +4,9 @@
 #   pycg  PyCG micro-benchmark (Apache-2.0), scored by benchmarks/pycg.ts
 # The checkouts are data: nothing in them is run.
 set -euo pipefail
-# shellcheck source=../pins.env
 qa=$(cd "$(dirname "$0")/.." && pwd)
 "$qa/tools/pins-args" > /dev/null # refuses a line that is not KEY=value, before the shell reads it
+# shellcheck source=../pins.env
 . "$qa/pins.env"
 bench=${XDG_CACHE_HOME:-$HOME/.cache}/graph-assay/oracle/bench
 mkdir -p "$bench"

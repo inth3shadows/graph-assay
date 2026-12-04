@@ -11,8 +11,8 @@
 set -euo pipefail
 qa=$(cd "$(dirname "$0")/.." && pwd)
 # The reproduction's pins (codegraph commit, code-graph-rag and codebase-memory-mcp versions and checksum)
-# shellcheck source=../pins.env
 "$qa/tools/pins-args" > /dev/null # refuses a line that is not KEY=value, before the shell reads it
+# shellcheck source=../pins.env
 . "$qa/pins.env"
 cg=$CODEGRAPH_COMMIT do_cg=1 do_cgr=1 do_cbm=1 do_crg=1 do_scip=1 do_sandbox=1 dry=0 unlocked=0
 py=python3; [ -x /usr/bin/python3.12 ] && py=/usr/bin/python3.12

@@ -405,7 +405,7 @@ this path. It covers the whole labelled sample whatever `--repo` selects. `--spl
 Run it from a clean clone (Linux amd64):
 
 ```sh
-args=$(tools/pins-args) && docker build --platform linux/amd64 $args -t graph-assay-repro .
+tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
 mkdir -p repro-results
 docker run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined \
   -v "$PWD/repro-results:/results" graph-assay-repro --split dev

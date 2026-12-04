@@ -63,11 +63,16 @@ for (const r of repos.filter((x) => x.setup === 'npm')) {
     throw new Error(`The frozen npm lock for ${r.name} is not a valid package-lock: it needs lockfileVersion 2 or 3 and a non-empty packages map: ${f}`);
 }
 const out = path.resolve(opts['--out']);
-if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`Output must be empty (prevents mixing runs): ${out}`);
-fs.mkdirSync(out, { recursive: true });
-// The image runs as uid 1000 (#10): an output dir it cannot write fails here, with the fix, not mid-run.
-try { fs.accessSync(out, fs.constants.W_OK); } catch {
-  throw new Error(`Output ${out} is not writable by uid ${process.getuid?.()}: run the image with --user "$(id -u):$(id -g)" so it writes as the owner of the mounted directory`);
+// The image runs as uid 1000 (#10): an output dir it cannot read, create or write fails here, with the fix, not
+// mid-run. Nothing is writable at /results unless a host directory is mounted there, so a run that forgot the
+// mount fails too, instead of writing into a container --rm deletes (round 2, B4, B5).
+try {
+  if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`Output must be empty (prevents mixing runs): ${out}`);
+  fs.mkdirSync(out, { recursive: true });
+  fs.accessSync(out, fs.constants.W_OK);
+} catch (e) {
+  if ((e as NodeJS.ErrnoException).code !== 'EACCES') throw e;
+  throw new Error(`Output ${out} is not writable by uid ${process.getuid?.()}: mount a host directory there (-v "$PWD/repro-results:/results") and run the image with --user "$(id -u):$(id -g)", so it writes as that directory's owner`);
 }
 for (const d of ['logs', 'work', 'scip', 't1', 't3']) fs.mkdirSync(path.join(out, d));
 const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_CACHE: path.join(out, 'scip'),

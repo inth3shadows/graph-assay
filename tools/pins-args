@@ -1,6 +1,6 @@
 #!/bin/sh
 # Print pins.env as docker build arguments, one `--build-arg KEY=value` per pin:
-#   args=$(tools/pins-args) && docker build --platform linux/amd64 $args -t graph-assay-repro .
+#   tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
 # Refuses a line that is not KEY=value with a plain value, so nothing in pins.env reaches the shell.
 # --check [file]: in the image build, fail unless the file parses and every pin set in the environment (the
 # build args the Dockerfile declared) equals its value in the file.
@@ -9,8 +9,13 @@ check=0
 if [ "${1-}" = --check ]; then check=1; shift; fi
 f=${1:-$(dirname "$0")/../pins.env}
 tab=$(printf '\t'); cr=$(printf '\r')
-grep -v -e '^#' -e '^$' "$f" > /dev/null || { echo "pins.env: no pins in $f" >&2; exit 1; }
-grep -v -e '^#' -e '^$' "$f" | {
+export LC_ALL=C
+# printable ASCII and newlines only, before any grep reads it: a NUL or a non-ASCII byte makes grep treat the
+# file as binary and skip its lines, which the shell sourcing it would still run (round 2, B1)
+[ -r "$f" ] || { echo "pins.env: cannot read $f" >&2; exit 1; }
+[ "$(tr -d '\n -~' < "$f" | wc -c)" -eq 0 ] || { echo "pins.env: $f holds a byte that is not printable ASCII" >&2; exit 1; }
+grep -a -v -e '^#' -e '^$' "$f" > /dev/null || { echo "pins.env: no pins in $f" >&2; exit 1; }
+grep -a -v -e '^#' -e '^$' "$f" | {
   bad=0 seen=' '
   while IFS= read -r l; do
     case $l in *"$cr"*|*"$tab"*|*' '*) echo "pins.env: not KEY=value: $l" >&2; exit 1;; esac
