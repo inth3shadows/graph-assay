@@ -6,16 +6,19 @@ codegraph's regression set and the input of the canonical replay.
 
     node fixtures/replay.mts --subject code-graph-rag --root fixtures/cgr-candidates default
 
-| fixture | triage shape | sites | 0.5.0 | main cbbef181 | 0.7.1 | upstream |
-|---|---|---|---|---|---|---|
-| `cgr1-ts-type-member-node` | #1 `missing\|target-not-a-node\|ts\|term@decl` (ky) | 881 | GUESSED | GUESSED | GUESSED | vitali87/code-graph-rag#3603 |
-| `cgr2-ts-factory-const-by-name` | #2 `missing\|wrong-edge\|ts\|term` (ky) | 697 | GUESSED | GUESSED | GUESSED | vitali87/code-graph-rag#3604 |
-| `../oracle-candidates/g1-go-new-receiver` | #3 `missing\|no-ref\|go\|method>method` (mux) | 232 | CHANGED | CHANGED | CHANGED | vitali87/code-graph-rag#2893 |
-| `cgr3-py-nested-call-duplicated` | pair track: click `version_option -> echo` | - | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2688 |
-| `cgr4-py-function-arg-as-call` | pair track: click `test_* -> cli` (184 pairs) | - | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2689 |
+| fixture | triage shape | sites | 0.5.0 | main cbbef181 | 0.7.1 | 0.7.180, Go checker on | upstream |
+|---|---|---|---|---|---|---|---|
+| `cgr1-ts-type-member-node` | #1 `missing\|target-not-a-node\|ts\|term@decl` (ky) | 881 | GUESSED | GUESSED | GUESSED | GUESSED | vitali87/code-graph-rag#3603 |
+| `cgr2-ts-factory-const-by-name` | #2 `missing\|wrong-edge\|ts\|term` (ky) | 697 | GUESSED | GUESSED | GUESSED | GUESSED | vitali87/code-graph-rag#3604 |
+| `../oracle-candidates/g1-go-new-receiver` | #3 `missing\|no-ref\|go\|method>method` (mux) | 232 | CHANGED | CHANGED | CHANGED | FIXED | vitali87/code-graph-rag#2893 |
+| `cgr3-py-nested-call-duplicated` | pair track: click `version_option -> echo` | - | BROKEN | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2688 |
+| `cgr4-py-function-arg-as-call` | pair track: click `test_* -> cli` (184 pairs) | - | BROKEN | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2689 |
 
 Most of ky's 697 #2 sites are the case where cgr's edge reaches the right body: `createInstance` returns an inner function that happens to be named `ky`. The fixture pins the case where the name match picks the wrong function.
 
-#3 reuses the codegraph fixture, whose `right` edge code-graph-rag never produces (CHANGED).
+#3 reuses the codegraph fixture. code-graph-rag 0.7.1 and 0.7.180 produce its `right` edge only with their Go type
+checker on (CHANGED without it, FIXED with it); 0.5.0 and cbbef181 were not run with the checker. The 0.7.180 column was
+replayed in the reproduction image with the checker on; the earlier columns ran without it, and 0.7.1 replayed with the
+checker on (in its own image at `fd05dcd`) is FIXED too, so the move is the checker's, not the build's.
 GUESSED means the wrong edge is present, but only as an edge that code-graph-rag labels `heuristic`. The
 canonical ky edges are heuristic as well.
