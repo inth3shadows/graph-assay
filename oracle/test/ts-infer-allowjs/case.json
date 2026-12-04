@@ -1,0 +1,9 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "expect": [
+  { "at": "app.js:5", "name": "add", "key": "ok|calls" },
+  { "at": "app.js:6", "name": "normalize", "key": "ok|calls" },
+  { "at": "util.js:9", "name": "normalize", "key": "ok|calls" }
+ ]
+}
