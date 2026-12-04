@@ -6,6 +6,9 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Tables: call-site precision by resolution tier (`resolvedBy`, e.g. code-review-graph's EXTRACTED / INFERRED) per subject and repo, with scored, ok and wrong counts, in `tables.md` and `tables.json` (#109). A reported breakdown only: no average, score or rule changes, and subjects that record no tier print nothing new.
+
 ### Security
 - The Docker reproduction runs as uid 1000, not root (#10). `docker run --user "$(id -u):$(id -g)"`
   writes the results as your user; the image's tools stay root-owned and read-only to the run.

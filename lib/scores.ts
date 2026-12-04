@@ -20,6 +20,23 @@ export function forward(j: ForwardResult) {
   return { ...c, skipped: Object.values(j.skipped ?? {}).reduce((a, b) => a + b, 0), skippedBy: j.skipped ?? {},
     strict: [c.match, c.match + c.tol + c.mismatch + c.noise], tolerant: [c.match + c.tol, c.match + c.tol + c.mismatch] };
 }
+/** Call-site precision by the subject's recorded resolution tier (snapshot `resolvedBy`), from the third
+ * segment of each forward bucket key (`verdict|kind|resolvedBy[|...]`, `-` when the edge records none).
+ * A reported breakdown only: scored/ok/wrong use the same buckets as `forward().strict`, so the tiers sum
+ * to it. Null when no scored edge records a tier. */
+export function forwardTiers(j: ForwardResult) {
+  const t: Record<string, { scored: number; ok: number; wrong: number }> = {};
+  for (const [k, v] of Object.entries(j.buckets)) {
+    const key = `${k}|`;
+    const scored = STRICT_OK.test(key) || TOL_OK.test(key) || MISMATCH.test(key) || NOISE.test(key);
+    const tier = k.split('|')[2];
+    if (!scored || tier === undefined) continue;
+    const x = (t[tier] ??= { scored: 0, ok: 0, wrong: 0 });
+    x.scored += v;
+    if (STRICT_OK.test(key)) x.ok += v; else if (MISMATCH.test(key)) x.wrong += v;
+  }
+  return Object.keys(t).some((k) => k !== '-') ? t : null;
+}
 const CAUSES = new Set(['found', 'found-heuristic-only', 'found-other-line', 'receiver-fallback', 'wrong-edge',
   'unresolved-ref', 'no-ref', 'target-not-a-node', 'file-not-indexed', 'target-file-not-indexed']);
 export function missing(j: MissingResult) {

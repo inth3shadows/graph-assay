@@ -40,7 +40,7 @@ import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
 import { SUBJECT_NAMES, TAG, workSuffix, parseSubjects } from '../lib/subjects/names.ts';
 import { recordedAdapterHash } from '../lib/provenance.ts';
-import { forward, missing, pairs } from '../lib/scores.ts';
+import { forward, forwardTiers, missing, pairs } from '../lib/scores.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { DIAGNOSTIC_FLOOR, MIN_STRATUM_LABELS, MIN_STRATUM_WEIGHT, noiseGate } from '../labels/score.ts';
 import { stratumCounts, type StratumCount } from '../labels/strata.ts';
@@ -107,7 +107,7 @@ for (const [subj, { sfx }] of Object.entries<any>(SUBJECTS)) {
     rows.push({ repo: r.name, language: r.language, spec: [fwd.spec ?? null, miss.spec ?? null],
       // SPEC §3: a subject without site lines has no call-site score (its edges are `skipped: no-site-line`)
       siteLines: fwd.siteLines ?? miss.siteLines ?? null,
-      adapters: { forward: recordedAdapterHash(fwd), missing: recordedAdapterHash(miss) }, fwd: forward(fwd), miss: missing(miss), pairs: pairs(miss),
+      adapters: { forward: recordedAdapterHash(fwd), missing: recordedAdapterHash(miss) }, fwd: forward(fwd), ...(forwardTiers(fwd) ? { tiers: forwardTiers(fwd) } : {}), miss: missing(miss), pairs: pairs(miss),
       // SPEC §8: a failed subject run is scored (recall 0 against the oracle's denominator; precision 0/0, left out)
       failed: fwd.subjectFailed ?? miss.subjectFailed ?? null,
       waterfall: miss.waterfall ?? fwd.waterfall ?? null, missSkipped: miss.skipped ?? {},
@@ -268,6 +268,15 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
     const scored = f.strict[1];
     md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${x.language}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${scored + f.unaligned + f.skipped} | ${guessed} / ${f.skipped - guessed} | ${f.unaligned} | ${scored} | ${pct(ratio(f.strict))} | ${x.miss.total} | ${pct(ratio(x.miss.strict))} | ${x.miss.guessOnly} | ${x.miss.decl[1] ? `${x.miss.decl[0]}/${x.miss.decl[1]}` : '-'} | ${x.miss.decorators ? `${x.miss.decorators[0]}/${x.miss.decorators[1]}` : 'unknown (legacy)'} | ${x.indexSeconds ?? '-'} | ${x.peakMB ?? '-'} |`);
   }
+}
+// Reported breakdown only (#109): call-site precision by the resolution tier a subject's snapshot edges record
+// (`resolvedBy`), per repo. Changes no average; a subject with no tier on any scored edge adds no row.
+{
+  const tierRows = Object.entries<any>(result.subjects).flatMap(([s, { rows }]) => rows.filter((x) => x.tiers && !x.failed).flatMap((x) =>
+    Object.entries<any>(x.tiers).sort(([a], [b]) => a.localeCompare(b)).map(([tier, c]) => `| ${s} | ${x.repo} | ${tier === '-' ? '(none recorded)' : tier} | ${c.scored} | ${c.ok} | ${c.wrong} | ${pct(c.scored ? c.ok / c.scored : NaN)} |`)));
+  if (tierRows.length) md.push('', '## Call-site precision by resolution tier', '',
+    'Reported only, for subjects whose snapshot edges record a tier (`resolvedBy`); no average, score or skipped-edge rule uses it. Scored, ok and precision are strict (SPEC §3-§5), so a repo\'s tiers sum to its scored count above; wrong counts mismatches, and the rest of scored is tolerant matches and noise verdicts.', '',
+    '| subject | repo | tier | scored | ok | wrong | precision strict |', '|---|---|---|---|---|---|---|', ...tierRows);
 }
 // SPEC §7 file steps (files in corpus after exclusions -> supported language -> indexed by the subject
 // -> indexed by the oracle), then the missing direction's units: SCIP call sites skipped by rule and scored.

@@ -20,7 +20,7 @@ const repos = readRepos(undefined, 'dev').map((r) => r.name);
 
 const PAIRS = (o?) => ({ oracle: 10, subject: 9, matched: 8, guessOnly: 0, subjectOnly: { oracleDisagrees: 1, oracleSilent: 3 }, skipped: 0,
   decorators: { total: 0, found: 0 }, unmappedEdges: { caller: 2, target: 1 }, skippedEdges: { 'skip-framework-self-site': 4 }, callerRanges: { enclosing: 5, braces: 0 }, unitsAtFileLevel: 1, ...o });
-function fabricate(work, { failed = null, missingDir = null, noPairs = null, spec = SPEC_VERSION, noScored = null, noLines = null, sfxs = ['', '-code-graph-rag'], sites = false, bareSites = null, noMissSites = null, noScip = null, missFailed = null } = {}) {
+function fabricate(work, { failed = null, missingDir = null, noPairs = null, spec = SPEC_VERSION, noScored = null, noLines = null, sfxs = ['', '-code-graph-rag'], tiered = null, sites = false, bareSites = null, noMissSites = null, noScip = null, missFailed = null } = {}) {
   fs.rmSync(work, { recursive: true, force: true });
   for (const r of repos) {
     for (const sfx of sfxs) {
@@ -38,7 +38,7 @@ function fabricate(work, { failed = null, missingDir = null, noPairs = null, spe
           { site: 'a.x:4', name: 'f', key: sfx ? 'wrong-target|calls' : 'ok|calls', scip: 's#' }];
         const missSites = sfx ? [] : [{ site: 'a.x:3', name: 'f', key: 'missing|no-ref|x', scip: 's#' }];
         if (r === noScip) for (const x of [...fwdSites, ...missSites]) delete x.scip;
-        write(path.join(dir, 'out.json'), { buckets: `${r}${sfx}` === noScored ? {} : { 'ok|calls': 9, 'wrong-target|calls|-|method>method': 1 }, skipped: {}, spec, siteLines: lines, ...(sites && `${r}${sfx}` !== bareSites ? { sites: fwdSites } : {}) });
+        write(path.join(dir, 'out.json'), { buckets: `${r}${sfx}` === noScored ? {} : `${r}${sfx}` === tiered ? { 'ok|calls|EXTRACTED': 6, 'ok|calls|INFERRED': 1, 'ok-other-column|calls|INFERRED': 1, 'wrong-target|calls|INFERRED|method>method': 2, 'no-scip-ref|calls|INFERRED|method>-': 4 } : { 'ok|calls': 9, 'wrong-target|calls|-|method>method': 1 }, skipped: {}, spec, siteLines: lines, ...(sites && `${r}${sfx}` !== bareSites ? { sites: fwdSites } : {}) });
         write(path.join(dir, 'out-missing.json'), { buckets: { 'missing|found|py|method': 8, 'missing|no-ref|py|method': 2 }, decorators: { total: 0, causes: {} },
           skipped: { 'corpus-exclude': 1 }, waterfall: { filesInCorpus: 7, excluded: 2, supportedLanguage: 5, indexedBySubject: 4, indexedByOracle: 5 },
           ...(`${r}${sfx}` === noPairs ? {} : { pairs: PAIRS() }), spec, siteLines: lines, ...(`${r}${sfx}` === missFailed ? { subjectFailed: 'timeout' } : {}), ...(sites && ![bareSites, noMissSites].includes(`${r}${sfx}`) ? { sites: missSites } : {}) });
@@ -133,6 +133,19 @@ try {
     assert.equal(cgr.agg['recall strict'].micro, 0.8);
     assert.ok(Math.abs(cgr.agg['pair recall'].micro - 0.8) < 1e-12);
     assert.match(md, /code-graph-rag records no site lines/);
+  });
+  check('a subject whose edges record a resolution tier gets a per-tier breakdown; others print nothing new (#109)', () => {
+    fabricate(work, { tiered: `${repos[0]}-code-graph-rag` });
+    const { json, md } = tables(work);
+    assert.deepEqual(json.subjects['code-graph-rag'].rows[0].tiers, { EXTRACTED: { scored: 6, ok: 6, wrong: 0 }, INFERRED: { scored: 4, ok: 1, wrong: 2 } });
+    assert.ok(json.subjects.codegraph.rows.every((x) => !('tiers' in x)));
+    assert.ok(json.subjects['code-graph-rag'].rows.slice(1).every((x) => !('tiers' in x)));
+    assert.match(md, /## Call-site precision by resolution tier/);
+    assert.match(md, new RegExp(`\\| code-graph-rag \\| ${repos[0]} \\| INFERRED \\| 4 \\| 1 \\| 2 \\| 25\\.0% \\|`));
+    assert.equal((md.match(/^\| code-graph-rag \| \S+ \| (EXTRACTED|INFERRED) \|/gm) ?? []).length, 2);
+    assert.equal(json.subjects['code-graph-rag'].agg['precision strict'].micro > 0, true);
+    fabricate(work);
+    assert.doesNotMatch(tables(work).md, /resolution tier/);
   });
   check('every subject with work dirs is tabled; --subjects narrows the set', () => {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-code-review-graph'] });
