@@ -14,6 +14,7 @@ Read [README.md](README.md) for what graph-assay is and [TECHNICAL.md](TECHNICAL
 ## Do not change without a deliberate version step
 
 - `SPEC.md` semantics: bump `SPEC_VERSION` in `lib/spec.ts` and SPEC.md together (`lib/spec-test.ts`).
+- `corpus/v3.txt`: preregistered (#108); the reproduction does not read it yet.
 - `corpus/v1.txt`, `corpus/v2.txt`: preregistered; their sha256 is recorded in reproduction manifests.
 - `labels/protocol.json` and the files it pins: `node labels/protocol.ts` must exit 0; `--update` makes
   a new protocol.

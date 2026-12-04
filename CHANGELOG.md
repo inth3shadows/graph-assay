@@ -44,6 +44,9 @@ All notable changes to this project are recorded here. The format follows
   Every cached SCIP index is re-made once, since `scip-python.sh` is part of the cache key.
 
 ### Added
+- Corpus v3 (`corpus/v3.txt`, #108), preregistered before any of its held-out repositories was cloned or
+  indexed: v1's dev rows, and nine new held-out repositories (Python: urllib3, falcon, typer; Go: resty, urfave/cli,
+  echo; JavaScript: superagent, find-my-way, koa). The header records the screening and the rejects.
 - `pins.env`: the reproduction's pins in one file (#10). The Dockerfile reads them as build args
   (`tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) …`; a build without them, or with one that differs from the file, fails), the setup
   scripts read single pins from it with `tools/pins-args --get` (nothing sources it), and every manifest records its sha256. `tools/repro-test.ts` fails on a pin written
