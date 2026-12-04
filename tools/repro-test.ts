@@ -202,6 +202,18 @@ try{
   // the context the image is built from carries pins.env (repro.ts reads it there)
   assert(fs.existsSync(path.join(context,'pins.env')),'Docker context missing pins.env');
  });
+ check('Docker: the image runs as uid 1000 and git trusts its codegraph checkout, so the manifest names the commit (#10, #133)',()=>{
+  const ls=fs.readFileSync(path.join(qa,'Dockerfile'),'utf8').split('\n').filter((l)=>!l.startsWith('#'));
+  const last=ls.findLastIndex((l)=>/^FROM\s/i.test(l));const user=ls.indexOf('USER 1000:1000');
+  assert(user>last,'Dockerfile: the final stage runs as USER 1000:1000');
+  // the checkout stays root-owned, and git refuses another user's repository: without this, a non-root run
+  // records versions.codegraph null (lib/subjects/codegraph.ts version())
+  const safe=ls.findIndex((l)=>/^\s*(RUN\s+)?git config --system --add safe\.directory \/opt\/codegraph\s*(&&|$)/.test(l));
+  assert(safe>last&&safe<user,'Dockerfile: the final stage runs `git config --system --add safe.directory /opt/codegraph` before USER');
+  assert(ls.some((l)=>l.includes('git init -q /opt/codegraph')),'Dockerfile: codegraph is checked out at /opt/codegraph');
+  // and the build the adapter asks git about lies in that checkout (lib/subjects/codegraph.ts version())
+  assert(ls.some((l)=>/^\s*(ENV\s+)?CODEGRAPH_BUILD=\/opt\/codegraph\//.test(l)),'Dockerfile: CODEGRAPH_BUILD lies under /opt/codegraph/, the directory git trusts');
+ });
  check('Docker runtime context includes T3 imports and executes the actual tables CLI',()=>{
   // Every script tools/repro.ts runs in the image, and the package.json markers that make its .ts load as ES modules (#35 review G2).
   for(const f of ['bench/robustness.ts','bench/tables.ts','metamorphic/run.ts','metamorphic/relations.ts','fixtures/replay.mts','benchmarks/pycg.ts','differential/builds.ts','differential/modes.ts','oracle/oracle.ts','oracle/run.sh',

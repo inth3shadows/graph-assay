@@ -341,6 +341,9 @@ All notable changes to this project are recorded here. The format follows
   Dependabot advisories cover. The case is only indexed, never installed or run; nothing else reads the version.
 
 ### Fixed
+- A non-root run of the Docker reproduction recorded `versions.codegraph: null` in its manifest: git refused the
+  root-owned `/opt/codegraph` checkout ("dubious ownership"). The image now trusts that checkout for every uid, and
+  `tools/repro-test.ts` checks it (#133).
 - The canary annotates Kotlin and Swift sources. The reproduction's codegraph replay failed on `pr-3132` and `pr-3206`,
   which hold nothing else. A test now checks that every committed fixture can be annotated.
 - **SPEC v7.0** (major: it moves published numbers). Recall and the function-pair track count an edge to the
