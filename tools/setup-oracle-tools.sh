@@ -8,11 +8,13 @@ set -euo pipefail
 qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
 # The same pins the Docker reproduction uses (pins.env; docker/package-lock.json locks the npm tools).
-"$qa/tools/pins-args" > /dev/null # refuses a line that is not KEY=value, before the shell reads it
-# shellcheck source=../pins.env
-. "$qa/pins.env"
-SCIP_LINUX_AMD64_SHA256=$SCIP_SHA256
-TS=$SCIP_TYPESCRIPT_VERSION PY=$SCIP_PYTHON_VERSION SCIP=$SCIP_VERSION GO=$SCIP_GO_VERSION
+# read one by one: nothing in pins.env is sourced
+pin() { "$qa/tools/pins-args" --get "$1"; }
+SCIP_LINUX_AMD64_SHA256=$(pin SCIP_SHA256)
+TS=$(pin SCIP_TYPESCRIPT_VERSION)
+PY=$(pin SCIP_PYTHON_VERSION)
+SCIP=$(pin SCIP_VERSION)
+GO=$(pin SCIP_GO_VERSION)
 mkdir -p "$tools"; cd "$tools"
 [ -f package.json ] || echo '{"name":"graph-assay-oracle-tools","private":true}' > package.json
 have() { node -p "try{require('./node_modules/@sourcegraph/$1/package.json').version}catch{''}"; }

@@ -1,31 +1,37 @@
 #!/bin/sh
-# Print pins.env as docker build arguments, one `--build-arg KEY=value` per pin:
-#   tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
-# Refuses a line that is not KEY=value with a plain value, so nothing in pins.env reaches the shell.
-# --check [file]: in the image build, fail unless the file parses and every pin set in the environment (the
-# build args the Dockerfile declared) equals its value in the file.
+# The reproduction's pins (pins.env), read without a shell ever sourcing the file (#10):
+#   tools/pins-args                 one `--build-arg KEY=value` per pin, for the image build:
+#     tools/pins-args > /dev/null && docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
+#   tools/pins-args --get KEY       KEY's value (the setup scripts: v=$("$qa/tools/pins-args" --get KEY))
+#   tools/pins-args --check [file]  in the image build: fail unless every pin set in the environment (the build
+#                                   args the Dockerfile declared) equals its value in the file
+# Every mode first refuses the whole file unless it is printable ASCII and every other line is KEY=value
+# with a plain value ([A-Za-z0-9.:@/_-]), each KEY once.
 set -eu
-check=0
-if [ "${1-}" = --check ]; then check=1; shift; fi
+mode=args key=
+case ${1-} in
+  --check) mode=check; shift;;
+  --get) [ $# -ge 2 ] || { echo "usage: pins-args --get KEY [file]" >&2; exit 2; }; mode=get key=$2; shift 2;;
+esac
 f=${1:-$(dirname "$0")/../pins.env}
-tab=$(printf '\t'); cr=$(printf '\r')
 export LC_ALL=C
-# printable ASCII and newlines only, before any grep reads it: a NUL or a non-ASCII byte makes grep treat the
-# file as binary and skip its lines, which the shell sourcing it would still run (round 2, B1)
 [ -r "$f" ] || { echo "pins.env: cannot read $f" >&2; exit 1; }
+# a NUL or a non-ASCII byte makes grep treat the file as binary and skip its lines (round 2, B1)
 [ "$(tr -d '\n -~' < "$f" | wc -c)" -eq 0 ] || { echo "pins.env: $f holds a byte that is not printable ASCII" >&2; exit 1; }
 grep -a -v -e '^#' -e '^$' "$f" > /dev/null || { echo "pins.env: no pins in $f" >&2; exit 1; }
 grep -a -v -e '^#' -e '^$' "$f" | {
-  bad=0 seen=' '
+  bad=0 seen=' ' found=0
   while IFS= read -r l; do
-    case $l in *"$cr"*|*"$tab"*|*' '*) echo "pins.env: not KEY=value: $l" >&2; exit 1;; esac
     printf '%s\n' "$l" | grep -Eqx '[A-Z][A-Z0-9_]*=[A-Za-z0-9.:@/_-]+' || { echo "pins.env: not KEY=value: $l" >&2; exit 1; }
     k=${l%%=*} v=${l#*=}
     case $seen in *" $k "*) echo "pins.env: $k is set twice" >&2; exit 1;; esac
     seen="$seen$k "
-    if [ $check = 0 ]; then printf -- '--build-arg %s\n' "$l"
-    elif got=$(printenv "$k") && [ "$got" != "$v" ]; then echo "pins: build arg $k=$got, but pins.env has $v" >&2; bad=1
-    fi
+    case $mode in
+      args) printf -- '--build-arg %s\n' "$l";;
+      get) [ "$k" != "$key" ] || { out=$v; found=1; };;
+      check) if got=$(printenv "$k") && [ "$got" != "$v" ]; then echo "pins: build arg $k=$got, but pins.env has $v" >&2; bad=1; fi;;
+    esac
   done
+  if [ $mode = get ]; then [ $found = 1 ] || { echo "pins.env: no pin $key" >&2; exit 1; }; printf '%s\n' "$out"; fi
   exit $bad
 }

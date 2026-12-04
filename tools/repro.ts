@@ -71,8 +71,8 @@ try {
   fs.mkdirSync(out, { recursive: true });
   fs.accessSync(out, fs.constants.W_OK);
 } catch (e) {
-  if ((e as NodeJS.ErrnoException).code !== 'EACCES') throw e;
-  throw new Error(`Output ${out} is not writable by uid ${process.getuid?.()}: mount a host directory there (-v "$PWD/repro-results:/results") and run the image with --user "$(id -u):$(id -g)", so it writes as that directory's owner`);
+  if (!['EACCES', 'EPERM', 'EROFS'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+  throw new Error(`Output ${out} is not writable by uid ${process.getuid?.()} (${(e as NodeJS.ErrnoException).code}): bind-mount a writable host directory at ${out} (-v "$PWD/repro-results:${out}") and run the image with --user "$(id -u):$(id -g)", so it writes as that directory's owner`);
 }
 for (const d of ['logs', 'work', 'scip', 't1', 't3']) fs.mkdirSync(path.join(out, d));
 const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_CACHE: path.join(out, 'scip'),
