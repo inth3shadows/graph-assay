@@ -45,7 +45,7 @@
    "sig": "m1-py-super:fixed:FIXED"
   },
   "3225": {
-   "head": "fed926f0f986c141396407bdcfe574843bd60d3a",
+   "head": "d72f997b61565a21c798cc7b43821d39ad0bd8d8",
    "sig": ""
   },
   "3262": {
@@ -53,7 +53,7 @@
    "sig": "pr-3262:fixed:FIXED"
   },
   "3346": {
-   "head": "28ed93d8ac727da4265d794586147314bcaf990d",
+   "head": "22c67e443b78e822e65b6172a7f319ce43d0733e",
    "sig": ""
   },
   "3376": {
@@ -96,14 +96,6 @@
    "head": "325becaf0eb14170ffce6559d8184641151d5eea",
    "sig": ""
   },
-  "3499": {
-   "head": "c9761d901aecfeddd71271b18b10766ec7aabca7",
-   "sig": "issue-3444:fixed:FIXED"
-  },
-  "3500": {
-   "head": "46c328b2bd2199b308603cc65269d27e1478dd79",
-   "sig": "issue-3443:changed:CHANGED:missing destructured -calls-> scene.ts:Scene::mutateElement; plain -calls-> scene.ts:Scene::mutateElement"
-  },
   "3509": {
    "head": "33fbe641aa50c9f354e6b1ab2a1150827aa0328b",
    "sig": ""
@@ -125,11 +117,11 @@
    "sig": ""
   },
   "3583": {
-   "head": "a4399fb1942533225e365ab01580c73b4090fbb6",
+   "head": "13922d224d2c9b2f65c10592003f4706105fb54b",
    "sig": ""
   },
   "3584": {
-   "head": "fe3ea8e96ff8058aaa112d2ef7be7d2fa2d036a3",
+   "head": "77821dfb07f53b8a98eaa35df137f72b14651db7",
    "sig": ""
   },
   "3585": {
@@ -138,6 +130,10 @@
   },
   "3589": {
    "head": "fd0ab8a708f0801f1baea24a124e12cedb9fbf2e",
+   "sig": ""
+  },
+  "3633": {
+   "head": "298e709033a27fc695375dfdd061a155b1079018",
    "sig": ""
   }
  }
