@@ -1,26 +1,20 @@
 {
- "note": "Machine-readable form of corpus/ERRATA.md: bench/tables.ts names these rows on the tables of the corpus and split they belong to (#124). The corpus files stay unchanged.",
+ "note": "Machine-readable form of corpus/ERRATA.md (#124). bench/tables.ts names the rows of each entry it tables, matched by repository name and pinned commit (so corpus v2, which repeats v1's rows, and the reproduction's corpus.txt copy match too); the rows stay in the averages. subjects: \"*\" or a list.",
  "entries": [
   {
-   "corpus": "v1.txt",
-   "split": "heldout",
-   "repo": "*",
+   "rows": [["httpx", "b5addb64f0161ff6bfe94c124ef76f6a1fba5254"], ["cobra", "adbc8813901bba65827259daa8e22ff94ec1f30e"], ["got", "6b5aafc1cd538998728be6f45c65b0f80bae01b2"]],
    "subjects": "*",
-   "label": "held-out in corpus v1 means not used as a dev repository, not a blind test: earlier held-out results prompted scorer rules (scip-name-mismatch, skip-composite-literal); a blind run needs new repositories (#108)"
+   "label": "not a blind test: held-out in corpus v1 means not used as a dev repository, and earlier held-out results prompted scorer rules (scip-name-mismatch, skip-composite-literal); a blind run needs new repositories (#108)"
   },
   {
-   "corpus": "v1.txt",
-   "split": "heldout",
-   "repo": "httpx",
+   "rows": [["httpx", "b5addb64f0161ff6bfe94c124ef76f6a1fba5254"]],
    "subjects": ["codegraph"],
-   "label": "a development result: indexed with codegraph at the pinned commit before the corpus was registered, and a codegraph fix came from it (colbymchenry/codegraph#2957, shipped in codegraph 1.6.4)"
+   "label": "a development result: indexed with codegraph at this commit before the corpus was registered, and a codegraph fix came from it (colbymchenry/codegraph#2957, shipped in codegraph 1.6.4)"
   },
   {
-   "corpus": "v1.txt",
-   "split": "heldout",
-   "repo": "cobra",
-   "subjects": "*",
-   "label": "known before the corpus was registered (codegraph's own agent evaluation lists it; another tool's agent evaluation read it); no tuning on it was found"
+   "rows": [["cobra", "adbc8813901bba65827259daa8e22ff94ec1f30e"]],
+   "subjects": ["codegraph"],
+   "label": "known to the codegraph project before the corpus was registered (its own agent evaluation lists it); no tuning on it was found"
   }
  ]
 }

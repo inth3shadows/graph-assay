@@ -347,30 +347,43 @@ try {
     }
     writeT1(); assert.doesNotMatch(tables(work, ['--strict', '--t1', t1]).stderr, /need T1/);
   });
-  check('held-out tables name the rows the corpus errata mark, keeping them in the averages (#124)', () => {
-    fabricate(work);
-    // the dev repos relabelled heldout, in a corpus named v1.txt with its own errata.json
-    const dir = path.join(tmp, 'errata-corpus'); fs.mkdirSync(dir, { recursive: true });
+  check('held-out tables name the rows the corpus errata mark, matched by repo and commit, keeping them in the averages (#124)', () => {
+    fabricate(work, { missingDir: `${repos[2]}-code-graph-rag` });
+    // the dev repos relabelled heldout, in a corpus.txt like the one tools/repro.ts writes, in a directory with no errata
+    const dir = path.join(tmp, 'errata-corpus'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+    const all = readRepos(path.join(qa, 'corpus/v1.txt'), 'dev').filter((r) => repos.includes(r.name));
+    const sha = Object.fromEntries(all.map((r) => [r.name, r.sha]));
     const rows = fs.readFileSync(path.join(qa, 'corpus/v1.txt'), 'utf8').split('\n').filter((l) => repos.includes(l.split(/\s+/)[0])).map((l) => l.replace(/\sdev\s/, ' heldout '));
-    fs.writeFileSync(path.join(dir, 'v1.txt'), rows.join('\n') + '\n');
-    write(path.join(dir, 'errata.json'), { entries: [
-      { corpus: 'v1.txt', split: 'heldout', repo: repos[0], subjects: ['codegraph'], label: 'a development result' },
-      { corpus: 'v1.txt', split: 'heldout', repo: '*', subjects: '*', label: 'not a blind test' },
-      { corpus: 'v1.txt', split: 'dev', repo: repos[1], subjects: '*', label: 'another split' },
-      { corpus: 'v2.txt', split: 'heldout', repo: repos[1], subjects: '*', label: 'another corpus' },
-      { corpus: 'v1.txt', split: 'heldout', repo: 'not-in-corpus', subjects: '*', label: 'no such row' }] });
-    const plain = tables(work, ['--corpus', path.join(dir, 'v1.txt'), '--split', 'heldout']);
-    assert.equal(plain.status, 0, plain.stderr);
-    assert.match(plain.md, new RegExp(`Corpus errata[^\n]*\n- codegraph ${repos[0]}: a development result\.\n- every row of split \`heldout\`: not a blind test\.\n\n`));
-    assert.doesNotMatch(plain.md, /another split|another corpus|no such row/);
-    assert.deepEqual(plain.json.errata.map((e) => e.label), ['a development result', 'not a blind test']);
-    // the averages are the ones without the errata file
-    fs.rmSync(path.join(dir, 'errata.json'));
-    const none = tables(work, ['--corpus', path.join(dir, 'v1.txt'), '--split', 'heldout']);
+    const corpusTxt = path.join(dir, 'corpus.txt'); fs.writeFileSync(corpusTxt, rows.join('\n') + '\n');
+    const errata = path.join(tmp, 'errata.json');
+    const run = (entries, extra = []) => { write(errata, { entries }); return tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata, ...extra]); };
+    const r = run([
+      { rows: [[repos[0], sha[repos[0]]]], subjects: ['codegraph'], label: 'a development result' },
+      { rows: repos.slice(0, 3).map((n) => [n, sha[n]]), subjects: '*', label: 'not a blind test' },
+      { rows: [[repos[1], '0'.repeat(40)]], subjects: '*', label: 'another commit' },
+      { rows: [['not-in-corpus', sha[repos[0]]]], subjects: '*', label: 'no such row' }]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.md, new RegExp(`Corpus errata[^\\n]*\\n- codegraph ${repos[0]}: a development result\\.\\n- ${repos.slice(0, 3).join(', ')} \\(every subject\\): not a blind test\\.\\n\\n`));
+    assert.doesNotMatch(r.md, /another commit|no such row/);
+    // a run left out (code-graph-rag on repos[2]) is not named as kept in the averages
+    assert.deepEqual(r.json.errata[1].rows.filter(([s, n]) => n === repos[2]), [['codegraph', repos[2]]]);
+    assert.match(r.json.errataFile.sha256, /^[0-9a-f]{64}$/);
+    // the averages are the ones without errata
+    const none = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'no-such-errata.json')]);
     assert.doesNotMatch(none.md, /Corpus errata/); assert.deepEqual(none.json.errata, []);
-    assert.deepEqual(none.json.subjects.codegraph.macro ?? none.json.subjects.codegraph, plain.json.subjects.codegraph.macro ?? plain.json.subjects.codegraph);
-    // the default dev tables of the real corpus carry no errata
-    assert.doesNotMatch(tables(work).md, /Corpus errata/);
+    assert.deepEqual(none.json.subjects, r.json.subjects);
+    // a malformed file is refused by name, not a stack trace
+    for (const bad of [[{ rows: [[repos[0], sha[repos[0]]]], subjects: 'codegraph', label: 'x' }], [{ rows: [], subjects: '*', label: 'x' }], [{ rows: [[repos[0]]], subjects: '*', label: 'x' }], [{ rows: [[repos[0], sha[repos[0]]]], subjects: '*' }]]) {
+      const b = run(bad); assert.equal(b.status, 2, JSON.stringify(bad)); assert.match(b.stderr, /errata\.json: entry 1 needs rows/);
+    }
+    write(errata, { entries: {} }); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /needs an entries array/);
+    fs.writeFileSync(errata, '{'); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /errata\.json: not JSON/);
+  });
+  check('corpus/errata.json: every row is a corpus v1 row at its pinned commit (#124)', () => {
+    const v1 = readRepos(path.join(qa, 'corpus/v1.txt'));
+    const doc = JSON.parse(fs.readFileSync(path.join(qa, 'corpus/errata.json'), 'utf8'));
+    for (const e of doc.entries) for (const [n, c] of e.rows) assert(v1.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a corpus v1 row`);
+    // that it reaches the image and the published held-out tables is tools/repro-test.ts's held-out run
   });
   check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
     fabricate(work);

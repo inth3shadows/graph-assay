@@ -5,6 +5,7 @@
 //
 // Usage: node bench/tables.ts [--corpus corpus/v1.txt] [--split dev] [--t1 <dir>] [--noise <noise.json>] [--t3 <dir>]
 //                              [--subjects a,b,...] [--md out.md] [--json out.json] [--seed 1] [--canonical | --strict]
+//                              [--errata corpus/errata.json]
 //   --subjects: which subjects to table (lib/subjects/names.ts). Default: every subject with a work dir
 //   for the split; with none, every subject with a T1 or T3 file; with neither, every subject. With
 //   --canonical the subjects are codegraph and code-graph-rag, the reproduction's (SPEC §10); any other
@@ -34,6 +35,7 @@
 // repo-cluster bootstrap, over the repos every subject ran (SPEC §8). A failed subject run is scored.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
 import { SUBJECT_NAMES, TAG, workSuffix, parseSubjects } from '../lib/subjects/names.ts';
@@ -46,7 +48,7 @@ import { SPEC_VERSION } from '../lib/spec.ts';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
-const corpus = opt('--corpus', CORPUS); const split = opt('--split', 'dev');
+const corpus = opt('--corpus', CORPUS); const errataFile = opt('--errata', path.join(path.dirname(CORPUS), 'errata.json')); const split = opt('--split', 'dev');
 const t3Dir = opt('--t3', null);
 const t1Dir = opt('--t1', null); const noiseFile = opt('--noise', null);
 const canonical = (() => { const i = args.indexOf('--canonical'); if (i < 0) return false; args.splice(i, 1); return true; })();
@@ -199,17 +201,33 @@ const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}
   'Edge tiers lead (decision 2026-11-05); T0 question accuracy is experimental and not shown here. Both T2 tracks (SPEC §3), side by side, never combined.',
   `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/tables.ts\`. ${canonical ? 'Canonical: reproduced in the Docker image by `tools/repro.ts` (`manifest.json` records every input; SPEC §10).' : 'Development run: canonical tables come only from `tools/repro.ts` in the Docker image (SPEC §10); this machine\'s Python environment can resolve the standard library differently.'}`, ''];
 md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
-// Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md): the rows of this corpus and split
-// it marks are named here and in the JSON, and stay in the averages; no score changes (#124)
+// Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
+// entry's rows, matched by repository name and pinned commit, are named here and in the JSON for every tabled
+// subject that ran them, and stay in the averages; no score changes (#124). Read from the repository's corpus/
+// directory, not next to --corpus: the reproduction tables a corpus.txt copy of the rows it indexed.
 {
-  const file = path.join(path.dirname(corpus), 'errata.json');
-  const entries = fs.existsSync(file) ? (readJson(file).entries ?? []) : [];
-  result.errata = entries.filter((e) => e.corpus === path.basename(corpus) && e.split === split).map((e) => ({
-    repos: e.repo === '*' ? repos.map((r) => r.name) : repos.filter((r) => r.name === e.repo).map((r) => r.name),
-    subjects: e.subjects === '*' ? Object.keys(SUBJECTS) : e.subjects.filter((s) => s in SUBJECTS), all: e.repo === '*', label: e.label }))
-    .filter((e) => e.repos.length && e.subjects.length);
+  const file = errataFile;
+  const fail = (why: string) => { console.error(`${file}: ${why}`); process.exit(2); };
+  let entries: any[] = [];
+  if (fs.existsSync(file)) {
+    let doc: any; try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`not JSON (${(e as Error).message})`); }
+    if (!doc || !Array.isArray(doc.entries)) fail('needs an entries array');
+    doc.entries.forEach((e: any, i: number) => {
+      const rowsOk = Array.isArray(e?.rows) && e.rows.length && e.rows.every((r: any) => Array.isArray(r) && r.length === 2 && r.every((x: any) => typeof x === 'string' && x));
+      const subjectsOk = e?.subjects === '*' || (Array.isArray(e?.subjects) && e.subjects.length && e.subjects.every((x: any) => typeof x === 'string'));
+      if (!rowsOk || !subjectsOk || typeof e?.label !== 'string' || !e.label) fail(`entry ${i + 1} needs rows ([[repo, commit], ...]), subjects ("*" or a list) and a label`);
+    });
+    entries = doc.entries;
+    result.errataFile = { file: path.basename(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+  }
+  result.errata = entries.map((e) => {
+    const subjects = Object.keys(SUBJECTS).filter((s) => e.subjects === '*' || e.subjects.includes(s));
+    // a row this table has, for a subject that ran it (a run left out is named under "Not run", not here)
+    const marked = subjects.flatMap((s) => repos.filter((r) => e.rows.some(([n, c]) => n === r.name && c === r.sha) && workDir(r.name, SUBJECTS[s].sfx)).map((r) => [s, r.name]));
+    return { subjects: [...new Set(marked.map(([s]) => s))], repos: [...new Set(marked.map(([, r]) => r))], every: e.subjects === '*', rows: marked, label: e.label };
+  }).filter((e) => e.rows.length);
   if (result.errata.length) md.push('**Corpus errata (`corpus/ERRATA.md`; these rows stay in the averages):**',
-    ...result.errata.map((e) => `- ${e.all ? `every row of split \`${split}\`` : e.subjects.flatMap((s) => e.repos.map((r) => `${s} ${r}`)).join(', ')}: ${e.label}.`), '');
+    ...result.errata.map((e) => `- ${e.every ? `${e.repos.join(', ')} (every subject)` : e.rows.map(([s, r]) => `${s} ${r}`).join(', ')}: ${e.label}.`), '');
 }
 md.push('Adapter hashes (from recorded inputs): ' + Object.entries<any>(result.subjects).map(([s, v]) => `${s}: ${v.adapterHashes.length ? v.adapterHashes.map((h) => h ?? 'unknown (legacy)').join(', ') : 'no inputs'}`).join('; '), '');
 if (result.missingRuns.length) md.push(`**Not run (left out of every subject's averages):** ${result.missingRuns.join(', ')}`, '');

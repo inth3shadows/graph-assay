@@ -290,7 +290,7 @@ try{
  if(script==='-e'){console.log(JSON.stringify({codegraph:'test',cgr:'test',tools:{}}));process.exit(0);}
  if(script==='bench/tables.ts'){const r=cp.spawnSync(process.execPath,[path.resolve(script),...a.slice(1)],{stdio:'inherit',env:process.env});process.exit(r.status??1);}
  const output=a[a.indexOf('--json')+1],subject=a.includes('--subject')?a[a.indexOf('--subject')+1]:'codegraph';let data;
- if(script==='fixtures/replay.mts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),results:[{name:'f',verdict:'FIXED'}]};
+ if(script==='fixtures/replay.mts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),results:[{name:'f',verdict:'FIXED'}],canaries:a.includes('--canary')?{f:{status:'PASS'}}:null};
  else if(script==='benchmarks/pycg.ts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),snippets:1,only:[],results:[{name:'x',hit:1}],categories:{x:{expected:1,hit:1,extra:0}}};
  else if(script==='metamorphic/run.ts'){const status=Number(process.env.CGQA_T3_REPRO_STATUS??1);data=['decoy','shift','repeat'].map(relation=>({seed:'f',relation,subject,adapterSha256:'a'.repeat(64),challengeSha256:'b'.repeat(64),byteIdentical:relation==='repeat'?true:undefined,diffs:{LOST:status===1&&relation==='decoy'?['changed']:[]},...(status===2?{error:'synthetic index failure'}:{})}));const bad=process.env.CGQA_T3_BAD;if(bad==='drop:'+subject)data.pop();if(bad==='challenge:'+subject)data[0].challengeSha256='c'.repeat(64);fs.writeFileSync(output,JSON.stringify(data));process.exit(status);}
  else if(script==='labels/noise.ts')data={table:{},labellers:[],protocol:a.includes('--protocol')?{sha256:'0'.repeat(64),name:'test',promptTemplateSha256:'0'.repeat(64),labellers:{}}:null};else process.exit(9);
@@ -308,6 +308,10 @@ try{
   assert.deepEqual(fs.readdirSync(path.join(out,'repos')).sort(),held,'fetched repos are not the held-out split');
   for(const n of held.filter(n=>readRepos(CORPUS,'heldout').find(r=>r.name===n).setup==='npm'))assert(fs.existsSync(path.join(out,'logs',`setup-${n}.log`)),`no npm setup for ${n}`);
   const t=read(path.join(out,'tables.json'));assert.equal(t.split,'heldout');assert.deepEqual([...t.repos].sort(),held,'tables do not cover the held-out split');
+  // #124: the published held-out tables name the corpus errata rows (read from the image's corpus/errata.json, matched
+  // by repo and commit in the run's corpus.txt), and record which errata file they read
+  {const md=fs.readFileSync(path.join(out,'tables.md'),'utf8');assert.match(md,/Corpus errata/);assert.match(md,/- codegraph httpx: a development result/);
+   assert.match(md,/httpx, cobra, got \(every subject\): not a blind test/);assert.equal(t.errata.length,3);assert.match(t.errataFile.sha256,/^[0-9a-f]{64}$/);}
   // #58: a held-out table says its oracle-noise rates come from the dev-labelled sample.
   for(const txt of [fs.readFileSync(path.join(out,'tables.md'),'utf8'),read(path.join(out,'manifest.json')).noise,r.stdout])assert.match(txt,/labelled sample is drawn from the dev split only/);
   // PR #107 review F5: the sentence is true only while every labelled item is from a dev repo; this fails when one is not.
