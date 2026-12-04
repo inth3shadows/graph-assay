@@ -282,7 +282,11 @@ try{
    assert.deepEqual(line.split('|').sort(),readRepos(CORPUS,sp).map(r=>r.name).sort(),`--help ${sp} list`);}
  });
  shim('unshare','process.exit(0);');
- shim('git',`const fs=require('node:fs');if(process.argv[2]==='init')fs.mkdirSync('.git',{recursive:true});`);
+ // CGQA_TEST_GOMODS (JSON path -> text): the files a shimmed `git init` leaves in the repo, so a Go repo has go.mod files (#149).
+ shim('git',`const fs=require('node:fs'),path=require('node:path');if(process.argv[2]==='init'){fs.mkdirSync('.git',{recursive:true});
+ for(const [p,c] of Object.entries(JSON.parse(process.env.CGQA_TEST_GOMODS||'{}'))){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,c);}}`);
+ // go: records each call (CGQA_TEST_GOLOG) with the cwd's go.mod and whether the parent directory holds one (a \`replace x => ../\` target), then succeeds.
+ shim('go',`const fs=require('node:fs');if(process.env.CGQA_TEST_GOLOG)fs.appendFileSync(process.env.CGQA_TEST_GOLOG,JSON.stringify({argv:process.argv.slice(2),mod:fs.existsSync('go.mod')?fs.readFileSync('go.mod','utf8'):null,sum:fs.existsSync('go.sum'),parentMod:fs.existsSync('../go.mod'),cache:process.env.GOMODCACHE,flags:process.env.GOFLAGS})+'\\n');`);
  shim('bash',`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);if(args[0]!=='oracle/run.sh')process.exit(9);
  const subject=process.env.CGQA_SUBJECT;const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-'+subject));fs.mkdirSync(work,{recursive:true});
  for(const [name,buckets]of[['out.json',{'ok|calls':1}],['out-missing.json',{'missing|found|go':1}]])fs.writeFileSync(path.join(work,name),JSON.stringify({total:1,buckets,groups:{},sites:[],adapterSha256:'a'.repeat(64),spec:process.env.CGQA_TEST_SPEC}));`);
@@ -319,6 +323,19 @@ try{
    const labelled=new Set(fs.readdirSync(d).flatMap(x=>fs.readFileSync(path.join(d,x,'items.jsonl'),'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l).repo)));
    const name=(rp)=>/^w-(?:pub-)?([^/]+)\//.exec(rp)?.[1];
    assert(labelled.size>0);for(const rp of labelled)assert(dev.has(name(rp)),`labelled repo ${rp} is not a dev repo: tools/repro.ts's held-out noise note says the sample is all dev`);}
+ });
+ check('#149: a Go repo\'s nested go.mod files (not vendor/ or testdata/) get their own offline module download, in a tree that keeps their paths',()=>{
+  const mods={'go.mod':'module example.com/top\n','docs/go.mod':'module example.com/top/docs\nreplace example.com/top => ../\n','docs/go.sum':'x\n',
+   'vendor/v/go.mod':'module example.com/vendored\n','testdata/t/go.mod':'module example.com/testdatamod\n','a/vendor/go.mod':'module example.com/nestedvendor\n'};
+  const log=path.join(tmp,'go-calls.jsonl');const out=path.join(tmp,'nested-go');
+  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',out],{cwd:context,encoding:'utf8',
+   env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_CGR_GOMODCACHE:path.join(tmp,'gocache'),CGQA_TEST_GOMODS:JSON.stringify(mods),CGQA_TEST_GOLOG:log}});
+  assert(fs.existsSync(log),`go was never run: ${r.stdout}${r.stderr}`);
+  const calls=fs.readFileSync(log,'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l));
+  assert.deepEqual(calls.map(c=>c.mod.split('\n')[0]).sort(),['module example.com/top','module example.com/top/docs'],'one download per module, none for vendor/ or testdata/');
+  for(const c of calls){assert.deepEqual(c.argv,['mod','download','all']);assert.equal(c.cache,path.join(tmp,'gocache'));assert.equal(c.flags,'-mod=mod');}
+  const docs=calls.find(c=>c.mod.startsWith('module example.com/top/docs'));assert(docs.parentMod,'the nested module\'s replace => ../ target (the root go.mod) is missing from the copy');assert(docs.sum,'the nested go.sum is not copied');
+  assert(fs.existsSync(path.join(out,'logs','gomod-mux.log'))&&fs.existsSync(path.join(out,'logs','gomod-mux-docs.log')),'one log per module');
  });
  check('#149: --corpus v3 runs v3\'s held-out rows, records v3\'s sha256 and copies v3 for the tables; the default stays v1',()=>{
   const V3=path.join(qa,'corpus','v3.txt');const held=readRepos(V3,'heldout').map(r=>r.name).sort();

@@ -142,13 +142,30 @@ try {
       fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
       run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
     }
-    // code-graph-rag's Go type checker runs offline: fetch the repo's modules into its cache first, from
-    // a copy of go.mod and go.sum so the indexed checkout is not touched. With the checker off
-    // (CGQA_CGR_GO_FRONTEND=treesitter) nothing reads the cache, so the download is skipped.
+    // code-graph-rag's Go type checker runs offline: fetch the modules into its cache first, from a copy of
+    // every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod; vendor/ and testdata/
+    // are skipped, as go skips them) so the indexed checkout is not touched. The copy keeps the tree's paths,
+    // so a nested module's `replace x => ../` still finds its target's go.mod. One `go mod download all` per
+    // module, in that module's directory. With the checker off (CGQA_CGR_GO_FRONTEND=treesitter) nothing
+    // reads the cache, so the download is skipped.
     if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') {
       const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
-      for (const f of ['go.mod', 'go.sum']) if (fs.existsSync(path.join(dirs[i], f))) fs.copyFileSync(path.join(dirs[i], f), path.join(mod, f));
-      run('go', ['mod', 'download', 'all'], `gomod-${r.name}`, { cwd: mod, extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod' } });
+      const modules = ['.'];
+      const walk = (rel: string) => {
+        for (const e of fs.readdirSync(path.join(dirs[i], rel), { withFileTypes: true })) {
+          const child = path.join(rel, e.name);
+          if (e.isDirectory()) { if (!['.git', 'vendor', 'testdata', 'node_modules'].includes(e.name)) walk(child); continue; }
+          if (!e.isFile() || (e.name !== 'go.mod' && e.name !== 'go.sum')) continue;
+          fs.mkdirSync(path.join(mod, rel), { recursive: true });
+          fs.copyFileSync(path.join(dirs[i], child), path.join(mod, child));
+          if (e.name === 'go.mod' && rel !== '.') modules.push(rel);
+        }
+      };
+      walk('.');
+      for (const m of modules.sort()) {
+        run('go', ['mod', 'download', 'all'], m === '.' ? `gomod-${r.name}` : `gomod-${r.name}-${m.replace(/[^A-Za-z0-9._-]+/g, '_')}`,
+          { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod' } });
+      }
       fs.rmSync(mod, { recursive: true, force: true });
     }
   }
