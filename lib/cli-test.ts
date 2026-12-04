@@ -99,8 +99,9 @@ try {
     assert.equal(r.status, 2, r.stderr);
   });
 
-  check('labellers refuse to run outside a declared sandbox', () => {
-    const env = { ...process.env }; delete env.GRAPH_ASSAY_LABEL_SANDBOX;
+  // where bubblewrap works the labellers run in it (#9); without it (forced here) they still refuse
+  check('labellers refuse to run without bubblewrap outside a declared sandbox', () => {
+    const env: Record<string, string | undefined> = { ...process.env, GRAPH_ASSAY_LABEL_ISOLATION: 'none' }; delete env.GRAPH_ASSAY_LABEL_SANDBOX;
     const r = run(process.execPath, [path.join(qa, 'labels/run.ts'), 'items.jsonl', tmp], { env });
     assert.equal(r.status, 2); assert.match(r.stderr, /sandbox/i);
   });

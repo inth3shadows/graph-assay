@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { HARNESS_TOOLS, LABELLERS, labelRow, parseProbe, probe } from './labellers.ts';
+import { HARNESS_TOOLS, LABELLERS, boxedArgs, isolation, labelRow, parseProbe, probe, sandboxWorks, toolList } from './labellers.ts';
 import { config } from '../lib/config.ts';
 import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
 import { noiseGate, wilson } from './score.ts';
@@ -188,6 +188,60 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   const rec = ok.status === 0 ? JSON.parse(fs.readFileSync(path.join(tmp, 'n.json'), 'utf8')).protocol : null;
   check('noise: --protocol records the protocol hash and qualification accuracy', rec?.sha256 === good.sha256 && rec.labellers.opus.qualification.answered === 54);
   check('noise: a protocol that does not match the data stops the run', noise(path.join(tmp, 'p.json')).status === 2);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+// #9: the labeller sandbox and the structured tool lists. Fake CLIs on PATH, so no model is called.
+{
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-l9-')));
+  const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin);
+  const fake = (name: string, body: string) => { fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 }); };
+  const saved = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  const was = isolation.mode; isolation.mode = 'host';
+  try {
+    // opus: the tool list is the stream-json init event's, MCP servers included; the fake prints it and hangs (stopped there)
+    const init = (tools, mcp) => fake('claude', `#!/bin/sh\necho '${JSON.stringify({ type: 'system', subtype: 'init', tools, mcp_servers: mcp })}'\nsleep 30\n`);
+    init(['Glob', 'Grep', 'Read'], []);
+    const t0 = Date.now(); const good = await toolList('opus');
+    check('structured: opus passes with Claude Code\'s init tools Glob, Grep, Read, stopped at the first event', good.ok && good.tools.join() === 'Glob,Grep,Read' && Date.now() - t0 < 20_000);
+    init(['Glob', 'Grep', 'Read', 'Bash'], []);
+    check('structured: a Bash in the init tools is offending, whatever the model says', (await toolList('opus')).offending.join() === 'Bash');
+    init(['Glob', 'Grep', 'Read'], [{ name: 'codegraph', status: 'connected' }]);
+    check('structured: an MCP server in the init event is offending', (await toolList('opus')).offending.join() === 'mcp__codegraph');
+    fake('claude', '#!/bin/sh\necho \'{"type":"assistant"}\'\n');
+    check('structured: no init event first is a failure, not a pass', !(await toolList('opus')).ok);
+    check('structured: codex has none (sol rests on the probe)', !(LABELLERS as Record<string, any>).sol.tools && !(LABELLERS as Record<string, any>).astra.tools);
+    // codex: the user's hooks are off for a labeller (#9), with the other overrides
+    const ch = path.join(tmp, 'codex-home'); fs.mkdirSync(ch); fs.writeFileSync(path.join(ch, 'config.toml'), '[mcp_servers.kb]\ncommand = "x"\n');
+    process.env.CODEX_HOME = ch;
+    fake('codex', "#!/usr/bin/env node\nconst a = process.argv.slice(2); require('fs').writeFileSync(a[a.indexOf('-o') + 1], a.join(' '));\n");
+    const r = await LABELLERS.sol.ask(tmp, 'q');
+    check('codex: hooks, MCP servers, apps, web search and image generation are off for a labeller', r.ok && ['features.hooks=false', 'mcp_servers.kb.enabled=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
+  } finally {
+    isolation.mode = was; process.env.PATH = saved.PATH;
+    if (saved.CODEX_HOME === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = saved.CODEX_HOME;
+  }
+  // the sandbox's arguments: the network kept, the repository copy and the given paths bound, a path it may not
+  // bind fails the call
+  const a = boxedArgs(['/bin/true'], tmp, [bin], [path.join(tmp, 'w')].filter(fs.existsSync)).join(' ');
+  check('sandbox: the network is kept, PID and IPC are not, the repository copy is bound read-only', !a.includes('--unshare-net') && a.includes('--unshare-pid') && a.includes(`--ro-bind ${tmp} ${tmp}`));
+  let threw = ''; try { boxedArgs(['/bin/true'], tmp, [os.homedir()], []); } catch (e) { threw = (e as Error).message; }
+  check('sandbox: a path it may not bind ($HOME) fails the labeller instead of running without it', /not bound into the labeller sandbox/.test(threw));
+  // the gate: forced isolation values, and no labelling on the host without the caller's word
+  const run = (env) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'none.jsonl'), path.join(tmp, 'out')], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const h = run({ GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '' });
+  check('gate: without the sandbox and without GRAPH_ASSAY_LABEL_SANDBOX or --unsafe-host it refuses', h.status === 2 && /bubblewrap does not work here/.test(h.stderr));
+  check('gate: an unknown GRAPH_ASSAY_LABEL_ISOLATION stops it', run({ GRAPH_ASSAY_LABEL_ISOLATION: 'docker' }).status === 2);
+  // where bwrap works: a process in the sandbox reads its repository copy and nothing planted under $HOME or /tmp
+  if (sandboxWorks() === 'bwrap') {
+    const repo = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'cgqa-l9-repo-')); fs.writeFileSync(path.join(repo, 'a.txt'), 'in-repo\n');
+    const marks = [path.join(os.homedir(), `.cgqa-l9-mark-${process.pid}`), path.join(tmp, 'mark')];
+    for (const m of marks) fs.writeFileSync(m, 'PLANTED\n');
+    try {
+      const r = spawnSync('bwrap', boxedArgs(['/bin/sh', '-c', `cat a.txt; cat ${marks.join(' ')} 2>/dev/null; true`], repo, [], []), { encoding: 'utf8' });
+      check('sandbox (bwrap): the repository copy is readable, files planted under $HOME and /tmp are not', r.status === 0 && r.stdout.includes('in-repo') && !r.stdout.includes('PLANTED'));
+    } finally { for (const m of marks) fs.rmSync(m, { force: true }); fs.rmSync(repo, { recursive: true, force: true }); }
+  } else console.log('skip  sandbox (bwrap): bwrap does not work here');
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 console.log(`${n - failed}/${n} labelling checks`);

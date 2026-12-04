@@ -8,18 +8,21 @@
 // evidence, confidence, served_by, error, ms} per item, plus <out dir>/probe-<labeller>.json.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { LABELLERS, labelRow, probe } from './labellers.ts';
+import { LABELLERS, isolation, labelRow, probe, sandboxWorks, toolList } from './labellers.ts';
 import { parseAnswer, question, repoCopy, repoOf, unstub } from './questions.ts';
 
 const args = process.argv.slice(2);
 // Labellers read untrusted repository text with file-reading tools; a prompt injection there could
-// steer them to read other local files. Run them only where that cannot reach anything (a container
-// or VM: GRAPH_ASSAY_LABEL_SANDBOX=1), or say explicitly that you accept the risk. SECURITY.md.
+// steer them to read other local files. Where bubblewrap works each labeller runs in a sandbox that shows it only
+// its repository copy, its CLI and its own credentials (#9). Elsewhere run them only where that cannot reach
+// anything (a container or VM: GRAPH_ASSAY_LABEL_SANDBOX=1), or say explicitly that you accept the risk. SECURITY.md.
 const unsafeAt = args.indexOf('--unsafe-host'); if (unsafeAt >= 0) args.splice(unsafeAt, 1);
-if (process.env.GRAPH_ASSAY_LABEL_SANDBOX !== '1' && unsafeAt < 0) {
-  console.error('labels/run.ts: refusing to run labellers on this host. Run inside a container or VM with GRAPH_ASSAY_LABEL_SANDBOX=1, or pass --unsafe-host to accept the risk (see SECURITY.md).');
+try { isolation.mode = sandboxWorks(); } catch (e) { console.error(`labels/run.ts: ${(e as Error).message}`); process.exit(2); }
+if (isolation.mode === 'host' && process.env.GRAPH_ASSAY_LABEL_SANDBOX !== '1' && unsafeAt < 0) {
+  console.error('labels/run.ts: refusing to run labellers on this host: bubblewrap does not work here. Run inside a container or VM with GRAPH_ASSAY_LABEL_SANDBOX=1, or pass --unsafe-host to accept the risk (see SECURITY.md).');
   process.exit(2);
 }
+console.error(`labeller isolation: ${isolation.mode === 'bwrap' ? 'bwrap (repository copy, CLI and its credentials only; network kept)' : 'none (the caller\'s container, or --unsafe-host)'}`);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
 const labellers = opt('--labellers', 'opus,sol').split(',');
 const jobs = Number(opt('--jobs', '4'));
@@ -42,13 +45,16 @@ if (tiebreak) {
 }
 
 for (const name of labellers) {
+  // the model's own answer (the protocol's probe), then the CLI's structured tool list (#9): both must pass
   const p = await probe(name);
-  fs.writeFileSync(path.join(outDir, `probe-${name}.json`), JSON.stringify(p, null, 1));
+  const s = p.ok && LABELLERS[name].tools ? await toolList(name) : null; // codex: no structured list (#9)
+  fs.writeFileSync(path.join(outDir, `probe-${name}.json`), JSON.stringify({ ...p, isolation: isolation.mode, structured: s }, null, 1));
   if (!p.ok) { console.error(`${name}: probe FAILED (${p.error ?? `offending tools: ${p.offending.join(', ')}`}); not labelling`); process.exitCode = 1; continue; }
+  if (s && !s.ok) { console.error(`${name}: structured tool list FAILED (${s.error ?? `offending tools: ${s.offending.join(', ')}`}); not labelling`); process.exitCode = 1; continue; }
   const file = path.join(outDir, `${name}.jsonl`);
   const done = new Set(fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.ok).map((r) => r.id) : []);
   const todo = items.filter((i) => !done.has(i.id));
-  console.error(`${name}: probe ok (${p.tools.length} tools); ${todo.length} to ask, ${done.size} done`);
+  console.error(`${name}: probe ok (${p.tools.length} tools; ${s ? `the CLI reports ${s.tools.join(', ')}` : 'no structured tool list for this CLI'}); ${todo.length} to ask, ${done.size} done`);
   let next = 0; let n = 0;
   const worker = async () => {
     while (next < todo.length) {

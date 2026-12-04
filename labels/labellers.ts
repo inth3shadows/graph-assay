@@ -11,12 +11,18 @@
 //   kimi-k3, glm-5.3
 //            harness runtime (labels/harness_label.py): read-only repo tools on the LiteLLM
 //            gateway; every turn's serving deployment is recorded. Env HARNESS_GATEWAY_KEY.
-// probe(name) asks the labeller for its tool list and fails on anything outside its allowance.
+// probe(name) asks the labeller for its tool list and fails on anything outside its allowance; toolList(name)
+// reads the list from the CLI's own structured output instead, never from the model (#9): opus and the harness
+// labellers. Codex has none (its --json names no tools), so sol and astra rest on the probe.
+// With isolation.mode 'bwrap' (labels/run.ts sets it where bwrap works) each labeller process runs in
+// oracle/sandboxed.ts's sandbox with the network kept: the host read-only, $HOME and /tmp empty, and only its
+// repository copy, its CLI and its own credentials bound back (#9, SECURITY.md).
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { bwrapArgs } from '../oracle/sandboxed.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS = process.env.CGQA_HARNESS ?? null;
@@ -25,27 +31,85 @@ const HARNESS = process.env.CGQA_HARNESS ?? null;
 const BASE_ENV = /^(PATH|LANG|LC_[A-Z]+|TZ|TMPDIR|HOME|USER|TERM)$/;
 const envWith = (...keys) => Object.fromEntries(Object.entries(process.env).filter(([k]) => BASE_ENV.test(k) || keys.includes(k)));
 
-function sh(cmd, args, { cwd, env, input = '', timeoutMs = 900_000 }: { cwd?: string; env?: typeof process.env; input?: string; timeoutMs?: number } = {}) {
+type ShOpts = { cwd?: string; env?: typeof process.env; input?: string; timeoutMs?: number; until?: (out: string) => boolean };
+function sh(cmd, args, { cwd, env, input = '', timeoutMs = 900_000, until }: ShOpts = {}) {
   return new Promise<any>((resolve) => {
     const p = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; let err = '';
+
     // A missing binary or a broken stdin is this labeller's failure, not the whole run's.
     p.on('error', (e) => { clearTimeout(t); resolve({ code: null, signal: null, out, err: `${err}${e.message}` }); });
     p.stdin.on('error', () => {});
     const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
-    p.stdout.on('data', (d) => { out += d; });
+    p.stdout.on('data', (d) => {
+      out += d;
+      // until: once the output holds what was wanted (a structured tool list), stop before a model answers, and
+      // answer at once (a child it left may hold the pipe open)
+      if (until?.(out)) { p.kill('SIGKILL'); clearTimeout(t); resolve({ code: null, signal: 'SIGKILL', out, err }); }
+    });
     p.stderr.on('data', (d) => { err += d; });
     p.on('close', (code, signal) => { clearTimeout(t); resolve({ code, signal, out, err }); });
     p.stdin.end(input);
   });
 }
 
+/** Where labeller processes run. labels/run.ts sets 'bwrap' where the sandbox works. */
+export const isolation = { mode: 'host' as 'bwrap' | 'host' };
+/** 'bwrap' when the labeller sandbox works here (the real arguments, network kept), else 'host';
+ * GRAPH_ASSAY_LABEL_ISOLATION=bwrap|none forces one. */
+export function sandboxWorks(): 'bwrap' | 'host' {
+  const forced = process.env.GRAPH_ASSAY_LABEL_ISOLATION;
+  if (forced === 'none') return 'host';
+  if (forced && forced !== 'bwrap') throw new Error(`GRAPH_ASSAY_LABEL_ISOLATION must be bwrap or none; got ${forced}`);
+  if (forced === 'bwrap') return 'bwrap';
+  const r = spawnSync('bwrap', boxedArgs(['/bin/true'], '/usr', [], []), { stdio: 'ignore', timeout: 10_000 });
+  return r.status === 0 ? 'bwrap' : 'host';
+}
+/** The real path of a command on PATH (inside the sandbox nothing under $HOME resolves through its links). */
+export function exe(cmd: string): string {
+  for (const d of (process.env.PATH ?? '').split(':')) {
+    const f = path.join(d || '.', cmd);
+    try { fs.accessSync(f, fs.constants.X_OK); return fs.realpathSync(f); } catch { /* next */ }
+  }
+  throw new Error(`${cmd} is not on PATH`);
+}
+/** Run argv (argv[0] absolute) as a labeller process: in the sandbox with cwd (the repository copy) and `ro` bound
+ * read-only and `rw` writable, the network kept; on the host as it is. A path the sandbox would leave out fails the
+ * call rather than running without it. */
+export function boxedArgs(argv: string[], cwd: string, ro: string[], rw: string[]): string[] {
+  const dropped: string[] = [];
+  const a = bwrapArgs({ ro: [cwd, ...ro], rw, cwd, net: true }, argv, dropped);
+  if (dropped.length) throw new Error(`not bound into the labeller sandbox: ${dropped.join('; ')}`);
+  return a;
+}
+function boxed(argv: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
+  if (isolation.mode === 'host') return sh(argv[0], argv.slice(1), { cwd, ...o });
+  let a: string[];
+  try { a = boxedArgs(argv, cwd, ro, rw); } catch (e) { return Promise.resolve({ code: null, signal: null, out: '', err: (e as Error).message }); }
+  return sh('bwrap', a, { cwd, ...o });
+}
+const home = () => process.env.HOME ?? os.homedir();
+const codexHome = () => process.env.CODEX_HOME ?? path.join(home(), '.codex');
+
 const codexOverrides = () => {
-  const cfg = fs.readFileSync(path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'config.toml'), 'utf8');
+  const cfg = fs.readFileSync(path.join(codexHome(), 'config.toml'), 'utf8');
   const servers = [...new Set([...cfg.matchAll(/^\[mcp_servers\.([A-Za-z0-9_-]+)\]/gm)].map((m) => m[1]))];
   return [...servers.flatMap((s) => ['-c', `mcp_servers.${s}.enabled=false`]),
-    '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0'];
+    '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0',
+    // the user's codex hooks (a SessionStart hook can add context to the labeller's prompt) never run for a labeller
+    '-c', 'features.hooks=false'];
 };
+
+/** codex's argv (node, the CLI, its arguments) and what the sandbox binds for it: node, the codex package, its
+ * config read-only and its login (auth.json) writable in place, since codex rotates the refresh token in it. */
+function codexRun(model: string, cwd: string, out: string, prompt: string) {
+  const js = exe('codex'); const node = fs.realpathSync(process.execPath); const h = codexHome();
+  const argv = [node, js, 'exec', '-m', model, '-c', 'model_reasoning_effort=high', ...codexOverrides(),
+    '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', out, prompt];
+  const auth = path.join(h, 'auth.json'); // absent when OPENAI_API_KEY is the login
+  return { argv, ro: [node, path.dirname(path.dirname(js)), path.join(h, 'config.toml')], rw: [...(fs.existsSync(auth) ? [auth] : []), path.dirname(out)],
+    env: { ...envWith('OPENAI_API_KEY'), CODEX_HOME: h } };
+}
 
 /** A Codex CLI labeller: reasoning high, read-only sandbox, MCP / apps / web off (codexOverrides). */
 const codexLabeller = (model) => ({
@@ -53,14 +117,28 @@ const codexLabeller = (model) => ({
   async ask(cwd, prompt) {
     const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-codex-')), 'last.txt');
     try {
-      const r = await sh('codex', ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...codexOverrides(),
-        '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', out, prompt], { cwd, env: envWith('CODEX_HOME', 'OPENAI_API_KEY') });
+      const c = codexRun(model, cwd, out, prompt);
+      const r = await boxed(c.argv, { cwd, env: c.env, ro: c.ro, rw: c.rw });
       const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
     } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
   },
+  // no structured tool list: `codex exec --json` names no tools, and a local endpoint changes what codex sends
+  // (#9 follow-up); the self-report probe stays its check
   allow: (tools) => tools.every((t) => !/mcp__|web|image_gen|github|search_service/i.test(t)),
 });
+
+/** Claude Code as the opus labeller: an empty temporary HOME (no CLAUDE.md, hooks, plugins or MCP servers), the
+ * three read-only built-ins and nothing else, then `rest` (output format and prompt). */
+async function claude(cwd: string, rest: string[], o: ShOpts = {}) {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-home-'));
+  try {
+    const env = { PATH: process.env.PATH, HOME: h, CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? '', LANG: 'C.UTF-8' };
+    const bin = isolation.mode === 'host' ? 'claude' : exe('claude');
+    return await boxed([bin, '-p', '--model', 'claude-opus-5-5', '--effort', 'high', '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob', ...rest],
+      { cwd, env, ro: isolation.mode === 'host' ? [] : [bin], rw: [h], ...o });
+  } finally { fs.rmSync(h, { recursive: true, force: true }); }
+}
 
 /** The tool names harness's `read_only_repo_tools` exposes (harness/roles.py: Tool(name=...)). */
 export const HARNESS_TOOLS = /^(read_file|list_files)$/;
@@ -69,19 +147,32 @@ export const LABELLERS = {
   opus: {
     model: 'claude-opus-5-5', effort: 'high', deployment: 'claude-opus-5-5',
     async ask(cwd, prompt) {
-      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-home-'));
-      try {
-        const env = { PATH: process.env.PATH, HOME: home, CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? '', LANG: 'C.UTF-8' };
-        const r = await sh('claude', ['-p', '--model', 'claude-opus-5-5', '--effort', 'high', '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob',
-          '--output-format', 'text', prompt], { cwd, env });
-        return { ok: r.code === 0, text: r.out.trim(), error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: ['claude-opus-5-5'] };
-      } finally { fs.rmSync(home, { recursive: true, force: true }); }
+      const r = await claude(cwd, ['--output-format', 'text', prompt]);
+      return { ok: r.code === 0, text: r.out.trim(), error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: ['claude-opus-5-5'] };
+    },
+    /** The tools and MCP servers Claude Code loaded, from the first event of its stream-json output (`system`
+     * `init`), with the labeller's own arguments; stopped there, before the model answers. */
+    async tools(cwd) {
+      const r = await claude(cwd, ['--output-format', 'stream-json', '--verbose', 'Reply with ok.'], { until: (o) => o.includes('\n'), timeoutMs: 120_000 });
+      let j: any;
+      try { j = JSON.parse(r.out.split('\n')[0]); } catch { return { tools: null, error: `no stream-json init event: ${(r.err || r.out).trim().slice(-200)}` }; }
+      if (j.type !== 'system' || j.subtype !== 'init' || !Array.isArray(j.tools)) return { tools: null, error: `first event is ${j.type}/${j.subtype}, not system/init` };
+      return { tools: [...j.tools, ...(j.mcp_servers ?? []).map((m) => `mcp__${m.name ?? m}`)] };
     },
     allow: (tools) => tools.every((t) => /^(Read|Grep|Glob|TodoWrite|ToolSearch|Skill|StructuredOutput)$/i.test(t)),
   },
   sol: codexLabeller('gpt-6.1-sol'),
   astra: codexLabeller('gpt-6-astra'),
 };
+/** labels/harness_label.py under python3 with the harness checkout (CGQA_HARNESS) on PYTHONPATH and the gateway key. */
+async function harness(cwd: string, args: string[], rw: string[], o: ShOpts = {}) {
+  if (!HARNESS) throw new Error('the harness labeller needs CGQA_HARNESS (a checkout of the harness runtime)');
+  const env = { ...envWith('HARNESS_GATEWAY_KEY', 'HARNESS_GATEWAY'), PYTHONPATH: HARNESS };
+  const py = isolation.mode === 'host' ? 'python3' : exe('python3');
+  const script = path.join(here, 'harness_label.py');
+  return boxed([py, script, ...args], { cwd, env, ro: isolation.mode === 'host' ? [] : [path.dirname(path.dirname(py)), script, HARNESS], rw, ...o });
+}
+
 // The gateway deployment each must be served by (Synthetic); harness raises on any other.
 const DEPLOYMENT = { 'kimi-k3': 'openai/hf:moonshotai/Kimi-K3', 'glm-5.3': 'openai/hf:zai-org/GLM-5.3' };
 for (const m of ['kimi-k3', 'glm-5.3']) {
@@ -91,13 +182,16 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
       const pf = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-h-')), 'prompt.txt');
       fs.writeFileSync(pf, prompt);
       try {
-        if (!HARNESS) throw new Error('the harness labeller needs CGQA_HARNESS (a checkout of the harness runtime)');
-        const env = { ...envWith('HARNESS_GATEWAY_KEY', 'HARNESS_GATEWAY'), PYTHONPATH: HARNESS };
-        const r = await sh('python3', [path.join(here, 'harness_label.py'), m, cwd, pf, DEPLOYMENT[m]], { cwd, env });
+        const r = await harness(cwd, [m, cwd, pf, DEPLOYMENT[m]], [path.dirname(pf)]);
         if (r.code !== 0) return { ok: false, text: '', error: (r.err || r.out).trim().slice(-300), served_by: [] };
         const j = JSON.parse(r.out.trim().split('\n').pop());
         return { ok: true, text: j.text.trim(), error: null, served_by: j.served_by, forced: j.forced, tokens: j.tokens, cost: j.cost };
       } finally { fs.rmSync(path.dirname(pf), { recursive: true, force: true }); }
+    },
+    /** The names of the tools harness_label.py builds for the labeller (`--tools`), from the code, not the model. */
+    async tools(cwd) {
+      const r = await harness(cwd, ['--tools', cwd], [], { timeoutMs: 120_000 });
+      try { return { tools: JSON.parse(r.out.trim().split('\n').pop()) }; } catch { return { tools: null, error: (r.err || r.out).trim().slice(-200) }; }
     },
     // harness offers exactly its read-only repo tools (roles.read_only_repo_tools): read_file and list_files; whole names, never a substring
     allow: (tools) => tools.every((t) => HARNESS_TOOLS.test(t)),
@@ -142,6 +236,23 @@ export async function probe(name) {
     // an answer naming no tool at all is no evidence of a read-only tool set
     if (!tools.length) return { ok: false, tools, offending: [], error: 'the probe answer names no tool' };
     return { ok: offending.length === 0, tools, offending };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** The labeller's tool list from its CLI's structured output (never the model's word), in an empty dir: {ok, tools,
+ * offending, error}. Every name must pass the same checks as probe()'s. */
+export async function toolList(name) {
+  const L = LABELLERS[name];
+  if (!L.tools) return { ok: false, tools: [], offending: [], error: `${name} has no structured tool list` };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-probe-'));
+  try {
+    const r = await L.tools(dir);
+    if (!r.tools) return { ok: false, tools: [], offending: [], error: r.error ?? 'no tool list' };
+    const offending = r.tools.filter((t) => /[^A-Za-z0-9_.-]/.test(t) || !L.allow([t]));
+    if (!r.tools.length) return { ok: false, tools: [], offending: [], error: 'the CLI reports no tool at all' };
+    return { ok: offending.length === 0, tools: r.tools, offending };
+  } catch (e) {
+    return { ok: false, tools: [], offending: [], error: (e as Error).message };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 

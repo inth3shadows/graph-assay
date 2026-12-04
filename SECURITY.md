@@ -69,12 +69,20 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
 - **Corpus setup.** Dependencies install with `npm ci --ignore-scripts` / `npm install --ignore-scripts`,
   so package install scripts do not run.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model
-  providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine. The
-  labellers' file tools are not confined to the repository copy, so a prompt injection in a corpus
-  file could steer one to read other local files. `labels/run.ts` therefore refuses to start unless
-  `GRAPH_ASSAY_LABEL_SANDBOX=1` says it runs in a container or VM, or `--unsafe-host` accepts the
-  risk. Labeller processes get a minimal environment, and `graph-assay check` fails if any committed
-  labelling file contains a home path or a credential pattern (`labels/data-scan-test.ts`).
+  providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine.
+  A prompt injection in a corpus file could steer a labeller to read other local files, so where
+  bubblewrap works (`oracle/sandboxed.ts`, the indexers' sandbox with the network kept) each labeller
+  process sees the host read-only with `$HOME` and `/tmp` empty, and only its repository copy, its CLI
+  and its own credentials bound back: Claude Code's token in its environment; for Codex, its
+  `config.toml` read-only and its `auth.json` writable (Codex rotates the login in it), so a labeller
+  can read its own login and nothing else of yours (#9). Elsewhere `labels/run.ts` refuses to start
+  unless `GRAPH_ASSAY_LABEL_SANDBOX=1` says it runs in a container or VM, or `--unsafe-host` accepts the
+  risk. Before labelling, each labeller's tool list is checked twice: the model's own answer, and for
+  opus and the harness labellers the CLI's structured output (Claude Code's `stream-json` init event,
+  harness_label.py `--tools`). Codex prints no tool list, so sol and astra rest on the first check.
+  Codex labellers run with the user's codex hooks off. Labeller processes get a minimal environment,
+  and `graph-assay check` fails if any committed labelling file contains a home path or a credential
+  pattern (`labels/data-scan-test.ts`).
 
 Run graph-assay on code you are allowed to share with those tools, in an account without
 credentials you would not hand to that code. The Docker reproduction (`Dockerfile`) is the

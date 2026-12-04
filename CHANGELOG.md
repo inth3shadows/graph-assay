@@ -7,6 +7,12 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Security
+- Labellers run sandboxed (#9). Where bubblewrap works, each labeller process sees only its
+  repository copy, its CLI and its own credentials (`oracle/sandboxed.ts`, network kept), so a prompt
+  injection in a corpus file can no longer steer one to other local files; elsewhere the old refusal
+  stands. Opus's and the harness labellers' tool lists are also read from the CLI's structured output,
+  not only the model's answer; Codex prints none, so sol and astra keep the probe alone. Codex
+  labellers no longer run the user's codex hooks.
 - The indexer sandbox's round-5 follow-ups (#122). The overlay check (bwrap 0.11) applies only to
   scip-typescript's run, so with an older bwrap scip-go and scip-python keep bubblewrap. A path is walked
   as the kernel walks it, and every hidden link on the way is made again inside the sandbox, so a

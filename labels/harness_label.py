@@ -2,6 +2,7 @@
 a read-only, repo-scoped tool loop on the LiteLLM gateway, for labellers only reachable there.
 
 Usage: python3 labels/harness_label.py <model> <repo dir> <prompt file> [expect_deployment]
+       python3 labels/harness_label.py --tools <repo dir>   prints the tool names it gives a labeller (JSON list)
 Env: HARNESS_GATEWAY_KEY (the gateway key), optional HARNESS_GATEWAY. PYTHONPATH must hold the
 harness checkout. Prints one JSON object: {text, served_by, forced, tool_calls}.
 """
@@ -9,6 +10,10 @@ import json
 import sys
 
 from harness import roles
+
+if sys.argv[1] == "--tools":
+    print(json.dumps([t.name for t in roles.read_only_repo_tools(sys.argv[2])]))
+    sys.exit(0)
 
 model, repo, prompt_file = sys.argv[1:4]
 expect = sys.argv[4] if len(sys.argv) > 4 else None
