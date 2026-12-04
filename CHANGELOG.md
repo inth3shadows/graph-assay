@@ -351,7 +351,9 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 - The reproduction fills code-graph-rag's offline Go module cache for every module in a Go repository, not only the
   root `go.mod` (#149): a nested module (corpus v3's urfave/cli has `docs/go.mod`) kept its own path and `replace`
-  targets, so `go mod download all` runs once per module; vendor/, testdata/ and node_modules/ are skipped.
+  targets, so `go mod download all` runs once per module; vendor/, testdata/, node_modules/ and directories
+  starting with `.` or `_` are skipped, as go skips them. Only the root module's download must succeed; a nested
+  module's failure is logged and the run goes on.
 - Strict and canonical tables refuse a codegraph fixture replay made without `--canary`, or with a canary that is not
   `PASS`, as the reproduction does (#114).
 - Held-out tables name the rows the corpus errata mark (`corpus/errata.json`, the machine-readable `corpus/ERRATA.md`,

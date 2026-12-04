@@ -150,23 +150,31 @@ try {
     // reads the cache, so the download is skipped.
     if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') {
       const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
-      const modules = ['.'];
-      const walk = (rel: string) => {
-        for (const e of fs.readdirSync(path.join(dirs[i], rel), { withFileTypes: true })) {
-          const child = path.join(rel, e.name);
-          if (e.isDirectory()) { if (!['.git', 'vendor', 'testdata', 'node_modules'].includes(e.name)) walk(child); continue; }
-          if (!e.isFile() || (e.name !== 'go.mod' && e.name !== 'go.sum')) continue;
-          fs.mkdirSync(path.join(mod, rel), { recursive: true });
-          fs.copyFileSync(path.join(dirs[i], child), path.join(mod, child));
-          if (e.name === 'go.mod' && rel !== '.') modules.push(rel);
+      try {
+        const modules: string[] = [];
+        // Skipped as go skips them when matching packages (directories starting with . or _, testdata), plus
+        // vendor/ and node_modules/; symlinks are not followed (an untrusted repo, SECURITY.md).
+        const walk = (rel: string) => {
+          for (const e of fs.readdirSync(path.join(dirs[i], rel), { withFileTypes: true })) {
+            const child = path.join(rel, e.name);
+            if (e.isDirectory()) { if (!/^[._]/.test(e.name) && !['vendor', 'testdata', 'node_modules'].includes(e.name)) walk(child); continue; }
+            if (!e.isFile() || (e.name !== 'go.mod' && e.name !== 'go.sum')) continue;
+            fs.mkdirSync(path.join(mod, rel), { recursive: true });
+            fs.copyFileSync(path.join(dirs[i], child), path.join(mod, child));
+            if (e.name === 'go.mod') modules.push(rel);
+          }
+        };
+        walk('.');
+        for (const m of modules.sort()) {
+          // The root module's download must succeed, as before; a nested module's failure (an unreachable
+          // dependency, a replace target outside the copy) is logged and the run goes on, since only its
+          // own files, which the oracle does not index (a separate module), lose type information.
+          const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${m.split(path.sep).join('--')}`;
+          const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod' } };
+          if (m === '.') run('go', ['mod', 'download', 'all'], label, opts);
+          else try { run('go', ['mod', 'download', 'all'], label, opts); } catch (e) { console.warn(`repro: ${label}: nested module download failed, going on (${(e as Error).message})`); }
         }
-      };
-      walk('.');
-      for (const m of modules.sort()) {
-        run('go', ['mod', 'download', 'all'], m === '.' ? `gomod-${r.name}` : `gomod-${r.name}-${m.replace(/[^A-Za-z0-9._-]+/g, '_')}`,
-          { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod' } });
-      }
-      fs.rmSync(mod, { recursive: true, force: true });
+      } finally { fs.rmSync(mod, { recursive: true, force: true }); }
     }
   }
   for (const [i, r] of repos.entries()) {
