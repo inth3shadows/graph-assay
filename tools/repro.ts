@@ -151,28 +151,37 @@ try {
     if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') {
       const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
       try {
-        const modules: string[] = [];
-        // Skipped as go skips them when matching packages (directories starting with . or _, testdata), plus
-        // vendor/ and node_modules/; symlinks are not followed (an untrusted repo, SECURITY.md).
+        // Copy every go.mod and go.sum at its path (every directory but .git; symlinks are not followed, the repo
+        // is untrusted, SECURITY.md), so any module's local `replace` target is in the copy wherever it lives.
+        const found: string[] = [];
         const walk = (rel: string) => {
           for (const e of fs.readdirSync(path.join(dirs[i], rel), { withFileTypes: true })) {
             const child = path.join(rel, e.name);
-            if (e.isDirectory()) { if (!/^[._]/.test(e.name) && !['vendor', 'testdata', 'node_modules'].includes(e.name)) walk(child); continue; }
+            if (e.isDirectory()) { if (e.name !== '.git') walk(child); continue; }
             if (!e.isFile() || (e.name !== 'go.mod' && e.name !== 'go.sum')) continue;
             fs.mkdirSync(path.join(mod, rel), { recursive: true });
             fs.copyFileSync(path.join(dirs[i], child), path.join(mod, child));
-            if (e.name === 'go.mod') modules.push(rel);
+            if (e.name === 'go.mod') found.push(rel);
           }
         };
         walk('.');
-        for (const m of modules.sort()) {
-          // The root module's download must succeed, as before; a nested module's failure (an unreachable
-          // dependency, a replace target outside the copy) is logged and the run goes on, since only its
-          // own files, which the oracle does not index (a separate module), lose type information.
-          const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${m.split(path.sep).join('--')}`;
-          const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod' } };
-          if (m === '.') run('go', ['mod', 'download', 'all'], label, opts);
-          else try { run('go', ['mod', 'download', 'all'], label, opts); } catch (e) { console.warn(`repro: ${label}: nested module download failed, going on (${(e as Error).message})`); }
+        // Download only the modules go would build: none under vendor/, testdata/, node_modules/ or a directory
+        // starting with . or _ (go skips those when matching packages).
+        const skipped = (m: string) => m !== '.' && m.split(path.sep).some((d) => /^[._]/.test(d) || ['vendor', 'testdata', 'node_modules'].includes(d));
+        // A nested module the oracle indexes must download: one a root go.work lists (oracle/run.sh honours
+        // go.work). Any other nested module's failure is recorded in the manifest and the run goes on: only its
+        // own files, outside the root module the oracle indexes, lose type information. Each module resolves on
+        // its own (GOWORK=off), as the root always did.
+        const work = fs.existsSync(path.join(dirs[i], 'go.work')) ? fs.readFileSync(path.join(dirs[i], 'go.work'), 'utf8') : '';
+        const inWork = (m: string) => [...work.matchAll(/^\s*(?:use\s+)?\(?\s*(\.{1,2}\/[^\s)]*|\.)\s*\)?\s*$/gm)].some((x) => path.normalize(x[1]) === path.normalize(m));
+        for (const m of found.filter((m) => !skipped(m)).sort()) {
+          const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
+          const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
+          if (m === '.' || inWork(m)) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
+          try { run('go', ['mod', 'download', 'all'], label, opts); } catch (e) {
+            (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
+            console.warn(`repro: ${label}: nested module download failed, going on (${(e as Error).message}); recorded in manifest.json`);
+          }
         }
       } finally { fs.rmSync(mod, { recursive: true, force: true }); }
     }
