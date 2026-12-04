@@ -320,6 +320,26 @@ try{
    const name=(rp)=>/^w-(?:pub-)?([^/]+)\//.exec(rp)?.[1];
    assert(labelled.size>0);for(const rp of labelled)assert(dev.has(name(rp)),`labelled repo ${rp} is not a dev repo: tools/repro.ts's held-out noise note says the sample is all dev`);}
  });
+ check('#149: --corpus v3 runs v3\'s held-out rows, records v3\'s sha256 and copies v3 for the tables; the default stays v1',()=>{
+  const V3=path.join(qa,'corpus','v3.txt');const held=readRepos(V3,'heldout').map(r=>r.name).sort();
+  assert.equal(held.length,9);for(const old of ['httpx','cobra','got'])assert(!held.includes(old));
+  const sh=(f)=>createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  const out=path.join(tmp,'heldout-v3');
+  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
+  assert.equal(r.status,0,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));
+  assert.equal(m.status,'complete');assert.deepEqual(fs.readdirSync(path.join(out,'repos')).sort(),held,'fetched repos are not v3\'s held-out rows');
+  assert.deepEqual(m.repos.map(x=>x.name).sort(),held);assert.deepEqual(m.corpus,{file:path.join('corpus','v3.txt'),sha256:sh(V3)});
+  assert.notEqual(m.corpus.sha256,sh(CORPUS));assert.equal(sh(V3),sh(path.join(context,'corpus','v3.txt')));
+  assert.deepEqual(readRepos(path.join(out,'corpus.txt')).map(x=>x.name).sort(),held,'the tables\' corpus copy is not v3\'s');
+  assert.deepEqual([...read(path.join(out,'tables.json')).repos].sort(),held);
+  // the default is v1, and an unknown corpus is refused before anything is created
+  assert.equal(read(path.join(tmp,'heldout','manifest.json')).corpus.sha256,sh(CORPUS));
+  const bad=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v9','--out',path.join(tmp,'bad-corpus')],{cwd:qa,encoding:'utf8'});
+  assert.notEqual(bad.status,0);assert.match(bad.stderr,/--corpus: unknown v9/);assert(!fs.existsSync(path.join(tmp,'bad-corpus')));
+  // v3 held-out keeps the canonical-subjects-only refusal
+  assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--subjects','codegraph,code-graph-rag,codebase-memory-mcp','--out',path.join(tmp,'v3-nc')],{cwd:qa,encoding:'utf8'}).stderr,/canonical subjects only/);
+  assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--help'],{cwd:qa,encoding:'utf8'}).stdout,/heldout: urllib3\|falcon\|typer/);
+ });
  check('#58: every npm repo is set up before any repo is indexed; a failed npm ci indexes nothing',()=>{
   const out=path.join(tmp,'npm-fails');const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_NPM_FAIL:'1'}});
   assert.equal(r.status,1,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'failed');assert.match(m.error,/^setup-ky:/);

@@ -15,21 +15,27 @@ import { readPins } from '../lib/pins.ts';
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 // The corpus is read once: the usage and the selection come from the same rows.
-const corpusRepos = readRepos(CORPUS);
+// --corpus picks the preregistered file (default v1, so the published 2026-12 reproduction stays reproducible; v3 is the next held-out set, #149).
+const CORPORA = ['v1', 'v3'];
+const ci = args.indexOf('--corpus');
+const corpusName = ci < 0 ? 'v1' : args[ci + 1];
+if (!CORPORA.includes(corpusName)) throw new Error(`--corpus: unknown ${corpusName} (use ${CORPORA.join(' or ')})`);
+const CORPUS_FILE = corpusName === 'v1' ? CORPUS : path.join(path.dirname(CORPUS), `${corpusName}.txt`);
+const corpusRepos = readRepos(CORPUS_FILE);
 // --help says which split each repo is in (#58).
 const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === sp).map((r) => r.name))].join('|');
 // Canonical tables cover these two (bench/tables.ts --canonical); a --subjects set with others added is a development run.
 const CANONICAL = ['codegraph', 'code-graph-rag'];
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')} and must include both; with others added it gives development tables, dev split only`;
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')} and must include both; with others added it gives development tables, dev split only`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
-const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--subjects': CANONICAL.join(',') };
+const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--corpus': 'v1', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
 let publish = false;
 while (args.length) {
   const k = args.shift();
   if (k === '--publish') { publish = true; continue; }
   const v = args.shift();
-  if (!['--split', '--repo', '--out', '--subjects'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
+  if (!['--split', '--repo', '--out', '--subjects', '--corpus'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
   opts[k] = v;
 }
 const split = opts['--split'];
@@ -100,7 +106,7 @@ const note = `Oracle noise is recomputed from the committed labels snapshot (lab
 // SPEC §10 run identity beyond the per-file hashes: corpus version, effective subject timeout,
 // expectation schema and labelling protocol (each oracle output records its position encodings).
 const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPEC_VERSION, snapshotSchema: 'graph-assay/snapshot@1', expectationSchema: 'graph-assay/expect@1',
-  corpus: { file: path.relative(qa, CORPUS), sha256: hash(CORPUS) }, split, publish, subjectTimeoutMs: 600_000,
+  corpus: { file: path.relative(qa, CORPUS_FILE), sha256: hash(CORPUS_FILE) }, split, publish, subjectTimeoutMs: 600_000,
   labellingProtocol: hash(path.join(qa, 'labels', 'protocol.json')),
   adapters: Object.fromEntries(subjects.map((name) => [name, adapterHash(name)])), canonical,
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
