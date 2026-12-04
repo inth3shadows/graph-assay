@@ -26,6 +26,9 @@ All notable changes to this project are recorded here. The format follows
   Every cached SCIP index is re-made once, since `scip-python.sh` is part of the cache key.
 
 ### Added
+- A fixture for colbymchenry/codegraph#3572: a local set by a method call on a const imported from another
+  file (`const parent = client.create({})`) takes no type, so `parent.extend({})` links nothing; the same
+  call on a parameter links (the issue's control). On codegraph `main` it reads BROKEN.
 - Fixtures for colbymchenry/codegraph#3607 (five calls on DOM values the project extends that #3524 stopped
   linking: a global augmentation, an extended interface, a custom element, a reassigned JS local, a
   type-alias factory) and #3608 (a canvas context chained onto a same-file factory still takes the
