@@ -297,7 +297,7 @@ try {
   const writeT1 = ({ skip = null, pycgSpec = SPEC_VERSION, errors = 0, replay = {}, pycg = {} }: { skip?: string | null; pycgSpec?: string; errors?: number; replay?: any; pycg?: any } = {}) => {
     fs.rmSync(t1, { recursive: true, force: true });
     for (const tag of ['cg', 'cgr']) {
-      if (skip !== `replay-${tag}`) write(path.join(t1, `replay-${tag}.json`), { spec: SPEC_VERSION, results: [{ verdict: 'FIXED' }], ...replay });
+      if (skip !== `replay-${tag}`) write(path.join(t1, `replay-${tag}.json`), { spec: SPEC_VERSION, results: [{ verdict: 'FIXED' }], ...(tag === 'cg' ? { canaries: { x: { status: 'PASS' } } } : {}), ...replay });
       if (skip !== `pycg-${tag}`) write(path.join(t1, `pycg-${tag}.json`), { spec: pycgSpec, only: [], snippets: 1 + errors, categories: { x: { snippets: 1 + errors, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors } }, results: [{ name: 'x/a', expected: 1, hit: 1, misses: [], guessOnly: [], extra: [] }, ...(errors ? [{ name: 'x/b', error: 'index failed' }] : [])], ...pycg });
     }
   };
@@ -329,6 +329,11 @@ try {
       ['replay results missing', { replay: { results: undefined } }, /replay-cg\.json.*(no results|empty)/],
       ['replay ERROR verdict', { replay: { results: [{ verdict: 'ERROR' }] } }, /replay-cg\.json.*ERROR/],
       ['replay error field', { replay: { results: [{ verdict: 'FIXED', error: 'boom' }] } }, /replay-cg\.json.*ERROR/],
+      // #114: codegraph's replay must have run with --canary, every canary PASS
+      ['codegraph canary FAIL', { replay: { canaries: { x: { status: 'PASS' }, y: { status: 'FAIL' } } } }, /replay-cg\.json \(canary not PASS: y FAIL\)/],
+      ['codegraph canaries null', { replay: { canaries: null } }, /replay-cg\.json \(no canaries/],
+      ['codegraph canaries empty', { replay: { canaries: {} } }, /replay-cg\.json \(no canaries/],
+      ['codegraph canary ERROR', { replay: { canaries: { x: { status: 'ERROR', error: 'boom' } } } }, /replay-cg\.json \(canary not PASS: x ERROR\)/],
       ['pycg results empty', { pycg: { results: [] } }, /no results in: .*pycg-cg\.json/],
       ['pycg results missing', { pycg: { results: undefined } }, /no results in: .*pycg-cg\.json/],
       ['pycg filtered', { pycg: { only: ['cat/clean'] } }, /category filter.*pycg-cg\.json/],
@@ -341,6 +346,31 @@ try {
       assert.equal(r.status, 2, `${name}: ${r.stderr}`); assert.match(r.stderr, re, name);
     }
     writeT1(); assert.doesNotMatch(tables(work, ['--strict', '--t1', t1]).stderr, /need T1/);
+  });
+  check('held-out tables name the rows the corpus errata mark, keeping them in the averages (#124)', () => {
+    fabricate(work);
+    // the dev repos relabelled heldout, in a corpus named v1.txt with its own errata.json
+    const dir = path.join(tmp, 'errata-corpus'); fs.mkdirSync(dir, { recursive: true });
+    const rows = fs.readFileSync(path.join(qa, 'corpus/v1.txt'), 'utf8').split('\n').filter((l) => repos.includes(l.split(/\s+/)[0])).map((l) => l.replace(/\sdev\s/, ' heldout '));
+    fs.writeFileSync(path.join(dir, 'v1.txt'), rows.join('\n') + '\n');
+    write(path.join(dir, 'errata.json'), { entries: [
+      { corpus: 'v1.txt', split: 'heldout', repo: repos[0], subjects: ['codegraph'], label: 'a development result' },
+      { corpus: 'v1.txt', split: 'heldout', repo: '*', subjects: '*', label: 'not a blind test' },
+      { corpus: 'v1.txt', split: 'dev', repo: repos[1], subjects: '*', label: 'another split' },
+      { corpus: 'v2.txt', split: 'heldout', repo: repos[1], subjects: '*', label: 'another corpus' },
+      { corpus: 'v1.txt', split: 'heldout', repo: 'not-in-corpus', subjects: '*', label: 'no such row' }] });
+    const plain = tables(work, ['--corpus', path.join(dir, 'v1.txt'), '--split', 'heldout']);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.md, new RegExp(`Corpus errata[^\n]*\n- codegraph ${repos[0]}: a development result\.\n- every row of split \`heldout\`: not a blind test\.\n\n`));
+    assert.doesNotMatch(plain.md, /another split|another corpus|no such row/);
+    assert.deepEqual(plain.json.errata.map((e) => e.label), ['a development result', 'not a blind test']);
+    // the averages are the ones without the errata file
+    fs.rmSync(path.join(dir, 'errata.json'));
+    const none = tables(work, ['--corpus', path.join(dir, 'v1.txt'), '--split', 'heldout']);
+    assert.doesNotMatch(none.md, /Corpus errata/); assert.deepEqual(none.json.errata, []);
+    assert.deepEqual(none.json.subjects.codegraph.macro ?? none.json.subjects.codegraph, plain.json.subjects.codegraph.macro ?? plain.json.subjects.codegraph);
+    // the default dev tables of the real corpus carry no errata
+    assert.doesNotMatch(tables(work).md, /Corpus errata/);
   });
   check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
     fabricate(work);

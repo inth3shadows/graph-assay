@@ -1,0 +1,26 @@
+{
+ "note": "Machine-readable form of corpus/ERRATA.md: bench/tables.ts names these rows on the tables of the corpus and split they belong to (#124). The corpus files stay unchanged.",
+ "entries": [
+  {
+   "corpus": "v1.txt",
+   "split": "heldout",
+   "repo": "*",
+   "subjects": "*",
+   "label": "held-out in corpus v1 means not used as a dev repository, not a blind test: earlier held-out results prompted scorer rules (scip-name-mismatch, skip-composite-literal); a blind run needs new repositories (#108)"
+  },
+  {
+   "corpus": "v1.txt",
+   "split": "heldout",
+   "repo": "httpx",
+   "subjects": ["codegraph"],
+   "label": "a development result: indexed with codegraph at the pinned commit before the corpus was registered, and a codegraph fix came from it (colbymchenry/codegraph#2957, shipped in codegraph 1.6.4)"
+  },
+  {
+   "corpus": "v1.txt",
+   "split": "heldout",
+   "repo": "cobra",
+   "subjects": "*",
+   "label": "known before the corpus was registered (codegraph's own agent evaluation lists it; another tool's agent evaluation read it); no tuning on it was found"
+  }
+ ]
+}
