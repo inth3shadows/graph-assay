@@ -347,7 +347,7 @@ try {
     }
     writeT1(); assert.doesNotMatch(tables(work, ['--strict', '--t1', t1]).stderr, /need T1/);
   });
-  check('held-out tables name the rows the corpus errata mark, matched by repo and commit, keeping them in the averages (#124)', () => {
+  check('held-out tables name the rows the corpus errata mark, matched by repo and commit, per subject, changing no score (#124)', () => {
     fabricate(work, { missingDir: `${repos[2]}-code-graph-rag` });
     // the dev repos relabelled heldout, in a corpus.txt like the one tools/repro.ts writes, in a directory with no errata
     const dir = path.join(tmp, 'errata-corpus'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
@@ -380,7 +380,8 @@ try {
       const b = run(bad); assert.equal(b.status, 2, JSON.stringify(bad)); assert.match(b.stderr, /errata\.json: entry 1 needs rows/);
     }
     // a file asked for that does not exist, and an unknown subject, are refused too
-    assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'no-such-errata.json')]).stderr, /no-such-errata\.json: not found/);
+    { const m = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', path.join(tmp, 'no-such-errata.json')]); assert.equal(m.status, 2); assert.match(m.stderr, /no-such-errata\.json: not found/); }
+    { const m = tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata']); assert.equal(m.status, 2); assert.match(m.stderr, /--errata needs a file/); }
     { const b = run([{ rows: [[repos[0], sha[repos[0]]]], subjects: ['code-graph-rg'], label: 'x' }]); assert.equal(b.status, 2); assert.match(b.stderr, /entry 1 needs/); }
     write(errata, { entries: {} }); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /needs an entries array/);
     fs.writeFileSync(errata, '{'); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /errata\.json: not JSON/);

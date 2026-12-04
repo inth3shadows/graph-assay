@@ -1,5 +1,5 @@
 {
- "note": "Machine-readable form of corpus/ERRATA.md (#124). bench/tables.ts names the rows of each entry it tables, matched by repository name and pinned commit (so corpus v2, which repeats v1's rows, and the reproduction's corpus.txt copy match too); the rows stay in the averages. subjects: \"*\" or a list.",
+ "note": "Machine-readable form of corpus/ERRATA.md (#124). bench/tables.ts names the rows of each entry it tables, matched by repository name and pinned commit (so corpus v2, which repeats v1's rows, and the reproduction's corpus.txt copy match too); the note changes no score. subjects: \"*\" or a list.",
  "entries": [
   {
    "rows": [["httpx", "b5addb64f0161ff6bfe94c124ef76f6a1fba5254"], ["cobra", "adbc8813901bba65827259daa8e22ff94ec1f30e"], ["got", "6b5aafc1cd538998728be6f45c65b0f80bae01b2"]],

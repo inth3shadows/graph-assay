@@ -48,7 +48,10 @@ import { SPEC_VERSION } from '../lib/spec.ts';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
-const corpus = opt('--corpus', CORPUS); const errataGiven = args.includes('--errata'); const errataFile = path.resolve(opt('--errata', path.join(path.dirname(CORPUS), 'errata.json'))); const split = opt('--split', 'dev');
+const corpus = opt('--corpus', CORPUS); const errataGiven = args.includes('--errata'); const defaultErrata = path.join(path.dirname(CORPUS), 'errata.json');
+const errataArg = opt('--errata', defaultErrata);
+if (typeof errataArg !== 'string' || !errataArg || errataArg.startsWith('--')) { console.error('tables: --errata needs a file'); process.exit(2); }
+const errataFile = path.resolve(errataArg); const split = opt('--split', 'dev');
 const t3Dir = opt('--t3', null);
 const t1Dir = opt('--t1', null); const noiseFile = opt('--noise', null);
 const canonical = (() => { const i = args.indexOf('--canonical'); if (i < 0) return false; args.splice(i, 1); return true; })();
@@ -220,7 +223,7 @@ md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
       if (!rowsOk || !subjectsOk || typeof e?.label !== 'string' || !e.label) fail(`entry ${i + 1} needs rows ([[repo, commit], ...]), subjects ("*" or a list of ${SUBJECT_NAMES.join(', ')}) and a label`);
     });
     entries = doc.entries;
-    result.errataFile = { file: path.relative(path.dirname(path.dirname(CORPUS)), file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+    result.errataFile = { file: file === defaultErrata ? path.relative(path.dirname(path.dirname(CORPUS)), file) : file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
   }
   result.errata = entries.map((e) => {
     const subjects = Object.keys(SUBJECTS).filter((s) => e.subjects === '*' || e.subjects.includes(s));
@@ -231,7 +234,7 @@ md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
   // Per subject, the rows it ran: the note marks rows and claims nothing about averaging, which the usual rules
   // decide (a run missing for one subject, a diagnostic language) and the sections below report.
   const bySubject = (rows: string[][]) => [...new Set(rows.map(([s]) => s))].map((s) => `${s}: ${rows.filter(([x]) => x === s).map(([, r]) => r).join(', ')}`).join('; ');
-  if (result.errata.length) md.push(`**Corpus errata (\`${result.errataFile.file}\`, from \`corpus/ERRATA.md\`; they mark rows and change no score):**`,
+  if (result.errata.length) md.push(`**Corpus errata (\`${result.errataFile.file}\`${file === defaultErrata ? ', from `corpus/ERRATA.md`' : ''}; they mark rows and change no score):**`,
     ...result.errata.map((e) => `- ${bySubject(e.rows)}: ${e.label}.`), '');
 }
 md.push('Adapter hashes (from recorded inputs): ' + Object.entries<any>(result.subjects).map(([s, v]) => `${s}: ${v.adapterHashes.length ? v.adapterHashes.map((h) => h ?? 'unknown (legacy)').join(', ') : 'no inputs'}`).join('; '), '');
