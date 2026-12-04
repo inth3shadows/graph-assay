@@ -59,7 +59,7 @@ const pin = (lang: 'go' | 'python' | 'ts' | null, names: string) => {
   for (const n of names.split(/\s+/).filter(Boolean)) { assert.ok(!(n in expected), `${n} pinned twice`); expected[n] = lang; }
 };
 pin('ts', `a b c issue-2944 issue-2946 issue-2947 issue-2948 issue-2949 issue-2951 issue-2952 issue-2953 issue-2954 issue-2962
-  issue-2964 issue-2966 issue-2967 issue-2973 issue-2974 issue-3271 issue-3422 issue-3429 issue-3443 issue-3444 issue-3473
+  issue-2964 issue-2966 issue-2967 issue-2973 issue-2974 issue-3271 issue-3422 issue-3429 issue-3443 issue-3444 issue-3473 issue-3572
   issue-3607 issue-3607-custom-element issue-3607-extends issue-3607-js-reassign issue-3607-type-alias issue-3608
   n5-ts-barrel-member pr-2754 pr-2800 t1-ts-global-builtin t2-ts-typed-instance-member`);
 pin('python', `issue-2957 issue-2958 issue-2963 issue-3430 issue-3445 issue-3446 issue-3470 m1-py-super m2-py-method-return-local

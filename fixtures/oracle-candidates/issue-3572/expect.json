@@ -1,0 +1,1 @@
+{"issue": 3572, "note": "Sources as the issue writes them, with their // src/... path line. viaParam is the issue's control: it links on main and must keep linking.", "wrong": [], "right": [{"from": "viaImport", "kind": "calls", "to": "src/types.ts:Client::extend"}, {"from": "viaParam", "kind": "calls", "to": "src/types.ts:Client::extend"}]}
