@@ -1,0 +1,37 @@
+# graph-assay corpus v3 (preregistered 2026-12-04, before any held-out repo below was cloned, indexed or read; #108).
+# v1 and v2 unchanged. v3 keeps v1's dev rows (same pins) and replaces the held-out split with nine new
+# repos: v1's held-out rows are not a blind test (corpus/ERRATA.md) and are not repeated here.
+# Selection rule (v1's): public repos under OSI-permissive licenses, one widely used library or framework
+# per role per language, small to medium (under ~15 MB), default branch HEAD pinned on 2026-12-04.
+# Three per scored language (Python, Go, JavaScript); no TypeScript held-out row, so no §9 labelling is needed.
+# Screened before choosing, from GitHub metadata and path names only: license, size, and whether a measured
+# tool (codegraph, code-graph-rag, codebase-memory-mcp, code-review-graph) evaluates, benchmarks or tests on
+# the repo. Rejected for that exposure: flask, gin (benchmarked or tested by codegraph and code-review-graph),
+# chi (codebase-memory-mcp's evaluation repo). Rejected otherwise: httprouter (6 Go files), python-fire, hapi,
+# cac (no SPDX license), axios (31 MB), yargs (TypeScript), starlette (a second Python web framework).
+# Known incidental exposure (a name, not an evaluation): typer is code-graph-rag's own CLI library and is
+# built on click (a dev repo); koa is named in codegraph's Express/Koa resolver; echo is named in
+# codebase-memory-mcp's route-pattern list; superagent appears as a string in a code-graph-rag test.
+# `dev` repos may be used to write and tune oracle rules, fixtures and the sample; `heldout` repos
+# are indexed only for published tables, and a rule change prompted by a held-out result must be
+# re-validated on dev before it ships (SPEC §9).
+# setup: `-` none (JavaScript as in v1's express); `npm` = `npm install --ignore-scripts`.
+# exclude: comma-separated path prefixes of vendored or generated code, left out of every denominator
+# and counted in the coverage waterfall (SPEC §1, §7); `-` none. Held-out rows were checked by path name
+# only: no vendor/, third_party/, dist/ or build/ source, generated or .min.js files (echo's _fixture/dist
+# holds only .txt, .md and .html). Docs and examples are the project's own code and stay in.
+# name       clone url                                      sha                                       language    license       split    category        setup  exclude
+requests     https://github.com/psf/requests.git            3c7baaa05ab4aa49cc819ce3a819d260de19c157  python      Apache-2.0    dev      http-client     -  -
+click        https://github.com/pallets/click.git           2247b35ea1c47c727d7a06e51fa280e12a863ff6  python      BSD-3-Clause  dev      cli-framework   -  -
+mux          https://github.com/gorilla/mux.git             db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265  go          BSD-3-Clause  dev      router          -  -
+ky           https://github.com/sindresorhus/ky.git         3541888878c4d303a8bc2ad61815f4e048f55a5d  typescript  MIT           dev      http-client     npm  -
+express      https://github.com/expressjs/express.git       43fca52d28a422c8be48fd489cbd4f2d6152bab6  javascript  MIT           dev      web-framework   -  -
+urllib3      https://github.com/urllib3/urllib3.git         90afd7d87cb348c16094cc24493971324be928a0  python      MIT           heldout  http-client     -  -
+falcon       https://github.com/falconry/falcon.git         bd1cf94ecebfcc3ecb7427855ec4b1384f296624  python      Apache-2.0    heldout  web-framework   -  -
+typer        https://github.com/fastapi/typer.git           ee53314c1a832640a440b857f74d3f886ca521d5  python      MIT           heldout  cli-framework   -  -
+resty        https://github.com/go-resty/resty.git          884689b629453cb9d5d279663c70303ed98aa8cc  go          MIT           heldout  http-client     -  -
+urfave-cli   https://github.com/urfave/cli.git              d5c06cb04479eeacbbb9378ea26261b6be516320  go          MIT           heldout  cli-framework   -  -
+echo         https://github.com/labstack/echo.git           59aacddc4a13904b8a80a76f1ec838c495b5feca  go          MIT           heldout  web-framework   -  -
+superagent   https://github.com/ladjs/superagent.git        d26bf6ae1a181a00dc71b756d03e8120b92207c4  javascript  MIT           heldout  http-client     -  -
+find-my-way  https://github.com/delvedor/find-my-way.git    cd06878e35b65604904b29cfcaf08456f5c15d0b  javascript  MIT           heldout  router          -  -
+koa          https://github.com/koajs/koa.git               2862e789fc20232aa7ee30a4c99a71862cc8f580  javascript  MIT           heldout  web-framework   -  -
