@@ -39,7 +39,7 @@ check('bwrap: the host read-only, /tmp, /run and $HOME empty, given paths (and t
     fs.mkdirSync(path.join(tmp, 'repo', 'out'), { recursive: true }); fs.symlinkSync(path.join(tmp, 'repo'), path.join(tmp, 'link'));
     const a = bwrapArgs({ ro: [path.join(tmp, 'link'), '/', path.dirname(os.homedir()), os.homedir(), '/missing'], rw: [path.join(tmp, 'repo', 'out')], cwd: tmp }, ['/bin/x']);
     const s = a.join(' ');
-    assert.ok(s.startsWith(`--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs ${os.homedir()} `), s);
+    assert.ok(s.startsWith(`--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs ${fs.realpathSync(os.homedir())} `), s);
     for (const f of ['--unshare-net', '--unshare-ipc', '--unshare-pid', '--die-with-parent', '--new-session', `--chdir ${tmp} -- /bin/x`]) assert.ok(s.includes(f), f);
     // the link's target read-only, the output dir inside it writable, after it; $HOME, its
     // parents and a missing path never bound (they would undo the hiding, or fail)
@@ -128,6 +128,10 @@ check('go-outside: a go.work use, or a local replace in go.work, go.mod or a use
       'use ./sé', 'use ./a\x1b[31m', 'use .\nreplace x v1 v2 => ../outside', 'use .\nreplace x => ../outside v1 v2'])
       assert.match(odd(`go 1.22\n${t}\n`) ?? '', /^go\.work (line \d+|\(a block not closed\))$/, t);
     assert.equal(odd('go 1.22\nuse ()\nuse ./sub\nuse ../outside\n'), '../outside', 'an empty block closes');
+    assert.equal(odd('go 1.22\nuse .\nuse (\n\t"/"//c\n)\n'), '/', 'a quoted word then a comment (round 4)');
+    // a replace target without a version is a directory to go, `C:x` included (go joins it to the module dir)
+    for (const t of ['replace x => C:../../../outside', 'replace x => C:../../../outside v1.0.0', 'replace x => example.com/y'])
+      assert.ok(odd(`module r\n${t}\n`, 'go.mod') !== undefined || t.endsWith('/y'), t);
     assert.match(odd('module r\ngo 1.16\nrequire a=>b v1.0.0\nreplace a=>b => ../outside\n', 'go.mod') ?? '', /^go\.mod line 3$/);
     // plain spellings still read: comments (quotes in them too), CRLF, empty blocks, other verbs' blocks
     assert.equal(odd('go 1.22\r\nuse (\r\n\t. // "here"\r\n\t./sub\r\n)\r\nuse ( )\r\ngodebug (\r\n\tdefault=go1.21\r\n)\r\nreplace (\r\n\tx => y v1\r\n)\r\nuse "./sub"\r\n'), undefined);
@@ -135,7 +139,9 @@ check('go-outside: a go.work use, or a local replace in go.work, go.mod or a use
     // what it prints is printable ASCII only (the CLI)
     w('go.work', 'use ./a\x1b]0;t\x07\n');
     const cli = spawnSync(process.execPath, [path.join(here, 'go-outside.ts'), repo], { encoding: 'utf8' });
-    assert.equal(cli.status, 0, cli.stderr); assert.match(cli.stdout, /^[\x20-\x7e]*\n$/); w('go.work', 'go 1.22\nuse .\n');
+    assert.equal(cli.status, 0, cli.stderr); assert.match(cli.stdout, /^[\x20-\x7e]*\n$/);
+    w('go.work', `use /${'a'.repeat(5000)}\n`);
+    assert.ok(spawnSync(process.execPath, [path.join(here, 'go-outside.ts'), repo], { encoding: 'utf8' }).stdout.length < 300, 'output bounded'); w('go.work', 'go 1.22\nuse .\n');
     // a link loop is not proven inside: it counts as outside
     fs.symlinkSync('loop2', path.join(repo, 'loop1')); fs.symlinkSync('loop1', path.join(repo, 'loop2'));
     w('go.work', 'use ./loop1\n'); assert.equal(goOutside(repo), './loop1');

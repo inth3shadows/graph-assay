@@ -13,6 +13,7 @@ set -euo pipefail
 repo=$(cd "$1" && pwd)
 out=$2
 venv=${3:-$repo/.venv}
+case $venv in /*) ;; *) venv=$PWD/$venv ;; esac # absolute before the cd below, `..` kept
 qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
 # under TMPDIR (its real path), or /tmp when TMPDIR is relative, missing, or somewhere the sandbox never

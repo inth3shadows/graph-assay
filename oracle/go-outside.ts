@@ -31,12 +31,12 @@ export function directives(text: string, verb: 'use' | 'replace', file: string):
   let block: string | undefined;
   const lines = text.split('\n');
   for (let n = 0; n < lines.length; n++) {
-    // a "quoted" word of path characters without `//` means its text to go: taken as the bare word
-    const raw = (lines[n].endsWith('\r') ? lines[n].slice(0, -1) : lines[n])
-      .replace(/"([A-Za-z0-9._~+\-/@:]*)"/g, (m, t: string) => (t && !t.includes('//') ? t : m));
+    const raw = lines[n].endsWith('\r') ? lines[n].slice(0, -1) : lines[n];
     const odd = { dirs, odd: `${file} line ${n + 1}` };
+    // the comment is cut at the first `//` before any quote is read (a `//` inside quotes leaves a lone quote: odd),
+    // then a "quoted" word of path characters means its text to go and is taken as the bare word
     const ci = raw.indexOf('//');
-    const code = ci < 0 ? raw : raw.slice(0, ci); // go starts a comment at the first `//` outside a quote: none here
+    const code = (ci < 0 ? raw : raw.slice(0, ci)).replace(/"([A-Za-z0-9._~+\-/@:]*)"/g, (m, t: string) => t || m);
     if (/["`\\]|[\x00-\x08\x0a-\x1f\x7f]/.test(code)) return odd;
     const w = code.trim().split(/[ \t]+/).filter(Boolean);
     if (!w.length) continue;
@@ -68,8 +68,11 @@ function entry(verb: 'use' | 'replace', a: string[]): string | undefined | null 
   const k = a.indexOf('=>');
   if (!(k === 1 || k === 2) || a.length < k + 2 || a.length > k + 3) return null;
   if (!a.every((x, i) => i === k || pathWord(x))) return null;
+  // go takes a target without a version as a directory (`./x`, `/x`, and `C:x` on every OS) or rejects the file;
+  // with a version it is a module, unless it looks like a directory (then go rejects it): a dir either way here
   const to = a[k + 1];
-  return to === '.' || to === '..' || to.startsWith('./') || to.startsWith('../') || to.startsWith('/') ? to : undefined;
+  const dir = a.length === k + 2 || to === '.' || to === '..' || /^(\.\.?\/|\/|[A-Za-z]:)/.test(to);
+  return dir ? to : undefined;
 }
 
 const read = (f: string) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -109,5 +112,5 @@ export function goOutside(repo: string): string | undefined {
 
 if (isMain(import.meta.url)) {
   const d = goOutside(process.argv[2] ?? '.');
-  if (d) console.log(d.replace(/[^\x20-\x7e]/g, '?'));
+  if (d) console.log((d.length > 200 ? `${d.slice(0, 200)}...` : d).replace(/[^\x20-\x7e]/g, '?'));
 }

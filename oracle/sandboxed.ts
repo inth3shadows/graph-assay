@@ -106,7 +106,7 @@ export function walk(p: string): { real: string; links: [string, string][] } {
       let link = false;
       try { link = fs.lstatSync(next).isSymbolicLink(); } catch { /* missing: walked as written */ }
       if (!link) { base = next; continue; }
-      if (++hops > 40) throw new Error(`${p}: too many links`);
+      if (++hops > 40) throw new Error('too many links');
       const t = fs.readlinkSync(next);
       const to = go(t.startsWith('/') ? '/' : base, t);
       links.push([next, to]);
