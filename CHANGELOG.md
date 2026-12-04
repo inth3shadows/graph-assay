@@ -189,7 +189,7 @@ All notable changes to this project are recorded here. The format follows
   httpx and cobra. No score changes, and the corpus files are unchanged. From codegraph v1.6.4 on (so the v1.6.7 pin),
   codegraph's httpx rows come from a build that contains a fix made on httpx at the pinned commit.
 - The reproduction measures codegraph `v1.6.7` (`1dd70eb2`, was `147fe290`) and code-graph-rag 0.7.180 (was 0.7.1),
-  now set in `pins.env` (on the `results-2026-12` tag, in `Dockerfile` and `tools/setup.sh`); everything else is as on `main` at `fd05dcd` (SPEC v7.0), so the Nov 17 builds
+  now set in `pins.env` (on the `results-2026-12` tag, in `Dockerfile` and `tools/setup.sh`); on that tag everything else is as on `main` at `fd05dcd` (SPEC v7.0), so the Nov 17 builds
   and these are scored by the same scorer and image recipe.
   `docker/requirements.lock` is re-resolved for 0.7.180 in the image's Python (wheels only, PyPI SHA256s; its
   `tree-sitter` moves 0.26.0 to 0.27.0, and grammars move too: `tree-sitter-c` 0.24.2 to 0.24.1, and
@@ -198,10 +198,10 @@ All notable changes to this project are recorded here. The format follows
   names 0.7.180, so its `adapterSha256` changes. The tables' determinism note carries 0.7.180's spread (none seen).
   `graph-assay conformance` in the image passes for both new builds (`adapter conformant`): codegraph v1.6.7's columns
   are UTF-16 and code-graph-rag 0.7.180's UTF-8, as each adapter declares. Fixture verdicts, in the image (Go checker on):
-  code-graph-rag's own set gives the same verdicts on 0.7.180 as on 0.7.1, each in its own image built at `fd05dcd`
+  code-graph-rag's own set gives the same verdicts on 0.7.180 as on 0.7.1 with the Go checker on for both, each in its own image built at `fd05dcd`
   (`g1-go-new-receiver` is FIXED on both with the checker on; `fixtures/cgr-candidates/README.md` gains a
   0.7.180 column); on codegraph's
-  set, codegraph v1.6.7 moves 49 of 61 fixtures (BROKEN 55 to 8, FIXED 4 to 49, CHANGED 0 to 4) and code-graph-rag 0.7.180 moves
+  set, codegraph v1.6.7 moves 49 of the 61 fixtures at `fd05dcd` (BROKEN 55 to 8, FIXED 4 to 49, CHANGED 0 to 4) and code-graph-rag 0.7.180 moves
   `issue-2951` from CHANGED to FIXED and `n5-ts-barrel-member` from GUESSED to CHANGED.
 - SPEC v6.0 (#78): the `DEF_SLACK` exception (a node may start up to 2 lines below the definition, for
   `const x =\n (…) =>`) no longer applies when another subject node of the callee's name and a definition
