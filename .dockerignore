@@ -2,6 +2,7 @@
 **
 !Dockerfile
 !.dockerignore
+!pins.env
 !docker/
 !docker/**
 !bin/

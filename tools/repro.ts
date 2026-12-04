@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { CORPUS, readRepos, fetchRepos } from '../differential/builds.ts';
+import { readPins } from '../lib/pins.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -94,7 +95,7 @@ const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPE
   labellingProtocol: hash(path.join(qa, 'labels', 'protocol.json')),
   adapters: Object.fromEntries(subjects.map((name) => [name, adapterHash(name)])), canonical,
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
-  repos, pycg: '8d5dc40837803beef1d8d379fbf2cdad6cd94641', noise: note, files: {}, status: 'running' };
+  repos, pycg: readPins().PYCG_COMMIT, noise: note, files: {}, status: 'running' };
 // Include actual scorer/input bytes: Docker context intentionally excludes the host's .git.
 for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema', 'corpus', 'docker', 'labels', 'metamorphic']) {
   const walk = (d) => {
@@ -106,7 +107,7 @@ for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema',
   };
   walk(dir);
 }
-for (const f of ['Dockerfile', 'SPEC.md', 'tools/repro.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
+for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
 const save = () => fs.writeFileSync(path.join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 save();
 try {

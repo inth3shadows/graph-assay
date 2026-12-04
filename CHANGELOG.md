@@ -7,6 +7,8 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Security
+- The Docker reproduction runs as uid 1000, not root (#10). `docker run --user "$(id -u):$(id -g)"`
+  writes the results as your user; the image's tools stay root-owned and read-only to the run.
 - Labellers run sandboxed (#9). Where bubblewrap works, each labeller process sees `$HOME`, `/tmp`
   and `/run` empty except its repository copy, its CLI and its own credentials (`oracle/sandboxed.ts`,
   network kept; the rest of the host filesystem stays readable), so a prompt injection in a corpus file
@@ -42,6 +44,10 @@ All notable changes to this project are recorded here. The format follows
   Every cached SCIP index is re-made once, since `scip-python.sh` is part of the cache key.
 
 ### Added
+- `pins.env`: the reproduction's pins in one file (#10). The Dockerfile reads them as build args
+  (`docker build --platform linux/amd64 $(tools/pins-args) …`; a build without them fails), the setup
+  scripts source it, and every manifest records its sha256. `tools/repro-test.ts` fails on a pin written
+  anywhere else. No pin changed.
 - A fixture for colbymchenry/codegraph#3572: a local set by a method call on a const imported from another
   file (`const parent = client.create({})`) takes no type, so `parent.extend({})` links nothing; the same
   call on a parameter links (the issue's control). On codegraph `main` it reads BROKEN.

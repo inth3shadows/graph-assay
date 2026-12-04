@@ -90,7 +90,10 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
 
 Run graph-assay on code you are allowed to share with those tools, in an account without
 credentials you would not hand to that code. The Docker reproduction (`Dockerfile`) is the
-isolated path: no host credentials, tool installs or Docker socket are mounted.
+isolated path: no host credentials, tool installs or Docker socket are mounted, and it runs as uid 1000
+(or yours, with `--user`), not root, with the tools under `/opt` read-only to it (#10). It still needs
+`--security-opt seccomp=unconfined`, since the indexers' `unshare -rn` makes a network namespace, which
+Docker's default seccomp profile refuses.
 
 ## Reporting a vulnerability
 

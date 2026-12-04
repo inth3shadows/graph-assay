@@ -1,0 +1,10 @@
+#!/bin/sh
+# Print pins.env as docker build arguments, one `--build-arg KEY=value` per pin:
+#   docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
+# Refuses a line that is not KEY=value with a plain value, so nothing in pins.env reaches the shell.
+set -eu
+f=$(dirname "$0")/../pins.env
+grep -v -e '^#' -e '^$' "$f" | while IFS= read -r l; do
+  printf '%s\n' "$l" | grep -Eqx '[A-Z][A-Z0-9_]*=[A-Za-z0-9.:@/_-]+' || { echo "pins.env: not KEY=value: $l" >&2; exit 1; }
+  printf -- '--build-arg %s\n' "$l"
+done

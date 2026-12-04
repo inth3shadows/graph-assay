@@ -7,6 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { readPins } from '../lib/pins.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
@@ -136,6 +137,30 @@ try{
   assert.deepEqual(entrypointScript(`FROM a\nRUN a && \\\n# note\n  b\n${W}ENTRYPOINT ["node", "tools/repro.ts"]\n`),{script:'tools/repro.ts'});
   // Instructions are read as Docker reads them: a continuation line starting `from` is not a stage, keywords in any case.
   assert.deepEqual(entrypointScript(`FROM a\nRUN echo \\\n  from b\nworkdir /opt/graph-assay\ncopy . .\nentrypoint ["node", "tools/repro.ts"]\n`),{script:'tools/repro.ts'});
+ });
+ check('pins: every pin lives in pins.env; the Dockerfile and the scripts read it and write none themselves (#10)',()=>{
+  const pins=readPins();const df=fs.readFileSync(path.join(qa,'Dockerfile'),'utf8');
+  // no commit (40 hex) or sha256 (64 hex) written anywhere else the reproduction reads its pins
+  const readers=['Dockerfile','tools/setup.sh','tools/setup-oracle-tools.sh','tools/fetch-benchmarks.sh','tools/repro.ts'];
+  for(const f of readers){const lits=fs.readFileSync(path.join(qa,f),'utf8').match(/\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b/g)??[];assert.deepEqual(lits,[],`${f} writes a pin itself; put it in pins.env`);}
+  // the Dockerfile's FROM lines take no literal image, and every ARG it declares is a pin
+  for(const l of df.split('\n').filter((x)=>/^FROM\s/i.test(x)))assert.match(l,/^FROM --platform=linux\/amd64 \$\{[A-Z_]+\}( AS \w+)?$/,`Dockerfile: ${l}`);
+  const args=[...df.matchAll(/^ARG ([A-Z0-9_]+)$/gm)].map((m)=>m[1]);assert(args.length>10,'Dockerfile declares its pins as ARGs');
+  for(const a of args)assert(a in pins,`Dockerfile ARG ${a} is not in pins.env`);
+  // no pin unused: each is read by the Dockerfile, a script or repro.ts
+  const all=readers.map((f)=>fs.readFileSync(path.join(qa,f),'utf8')).join('\n');
+  for(const k of Object.keys(pins))assert(new RegExp(`\\b${k}\\b`).test(all),`pins.env ${k} is read by nothing`);
+  // tools/pins-args hands the Dockerfile exactly pins.env
+  const r=spawnSync(path.join(qa,'tools','pins-args'),{encoding:'utf8'});assert.equal(r.status,0,r.stderr);
+  assert.deepEqual(r.stdout.trim().split('\n'),Object.entries(pins).map(([k,v])=>`--build-arg ${k}=${v}`));
+  // the npm tools and code-graph-rag are locked elsewhere: their versions there agree with pins.env
+  const lock=JSON.parse(fs.readFileSync(path.join(qa,'docker','package-lock.json'),'utf8')).packages;
+  assert.equal(lock['node_modules/@sourcegraph/scip-typescript'].version,pins.SCIP_TYPESCRIPT_VERSION);assert.equal(lock['node_modules/@sourcegraph/scip-python'].version,pins.SCIP_PYTHON_VERSION);
+  assert.match(fs.readFileSync(path.join(qa,'docker','requirements.lock'),'utf8'),new RegExp(`^code-graph-rag\\[treesitter-full\\]==${pins.CGR_VERSION.replace(/\./g,'\\.')} `,'m'));
+  // the context the image is built from carries pins.env (repro.ts reads it there)
+  assert(fs.existsSync(path.join(context,'pins.env')),'Docker context missing pins.env');
+  // a malformed line is refused
+  const bad=path.join(tmp,'bad-pins.env');write(bad,'A=1\nB=$(id)\n');assert.throws(()=>readPins(bad),/not KEY=value/);
  });
  check('Docker runtime context includes T3 imports and executes the actual tables CLI',()=>{
   // Every script tools/repro.ts runs in the image, and the package.json markers that make its .ts load as ES modules (#35 review G2).

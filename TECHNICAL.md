@@ -169,6 +169,7 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `corpus/v2.txt` | v1's rows unchanged plus a `regression` split (effect, vscode at pinned commits): large TypeScript code bases for build-vs-build graph diffs only (`builds.ts --fetch <dest> corpus/v2.txt regression`). Never in the tables: they break v1's size rule and would dominate a micro average. |
 | `benchmarks/pycg.ts` | Indexes each PyCG micro-benchmark snippet and reports per-category recall (expected project edges present) and extra edges. `--subject` picks the tool; names map through definition spans, not qname format. Guessed edges (any provenance) never count as hits or extras; expected edges only a guess would satisfy are counted per category as `guessOnly` (SPEC §4). `PYCG_VERBOSE=1` also lists passing snippets. Fails closed: a category that matches no snippet, or an empty snippet set, exits 2 (naming the unknown categories); a snippet whose indexing failed (`ERROR`) exits 1 after writing the JSON; a snippet that scores below full recall (`FAIL`) is a measurement and exits 0. The JSON records `snippets`, the number run, so a partial run is visible. The JSON records the category filter as `only` (`[]` for a full run). |
 | `tools/fetch-benchmarks.sh` | Clones the third-party benchmarks at pinned commits into `~/.cache/graph-assay/oracle/bench/`. |
+| `pins.env`, `tools/pins-args`, `lib/pins.ts` | The reproduction's pins in one file (#10): base image digests, the Debian snapshot date, SCIP tool versions and checksums, the codegraph and PyCG commits, the code-graph-rag and codebase-memory-mcp versions and checksums. `KEY=value` lines only. The Dockerfile reads them as build args (`tools/pins-args` prints them); `tools/setup.sh`, `tools/setup-oracle-tools.sh` and `tools/fetch-benchmarks.sh` source the file; `tools/repro.ts` reads it with `lib/pins.ts` and hashes it into the manifest. `tools/repro-test.ts` fails when a commit or sha256 is written in any of those readers, when a Dockerfile `ARG` is not a pin, when a pin is read by nothing, and when the npm and code-graph-rag locks disagree with it. |
 
 ### Oracle buckets
 
@@ -372,6 +373,9 @@ labelled sample is all dev repos, so a held-out run's `tables.md`, manifest and 
 | PyCG | `8d5dc40837803beef1d8d379fbf2cdad6cd94641` | Same public source pin as `tools/fetch-benchmarks.sh`; snippets are input data. |
 | Bootstrap | seed `1`, 2000 resamples | Existing `bench/tables.ts` defaults; the runner passes the seed explicitly. |
 
+The values above are set in `pins.env`, the one place to change them; this table records where each came from.
+codebase-memory-mcp's image build uses its portable linux-amd64 asset (`CBM_PORTABLE_SHA256`), since the image's glibc is 2.36; `tools/setup.sh` uses the plain one (`CBM_SHA256`).
+
 All three image digests were resolved from Docker Hub on 2026-11-06. Immutable
 digests, release checksums and committed dependency locks govern rebuilds; tags
 and version ranges alone do not. npm/PyPI registries, GitHub and the Debian archive
@@ -401,9 +405,9 @@ this path. It covers the whole labelled sample whatever `--repo` selects. `--spl
 Run it from a clean clone (Linux amd64):
 
 ```sh
-docker build --platform linux/amd64 -t graph-assay-repro .
+docker build --platform linux/amd64 $(tools/pins-args) -t graph-assay-repro .
 mkdir -p repro-results
-docker run --rm --security-opt seccomp=unconfined \
+docker run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined \
   -v "$PWD/repro-results:/results" graph-assay-repro --split dev
 ```
 
@@ -415,6 +419,10 @@ Each run needs an empty output directory. Results land under `/results`:
 `tables.md`, `tables.json`, `t1/`, `t3/`, the oracle `work/`, `logs/` and `manifest.json`.
 code-graph-rag's adapter isolates indexing with `unshare -rn`, which Docker's default seccomp
 policy blocks; hence `seccomp=unconfined`. No host credentials or Docker socket are mounted.
+The image runs as uid 1000, not root; `--user "$(id -u):$(id -g)"` runs it as you, so `/results`
+is written as your user. `HOME` and the caches are under `/tmp` in the container, writable by any uid;
+the tools and the checkout under `/opt` are root-owned and read-only to the run. A build without
+`$(tools/pins-args)` fails at its first `FROM`.
 
 ## Maintenance Commands
 
