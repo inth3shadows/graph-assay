@@ -143,6 +143,6 @@ if (isMain(import.meta.url)) {
   const corpusDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'corpus');
   const [rowFile, row] = ['v2.txt', 'v3.txt'].map((f) => [f, readRepos(path.join(corpusDir, f), 'all').find((r) => r.name === corpusName)] as const).find(([, r]) => r) ?? [null, undefined];
   console.log('\nre-run this repo\'s oracle (seconds once its SCIP index is cached):');
-  if (row) console.log(`  node differential/builds.ts --fetch <dest> corpus/${rowFile} all   # ${row.name} @ ${row.sha.slice(0, 12)}`);
+  if (row) console.log(`  node differential/builds.ts --fetch <dest> corpus/${rowFile} ${row.split}   # ${row.name} @ ${row.sha.slice(0, 12)}`);
   for (const [subj] of subjects) console.log(`  CGQA_SUBJECT=${subj} ORACLE_ALLSITES=1 bash oracle/run.sh ${runName} ${row ? `<dest>/${row.name}` : '<src repo>'} ${row ? LANG[row.language] : '<ts|python|go>'}`);
 }

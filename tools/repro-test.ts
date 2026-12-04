@@ -307,7 +307,7 @@ try{
   assert.equal(r.status,0,r.stdout+r.stderr);assert.equal(read(path.join(out,'manifest.json')).status,'complete');
   assert.deepEqual(fs.readdirSync(path.join(out,'repos')).sort(),held,'fetched repos are not the held-out split');
   for(const n of held.filter(n=>readRepos(CORPUS,'heldout').find(r=>r.name===n).setup==='npm'))assert(fs.existsSync(path.join(out,'logs',`setup-${n}.log`)),`no npm setup for ${n}`);
-  const t=read(path.join(out,'tables.json'));assert.equal(t.split,'heldout');assert.deepEqual([...t.repos].sort(),held,'tables do not cover the held-out split');
+  const t=read(path.join(out,'tables.json'));assert.equal(t.corpus,'corpus.txt','a v1 run keeps the corpus.txt name');assert.equal(t.split,'heldout');assert.deepEqual([...t.repos].sort(),held,'tables do not cover the held-out split');
   // #124: the published held-out tables name the corpus errata rows (read from the image's corpus/errata.json, matched
   // by repo and commit in the run's corpus.txt), and record which errata file they read
   {const md=fs.readFileSync(path.join(out,'tables.md'),'utf8');assert.match(md,/Corpus errata/);assert.match(md,/- codegraph: httpx: a development result/);
@@ -338,6 +338,7 @@ try{
   const bad=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v9','--out',path.join(tmp,'bad-corpus')],{cwd:qa,encoding:'utf8'});
   assert.notEqual(bad.status,0);assert.match(bad.stderr,/--corpus: unknown v9/);assert(!fs.existsSync(path.join(tmp,'bad-corpus')));
   // given twice, either order, it is refused; without a value it says so
+  {const x=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--out',path.join(tmp,'bad-corpus3'),'--corpus'],{cwd:qa,encoding:'utf8'});assert.match(x.stderr,/--corpus needs a value/);}
   for(const argv of [['--corpus','v1','--corpus','v3'],['--corpus','v3','--split','heldout','--corpus','v1'],['--corpus'],['--corpus','--help']]){
    const x=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),...argv,'--out',path.join(tmp,'bad-corpus2')],{cwd:qa,encoding:'utf8'});
    assert.notEqual(x.status,0,argv.join(' '));assert.match(x.stderr,/--corpus (given more than once|needs a value)/,argv.join(' '));assert(!fs.existsSync(path.join(tmp,'bad-corpus2')));}
