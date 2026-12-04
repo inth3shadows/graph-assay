@@ -211,6 +211,8 @@ try{
   const safe=ls.findIndex((l)=>/^\s*(RUN\s+)?git config --system --add safe\.directory \/opt\/codegraph\s*(&&|$)/.test(l));
   assert(safe>last&&safe<user,'Dockerfile: the final stage runs `git config --system --add safe.directory /opt/codegraph` before USER');
   assert(ls.some((l)=>l.includes('git init -q /opt/codegraph')),'Dockerfile: codegraph is checked out at /opt/codegraph');
+  // and the build the adapter asks git about lies in that checkout (lib/subjects/codegraph.ts version())
+  assert(ls.some((l)=>/^\s*(ENV\s+)?CODEGRAPH_BUILD=\/opt\/codegraph\//.test(l)),'Dockerfile: CODEGRAPH_BUILD lies under /opt/codegraph/, the directory git trusts');
  });
  check('Docker runtime context includes T3 imports and executes the actual tables CLI',()=>{
   // Every script tools/repro.ts runs in the image, and the package.json markers that make its .ts load as ES modules (#35 review G2).
