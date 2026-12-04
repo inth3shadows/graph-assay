@@ -388,15 +388,18 @@ try {
   });
   check('corpus v3: v1\'s dev rows unchanged, nine new held-out repos, three per scored language and one per role (#108)', () => {
     const v1 = readRepos(path.join(qa, 'corpus/v1.txt')), v3 = readRepos(path.join(qa, 'corpus/v3.txt'));
-    const key = (r: any) => [r.name, r.url, r.sha, r.language, r.split, r.setup, r.exclude.join()].join(' ');
+    const key = (r: any) => [r.name, r.url, r.sha, r.language, r.license, r.split, r.category, r.setup, r.exclude.join()].join(' ');
     assert.deepEqual(v3.filter((r) => r.split === 'dev').map(key), v1.filter((r) => r.split === 'dev').map(key), 'v3 dev rows are v1\'s');
     const held = v3.filter((r) => r.split === 'heldout');
     assert.equal(held.length, 9); assert.deepEqual(held.filter((r) => v1.some((x) => x.name === r.name || x.url === r.url)), [], 'no v1 repo is held out again');
     for (const lang of ['python', 'go', 'javascript']) {
       const rows = held.filter((r) => r.language === lang); assert.equal(rows.length, 3, lang);
       assert.equal(new Set(rows.map((r) => r.category)).size, 3, `${lang}: one repo per role`);
+      for (const r of rows) assert(new Set(v1.map((x) => x.category)).has(r.category), `${r.name}: ${r.category} is not a role v1 uses`);
     }
     for (const r of held) assert.match(r.sha, /^[0-9a-f]{40}$/);
+    assert.equal(new Set(v3.map((r) => r.name)).size, v3.length, 'v3 names are unique');
+    for (const l of fs.readFileSync(path.join(qa, 'corpus/v3.txt'), 'utf8').split('\n').filter((x) => x && !x.startsWith('#'))) assert.equal(l.trim().split(/\s+/).length, 9, l);
   });
   check('corpus/errata.json: every row is a corpus v1 row at its pinned commit (#124)', () => {
     const v1 = readRepos(path.join(qa, 'corpus/v1.txt'));
