@@ -9,7 +9,7 @@
 # cli-framework; Go the same three; JavaScript http-client, router, web-framework. No TypeScript held-out row,
 # so no §9 labelling is needed. find-my-way carries TypeScript type declarations and a type test (index.d.ts,
 # test/types/) and has no tsconfig: every site scores as the row's language, JavaScript, and the oracle must
-# index its .js files, which scip-typescript's inferred config did not (#149; fixed before the held-out run).
+# index its .js files, which scip-typescript's inferred config did not: to be fixed before the held-out run (#155).
 # urfave-cli has a nested docs/go.mod: the oracle indexes the root module, so docs/ sites are unaligned; the
 # reproduction fills code-graph-rag's module cache per module (#154).
 # superagent: ladjs/superagent now redirects to forwardemail/superagent; the pin uses the new name.

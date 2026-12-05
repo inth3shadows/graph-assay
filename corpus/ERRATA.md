@@ -1,6 +1,6 @@
 # Corpus errata
 
-`corpus/v1.txt`, `corpus/v2.txt` and `corpus/v3.txt` are preregistered and stay unchanged; corrections to what they say go here.
+`corpus/v1.txt`, `corpus/v2.txt`, `corpus/v3.txt` and `corpus/v4.txt` are preregistered and stay unchanged; corrections to what they say go here.
 
 ## 2026-12-01: the held-out repositories were not all unseen
 
@@ -40,4 +40,5 @@ was found, so nothing was seen.
 
 `v4.txt` is v3 with koa replaced by restify (JavaScript, web-framework, the same role), which no measured tool names
 in code, issues, pull requests or commit messages. Every other row keeps v3's pin. The held-out run uses v4; v3 stays
-as registered. From v4 on, candidates are also screened by commit messages and history.
+as registered, `tools/repro.ts` refuses to publish it, and `corpus/errata.json` marks koa's codegraph rows if v3 is
+ever tabled. From v4 on, candidates are also screened by commit messages and history.

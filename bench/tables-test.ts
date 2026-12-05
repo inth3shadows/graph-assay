@@ -432,10 +432,11 @@ try {
     for (const lang of ['python', 'go', 'javascript']) assert.deepEqual(v4.filter((r) => r.split === 'heldout' && r.language === lang).map((r) => r.category).sort(), ROLES[lang], lang);
     for (const l of rowLines('corpus/v4.txt')) assert.equal(l.split(/\s+/).length, 9, l);
   });
-  check('corpus/errata.json: every row is a corpus v1 row at its pinned commit (#124)', () => {
-    const v1 = readRepos(path.join(qa, 'corpus/v1.txt'));
+  check('corpus/errata.json: every row is a preregistered corpus row (v1, v3 or v4) at its pinned commit (#124, #149)', () => {
+    const rows = ['v1', 'v3', 'v4'].flatMap((v) => readRepos(path.join(qa, `corpus/${v}.txt`)));
     const doc = JSON.parse(fs.readFileSync(path.join(qa, 'corpus/errata.json'), 'utf8'));
-    for (const e of doc.entries) for (const [n, c] of e.rows) assert(v1.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a corpus v1 row`);
+    for (const e of doc.entries) for (const [n, c] of e.rows) assert(rows.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a preregistered corpus row`);
+    assert(doc.entries.some((e: any) => e.rows.some(([n]: string[]) => n === 'koa') && JSON.stringify(e.subjects) === '["codegraph"]'), 'koa\'s erratum (corpus/ERRATA.md, 2026-12-04) is missing');
     // that it reaches the image and the published held-out tables is tools/repro-test.ts's held-out run
   });
   check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
