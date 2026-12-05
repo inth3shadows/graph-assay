@@ -6,6 +6,56 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **SPEC v8.0** (major: it can move a number; on the published 2026-12 evidence no score moves, only waterfall miss causes). Results scored from now on, the tables and the
+  reproduction manifest record `SPEC v8.0`; the 2026-12 results stay `SPEC v7.0` and reproduce from the `results-2026-12` tag. Decisions:
+  - **Major, not minor.** Widening the canonical set changes which subjects a canonical table's noise gate reads when every subject failed on a
+    language (§9), the new `dts-sibling-impl` rule changes verdicts, and the `target-not-a-node` fix moves waterfall miss causes: each can move
+    a published number (§12). Checked on the 2026-12 bundle: no subject failed in its eight runs, and none of its 188,741 per-site records has
+    an oracle target in a project declaration file (the only `.d.ts` targets are installed packages', playwright-core in ky and tough-cookie in
+    got, which have no indexed sibling). What moves: waterfall miss causes only, for both published subjects. code-graph-rag: 117 click sites and 1 requests site from
+    `target-not-a-node` to another cause through the overload set (measured in the #109 investigation); codegraph and code-graph-rag: the
+    sites the node check below moves (measured on the dev bundle, not re-measured on the published one); no precision, recall or
+    function-pair number. The node check
+    using `found`'s own test (PR #160 review) moves, on the dev bundle (`runs/dev4-ca5d6aa`, its 20 runs re-scored with e48feed's oracle
+    and this one), 19 sites' miss key and no found or missed status. 16 leave `target-not-a-node`: express code-graph-rag 2 and
+    codebase-memory-mcp 2 (to `no-ref`), code-review-graph 2 (to `unresolved-ref`); requests codebase-memory-mcp 3 (to `no-ref`),
+    codegraph 1 and code-review-graph 1 (to `unresolved-ref`); click codebase-memory-mcp 2 (to `no-ref`), codegraph 1 and
+    code-review-graph 2 (to `unresolved-ref`). 3 `wrong-edge` keys gain the holding node's kind (requests code-graph-rag, click codegraph
+    and code-graph-rag). Pairs and every total are unchanged.
+  - **`target-not-a-node` counts the overload set** (§5): the miss-cause check now asks whether a node holds `D` the way `found` does,
+    including the §4 overload set, so a subject that keeps only an `@overload`ed function's implementation has its miss labelled `no-ref`, not
+    `target-not-a-node` (`oracle/missing.ts`; self-test `py-overload-missing-cause` fails without it). It uses `found`'s own holding test (§2
+    `inTarget` with its callee-name and constructor clauses and DEF_SLACK, plus the overload set) at every site of `D` (a declaration
+    sibling's too): `import { a as b }; b()` is held by node `a` (self-test `ts-alias-tnode`), a Python `super().__init__()` by the class
+    node (`py-ctor-class-tnode`), and an attribute `__init__` assigns by the `__init__` node (`py-missing` now expects `unresolved-ref`); and `target-file-not-indexed` asks for none of `D`'s files indexed. `@decl` also tags `.d.mts` and `.d.cts` definitions. Scores were already right: `found`, forward
+    and pairs applied the set. Conditional redefinitions (`if: def f` / `else: def f`, where scip-python picks a reachable branch) stay as they
+    are, recorded as a SPEC §4 known limit, not a rule.
+  - **All four subjects are canonical** (§10): codebase-memory-mcp and code-review-graph join codegraph and code-graph-rag (#109), so one blind
+    held-out run measures them all. `tools/repro.ts` defaults `--subjects` to the four and refuses `--split heldout` with any other set, the
+    published two included; a dev run of fewer (still with codegraph and code-graph-rag) gives development tables. `bench/tables.ts --canonical`
+    defaults to the four and accepts any of them, cut from a run that holds all four on every repo (a missing run of a subject it does not
+    show is refused too, as is one scored under another spec version or, shown or not, without `out-missing.json`), so each tool's maintainers can get
+    their own table from the one run. The held-out refusal names the `results-2026-12` tag, where the SPEC v7.0 two-subject run reproduces.
+  - **The noise strata stay over codegraph and code-graph-rag** (§9): the labelled sample was drawn from their per-site results, so counting
+    the other two would weight strata the sample never drew (and changing the sample is a new labelling protocol). In a canonical table a
+    language where every subject failed is judged over every canonical subject, shown or not, so tables cut from one run agree.
+  - **No site lines reads `n/a`** (§3, §8): codebase-memory-mcp keeps one line per caller and callee, so it has no call-site score. Its
+    call-site cells read `n/a: records no site lines (SPEC §3)` (`notApplicable` in the JSON), on every repo, including one where it failed
+    (the failure stub records no adapter capability, so a failed run read as a call-site recall of 0 before); a failed run is recall 0 on
+    the function-pair track only. Not applicable is neither not run nor failed. `lib/subjects/names.ts` `SITE_LINES` declares it, checked
+    against each adapter.
+  - **Guessed edges named per subject** (Terms), as the adapters mark them: codebase-memory-mcp `unique_name`, `suffix_match`,
+    `field_type_hint`, `fuzzy`; code-review-graph `AMBIGUOUS`. code-review-graph's `INFERRED` stays scored, as decided on #109.
+  - **Declaration sibling** (§4, rule `dts-sibling-impl`): a call the oracle resolves into `X.d.ts` (`.d.mts`, `.d.cts`) holds the
+    definition at the same descriptor path in the indexed sibling `X.js` (`.mjs`, `.cjs`): a JS file's `require('../')` resolves to the
+    package's `index.d.ts`, while `index.js` runs, so codegraph's correct edge scored `wrong-target`. An edge to the declaration still holds
+    it; without a sibling definition nothing changes. A constructor only the declaration declares (`new Calc(1)`) reads as the implementation's
+    class. Its definition moves with the class too, so an edge to the declared `constructor`
+    node pairs as before the rule (forward and missing do not credit that node, as before the rule either). Self-test cases
+    `ts-dts-sibling-js` (forward), `-missing`, `-wrong`, `-decl-pairs`, `ts-dts-sibling-ctor`, `-ctor-missing` and `-ctor-pairs`.
+  - Tables name the spec version they were scored under (§12) and record `canonical` in the JSON.
+
 ### Added
 - `corpus/v4.txt` (#149): corpus v3 with its held-out koa row replaced by restify, because codegraph's commits
   validated its JavaScript resolver on koa (`corpus/ERRATA.md`). `tools/repro.ts --corpus v4` runs it; v3 stays as

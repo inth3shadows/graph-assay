@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import * as fs from 'node:fs';
 import { adapterHash } from '../lib/provenance.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
-import { SUBJECT_NAMES, TAG } from '../lib/subjects/names.ts';
+import { SUBJECT_NAMES, TAG, CANONICAL_SUBJECTS, NOISE_SUBJECTS } from '../lib/subjects/names.ts';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -15,7 +15,8 @@ import { readPins } from '../lib/pins.ts';
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 // The corpus is read once: the usage and the selection come from the same rows.
-// --corpus picks the preregistered file (default v1, so the published 2026-12 reproduction stays reproducible; v4 is the next held-out
+// --corpus picks the preregistered file (default v1, the published 2026-12 run's corpus; that run, SPEC v7.0 over codegraph and
+// code-graph-rag, reproduces from the results-2026-12 tag, not from this SPEC v8.0 tree; v4 is the next held-out
 // set, #149; v3 stays runnable as registered, but its koa row is not blind for codegraph, corpus/ERRATA.md).
 const CORPORA = ['v1', 'v3', 'v4'];
 // Read before the option loop (the usage lists the chosen corpus's repos); given twice it is refused, not first- or last-wins,
@@ -29,9 +30,10 @@ const CORPUS_FILE = corpusName === 'v1' ? CORPUS : path.join(path.dirname(CORPUS
 const corpusRepos = readRepos(CORPUS_FILE);
 // --help says which split each repo is in (#58).
 const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === sp).map((r) => r.name))].join('|');
-// Canonical tables cover these two (bench/tables.ts --canonical); a --subjects set with others added is a development run.
-const CANONICAL = ['codegraph', 'code-graph-rag'];
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')} and must include both; with others added it gives development tables, dev split only`;
+// SPEC §10 (v8.0): a canonical run indexes every canonical subject (names.ts); bench/tables.ts --canonical tables them.
+// A dev run of fewer subjects is a development run; the held-out split takes the canonical set only.
+const CANONICAL = CANONICAL_SUBJECTS;
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
 const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--corpus': 'v1', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
@@ -52,12 +54,14 @@ if (publish && corpusName === 'v3') throw new Error('--corpus v3 is not publishe
 const subjects = opts['--subjects'].split(',').map((s) => s.trim()).filter(Boolean);
 const unknown = subjects.filter((s) => !SUBJECT_NAMES.includes(s));
 if (unknown.length || !subjects.length || new Set(subjects).size !== subjects.length) throw new Error(`--subjects: ${unknown.length ? `unknown ${unknown.join(', ')}` : 'empty or repeated'} (use ${SUBJECT_NAMES.join(', ')})`);
-// The tables' noise gate counts strata over both canonical runs (bench/tables.ts): without one of them the tables step would fail, after every index.
-const lacking = CANONICAL.filter((s) => !subjects.includes(s));
-if (lacking.length && split === 'dev') throw new Error(`--subjects must include ${lacking.join(', ')}: the tables' noise gate reads the runs of ${CANONICAL.join(' and ')}`);
+// The tables' noise gate counts strata over codegraph's and code-graph-rag's runs (SPEC §9, bench/tables.ts): without one of
+// them the tables step would fail, after every index.
+const lacking = NOISE_SUBJECTS.filter((s) => !subjects.includes(s));
+if (lacking.length && split === 'dev') throw new Error(`--subjects must include ${lacking.join(', ')}: the tables' noise gate reads the runs of ${NOISE_SUBJECTS.join(' and ')}`);
 const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
-// Held-out repos are indexed only for published tables (SPEC §9); a non-canonical set publishes none.
-if (split === 'heldout' && !canonical) throw new Error(`--split heldout runs the canonical subjects only (${CANONICAL.join(', ')}); got: ${subjects.join(', ')}`);
+// Held-out repos are indexed only for published tables (SPEC §9), once: a held-out run indexes every canonical subject, so one
+// blind run measures them all (SPEC §10); a run of fewer publishes none.
+if (split === 'heldout' && !canonical) throw new Error(`--split heldout runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')} (the published SPEC v7.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag)`);
 const repos = corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
 if (!repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
 // An npm entry installs from its frozen lock (docker/<name>-package-lock.json); fail before fetching or indexing anything.

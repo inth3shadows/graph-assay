@@ -133,14 +133,14 @@ export const subject=(name)=>({name,
   check('actual tables show missing T3, retain identities, and reject mismatched canonical challenges',()=>{
     const corpus=path.join(tmp,'corpus.txt');write(corpus,'tiny https://example.invalid/tiny aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa typescript MIT dev small none\n');
     const output=path.join(tmp,'tables.json');const args=['--corpus',corpus,'--json',output];
-    // canonical tables need every T2 run (SPEC §8), so the canonical cases get one per subject
-    const work=path.join(tmp,'work');for(const sfx of ['','-code-graph-rag']){write(path.join(work,`w-pub-tiny${sfx}`,'out.json'),{buckets:{'ok|calls':1},skipped:{},spec:SPEC_VERSION});write(path.join(work,`w-pub-tiny${sfx}`,'out-missing.json'),{buckets:{'missing|found|ts|method':1},spec:SPEC_VERSION});}
+    // canonical tables need every T2 run of every canonical subject (SPEC §8, §10 v8.0), so the canonical cases get one per subject
+    const work=path.join(tmp,'work');for(const sfx of ['','-code-graph-rag','-codebase-memory-mcp','-code-review-graph']){write(path.join(work,`w-pub-tiny${sfx}`,'out.json'),{buckets:{'ok|calls':1},skipped:{},spec:SPEC_VERSION});write(path.join(work,`w-pub-tiny${sfx}`,'out-missing.json'),{buckets:{'missing|found|ts|method':1},spec:SPEC_VERSION});}
     let r=run(path.join(qa,'bench/tables.ts'),args,{ORACLE_WORK:path.join(tmp,'absent')});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/NOT RUN/);assert.deepEqual(read(output).missingT3Runs,SUBJECT_NAMES);
     r=run(path.join(qa,'bench/tables.ts'),[...args,'--canonical'],{ORACLE_WORK:work});assert.notEqual(r.status,0,'canonical output requires T3 even without --t3');
     const t3=path.join(tmp,'t3');write(path.join(t3,'meta-cg.json'),[row()]);write(path.join(t3,'meta-cgr.json'),[row({subject:'code-graph-rag'})]);
     r=run(path.join(qa,'bench/tables.ts'),[...args,'--t3',t3],{ORACLE_WORK:path.join(tmp,'absent')});assert.equal(r.status,0,r.stderr);let data=read(output);assert.equal(data.t3Comparison.matched.length,1);assert.deepEqual(data.subjects.codegraph.robustness.adapterHashes,[hash]);
     r=run(path.join(qa,'bench/tables.ts'),[...args,'--t3',t3,'--canonical'],{ORACLE_WORK:work});assert.notEqual(r.status,0,'partial matching relation files are not complete canonical T3');
-    for(const [name,tag] of [['codegraph','cg'],['code-graph-rag','cgr']])write(path.join(t3,`meta-${tag}.json`),['decoy','shift','repeat'].map(relation=>row({subject:name,relation,byteIdentical:relation==='repeat'?true:undefined})));
+    for(const [name,tag] of [['codegraph','cg'],['code-graph-rag','cgr'],['codebase-memory-mcp','cbm'],['code-review-graph','crg']])write(path.join(t3,`meta-${tag}.json`),['decoy','shift','repeat'].map(relation=>row({subject:name,relation,byteIdentical:relation==='repeat'?true:undefined})));
     r=run(path.join(qa,'bench/tables.ts'),[...args,'--t3',t3,'--canonical'],{ORACLE_WORK:work});assert.equal(r.status,0,r.stderr);
     write(path.join(t3,'meta-cgr.json'),[row({subject:'code-graph-rag',challengeSha256:other})]);
     r=run(path.join(qa,'bench/tables.ts'),[...args,'--t3',t3,'--canonical'],{ORACLE_WORK:work});assert.notEqual(r.status,0);assert.match(r.stderr,/mismatched canonical T3/);

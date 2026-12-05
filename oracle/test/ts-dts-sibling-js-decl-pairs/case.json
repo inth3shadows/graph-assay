@@ -1,0 +1,14 @@
+{
+ "inputs": "ts-dts-sibling-js",
+ "lang": "ts",
+ "mode": "missing",
+ "patch": [
+  { "op": "retarget", "at": "test/a.js:8", "to": { "name": "add", "file": "index.d.ts" } },
+  { "op": "retarget", "at": "test/a.js:10", "to": { "name": "add", "file": "index.d.ts" } }
+ ],
+ "expect": [
+  { "at": "test/a.js:8", "name": "add", "key": "missing|found|js|method" },
+  { "at": "test/a.js:10", "name": "add", "key": "missing|found|js|method" }
+ ],
+ "pairs": { "matched": ["run -> add", "sum -> add"], "disagrees": ["!run -> add"] }
+}

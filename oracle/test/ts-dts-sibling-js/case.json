@@ -1,0 +1,11 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "expect": [
+  { "at": "test/a.js:6", "name": "Calc", "key": "ok|instantiates" },
+  { "at": "test/a.js:7", "name": "sum", "key": "ok|calls" },
+  { "at": "test/a.js:8", "name": "add", "key": "ok|calls" },
+  { "at": "test/a.js:10", "name": "add", "key": "ok|calls" },
+  { "at": "index.js:10", "name": "add", "key": "ok|calls" }
+ ]
+}

@@ -9,7 +9,7 @@
 //   wrong-edge             a same-line edge for that name goes elsewhere (the forward oracle's domain)
 //   file-not-indexed       codegraph has no nodes for the caller's file
 //   target-file-not-indexed  ... or for the definition's file
-//   target-not-a-node      no codegraph node of that name at the definition site
+//   target-not-a-node      no codegraph node holds the definition, as found reads it (name, constructor, overload set)
 //   unresolved-ref         codegraph kept an unresolved reference for that name on that line
 //   no-ref                 codegraph extracted nothing for it
 // Bucket keys are missing|cause|language|SCIP symbol kind (+ @decl when the definition has no body:
@@ -50,9 +50,9 @@ export function missing(ctx: Context): Tally {
     (unresolvedAt.get(k) ?? unresolvedAt.set(k, []).get(k)).push(u.name);
   }
 
-  // The definition is a declaration with no body: a .d.ts file, a type literal's member, or a
+  // The definition is a declaration with no body: a .d.ts (.d.mts, .d.cts) file, a type literal's member, or a
   // member of an interface / type alias. Tagged `@decl` in the bucket key.
-  const isDecl = (sym, d) => /\.d\.ts$/.test(d[0].file) || sym.includes('typeLiteral')
+  const isDecl = (sym, d) => /\.d\.(m|c)?ts$/.test(d[0].file) || sym.includes('typeLiteral')
     || (nodesByFile.get(d[0].file) ?? []).some((n) => (n.kind === 'interface' || n.kind === 'type_alias')
       && n.s <= d[0].line && d[0].line <= n.e && n.s !== d[0].line);
   // `register(on) {` / `get(...params: any[]): Row {` opening an object literal's method: SCIP records
@@ -165,12 +165,18 @@ export function missing(ctx: Context): Tally {
       const segsOf = (r) => (r ?? '').split(/\.|::/);
       const recv = same.find((e) => e.tname !== name && segsOf(e.ref).length > 1 && segsOf(e.ref).includes(e.tname));
       const wrong = same.find((e) => e !== recv);
-      const tnode = (nodesByFile.get(d[0].file) ?? []).find((n) => n.name === name
-        && d.some((x) => x.file === n.file && x.line <= n.e && x.line >= n.s - 2));
+      // SPEC §5 `target-not-a-node`: no node holds `D` (§2), counting the §4 overload set as `found` does, so a
+      // subject that keeps only an `@overload`ed function's implementation has the node (its miss is `no-ref`).
+      // A node holds `D` by `found`'s own test (`holds`: §2 inTarget with its callee names, constructor clauses and
+      // DEF_SLACK, and the §4 overload set), at any site of `D` (a §4 declaration sibling's too): `import { a as b };
+      // b()` is held by node `a`, a Python `__init__` by its class's node. A node named as the call is preferred.
+      const asEdge = (n) => ({ tname: n.name, tkind: n.kind, tfile: n.file, tstart: n.s, tend: n.e });
+      const cands = [...new Set(d.map((x) => x.file))].flatMap((f) => nodesByFile.get(f) ?? []).filter((n) => holds(u, asEdge(n)));
+      const tnode = cands.find((n) => n.name === name) ?? cands[0];
       if (recv) { cause = 'receiver-fallback'; cg = recv; }
       else if (wrong) { cause = 'wrong-edge'; cg = wrong; }
       else if (!indexed.has(file)) cause = 'file-not-indexed';
-      else if (!indexed.has(d[0].file)) cause = 'target-file-not-indexed';
+      else if (!d.some((x) => indexed.has(x.file))) cause = 'target-file-not-indexed';
       else if (!tnode) cause = 'target-not-a-node';
       else if ((unresolvedAt.get(`${file}:${line}`) ?? []).some((r) => namesIt(r, name))) cause = 'unresolved-ref';
       else cause = 'no-ref';

@@ -1,0 +1,11 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "subject": "code-graph-rag",
+ "inputs": "py-overload",
+ "patch": [{ "op": "drop", "at": "use.py:5" }],
+ "expect": [
+  { "at": "use.py:5", "name": "current", "key": "missing|no-ref|py|method>function" },
+  { "at": "use.py:6", "name": "plain", "key": "missing|found|" }
+ ]
+}

@@ -9,7 +9,7 @@ import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
-import { CTOR, defName, rangeOf, reLit, scipKind, segs } from './symbols.ts';
+import { CTOR, defName, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -131,6 +131,35 @@ export function createContext(opts: Options) {
     if (subjectEncoding === 'utf8') return utf16(e.sfile, e.line, e.col, 'utf8');
     return subjectEncoding === 'codepoint' ? utf16(e.sfile, e.line, e.col, 'utf32') : null;
   };
+  // SPEC §4 declaration sibling (`dts-sibling-impl`): a definition in a declaration file `X.d.ts` (`.d.mts`,
+  // `.d.cts`) and the definition at the same descriptor path in its sibling `X.js` (`.mjs`, `.cjs`) of the same
+  // directory are one callee, when SCIP indexes both: `require('../')` in a JS file resolves to the package's
+  // index.d.ts, while the code that runs is index.js. References to the declaration are read as references to
+  // the implementation (so every track, forward, missing and pairs, reads one target), and the declaration's
+  // sites join the implementation's (below), so an edge to either holds it. Without a sibling definition
+  // nothing changes, and the declaration keeps its `@decl` tag.
+  const siblingOf = new Map<string, string>();
+  if (on('dts-sibling-impl')) {
+    const defined = new Set<string>();
+    for (const doc of index.documents) for (const o of doc.occurrences ?? []) if ((o.symbol_roles ?? 0) & 1) defined.add(o.symbol);
+    for (const sym of defined) {
+      // `<pkg> <dirs>/\`X.d.ts\`/<descriptors>`: a symbol inside the file, not the file's own (`.../\`X.d.ts\`/`)
+      const m = /`([^`/]+)\.d\.(m|c)?ts`\/(?=.)/.exec(sym);
+      if (!m || sym.indexOf(m[0]) !== sym.lastIndexOf(m[0])) continue;
+      const impl = sym.replace(m[0], `\`${m[1]}.${m[2] ?? ''}js\`/`);
+      if (defined.has(impl)) siblingOf.set(sym, impl);
+    }
+    // A constructor the declaration declares and the implementation does not (`new X()` to
+    // `X.d.ts/X#`<constructor>`().`) is read through its class, as every track unctors it to the class: the
+    // reference moves to the implementation's class, keeping the constructor suffix. (Not by keeping the
+    // declaration's class key as an alias of the merged sites: pairs.ts walks `defs` and would see it twice.)
+    if (siblingOf.size) for (const doc of index.documents) for (const o of doc.occurrences ?? []) {
+      if ((o.symbol_roles ?? 0) & 1) continue;
+      const cls = unctor(o.symbol);
+      if (siblingOf.has(o.symbol)) o.symbol = siblingOf.get(o.symbol);
+      else if (cls !== o.symbol && siblingOf.has(cls)) o.symbol = siblingOf.get(cls) + o.symbol.slice(cls.length);
+    }
+  }
   for (const doc of index.documents) {
     const file = doc.relative_path;
     scipFiles.add(file);
@@ -156,6 +185,18 @@ export function createContext(opts: Options) {
         refsAt.set(key, list);
       }
     }
+  }
+
+  // `dts-sibling-impl` (above): the declaration's sites are the implementation's too, after the implementation's
+  // own (so a missing-direction unit is not tagged `@decl`), and the declaration symbol no longer stands alone.
+  for (const [decl, impl] of siblingOf) { defs.set(impl, [...(defs.get(impl) ?? []), ...(defs.get(decl) ?? [])]); defs.delete(decl); }
+  // A constructor only the declaration declares moves with its class, as its references did, so pairs.ts canons an
+  // edge to the declared constructor node to the implementation's class, the oracle's pair (as before the rule).
+  if (siblingOf.size) for (const sym of [...defs.keys()]) {
+    const cls = unctor(sym);
+    if (cls === sym || !siblingOf.has(cls)) continue;
+    const impl = siblingOf.get(cls) + sym.slice(cls.length);
+    defs.set(impl, [...(defs.get(impl) ?? []), ...defs.get(sym)]); defs.delete(sym);
   }
 
   // ORACLE_LANG=python / go / jvm for a scip-python / scip-go / scip-java index; TS/JS otherwise.

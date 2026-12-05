@@ -265,15 +265,19 @@ try{
   // #58: a bare flag never stands in for a value, so `--split --publish heldout` is refused, not read as a held-out publish run.
   {const o=path.join(tmp,'flag-as-value');const r=go(['--split','--publish','heldout','--repo','httpx','--out',o]);
    assert.notEqual(r.status,0);assert.match(r.stderr,/usage: tools\/repro\.ts/);assert(!fs.existsSync(o),'a refused run must not create its output');}
-  // #109: --subjects defaults to the canonical two; held-out takes no other set, and a bad set is refused before anything is created.
-  for(const [argv,why]of [[['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag,codebase-memory-mcp'],/canonical subjects only/],[['--split','heldout','--publish','--subjects','codegraph'],/canonical subjects only/],
+  // #109, SPEC v8.0: --subjects defaults to the four canonical subjects; held-out takes no other set (the published 2026-12 pair
+  // included: one blind run measures all four), and a bad set is refused before anything is created.
+  for(const [argv,why]of [[['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag,codebase-memory-mcp'],/canonical subjects only, all of them/],[['--split','heldout','--publish','--subjects','codegraph'],/canonical subjects only/],
+   [['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag'],/canonical subjects only, all of them \(codegraph, code-graph-rag, codebase-memory-mcp, code-review-graph\); got: codegraph, code-graph-rag \(the published SPEC v7\.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag\)/],
    [['--repo','mux','--subjects','codegraph,nope'],/unknown nope/],[['--repo','mux','--subjects','codegraph,codegraph'],/empty or repeated/],[['--repo','mux','--subjects',','],/empty or repeated/],
    // the tables' noise gate reads both canonical runs, so a set without them would fail only after every index
    [['--repo','mux','--subjects','codebase-memory-mcp,code-review-graph'],/must include codegraph, code-graph-rag/],[['--repo','mux','--subjects','codegraph'],/must include code-graph-rag/]] as [string[],RegExp][]){
    const o=path.join(tmp,'subj-refused');const r=go([...argv,'--out',o]);assert.notEqual(r.status,0,argv.join(' '));assert.match(r.stderr,why,argv.join(' '));assert(!fs.existsSync(o),'a refused run must not create its output');}
-  assert.deepEqual(Object.keys(dm.adapters),['codegraph','code-graph-rag']);assert.equal(dm.canonical,true);
-  {const o=path.join(tmp,'four');go(['--repo','mux','--subjects','codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph','--out',o]);const m4=read(path.join(o,'manifest.json'));
-   assert.equal(m4.canonical,false);assert.deepEqual(Object.keys(m4.adapters),['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']);for(const h of Object.values(m4.adapters))assert.match(String(h),/^[0-9a-f]{64}$/);}
+  assert.deepEqual(Object.keys(dm.adapters),['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']);assert.equal(dm.canonical,true);for(const h of Object.values(dm.adapters))assert.match(String(h),/^[0-9a-f]{64}$/);
+  assert.equal(dm.spec,SPEC_VERSION);
+  // fewer subjects on dev: a development run (the noise gate's two are still required)
+  {const o=path.join(tmp,'two');go(['--repo','mux','--subjects','codegraph,code-graph-rag','--out',o]);const m2=read(path.join(o,'manifest.json'));
+   assert.equal(m2.canonical,false);assert.deepEqual(Object.keys(m2.adapters),['codegraph','code-graph-rag']);}
   // Every npm corpus entry has the frozen lock the image installs from, and a missing one fails before anything is fetched (#53 review H1).
   for(const r of readRepos(CORPUS).filter(r=>r.setup==='npm'))assert(fs.existsSync(path.join(qa,'docker',`${r.name}-package-lock.json`)),`docker/${r.name}-package-lock.json missing`);
     const help=go(['--help']);assert.equal(help.status,0);for(const name of ['mux','requests','httpx','cobra','got'])assert.match(help.stdout,new RegExp(name),`usage lacks ${name}`);
@@ -315,7 +319,9 @@ try{
   // #124: the published held-out tables name the corpus errata rows (read from the image's corpus/errata.json, matched
   // by repo and commit in the run's corpus.txt), and record which errata file they read
   {const md=fs.readFileSync(path.join(out,'tables.md'),'utf8');assert.match(md,/Corpus errata/);assert.match(md,/- codegraph: httpx: a development result/);
-   assert.match(md,/- codegraph: httpx, cobra, got; code-graph-rag: httpx, cobra, got: not a blind test/);assert.doesNotMatch(md,/stay in the averages/);assert.equal(t.errata.length,3);assert.match(t.errataFile.sha256,/^[0-9a-f]{64}$/);}
+   assert.match(md,/- codegraph: httpx, cobra, got; code-graph-rag: httpx, cobra, got; codebase-memory-mcp: httpx, cobra, got; code-review-graph: httpx, cobra, got: not a blind test/);
+   // SPEC v8.0: the held-out publish run indexes and tables all four subjects
+   assert.deepEqual(Object.keys(t.subjects),['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']);assert.equal(read(path.join(out,'manifest.json')).canonical,true);assert.match(md,/Canonical: reproduced/);assert.doesNotMatch(md,/stay in the averages/);assert.equal(t.errata.length,3);assert.match(t.errataFile.sha256,/^[0-9a-f]{64}$/);}
   // #58: a held-out table says its oracle-noise rates come from the dev-labelled sample.
   for(const txt of [fs.readFileSync(path.join(out,'tables.md'),'utf8'),read(path.join(out,'manifest.json')).noise,r.stdout])assert.match(txt,/labelled sample is drawn from the dev split only/);
   // PR #107 review F5: the sentence is true only while every labelled item is from a dev repo; this fails when one is not.
@@ -376,10 +382,11 @@ try{
   for(const argv of [['--corpus','v1','--corpus','v3'],['--corpus','v3','--split','heldout','--corpus','v1'],['--corpus'],['--corpus','--help']]){
    const x=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),...argv,'--out',path.join(tmp,'bad-corpus2')],{cwd:qa,encoding:'utf8'});
    assert.notEqual(x.status,0,argv.join(' '));assert.match(x.stderr,/--corpus (given more than once|needs a value)/,argv.join(' '));assert(!fs.existsSync(path.join(tmp,'bad-corpus2')));}
-  // v3's held-out set is never published (superseded by v4); v4 keeps the canonical-subjects-only refusal
+  // v3's held-out set is never published (superseded by v4); v4 keeps the canonical-subjects-only refusal; its default run measures all four (SPEC v8.0)
   {const x=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--out',path.join(tmp,'v3-pub')],{cwd:qa,encoding:'utf8'});
    assert.notEqual(x.status,0);assert.match(x.stderr,/--corpus v3 is not published.*corpus\/ERRATA\.md/);assert(!fs.existsSync(path.join(tmp,'v3-pub')));}
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v4','--split','heldout','--publish','--subjects','codegraph,code-graph-rag,codebase-memory-mcp','--out',path.join(tmp,'v4-nc')],{cwd:qa,encoding:'utf8'}).stderr,/canonical subjects only/);
+  assert.deepEqual(Object.keys(m.adapters),['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']);assert.equal(m.canonical,true);
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--help'],{cwd:qa,encoding:'utf8'}).stdout,/heldout: urllib3\|falcon\|typer/);
   {const h=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v4','--help'],{cwd:qa,encoding:'utf8'}).stdout;assert.match(h,/restify/,'v4 lists restify');assert.doesNotMatch(h,/\bkoa\b/,'v4 lists koa');}
  });
@@ -406,20 +413,24 @@ try{
   assert.doesNotMatch(m.noise,/drawn from the dev split/);assert.doesNotMatch(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/drawn from the dev split/); // #58: only a held-out run says it
   const t=read(path.join(out,'tables.json'));assert.equal(t.t3Comparison.matched.length,3);assert.equal(t.subjects.codegraph.robustness.relations.decoy.changed,1);assert.equal(t.missingRuns.length,0);
  });
- check('#109: a four-subject dev run indexes and scores all four, and its tables say they are not canonical',()=>{
+ check('#109, SPEC v8.0: the default run indexes and scores all four subjects, and its tables are canonical; a two-subject dev run is not',()=>{
   const four=['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph'];const out=path.join(tmp,'four-run');
-  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--subjects',four.join(','),'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
-  assert.equal(r.status,0,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'complete');assert.equal(m.canonical,false);
+  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
+  assert.equal(r.status,0,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'complete');assert.equal(m.canonical,true);assert.equal(m.spec,SPEC_VERSION);
   for(const tag of ['cg','cgr','cbm','crg'])for(const f of [`t1/replay-${tag}.json`,`t1/pycg-${tag}.json`,`t3/meta-${tag}.json`])assert(fs.existsSync(path.join(out,f)),f);
-  const t=read(path.join(out,'tables.json'));assert.deepEqual(Object.keys(t.subjects),four);assert.equal(t.missingRuns.length,0);
-  assert.doesNotMatch(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/Canonical: reproduced/);
+  const t=read(path.join(out,'tables.json'));assert.deepEqual(Object.keys(t.subjects),four);assert.equal(t.missingRuns.length,0);assert.equal(t.canonical,true);assert.equal(t.spec,SPEC_VERSION);
+  const md=fs.readFileSync(path.join(out,'tables.md'),'utf8');assert.match(md,/Canonical: reproduced/);assert.match(md,new RegExp(`Scored under ${SPEC_VERSION.replace('.','\\.')}`));
+  const two=path.join(tmp,'two-run');
+  const r2=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--subjects','codegraph,code-graph-rag','--out',two],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
+  assert.equal(r2.status,0,r2.stdout+r2.stderr);assert.equal(read(path.join(two,'manifest.json')).canonical,false);assert.equal(read(path.join(two,'tables.json')).canonical,false);
+  assert.doesNotMatch(fs.readFileSync(path.join(two,'tables.md'),'utf8'),/Canonical: reproduced/);
  });
- check('#109: a development run with incomplete or mismatched T3 evidence is failed, without tables',()=>{
+ check('#109: a four-subject (canonical) run with incomplete or mismatched T3 evidence is failed, without tables',()=>{
   const four='codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph';
   for(const bad of ['drop:code-review-graph','challenge:codebase-memory-mcp']){const out=path.join(tmp,'t3-'+bad.replace(':','-'));
    const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--subjects',four,'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_T3_BAD:bad}});
    const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'failed',bad);assert.match(m.error,/^tables: exit 1/);assert.equal(r.status,1,bad);
-   assert.match(fs.readFileSync(path.join(out,'logs/tables.log'),'utf8'),/incomplete or mismatched T3 evidence/);assert(!fs.existsSync(path.join(out,'tables.json')),bad);}
+   assert.match(fs.readFileSync(path.join(out,'logs/tables.log'),'utf8'),/incomplete or mismatched canonical T3 evidence/);assert(!fs.existsSync(path.join(out,'tables.json')),bad);}
  });
  check('canonical index error exit2 retains failed manifest and logs, without success table',()=>{
   const out=path.join(tmp,'error');const r=run(context,out,{CGQA_T3_REPRO_STATUS:'2'});assert.equal(r.status,1,r.stdout+r.stderr);
