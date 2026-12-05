@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { readRepos } from '../differential/builds.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
+import { CANONICAL_SUBJECTS, TAG, workSuffix } from '../lib/subjects/names.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-tables-'));
@@ -17,6 +18,9 @@ let n = 0;
 const check = (name, fn) => { fn(); n++; console.log(`ok    ${name}`); };
 const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)); };
 const repos = readRepos(undefined, 'dev').map((r) => r.name);
+// SPEC §10 (v8.0): a canonical run holds every canonical subject's run.
+const FOUR = CANONICAL_SUBJECTS.map(workSuffix);
+const CBM = repos.map((r) => `${r}-codebase-memory-mcp`); // codebase-memory-mcp records no site lines
 
 const PAIRS = (o?) => ({ oracle: 10, subject: 9, matched: 8, guessOnly: 0, subjectOnly: { oracleDisagrees: 1, oracleSilent: 3 }, skipped: 0,
   decorators: { total: 0, found: 0 }, unmappedEdges: { caller: 2, target: 1 }, skippedEdges: { 'skip-framework-self-site': 4 }, callerRanges: { enclosing: 5, braces: 0 }, unitsAtFileLevel: 1, ...o });
@@ -31,7 +35,7 @@ function fabricate(work, { failed = null, missingDir = null, noPairs = null, spe
         write(path.join(dir, 'out-missing.json'), { buckets: { 'missing|file-not-indexed|py|method': 10 }, subjectFailed: 'index exited 1', decorators: { total: 0, causes: {} },
           pairs: PAIRS({ subject: 0, matched: 0, subjectOnly: { oracleDisagrees: 0, oracleSilent: 0 } }), spec });
       } else {
-        const lines = `${r}${sfx}` !== noLines;
+        const lines = ![].concat(noLines).includes(`${r}${sfx}`);
         // With `sites`: per-site records (ORACLE_ALLSITES): one agree site, two disagree sites (one each
         // subject's), one scip-only site.
         const fwdSites = [{ site: 'a.x:1', name: 'f', key: 'ok|calls', scip: 's#' }, { site: 'a.x:2', name: 'f', key: sfx ? 'ok|calls' : 'wrong-target|calls', scip: 's#' },
@@ -89,6 +93,8 @@ try {
     fabricate(work);
     const { md } = tables(work);
     assert.match(md, /\| subject \| precision strict \(macro\) \| precision strict \(micro\) \|/);
+    // SPEC §12: a table names the spec version it was scored under
+    assert.match(md, new RegExp(`^Scored under ${SPEC_VERSION.replace('.', '\\.')} `, 'm'));
   });
   check('the function-pair track scores matched pairs; a failed run is recall 0 (SPEC §3, §8)', () => {
     fabricate(work, { failed: repos[0] });
@@ -111,7 +117,7 @@ try {
     assert.match(md, /codegraph: no function-pair results/);
   });
   check('canonical tables refuse results from another spec version; development tables mark them (SPEC §12)', () => {
-    fabricate(work, { spec: 'SPEC v0' === (SPEC_VERSION as string) ? 'SPEC v0.9' : 'SPEC v0' });
+    fabricate(work, { sfxs: FOUR, spec: 'SPEC v0' === (SPEC_VERSION as string) ? 'SPEC v0.9' : 'SPEC v0' });
     const c = tables(work, ['--canonical']);
     assert.equal(c.status, 2); assert.match(c.stderr, /canonical tables need SPEC v/);
     const d = tables(work);
@@ -174,13 +180,16 @@ try {
     assert.deepEqual(r.json.averagedRepos, repos);
     assert.match(r.md, /Subjects: codegraph, code-graph-rag \(every subject with a work dir\)/);
   });
-  check('canonical tables default to codegraph and code-graph-rag and refuse a missing one (SPEC §10)', () => {
+  check('canonical tables default to all four subjects and refuse a run that lacks one, shown or not (SPEC §10, v8.0)', () => {
     fabricate(work, { sfxs: [''] });
     const r = tables(work, ['--canonical']);
-    assert.equal(r.status, 2); assert.match(r.stderr, /canonical tables need every run; missing: .*\(code-graph-rag\)/);
-    for (const set of ['codegraph', 'codegraph,code-graph-rag,code-review-graph']) {
-      const x = tables(work, ['--canonical', '--subjects', set]);
-      assert.equal(x.status, 2, set); assert.match(x.stderr, /canonical tables cover codegraph and code-graph-rag/);
+    assert.equal(r.status, 2); assert.match(r.stderr, /canonical tables need every run; missing: .*\(code-graph-rag\).*\(codebase-memory-mcp\).*\(code-review-graph\)/);
+    // the published 2026-12 shape, a run of codegraph and code-graph-rag alone, is no SPEC v8 canonical run
+    fabricate(work);
+    for (const set of [null, 'codegraph,code-graph-rag', 'codegraph']) {
+      const x = tables(work, ['--canonical', ...(set ? ['--subjects', set] : [])]);
+      assert.equal(x.status, 2, String(set));
+      assert.match(x.stderr, set ? /cut from a run of every canonical subject \(SPEC §10\); missing: .*\(codebase-memory-mcp\).*\(code-review-graph\)/ : /need every run; missing: .*\(codebase-memory-mcp\)/, String(set));
     }
   });
   check('an empty or valueless --subjects is an error, not the default', () => {
@@ -321,9 +330,10 @@ try {
     writeT1({ skip: 'pycg-cgr' });
     let r = tables(work, ['--strict', '--t1', t1]);
     assert.equal(r.status, 2); assert.match(r.stderr, /strict tables need T1 results; missing: .*pycg-cgr\.json/);
-    writeT1({ skip: 'replay-cg' });
+    writeT1({ skip: 'replay-cg' }); fabricate(work, { sfxs: FOUR, noLines: CBM });
     r = tables(work, ['--canonical', '--t1', t1]);
     assert.equal(r.status, 2); assert.match(r.stderr, /canonical tables need T1 results; missing: .*replay-cg\.json/);
+    fabricate(work);
     writeT1({ pycgSpec: 'v0' });
     r = tables(work, ['--strict', '--t1', t1]);
     assert.equal(r.status, 2); assert.match(r.stderr, /strict tables need T1 PyCG results scored under SPEC v/);
@@ -419,6 +429,63 @@ try {
     const doc = JSON.parse(fs.readFileSync(path.join(qa, 'corpus/errata.json'), 'utf8'));
     for (const e of doc.entries) for (const [n, c] of e.rows) assert(v1.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a corpus v1 row`);
     // that it reaches the image and the published held-out tables is tools/repro-test.ts's held-out run
+  });
+  // SPEC v8.0: the four canonical subjects. Complete canonical evidence: T1 and T3 for every subject, a protocol-pinned noise file.
+  const canonicalInputs = () => {
+    const t1c = path.join(tmp, 't1-canonical'); const t3c = path.join(tmp, 't3-canonical'); const nz = path.join(tmp, 'noise-canonical.json');
+    fs.rmSync(t1c, { recursive: true, force: true }); fs.rmSync(t3c, { recursive: true, force: true });
+    for (const s of CANONICAL_SUBJECTS) {
+      const tag = TAG[s];
+      write(path.join(t1c, `replay-${tag}.json`), { spec: SPEC_VERSION, results: [{ verdict: 'FIXED' }], ...(s === 'codegraph' ? { canaries: { x: { status: 'PASS' } } } : {}) });
+      write(path.join(t1c, `pycg-${tag}.json`), { spec: SPEC_VERSION, only: [], snippets: 1, categories: { x: { snippets: 1, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors: 0 } }, results: [{ name: 'x/a', expected: 1, hit: 1 }] });
+      write(path.join(t3c, `meta-${tag}.json`), ['decoy', 'shift', 'repeat'].map((relation) => ({ seed: 'f', relation, subject: s, adapterSha256: 'a'.repeat(64), challengeSha256: 'b'.repeat(64), diffs: {} })));
+    }
+    write(nz, { labellers: ['opus', 'sol'], sided: {}, protocol: { sha256: '0'.repeat(64), promptTemplateSha256: '0'.repeat(64), labellers: {} }, table: { python: good, typescript: good, javascript: good, go: good } });
+    return ['--t1', t1c, '--t3', t3c, '--noise', nz];
+  };
+  check('a canonical table shows all four subjects, or any of them cut from the same four-subject run (SPEC §10, v8.0)', () => {
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
+    const all = tables(work, ['--canonical', ...canonicalInputs()]);
+    assert.equal(all.status, 0, all.stderr);
+    assert.deepEqual(Object.keys(all.json.subjects), CANONICAL_SUBJECTS); assert.equal(all.json.canonical, true);
+    assert.match(all.md, /Subjects: codegraph, code-graph-rag, codebase-memory-mcp, code-review-graph \(the canonical subjects\)/);
+    assert.match(all.md, /Canonical: reproduced/); assert.match(all.md, new RegExp(`Scored under ${SPEC_VERSION.replace('.', '\\.')}`));
+    for (const set of ['codebase-memory-mcp,code-review-graph', 'codegraph,code-graph-rag']) {
+      const x = tables(work, ['--canonical', '--subjects', set, ...canonicalInputs()]);
+      assert.equal(x.status, 0, `${set}: ${x.stderr}`); assert.deepEqual(Object.keys(x.json.subjects), set.split(','));
+      // a cut shows the same numbers as the whole table
+      for (const s of set.split(',')) assert.deepEqual(x.json.subjects[s].agg, all.json.subjects[s].agg, s);
+    }
+  });
+  check('a subject without site lines reads n/a on the call-site track, also where it failed, and keeps its pairs (SPEC §3, §8, v8.0)', () => {
+    fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp` });
+    const { status, json, md, stderr } = tables(work);
+    assert.equal(status, 0, stderr);
+    const cbm = json.subjects['codebase-memory-mcp'];
+    assert.equal(cbm.callSite, false);
+    for (const k of ['precision strict', 'precision tolerant', 'recall strict', 'recall tolerant']) { assert.equal(cbm.agg[k].n, 0, k); assert.equal(cbm.agg[k].notApplicable, 'records no site lines (SPEC §3)', k); }
+    // the failed repo is recall 0 on the function-pair track (SPEC §8), not a call-site recall of 0
+    assert.ok(Math.abs(cbm.agg['pair recall'].macro - (0.8 * (repos.length - 1)) / repos.length) < 1e-12);
+    assert.deepEqual(cbm.noSiteLines, repos);
+    assert.match(md, /^\| codebase-memory-mcp \| n\/a: records no site lines \(SPEC §3\) \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \|$/m);
+    assert.match(md, new RegExp(`^\\| codebase-memory-mcp \\| ${repos[0]} \\(FAILED: scored as misses\\) \\| [^|]+ \\| \\d+ \\| \\d+ / \\d+ \\| \\d+ \\| \\d+ \\| n/a \\| \\d+ \\| n/a \\|`, 'm'));
+    assert.match(md, /codebase-memory-mcp records no site lines: its call-site cells are n\/a \(not applicable, which is neither not run nor failed\)/);
+    assert.ok(json.subjects.codegraph.callSite && !('notApplicable' in json.subjects.codegraph.agg['recall strict']));
+    // failed on every repo: still n/a, never a call-site recall of 0
+    fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], failed: CBM });
+    const allFailed = tables(work).json.subjects['codebase-memory-mcp'];
+    assert.equal(allFailed.agg['recall strict'].n, 0); assert.equal(allFailed.callSite, false); assert.equal(allFailed.agg['pair recall'].macro, 0);
+  });
+  check('a canonical table gates a language over every canonical subject, shown or not, so cuts of one run agree (SPEC §9, v8.0)', () => {
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, failed: ['mux', 'mux-code-graph-rag'] });
+    const all = tables(work, ['--canonical', ...canonicalInputs()]);
+    assert.equal(all.status, 0, all.stderr);
+    assert.equal(all.json.diagnostic.go?.reason, 'codegraph and code-graph-rag failed on every repo, and another canonical subject ran');
+    const cut = tables(work, ['--canonical', '--subjects', 'codegraph,code-graph-rag', ...canonicalInputs()]);
+    assert.equal(cut.status, 0, cut.stderr);
+    assert.deepEqual(cut.json.noiseNotGated, []); assert.deepEqual(cut.json.diagnostic, all.json.diagnostic);
+    // a development table of the same two still reads its own subjects only
+    assert.deepEqual(tables(work, ['--subjects', 'codegraph,code-graph-rag', '--noise', canonicalInputs()[5]]).json.noiseNotGated, [{ language: 'go', reason: 'every tabled subject failed on every repo' }]);
   });
   check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
     fabricate(work);
