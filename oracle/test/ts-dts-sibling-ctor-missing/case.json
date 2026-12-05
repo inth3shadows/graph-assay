@@ -1,0 +1,10 @@
+{
+ "inputs": "ts-dts-sibling-ctor",
+ "lang": "ts",
+ "mode": "missing",
+ "expect": [
+  { "at": "test/a.js:5", "name": "Calc", "key": "missing|found|js|type" },
+  { "at": "test/a.js:6", "name": "sum", "key": "missing|found|js|method" }
+ ],
+ "pairs": { "matched": ["run -> Calc", "run -> sum"] }
+}

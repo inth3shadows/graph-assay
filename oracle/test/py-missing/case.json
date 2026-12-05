@@ -10,7 +10,7 @@
   {
    "at": "base.py:24",
    "name": "fn",
-   "key": "missing|target-not-a-node|py|term"
+   "key": "missing|unresolved-ref|py|term>method"
   },
   {
    "at": "base.py:30",

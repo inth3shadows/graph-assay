@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v7.0)
+# Code-graph accuracy: scoring semantics (SPEC v8.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-01. Results produced under it record `SPEC v7.0`. Results
-produced under SPEC v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-04. Results produced under it record `SPEC v8.0`. Results
+produced under SPEC v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -24,20 +24,46 @@ Recall and the function-pair track count calls to a nested function, a function 
 method (`nested-callable`, §5), as precision already did; Python's `@` is a decorator only at the start of a line
 (`matmul-not-decorator`, §5); and `local-module-alias` needs the local's binding to be the import (`local-module-alias-binding`, §5).
 
+v8.0 makes all four subjects canonical (§10): codebase-memory-mcp and code-review-graph join codegraph and
+code-graph-rag, so one held-out run measures them all. A canonical table may show any of the four, cut from a
+run of all four. The oracle-noise strata stay counted over codegraph and code-graph-rag, the subjects the
+labelled sample was drawn from (§9), and a language where every subject failed is judged over every canonical
+subject (§9), so tables cut from one run agree. A subject without site lines reads `n/a` on the call-site track,
+which is neither not run nor failed (§3, §8). The Terms name each subject's guessed edges. It adds the
+declaration-sibling equivalence (§4, `dts-sibling-impl`, §5): a call SCIP resolves into `X.d.ts` holds the
+definition at the same path in the sibling `X.js`. A miss is `target-not-a-node` only when no node holds the
+callee counting the §4 overload set, as `found` already counted it (§5). It is a major step because the canonical
+set decides which subjects a canonical table's gate reads, the new rule changes verdicts, and the miss cause moves
+waterfall counts: each can move a published number. On the 2026-12 evidence no score moves: no subject failed
+there, none of the 188,741 per-site records of its eight runs has an oracle target in a project declaration file
+(the only `.d.ts` targets are installed packages', which have no indexed sibling), and the miss-cause change
+moves only waterfall reason counts (code-graph-rag: 117 click sites and 1 requests site go from
+`target-not-a-node` to another cause; no precision, recall or function-pair number changes). Those results stay
+labelled v7.0 and reproduce from their tag.
+
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
 TECHNICAL.md and are not part of this specification.
 
 ## Terms
 
-- **Subject:** the code-graph tool being scored (for example codegraph, code-graph-rag).
+- **Subject:** the code-graph tool being scored: codegraph, code-graph-rag, codebase-memory-mcp or
+  code-review-graph.
+- **Canonical subjects:** the subjects a canonical run indexes (§10): all four in this version.
 - **Oracle:** the reference a subject is compared with: a SCIP index (T2), hand-verified fixtures
   or PyCG expectations (T1).
 - **Definition:** a function, method, class or other callable the project defines.
 - **Call edge:** a subject edge of kind `calls` or `instantiates`. Other kinds (`imports`,
   `references`, `contains`, `decorates`, inheritance) are not call edges, except where §4 says so.
-- **Guessed edge:** a call edge with any non-null `provenance` in the snapshot (codegraph
-  `heuristic`; code-graph-rag `heuristic`, `overload`). A subject's own marking decides this.
+- **Guessed edge:** a call edge with any non-null `provenance` in the snapshot. A subject's own marking
+  decides this, through its adapter:
+  - codegraph: `heuristic`;
+  - code-graph-rag: any resolution other than `exact` (`heuristic`, `overload`);
+  - codebase-memory-mcp: its weak short-name strategies, a match on a name alone (`unique_name`,
+    `suffix_match`, `field_type_hint`, `fuzzy`);
+  - code-review-graph: the `AMBIGUOUS` tier (`ambiguous`), linked to each candidate. Its `INFERRED` tier is a
+    resolver's choice from other evidence, a resolved claim, and is scored with `EXTRACTED`; the tables break
+    call-site precision down by such tiers, as a report only.
 - **Unit:** one thing that is counted (§3).
 - **Strict / tolerant:** two variants of every T2 score (§5). Strict is the headline.
 - **Unaligned:** a unit that has no oracle answer. It is never scored, and is always shown.
@@ -116,7 +142,10 @@ TECHNICAL.md and are not part of this specification.
 
 - Both tracks are part of this version. They are reported side by side and never combined.
 - A subject without site lines is scored on the function-pair track only. On the call-site track
-  its edges are `skipped: no-site-line`.
+  its edges are `skipped: no-site-line`, and a table shows its call-site cells as `n/a` with that reason, on
+  every repository, a failed one included (§8): not applicable is neither not run nor failed, and never 0.
+  Whether a subject records site lines is its adapter's property (codebase-memory-mcp records none: it keeps
+  one edge per caller and callee with the line of one of its sites).
 - A subject pair comes from a non-guessed call edge whose endpoints map to oracle definitions. The
   source node maps to the caller definition it holds (§2), else to the one around its start, else
   the file. The target node maps to the definition it holds.
@@ -144,7 +173,8 @@ TECHNICAL.md and are not part of this specification.
 | Case | Rule |
 |---|---|
 | Constructor | An edge to class `X` carries a constructor call `X()` / `new X()`. A node named `constructor`, `__init__` or `__new__` satisfies the §2 name condition for any definition its span holds, and a class node satisfies it for its own constructor. In precision, a Python edge to `__init__` is compared at the class name against the class's span (rule `ctor-init`), unless the site calls `__init__` by name (`super().__init__()`); whether a call is qualified is read from the site's text, never from the subject's reference. On the function-pair track a constructor stands for its class. Inherited constructors are not in this version for the oracle (§13); PyCG's matching is in §9. |
-| Overloads | When the oracle defines a callee at several places (TypeScript overload signatures, Python `@overload` stubs), an edge to any of them, or to the implementation, matches (`ok-overload-set` for the Python stub case). In Python the implementation is the first `def` of the name after the stub, at the stub's indentation and in its block, with no `@overload` decorator; a stub with none (a `Protocol`) has no implementation. On the function-pair track it is the same definition as its stubs. |
+| Overloads | When the oracle defines a callee at several places (TypeScript overload signatures, Python `@overload` stubs), an edge to any of them, or to the implementation, matches (`ok-overload-set` for the Python stub case). In Python the implementation is the first `def` of the name after the stub, at the stub's indentation and in its block, with no `@overload` decorator; a stub with none (a `Protocol`) has no implementation. On the function-pair track it is the same definition as its stubs. Known limit: a function defined in several branches of a conditional (`if ...: def f` / `else: def f`) is no overload set; the oracle's callee is the definition scip-python picks (a reachable branch), and an edge to another branch's is not credited. |
+| Declaration sibling | When the oracle resolves a call into a declaration file `X.d.ts` (`X.d.mts`, `X.d.cts`) and indexes, in the same directory, `X.js` (`X.mjs`, `X.cjs`) with a definition at the same descriptor path (`add()` for `add()`, `Calc#sum()` for `Calc#sum()`), the callee is that implementation, on every track (rule `dts-sibling-impl`): an edge to it, or to the declaration, holds it, and the unit is not tagged `@decl`. A JS file's `require('../')` resolves to the package's `index.d.ts`, while the code that runs is `index.js`. A constructor the declaration declares and the implementation does not (`new X()`) is the implementation's class. Without such a sibling definition nothing changes. |
 | Declaration target | An edge that resolves to a bodiless declaration (a `.d.ts` file, a type-literal or interface member) is tagged `@decl`. It counts in the headline and is also reported in its own column. |
 | Decorator | A decorator application `@d` matches an edge from `C` (the definition or file enclosing the decorator line) to `d`, or a `decorates` edge in either direction between `d` and the decorated definition. Decorator sites are scored only in their own **decorators** column, never in the headline. |
 | Multi-line call | Strict: the site line must match. Tolerant: in recall, a subject edge to `D` within `W` = 3 lines of `S` matches (`found-other-line`). In precision, another occurrence of the callee on the same line agrees (`ok-other-column`). |
@@ -198,7 +228,7 @@ the oracle:
 | `wrong-edge` | a same-line edge for that name goes elsewhere | miss | miss |
 | `unresolved-ref` | the subject kept an unresolved reference for the name | miss | miss |
 | `no-ref` | the subject extracted nothing for the call | miss | miss |
-| `target-not-a-node` | the subject has no node of that name at the definition | miss | miss |
+| `target-not-a-node` | the subject has no node that holds `D` as `found` reads it (§2, at any of `D`'s sites), counting the §4 overload set | miss | miss |
 | `file-not-indexed`, `target-file-not-indexed` | the subject has no nodes for the caller's or the definition's file | miss | miss |
 
 Recall = carried ÷ oracle call sites. A unit in a file the subject did not index is a miss: the
@@ -216,6 +246,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `matmul-not-decorator` | missing, Python | §4 decorator: `@` opens a decorator only at the start of a line; elsewhere (`w @ proj(x)`) it is matrix multiplication and the call after it is in the headline. An `@` inside a string, comment or docstring opens none |
 | `local-module-alias-binding` | forward | `local-module-alias` needs the local's own binding to be the import: read from the file's syntax tree, the local is a variable (destructured or not) whose initializer is not a function and holds a `require(...)`, `module.require(...)` or dynamic `import(...)` call outside any nested function (`(await import('m')).f`, `__importDefault(require('m'))`, `c ? require('a') : g` are aliases). A local function, a parameter, and a variable bound to anything else are `local-shadow`, whatever the lines after it hold |
 | `ctor-init` | forward | §4 constructor: a Python `__init__` target is compared as its class |
+| `dts-sibling-impl` | both and function pairs, TS/JS | §4 declaration sibling: a reference into `X.d.ts` is read as one to the definition at the same path in the indexed sibling `X.js`, whose sites include the declaration's |
 | `ok-overload-set`, `ok-other-column`, `local-module-alias`, `cross-file-unimported`, `found-other-line`, `decl-tag` | as in the verdict tables | produce the verdict or tag of the same name |
 | `receiver-fallback` | forward | produces the forward verdict; the missing-direction cause of that name is a plain verdict, not a rule |
 | `corpus-exclude` | both | a unit from or to a path the corpus entry excludes (§1) is skipped |
@@ -276,7 +307,8 @@ folders, is indexed through an extra project that extends that config and lists 
 - **A subject failure fails that repository.** A subject fails when it times out (600 s wall clock
   per repository by default; the effective value is recorded), crashes, exits non-zero, or writes a
   snapshot that fails schema validation. On a failed repository:
-  - recall is 0 on both tracks;
+  - recall is 0 on both tracks (on the function-pair track only for a subject without site lines, whose
+    call-site cells stay `n/a`, §3);
   - precision is undefined and left out of precision averages;
   - the repository stays in the recall averages at 0;
   - the failure is listed with the averages it affects.
@@ -284,7 +316,10 @@ folders, is indexed through an extra project that extends that config and lists 
   not run, and every subject's averages leave it out, so subjects are always averaged over the same
   repositories. A canonical table with an oracle failure is invalid, as for any run not made.
 - **Not run is not the same as failed.** A missing run that was never attempted makes a canonical
-  table invalid. It is never scored as a pass or as zero.
+  table invalid. It is never scored as a pass or as zero. A canonical table is invalid when any canonical
+  subject's run is missing on any repository of its run, whether the table shows that subject or not (§10).
+- **Not applicable is neither.** A track a subject cannot be scored on (the call-site track without site
+  lines, §3) is shown as `n/a` with its reason; it does not make a table invalid and is never 0.
 - **One run per subject and repository is scored.** Run-to-run stability is measured by the T3
   `repeat` relation, not by re-running and choosing a run.
 
@@ -326,12 +361,13 @@ folders, is indexed through an extra project that extends that config and lists 
   - The sample's quotas over-represent some strata by design, so its pooled rate is never the gate.
     Each stratum where the oracle answers (agree, disagree, oracle-only) is weighted by its share of
     the tabled run's sites where the oracle answers. The strata are counted as the sample drew them:
-    over both canonical subjects' per-site results, whatever subjects a table shows, over the averaged
-    repositories. Where one of them failed on a repository, that repository's strata come from the
+    over codegraph's and code-graph-rag's per-site results (the subjects the sample was drawn from), whatever
+    subjects a table shows and however many subjects are canonical, over the averaged repositories. Where one of them failed on a repository, that repository's strata come from the
     other's results alone. That is an approximation: sites shift between strata, mostly toward agree
     (a site the failed subject would have missed or got wrong can count as agree). Where both failed,
     the repository adds no sites. A language with no counted repository is not gated only when every
-    subject the table shows failed on all its repositories: their recall there is 0 and their
+    subject the table shows (in a canonical table, every canonical subject, shown or not, so that tables
+    cut from one run agree) failed on all its repositories: their recall there is 0 and their
     precision undefined (§8), whatever the oracle says, so they stay in the averages; the oracle still
     sets how many sites those repositories add to a micro average. Otherwise such a language is
     diagnostic. A table without per-site results, or missing a codegraph or a code-graph-rag run, is
@@ -407,7 +443,11 @@ in its manifest or its result files:
 Results without a field have unknown provenance (`null`), never a value filled in from today's code.
 
 **Canonical tables** come only from the pinned reproduction image. Any other run is a development
-run and must say so.
+run and must say so. A canonical run indexes every canonical subject (codegraph, code-graph-rag,
+codebase-memory-mcp, code-review-graph) on every repository of its split, and a held-out run is always
+canonical. A canonical table shows all of them, or any of them cut from such a run (each tool's table can be
+published on its own date), every one of them scored under the table's spec version; a run of fewer subjects gives development tables. Every table names the spec
+version it was scored under.
 
 ## 11. Evaluation isolation
 

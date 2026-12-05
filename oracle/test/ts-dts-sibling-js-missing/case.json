@@ -1,0 +1,13 @@
+{
+ "inputs": "ts-dts-sibling-js",
+ "lang": "ts",
+ "mode": "missing",
+ "expect": [
+  { "at": "test/a.js:6", "name": "Calc", "key": "missing|found|js|type" },
+  { "at": "test/a.js:7", "name": "sum", "key": "missing|found|js|method" },
+  { "at": "test/a.js:8", "name": "add", "key": "missing|found|js|method" },
+  { "at": "test/a.js:10", "name": "add", "key": "missing|found|js|method" },
+  { "at": "test/a.js:9", "name": "ghost", "key": "missing|unresolved-ref|js|method@decl" }
+ ],
+ "pairs": { "matched": ["run -> Calc", "run -> add", "run -> sum", "sum -> add"], "oracle": ["run -> ghost"] }
+}

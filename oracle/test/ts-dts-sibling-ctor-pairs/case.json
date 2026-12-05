@@ -1,0 +1,11 @@
+{
+ "inputs": "ts-dts-sibling-ctor",
+ "lang": "ts",
+ "mode": "missing",
+ "patch": [{ "op": "retarget", "at": "test/a.js:5", "to": { "name": "constructor", "kind": "method", "file": "index.d.ts" } }],
+ "expect": [
+  { "at": "test/a.js:5", "name": "Calc", "key": "missing|wrong-edge|js|type>class" },
+  { "at": "test/a.js:6", "name": "sum", "key": "missing|found|js|method" }
+ ],
+ "pairs": { "matched": ["run -> Calc", "run -> sum"], "disagrees": ["!run -> Calc"] }
+}

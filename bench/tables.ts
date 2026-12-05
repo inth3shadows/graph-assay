@@ -8,8 +8,9 @@
 //                              [--errata corpus/errata.json]
 //   --subjects: which subjects to table (lib/subjects/names.ts). Default: every subject with a work dir
 //   for the split; with none, every subject with a T1 or T3 file; with neither, every subject. With
-//   --canonical the subjects are codegraph and code-graph-rag, the reproduction's (SPEC §10); any other
-//   --subjects is refused.
+//   --canonical the default is every canonical subject (names.ts CANONICAL_SUBJECTS, SPEC §10, v8.0); --subjects
+//   may show any of them, and the run must still hold every canonical subject's run on every repo, so the
+//   tables published separately for each subject come from one run.
 //   The averages cover the repos every chosen subject ran (SPEC §8), so a subject run on fewer repos
 //   narrows them; a default selection that narrows them says so on stderr.
 //   --canonical: tools/repro.ts passes it inside the Docker image; only those tables are canonical
@@ -38,7 +39,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
-import { SUBJECT_NAMES, TAG, workSuffix, parseSubjects } from '../lib/subjects/names.ts';
+import { SUBJECT_NAMES, TAG, workSuffix, parseSubjects, CANONICAL_SUBJECTS, NOISE_SUBJECTS, SITE_LINES } from '../lib/subjects/names.ts';
 import { recordedAdapterHash } from '../lib/provenance.ts';
 import { forward, forwardTiers, missing, pairs } from '../lib/scores.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
@@ -85,28 +86,33 @@ const hasRun = (s) => repos.some((r) => workDir(r.name, workSuffix(s)));
 const hasTier = (s) => [[t1Dir, 'replay'], [t1Dir, 'pycg'], [t3Dir, 'meta']].some(([d, stage]) => d && fs.existsSync(path.join(d, `${stage}-${TAG[s]}.json`)));
 const [chosen, chosenBy] = (() => {
   if (subjectsOpt !== null) return [parseSubjects(subjectsOpt ?? ''), '--subjects'];
-  if (canonical) return [['codegraph', 'code-graph-rag'], 'the canonical subjects'];
+  if (canonical) return [CANONICAL_SUBJECTS, 'the canonical subjects'];
   for (const [has, why] of [[hasRun, 'every subject with a work dir'], [hasTier, 'no work dirs: every subject with a T1 or T3 file']] as const) {
     const found = SUBJECT_NAMES.filter(has); if (found.length) return [found, why];
   }
   return [SUBJECT_NAMES, 'no inputs: every subject'];
 })();
-// SPEC §10: canonical tables are the reproduction's (tools/repro.ts), which builds and records exactly these two.
-if (canonical && [...new Set(chosen)].sort().join() !== 'code-graph-rag,codegraph') {
-  console.error(`canonical tables cover codegraph and code-graph-rag (tools/repro.ts); got --subjects ${chosen.join(',')}`); process.exit(2);
+// SPEC §10 (v8.0): canonical tables are the reproduction's (tools/repro.ts), which runs every canonical subject.
+// A canonical table shows any of them; the others' runs must exist too (checked below), so a table cut for one
+// tool's maintainers and the one for another come from the same complete run.
+if (canonical && chosen.some((s) => !CANONICAL_SUBJECTS.includes(s))) {
+  console.error(`canonical tables cover the canonical subjects only (${CANONICAL_SUBJECTS.join(', ')}); got --subjects ${chosen.join(',')}`); process.exit(2);
 }
 const SUBJECTS = Object.fromEntries(chosen.map((s) => [s, { sfx: workSuffix(s), tag: TAG[s] }]));
-const result: Record<string, any> = { corpus: path.basename(corpus), split, spec: SPEC_VERSION, bootstrap: { seed, resamples: 2000 }, repos: [], subjects: {}, missingRuns: [] };
+const result: Record<string, any> = { corpus: path.basename(corpus), split, spec: SPEC_VERSION, canonical, bootstrap: { seed, resamples: 2000 }, repos: [], subjects: {}, missingRuns: [] };
 for (const [subj, { sfx }] of Object.entries<any>(SUBJECTS)) {
   const rows = [];
   for (const r of repos) {
     const w = workDir(r.name, sfx);
-    if (!w) { result.missingRuns.push(`${r.name} (${subj})`); continue; }
+    // a run without both outputs (the missing-direction oracle did not finish) is a missing run, as an absent one
+    if (!w || !fs.existsSync(path.join(w, 'out-missing.json'))) { result.missingRuns.push(`${r.name} (${subj})`); continue; }
     const time = fs.existsSync(path.join(w, 'index.time')) ? fs.readFileSync(path.join(w, 'index.time'), 'utf8').trim().split('\n').pop().split(/\s+/).map(Number) : null;
     const fwd = readJson(path.join(w, 'out.json')); const miss = readJson(path.join(w, 'out-missing.json'));
     rows.push({ repo: r.name, language: r.language, spec: [fwd.spec ?? null, miss.spec ?? null],
-      // SPEC §3: a subject without site lines has no call-site score (its edges are `skipped: no-site-line`)
-      siteLines: fwd.siteLines ?? miss.siteLines ?? null,
+      // SPEC §3: a subject without site lines has no call-site score (its edges are `skipped: no-site-line`). That is
+      // its adapter's property (names.ts SITE_LINES), so it holds on a repo where it failed too: run.sh's failure stub
+      // records no capability of the adapter's, and a failed run must not read as a call-site recall of 0 (SPEC §8).
+      siteLines: SITE_LINES[subj] === false ? false : fwd.siteLines ?? miss.siteLines ?? null,
       adapters: { forward: recordedAdapterHash(fwd), missing: recordedAdapterHash(miss) }, fwd: forward(fwd), ...(forwardTiers(fwd) ? { tiers: forwardTiers(fwd) } : {}), miss: missing(miss), pairs: pairs(miss),
       // SPEC §8: a failed subject run is scored (recall 0 against the oracle's denominator; precision 0/0, left out)
       failed: fwd.subjectFailed ?? miss.subjectFailed ?? null,
@@ -119,6 +125,20 @@ for (const [subj, { sfx }] of Object.entries<any>(SUBJECTS)) {
 // SPEC §8: subjects are averaged over the same repositories. A repo with no run for some subject (never
 // attempted, or an oracle failure) is left out for every subject and listed; canonical tables refuse it.
 if (strict && result.missingRuns.length) { console.error(`${evidence} tables need every run; missing: ${result.missingRuns.join(', ')}`); process.exit(2); }
+// SPEC §8, §10: a canonical table is cut from a run of every canonical subject, whichever it shows, and the
+// subjects it does not show are held to what the shown ones are: a run on every repo (both outputs readable)
+// scored under this spec version (SPEC §12), so a table cut for one tool never stands on another's stale run.
+if (canonical) {
+  const unshown = CANONICAL_SUBJECTS.filter((s) => !(s in SUBJECTS));
+  const absent = unshown.flatMap((s) => repos.filter((r) => { const w = workDir(r.name, workSuffix(s)); return !w || !fs.existsSync(path.join(w, 'out-missing.json')); }).map((r) => `${r.name} (${s})`));
+  if (absent.length) { console.error(`canonical tables are cut from a run of every canonical subject (SPEC §10); missing: ${absent.join(', ')}`); process.exit(2); }
+  const stale = unshown.flatMap((s) => repos.flatMap((r) => {
+    const w = workDir(r.name, workSuffix(s));
+    const specs = [readJson(path.join(w, 'out.json')).spec ?? null, readJson(path.join(w, 'out-missing.json')).spec ?? null];
+    return specs.some((y) => y !== SPEC_VERSION) ? [`${r.name} (${s}: ${[...new Set(specs)].map((y) => y ?? 'unrecorded').join(', ')})`] : [];
+  }));
+  if (stale.length) { console.error(`canonical tables need ${SPEC_VERSION} results from every canonical subject, shown or not; got: ${stale.join(', ')}`); process.exit(2); }
+}
 const notRun = new Set(result.missingRuns.map((m) => m.replace(/ \(.*\)$/, '')));
 // SPEC §12: results scored under another spec version never mix into these tables' averages silently.
 result.otherSpec = Object.entries<any>(result.subjects).flatMap(([s, v]) => v.rows.filter((x) => x.spec.some((y) => y !== SPEC_VERSION)).map((x) => `${x.repo} (${s}: ${[...new Set(x.spec)].map((y) => y ?? 'unrecorded').join(', ')})`));
@@ -128,15 +148,16 @@ result.averagedRepos = averaged.map((r) => r.name);
 // SPEC §9: a language whose oracle is too noisy to score against is diagnostic. Its repos are shown
 // per repo but left out of the T2 averages. The labelled sample's strata are weighted by their share of
 // this run's sites where SCIP answers (labels/score.ts noiseGate). The strata are counted as the sample
-// drew them, over codegraph's and code-graph-rag's per-site results whatever --subjects picks. Where one
+// drew them, over codegraph's and code-graph-rag's per-site results (names.ts NOISE_SUBJECTS) whatever
+// --subjects picks and however many subjects are canonical. Where one
 // of them failed on a repo, that repo's strata come from the other alone (a failed run's misses would
 // all be scip-only); one subject's strata only approximate the sampled ones (sites shift between
 // strata, mostly toward agree). A repo where both failed adds no sites. A language with no counted
-// repo is not gated only when every tabled subject failed on all its repos: their recall there is 0
+// repo is not gated only when every tabled subject failed on all its repos (in a canonical table, every
+// canonical subject, shown or not, so tables cut from one run agree): their recall there is 0
 // and their precision undefined whatever the oracle says, and SPEC §8 keeps them in the averages.
 // Otherwise it is diagnostic, since a subject that ran would be scored against an ungated oracle.
 // Without --noise nothing is excluded.
-const NOISE_SUBJECTS = ['codegraph', 'code-graph-rag'];
 const population: Record<string, Record<string, StratumCount>> = {};
 result.noisePopulationRepos = []; result.noiseOneSubject = []; result.noiseUncounted = [];
 if (noiseFile) {
@@ -165,13 +186,21 @@ const gateReason = (g) => (!g.labelled ? 'no labelled sample' : g.unmeasured.len
   ? `unmeasured: ${g.unmeasured.map((s) => `${s} carries ${pct(g.strata[s].weight)} of the weight with ${g.strata[s].answered} labelled answers`).join('; ')}`
   : g.estimate == null ? 'no run sites where SCIP answers'
     : `SCIP right where it answers, stratum-weighted ${pct(g.estimate)}, 95% lower bound ${pct(g.lower)}`);
-// A tabled language with no counted repo: not gated only if every tabled subject failed on all its repos.
-const allFailed = (lang) => Object.values<any>(result.subjects).every((v) => v.rows.filter((x) => x.language === lang && !notRun.has(x.repo)).every((x) => x.failed));
+// A tabled language with no counted repo: not gated only if every tabled subject (every canonical subject, in a
+// canonical table) failed on all its repos.
+const gateSubjects = canonical ? CANONICAL_SUBJECTS : Object.keys(SUBJECTS);
+const failedOn = (s, repo) => {
+  const row = result.subjects[s]?.rows.find((x) => x.repo === repo);
+  if (row) return Boolean(row.failed);
+  const w = workDir(repo, workSuffix(s)); // an unshown canonical subject's run: present, checked above
+  return Boolean(readJson(path.join(w, 'out.json')).subjectFailed ?? readJson(path.join(w, 'out-missing.json')).subjectFailed);
+};
+const allFailed = (lang) => gateSubjects.every((s) => averaged.filter((r) => r.language === lang).every((r) => failedOn(s, r.name)));
 const uncountedLangs = noiseFile ? [...new Set(averaged.map((r) => r.language))].filter((l) => !population[l]) : [];
-result.noiseNotGated = uncountedLangs.filter(allFailed).map((language) => ({ language, reason: 'every tabled subject failed on every repo' }));
+result.noiseNotGated = uncountedLangs.filter(allFailed).map((language) => ({ language, reason: `every ${canonical ? 'canonical' : 'tabled'} subject failed on every repo` }));
 const gates = noiseTable ? Object.fromEntries([...Object.keys(population), ...uncountedLangs.filter((l) => !allFailed(l))].map((l) => {
   const g = noiseGate(noiseTable[l], population[l] ?? {});
-  const reason = !population[l] ? 'codegraph and code-graph-rag failed on every repo, and another tabled subject ran' : gateReason(g);
+  const reason = !population[l] ? `codegraph and code-graph-rag failed on every repo, and another ${canonical ? 'canonical' : 'tabled'} subject ran` : gateReason(g);
   return [l, { ...g, ...(g.diagnostic ? { reason } : {}) }];
 })) : {};
 const diagnostic = new Map(Object.entries(gates).filter(([, g]) => g.diagnostic));
@@ -179,7 +208,11 @@ if (subjectsOpt === null && notRun.size) {
   const short = Object.keys(SUBJECTS).filter((s) => repos.some((r) => !workDir(r.name, workSuffix(s))));
   console.error(`tables: ${short.join(', ')} ran on fewer repos; every subject's averages cover only ${result.averagedRepos.join(', ') || 'none'} (SPEC §8). Pass --subjects to choose.`);
 }
-for (const v of Object.values<any>(result.subjects)) {
+// SPEC §3, §8: a subject without site lines has no call-site score: its call-site cells are not applicable,
+// which is neither "not run" nor a failure (a failed run of it is recall 0 on the function-pair track only).
+const NO_SITES = 'records no site lines (SPEC §3)';
+for (const [s, v] of Object.entries<any>(result.subjects)) {
+  v.callSite = !(SITE_LINES[s] === false || (v.rows.length && v.rows.every((x) => x.siteLines === false)));
   const agg: Record<string, any> = {};
   for (const [name, pick] of ([['precision strict', (x) => x.fwd.strict], ['precision tolerant', (x) => x.fwd.tolerant], ['recall strict', (x) => x.miss.strict], ['recall tolerant', (x) => x.miss.tolerant],
     ['pair precision', (x) => x.pairs?.precision], ['pair recall', (x) => x.pairs?.recall]] as [string, (x: any) => any][])) {
@@ -188,7 +221,8 @@ for (const v of Object.values<any>(result.subjects)) {
     const xs = rows.map(pick).filter(Boolean);
     // SPEC §9: a repo whose denominator is zero for a metric is left out of its averages and listed.
     const zero = rows.filter((x) => { const p = pick(x); return p && !p[1]; }).map((x) => x.repo);
-    agg[name] = { n: xs.filter((p) => p[1]).length, micro: micro(xs), microCI: bootstrap(xs, micro), macro: macro(xs), macroCI: bootstrap(xs, macro), zeroDenominator: zero };
+    agg[name] = { n: xs.filter((p) => p[1]).length, micro: micro(xs), microCI: bootstrap(xs, micro), macro: macro(xs), macroCI: bootstrap(xs, macro), zeroDenominator: zero,
+      ...(callSite && !v.callSite ? { notApplicable: NO_SITES } : {}) };
   }
   v.agg = agg;
   v.failed = v.rows.filter((x) => x.failed).map((x) => `${x.repo} (${x.failed})`);
@@ -202,6 +236,7 @@ result.noiseGate = noiseTable ? gates : null;
 
 const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}\``, '',
   'Edge tiers lead (decision 2026-11-05); T0 question accuracy is experimental and not shown here. Both T2 tracks (SPEC §3), side by side, never combined.',
+  `Scored under ${SPEC_VERSION} ([SPEC.md](SPEC.md)); inputs of another spec version are marked or refused, never mixed in silently (SPEC §12).`,
   `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/tables.ts\`. ${canonical ? 'Canonical: reproduced in the Docker image by `tools/repro.ts` (`manifest.json` records every input; SPEC §10).' : 'Development run: canonical tables come only from `tools/repro.ts` in the Docker image (SPEC §10); this machine\'s Python environment can resolve the standard library differently.'}`, ''];
 md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
 // Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
@@ -241,15 +276,16 @@ md.push('Adapter hashes (from recorded inputs): ' + Object.entries<any>(result.s
 if (result.missingRuns.length) md.push(`**Not run (left out of every subject's averages):** ${result.missingRuns.join(', ')}`, '');
 for (const [s, v] of Object.entries<any>(result.subjects)) if (v.failed.length) md.push(`**${s} failed (scored as misses, SPEC §8):** ${v.failed.join(', ')}`, '');
 md.push('## T2 compiler agreement (call-site track)', '', '| subject | precision strict (macro) | precision strict (micro) | precision tolerant (macro) | recall strict (macro) | recall strict (micro) | recall tolerant (macro) |', '|---|---|---|---|---|---|---|');
-for (const [s, { agg }] of Object.entries<any>(result.subjects)) {
+for (const [s, { agg, callSite }] of Object.entries<any>(result.subjects)) {
   const g = (k, m) => `${pct(agg[k][m])}${ci(agg[k][`${m}CI`])} n=${agg[k].n}`;
+  if (!callSite) { md.push(`| ${s} | n/a: ${NO_SITES} | n/a | n/a | n/a | n/a | n/a |`); continue; }
   md.push(`| ${s} | ${g('precision strict', 'macro')} | ${g('precision strict', 'micro')} | ${g('precision tolerant', 'macro')} | ${g('recall strict', 'macro')} | ${g('recall strict', 'micro')} | ${g('recall tolerant', 'macro')} |`);
 }
 const diagNote = [...diagnostic].map(([l, d]) => `${l} (${d.reason})`).join(', ');
 const zeroNotes = Object.entries<any>(result.subjects).flatMap(([s, v]) => Object.entries<any>(v.agg).filter(([, a]) => a.zeroDenominator.length).map(([k, a]) => `${s} ${k}: ${a.zeroDenominator.join(', ')}`));
 md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs the same (SPEC §9); micro pools sites. CIs: 95%, repo-cluster bootstrap (2000 resamples, seed ${seed}); n is the number of repos a cell averages over, and CIs over few repos are wide and undercover.`,
   ...(zeroNotes.length ? ['', `Left out for a zero denominator (SPEC §9): ${zeroNotes.join('; ')}.`] : []),
-  ...Object.entries<any>(result.subjects).filter(([, v]) => v.noSiteLines.length).map(([s, v]) => `\n${s} records no site lines: no call-site score for ${v.noSiteLines.join(', ')} (SPEC §3).`),
+  ...Object.entries<any>(result.subjects).filter(([, v]) => v.noSiteLines.length).map(([s, v]) => `\n${s} records no site lines: its call-site cells are n/a (not applicable, which is neither not run nor failed) for ${v.noSiteLines.join(', ')}; it is scored on the function-pair track (SPEC §3, §8).`),
   ...(result.otherSpec.length ? ['', `**Inputs scored under another spec version (development only):** ${result.otherSpec.join(', ')}.`] : []),
   ...(result.subjects['code-graph-rag'] ? ['', 'The guessed edges of code-graph-rag have varied between runs of one build in earlier releases (0.7.180: identical over three runs on the dev repos only, in the reproduction image, ky 71,595 edges; held-out repos not repeated; 0.7.1: ky 71,498–71,506, requests identical; 0.5.0: ky 72,042–72,050, requests 0–2 guessed edges), which can move a site in or out of guess-only; on 0.5.0 scores moved by about 0.1 point (SPEC §10).'] : []),
   ...(result.noiseNotGated.length ? ['', `Not gated by the oracle-noise rule (SPEC §9), kept in the averages: ${result.noiseNotGated.map((x) => `${x.language} (${x.reason}: recall 0, precision undefined)`).join(', ')}.`] : []),
@@ -266,7 +302,7 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
   for (const x of rows) {
     const f = x.fwd; const guessed = Object.entries<any>(f.skippedBy).filter(([k]) => k.startsWith('guessed')).reduce((a, [, v]) => a + v, 0);
     const scored = f.strict[1];
-    md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${x.language}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${scored + f.unaligned + f.skipped} | ${guessed} / ${f.skipped - guessed} | ${f.unaligned} | ${scored} | ${pct(ratio(f.strict))} | ${x.miss.total} | ${pct(ratio(x.miss.strict))} | ${x.miss.guessOnly} | ${x.miss.decl[1] ? `${x.miss.decl[0]}/${x.miss.decl[1]}` : '-'} | ${x.miss.decorators ? `${x.miss.decorators[0]}/${x.miss.decorators[1]}` : 'unknown (legacy)'} | ${x.indexSeconds ?? '-'} | ${x.peakMB ?? '-'} |`);
+    md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${x.language}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${scored + f.unaligned + f.skipped} | ${guessed} / ${f.skipped - guessed} | ${f.unaligned} | ${scored} | ${x.siteLines === false ? 'n/a' : pct(ratio(f.strict))} | ${x.miss.total} | ${x.siteLines === false ? 'n/a' : pct(ratio(x.miss.strict))} | ${x.miss.guessOnly} | ${x.miss.decl[1] ? `${x.miss.decl[0]}/${x.miss.decl[1]}` : '-'} | ${x.miss.decorators ? `${x.miss.decorators[0]}/${x.miss.decorators[1]}` : 'unknown (legacy)'} | ${x.indexSeconds ?? '-'} | ${x.peakMB ?? '-'} |`);
   }
 }
 // Reported breakdown only (#109): call-site precision by the resolution tier a subject's snapshot edges record
