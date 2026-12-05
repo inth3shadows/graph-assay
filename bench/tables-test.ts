@@ -481,6 +481,22 @@ try {
       for (const s of set.split(',')) assert.deepEqual(x.json.subjects[s].agg, all.json.subjects[s].agg, s);
     }
   });
+  check('a canonical cut refuses an unshown canonical subject\'s run of another spec version or without both outputs, as it refuses a shown one\'s (SPEC §10, §12)', () => {
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
+    // codegraph and code-graph-rag scored under SPEC v7.0 (the published two-subject run), the cut showing the other two
+    for (const r of repos) for (const sfx of ['', '-code-graph-rag']) for (const f of ['out.json', 'out-missing.json']) {
+      const p = path.join(work, `w-pub-${r}${sfx}`, f); write(p, { ...JSON.parse(fs.readFileSync(p, 'utf8')), spec: 'SPEC v7.0' });
+    }
+    const cut = tables(work, ['--canonical', '--subjects', 'codebase-memory-mcp,code-review-graph', ...canonicalInputs()]);
+    assert.equal(cut.status, 2, cut.stderr);
+    assert.match(cut.stderr, new RegExp(`canonical tables need ${SPEC_VERSION.replace('.', '\\.')} results from every canonical subject, shown or not; got: ${repos[0]} \\(codegraph: SPEC v7\\.0\\)`));
+    assert.equal(tables(work, ['--canonical', ...canonicalInputs()]).status, 2);
+    // an unshown subject's run with no out-missing.json is a missing run
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
+    fs.rmSync(path.join(work, `w-pub-${repos[0]}-code-graph-rag`, 'out-missing.json'));
+    const bare = tables(work, ['--canonical', '--subjects', 'codebase-memory-mcp,code-review-graph', ...canonicalInputs()]);
+    assert.equal(bare.status, 2, bare.stderr); assert.match(bare.stderr, new RegExp(`missing: ${repos[0]} \\(code-graph-rag\\)`));
+  });
   check('a subject without site lines reads n/a on the call-site track, also where it failed, and keeps its pairs (SPEC §3, §8, v8.0)', () => {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp` });
     const { status, json, md, stderr } = tables(work);
@@ -510,6 +526,11 @@ try {
     assert.deepEqual(cut.json.noiseNotGated, []); assert.deepEqual(cut.json.diagnostic, all.json.diagnostic);
     // a development table of the same two still reads its own subjects only
     assert.deepEqual(tables(work, ['--subjects', 'codegraph,code-graph-rag', '--noise', canonicalInputs()[5]]).json.noiseNotGated, [{ language: 'go', reason: 'every tabled subject failed on every repo' }]);
+    // every canonical subject failed on go: not gated, and the reason names the canonical set
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, failed: FOUR.map((sfx) => `mux${sfx}`) });
+    const none = tables(work, ['--canonical', '--subjects', 'codegraph,code-graph-rag', ...canonicalInputs()]);
+    assert.equal(none.status, 0, none.stderr);
+    assert.deepEqual(none.json.noiseNotGated, [{ language: 'go', reason: 'every canonical subject failed on every repo' }]);
   });
   check('T2 cells show the number of repos they average over, in the JSON as n (display only)', () => {
     fabricate(work);

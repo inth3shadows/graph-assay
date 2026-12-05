@@ -19,7 +19,7 @@
 import type { Context } from './context.ts';
 import { pairTrack } from './pairs.ts';
 import type { Tally } from './report.ts';
-import { reLit, scipKind, unctor } from './symbols.ts';
+import { defName, reLit, scipKind, unctor } from './symbols.ts';
 
 export function missing(ctx: Context): Tally {
   const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
@@ -50,9 +50,9 @@ export function missing(ctx: Context): Tally {
     (unresolvedAt.get(k) ?? unresolvedAt.set(k, []).get(k)).push(u.name);
   }
 
-  // The definition is a declaration with no body: a .d.ts file, a type literal's member, or a
+  // The definition is a declaration with no body: a .d.ts (.d.mts, .d.cts) file, a type literal's member, or a
   // member of an interface / type alias. Tagged `@decl` in the bucket key.
-  const isDecl = (sym, d) => /\.d\.ts$/.test(d[0].file) || sym.includes('typeLiteral')
+  const isDecl = (sym, d) => /\.d\.(m|c)?ts$/.test(d[0].file) || sym.includes('typeLiteral')
     || (nodesByFile.get(d[0].file) ?? []).some((n) => (n.kind === 'interface' || n.kind === 'type_alias')
       && n.s <= d[0].line && d[0].line <= n.e && n.s !== d[0].line);
   // `register(on) {` / `get(...params: any[]): Row {` opening an object literal's method: SCIP records
@@ -167,13 +167,17 @@ export function missing(ctx: Context): Tally {
       const wrong = same.find((e) => e !== recv);
       // SPEC §5 `target-not-a-node`: no node holds `D` (§2), counting the §4 overload set as `found` does, so a
       // subject that keeps only an `@overload`ed function's implementation has the node (its miss is `no-ref`).
-      const tnode = (nodesByFile.get(d[0].file) ?? []).find((n) => n.name === name
-        && d.some((x) => x.file === n.file && x.line <= n.e && x.line >= n.s - 2))
-        ?? (nodesByFile.get(d[0].file) ?? []).find((n) => holdsOverloadImpl(d, { tname: n.name, tfile: n.file, tstart: n.s, tend: n.e }, name));
+      // As `found`, any site of `D` counts (a §4 declaration sibling's too), and a node may carry the called name
+      // or the definition's (`import { a as b }; b()` is held by node `a`).
+      const dFiles = [...new Set(d.map((x) => x.file))];
+      const cands = dFiles.flatMap((f) => nodesByFile.get(f) ?? []);
+      const holdsD = (n, nm) => n.name === nm && d.some((x) => x.file === n.file && x.line <= n.e && x.line >= n.s - 2);
+      const tnode = cands.find((n) => holdsD(n, name)) ?? cands.find((n) => holdsD(n, defName(sym)))
+        ?? cands.find((n) => holdsOverloadImpl(d, { tname: n.name, tfile: n.file, tstart: n.s, tend: n.e }, name));
       if (recv) { cause = 'receiver-fallback'; cg = recv; }
       else if (wrong) { cause = 'wrong-edge'; cg = wrong; }
       else if (!indexed.has(file)) cause = 'file-not-indexed';
-      else if (!indexed.has(d[0].file)) cause = 'target-file-not-indexed';
+      else if (!d.some((x) => indexed.has(x.file))) cause = 'target-file-not-indexed';
       else if (!tnode) cause = 'target-not-a-node';
       else if ((unresolvedAt.get(`${file}:${line}`) ?? []).some((r) => namesIt(r, name))) cause = 'unresolved-ref';
       else cause = 'no-ref';

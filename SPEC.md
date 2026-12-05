@@ -174,7 +174,7 @@ TECHNICAL.md and are not part of this specification.
 |---|---|
 | Constructor | An edge to class `X` carries a constructor call `X()` / `new X()`. A node named `constructor`, `__init__` or `__new__` satisfies the §2 name condition for any definition its span holds, and a class node satisfies it for its own constructor. In precision, a Python edge to `__init__` is compared at the class name against the class's span (rule `ctor-init`), unless the site calls `__init__` by name (`super().__init__()`); whether a call is qualified is read from the site's text, never from the subject's reference. On the function-pair track a constructor stands for its class. Inherited constructors are not in this version for the oracle (§13); PyCG's matching is in §9. |
 | Overloads | When the oracle defines a callee at several places (TypeScript overload signatures, Python `@overload` stubs), an edge to any of them, or to the implementation, matches (`ok-overload-set` for the Python stub case). In Python the implementation is the first `def` of the name after the stub, at the stub's indentation and in its block, with no `@overload` decorator; a stub with none (a `Protocol`) has no implementation. On the function-pair track it is the same definition as its stubs. Known limit: a function defined in several branches of a conditional (`if ...: def f` / `else: def f`) is no overload set; the oracle's callee is the definition scip-python picks (a reachable branch), and an edge to another branch's is not credited. |
-| Declaration sibling | When the oracle resolves a call into a declaration file `X.d.ts` (`X.d.mts`, `X.d.cts`) and indexes, in the same directory, `X.js` (`X.mjs`, `X.cjs`) with a definition at the same descriptor path (`add()` for `add()`, `Calc#sum()` for `Calc#sum()`), the callee is that implementation, on every track (rule `dts-sibling-impl`): an edge to it, or to the declaration, holds it, and the unit is not tagged `@decl`. A JS file's `require('../')` resolves to the package's `index.d.ts`, while the code that runs is `index.js`. Without such a sibling definition nothing changes. |
+| Declaration sibling | When the oracle resolves a call into a declaration file `X.d.ts` (`X.d.mts`, `X.d.cts`) and indexes, in the same directory, `X.js` (`X.mjs`, `X.cjs`) with a definition at the same descriptor path (`add()` for `add()`, `Calc#sum()` for `Calc#sum()`), the callee is that implementation, on every track (rule `dts-sibling-impl`): an edge to it, or to the declaration, holds it, and the unit is not tagged `@decl`. A JS file's `require('../')` resolves to the package's `index.d.ts`, while the code that runs is `index.js`. A constructor the declaration declares and the implementation does not (`new X()`) is the implementation's class. Without such a sibling definition nothing changes. |
 | Declaration target | An edge that resolves to a bodiless declaration (a `.d.ts` file, a type-literal or interface member) is tagged `@decl`. It counts in the headline and is also reported in its own column. |
 | Decorator | A decorator application `@d` matches an edge from `C` (the definition or file enclosing the decorator line) to `d`, or a `decorates` edge in either direction between `d` and the decorated definition. Decorator sites are scored only in their own **decorators** column, never in the headline. |
 | Multi-line call | Strict: the site line must match. Tolerant: in recall, a subject edge to `D` within `W` = 3 lines of `S` matches (`found-other-line`). In precision, another occurrence of the callee on the same line agrees (`ok-other-column`). |
@@ -228,7 +228,7 @@ the oracle:
 | `wrong-edge` | a same-line edge for that name goes elsewhere | miss | miss |
 | `unresolved-ref` | the subject kept an unresolved reference for the name | miss | miss |
 | `no-ref` | the subject extracted nothing for the call | miss | miss |
-| `target-not-a-node` | the subject has no node that holds `D` (§2), counting the §4 overload set | miss | miss |
+| `target-not-a-node` | the subject has no node that holds `D` (§2: at any of `D`'s sites, named as the call or as the definition), counting the §4 overload set | miss | miss |
 | `file-not-indexed`, `target-file-not-indexed` | the subject has no nodes for the caller's or the definition's file | miss | miss |
 
 Recall = carried ÷ oracle call sites. A unit in a file the subject did not index is a miss: the
@@ -446,7 +446,7 @@ Results without a field have unknown provenance (`null`), never a value filled i
 run and must say so. A canonical run indexes every canonical subject (codegraph, code-graph-rag,
 codebase-memory-mcp, code-review-graph) on every repository of its split, and a held-out run is always
 canonical. A canonical table shows all of them, or any of them cut from such a run (each tool's table can be
-published on its own date); a run of fewer subjects gives development tables. Every table names the spec
+published on its own date), every one of them scored under the table's spec version; a run of fewer subjects gives development tables. Every table names the spec
 version it was scored under.
 
 ## 11. Evaluation isolation

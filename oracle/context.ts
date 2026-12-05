@@ -9,7 +9,7 @@ import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
-import { CTOR, defName, rangeOf, reLit, scipKind, segs } from './symbols.ts';
+import { CTOR, defName, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -149,8 +149,15 @@ export function createContext(opts: Options) {
       const impl = sym.replace(m[0], `\`${m[1]}.${m[2] ?? ''}js\`/`);
       if (defined.has(impl)) siblingOf.set(sym, impl);
     }
+    // A constructor the declaration declares and the implementation does not (`new X()` to
+    // `X.d.ts/X#`<constructor>`().`) is read through its class, as every track unctors it to the class: the
+    // reference moves to the implementation's class, keeping the constructor suffix. (Not by keeping the
+    // declaration's class key as an alias of the merged sites: pairs.ts walks `defs` and would see it twice.)
     if (siblingOf.size) for (const doc of index.documents) for (const o of doc.occurrences ?? []) {
-      if (!((o.symbol_roles ?? 0) & 1) && siblingOf.has(o.symbol)) o.symbol = siblingOf.get(o.symbol);
+      if ((o.symbol_roles ?? 0) & 1) continue;
+      const cls = unctor(o.symbol);
+      if (siblingOf.has(o.symbol)) o.symbol = siblingOf.get(o.symbol);
+      else if (cls !== o.symbol && siblingOf.has(cls)) o.symbol = siblingOf.get(cls) + o.symbol.slice(cls.length);
     }
   }
   for (const doc of index.documents) {

@@ -268,7 +268,7 @@ try{
   // #109, SPEC v8.0: --subjects defaults to the four canonical subjects; held-out takes no other set (the published 2026-12 pair
   // included: one blind run measures all four), and a bad set is refused before anything is created.
   for(const [argv,why]of [[['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag,codebase-memory-mcp'],/canonical subjects only, all of them/],[['--split','heldout','--publish','--subjects','codegraph'],/canonical subjects only/],
-   [['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag'],/canonical subjects only, all of them \(codegraph, code-graph-rag, codebase-memory-mcp, code-review-graph\)/],
+   [['--split','heldout','--publish','--repo','httpx','--subjects','codegraph,code-graph-rag'],/canonical subjects only, all of them \(codegraph, code-graph-rag, codebase-memory-mcp, code-review-graph\); got: codegraph, code-graph-rag \(the published SPEC v7\.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag\)/],
    [['--repo','mux','--subjects','codegraph,nope'],/unknown nope/],[['--repo','mux','--subjects','codegraph,codegraph'],/empty or repeated/],[['--repo','mux','--subjects',','],/empty or repeated/],
    // the tables' noise gate reads both canonical runs, so a set without them would fail only after every index
    [['--repo','mux','--subjects','codebase-memory-mcp,code-review-graph'],/must include codegraph, code-graph-rag/],[['--repo','mux','--subjects','codegraph'],/must include code-graph-rag/]] as [string[],RegExp][]){

@@ -60,7 +60,7 @@ if (lacking.length && split === 'dev') throw new Error(`--subjects must include 
 const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
 // Held-out repos are indexed only for published tables (SPEC §9), once: a held-out run indexes every canonical subject, so one
 // blind run measures them all (SPEC §10); a run of fewer publishes none.
-if (split === 'heldout' && !canonical) throw new Error(`--split heldout runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')}`);
+if (split === 'heldout' && !canonical) throw new Error(`--split heldout runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')} (the published SPEC v7.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag)`);
 const repos = corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
 if (!repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
 // An npm entry installs from its frozen lock (docker/<name>-package-lock.json); fail before fetching or indexing anything.

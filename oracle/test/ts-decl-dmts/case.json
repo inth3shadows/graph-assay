@@ -1,0 +1,8 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "patch": [{ "op": "drop", "at": "use.mts:4" }],
+ "expect": [
+  { "at": "use.mts:4", "name": "f", "key": "missing|no-ref|ts|method@decl>function" }
+ ]
+}

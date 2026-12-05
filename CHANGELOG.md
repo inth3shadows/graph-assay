@@ -14,17 +14,24 @@ All notable changes to this project are recorded here. The format follows
     a published number (§12). Checked on the 2026-12 bundle: no subject failed in its eight runs, and none of its 188,741 per-site records has
     an oracle target in a project declaration file (the only `.d.ts` targets are installed packages', playwright-core in ky and tough-cookie in
     got, which have no indexed sibling). What moves: code-graph-rag's published dev waterfall, 117 click sites and 1 requests site from
-    `target-not-a-node` to another cause (measured in the #109 investigation); no precision, recall or function-pair number.
+    `target-not-a-node` to another cause (measured in the #109 investigation); no precision, recall or function-pair number. The node check
+    reading every site and both names (PR #160 review) moves, on the dev bundle (`runs/dev4-ca5d6aa`, 20 runs re-scored before and after),
+    9 sites' miss key and no found or missed status: express 2 each for code-graph-rag, codebase-memory-mcp (to `no-ref`) and
+    code-review-graph (to `unresolved-ref`); requests 2 and click 1 codebase-memory-mcp (to `no-ref`); click 1 code-review-graph (to
+    `unresolved-ref`); click 1 codegraph `wrong-edge` gains its `>function` target kind. Pairs and every total are unchanged.
   - **`target-not-a-node` counts the overload set** (§5): the miss-cause check now asks whether a node holds `D` the way `found` does,
     including the §4 overload set, so a subject that keeps only an `@overload`ed function's implementation has its miss labelled `no-ref`, not
-    `target-not-a-node` (`oracle/missing.ts`; self-test `py-overload-missing-cause` fails without it). Scores were already right: `found`, forward
+    `target-not-a-node` (`oracle/missing.ts`; self-test `py-overload-missing-cause` fails without it). As `found` (§2), it reads every site of `D`
+    (a declaration sibling's too) and a node named as the call or as the definition (`import { a as b }; b()` is held by node `a`: self-test
+    `ts-alias-tnode`), and `target-file-not-indexed` asks for none of `D`'s files indexed. `@decl` also tags `.d.mts` and `.d.cts` definitions. Scores were already right: `found`, forward
     and pairs applied the set. Conditional redefinitions (`if: def f` / `else: def f`, where scip-python picks a reachable branch) stay as they
     are, recorded as a SPEC §4 known limit, not a rule.
   - **All four subjects are canonical** (§10): codebase-memory-mcp and code-review-graph join codegraph and code-graph-rag (#109), so one blind
     held-out run measures them all. `tools/repro.ts` defaults `--subjects` to the four and refuses `--split heldout` with any other set, the
     published two included; a dev run of fewer (still with codegraph and code-graph-rag) gives development tables. `bench/tables.ts --canonical`
     defaults to the four and accepts any of them, cut from a run that holds all four on every repo (a missing run of a subject it does not
-    show is refused too), so each tool's maintainers can get their own table from the one run.
+    show is refused too, as is one scored under another spec version or without `out-missing.json`), so each tool's maintainers can get
+    their own table from the one run. The held-out refusal names the `results-2026-12` tag, where the SPEC v7.0 two-subject run reproduces.
   - **The noise strata stay over codegraph and code-graph-rag** (§9): the labelled sample was drawn from their per-site results, so counting
     the other two would weight strata the sample never drew (and changing the sample is a new labelling protocol). In a canonical table a
     language where every subject failed is judged over every canonical subject, shown or not, so tables cut from one run agree.
@@ -38,7 +45,8 @@ All notable changes to this project are recorded here. The format follows
   - **Declaration sibling** (§4, rule `dts-sibling-impl`): a call the oracle resolves into `X.d.ts` (`.d.mts`, `.d.cts`) holds the
     definition at the same descriptor path in the indexed sibling `X.js` (`.mjs`, `.cjs`): a JS file's `require('../')` resolves to the
     package's `index.d.ts`, while `index.js` runs, so codegraph's correct edge scored `wrong-target`. An edge to the declaration still holds
-    it; without a sibling definition nothing changes. Self-test cases `ts-dts-sibling-js` (forward), `-missing`, `-wrong` and `-decl-pairs`.
+    it; without a sibling definition nothing changes. A constructor only the declaration declares (`new Calc(1)`) reads as the implementation's
+    class. Self-test cases `ts-dts-sibling-js` (forward), `-missing`, `-wrong`, `-decl-pairs`, `ts-dts-sibling-ctor` and `-ctor-missing`.
   - Tables name the spec version they were scored under (§12) and record `canonical` in the JSON.
 
 ### Added

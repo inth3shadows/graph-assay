@@ -124,10 +124,19 @@ for (const [subj, { sfx }] of Object.entries<any>(SUBJECTS)) {
 // SPEC §8: subjects are averaged over the same repositories. A repo with no run for some subject (never
 // attempted, or an oracle failure) is left out for every subject and listed; canonical tables refuse it.
 if (strict && result.missingRuns.length) { console.error(`${evidence} tables need every run; missing: ${result.missingRuns.join(', ')}`); process.exit(2); }
-// SPEC §8, §10: a canonical table is cut from a run of every canonical subject, whichever it shows.
+// SPEC §8, §10: a canonical table is cut from a run of every canonical subject, whichever it shows, and the
+// subjects it does not show are held to what the shown ones are: a run on every repo (both outputs readable)
+// scored under this spec version (SPEC §12), so a table cut for one tool never stands on another's stale run.
 if (canonical) {
-  const unshown = CANONICAL_SUBJECTS.filter((s) => !(s in SUBJECTS)).flatMap((s) => repos.filter((r) => !workDir(r.name, workSuffix(s))).map((r) => `${r.name} (${s})`));
-  if (unshown.length) { console.error(`canonical tables are cut from a run of every canonical subject (SPEC §10); missing: ${unshown.join(', ')}`); process.exit(2); }
+  const unshown = CANONICAL_SUBJECTS.filter((s) => !(s in SUBJECTS));
+  const absent = unshown.flatMap((s) => repos.filter((r) => { const w = workDir(r.name, workSuffix(s)); return !w || !fs.existsSync(path.join(w, 'out-missing.json')); }).map((r) => `${r.name} (${s})`));
+  if (absent.length) { console.error(`canonical tables are cut from a run of every canonical subject (SPEC §10); missing: ${absent.join(', ')}`); process.exit(2); }
+  const stale = unshown.flatMap((s) => repos.flatMap((r) => {
+    const w = workDir(r.name, workSuffix(s));
+    const specs = [readJson(path.join(w, 'out.json')).spec ?? null, readJson(path.join(w, 'out-missing.json')).spec ?? null];
+    return specs.some((y) => y !== SPEC_VERSION) ? [`${r.name} (${s}: ${[...new Set(specs)].map((y) => y ?? 'unrecorded').join(', ')})`] : [];
+  }));
+  if (stale.length) { console.error(`canonical tables need ${SPEC_VERSION} results from every canonical subject, shown or not; got: ${stale.join(', ')}`); process.exit(2); }
 }
 const notRun = new Set(result.missingRuns.map((m) => m.replace(/ \(.*\)$/, '')));
 // SPEC §12: results scored under another spec version never mix into these tables' averages silently.
@@ -187,7 +196,7 @@ const failedOn = (s, repo) => {
 };
 const allFailed = (lang) => gateSubjects.every((s) => averaged.filter((r) => r.language === lang).every((r) => failedOn(s, r.name)));
 const uncountedLangs = noiseFile ? [...new Set(averaged.map((r) => r.language))].filter((l) => !population[l]) : [];
-result.noiseNotGated = uncountedLangs.filter(allFailed).map((language) => ({ language, reason: 'every tabled subject failed on every repo' }));
+result.noiseNotGated = uncountedLangs.filter(allFailed).map((language) => ({ language, reason: `every ${canonical ? 'canonical' : 'tabled'} subject failed on every repo` }));
 const gates = noiseTable ? Object.fromEntries([...Object.keys(population), ...uncountedLangs.filter((l) => !allFailed(l))].map((l) => {
   const g = noiseGate(noiseTable[l], population[l] ?? {});
   const reason = !population[l] ? `codegraph and code-graph-rag failed on every repo, and another ${canonical ? 'canonical' : 'tabled'} subject ran` : gateReason(g);
