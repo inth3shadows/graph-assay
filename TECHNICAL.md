@@ -420,8 +420,8 @@ other two subjects the image carries (a set must include the first two, whose ru
 Each run needs an empty output directory. Results land under `/results`:
 `tables.md`, `tables.json`, `t1/`, `t3/`, the oracle `work/`, `logs/` and `manifest.json`.
 For a Go repository with nested modules, code-graph-rag's offline module cache is filled once per module; a nested
-module outside a root go.work whose download fails is listed in `manifest.json` under `goModuleDownloadFailures`
-(repo, module, log) and the run goes on; a root or go.work module's failure stops it (#149).
+module whose download fails is listed in `manifest.json` under `goModuleDownloadFailures`
+(repo, module, log) and the run goes on; a root module's failure, or any failure in a repo with a root go.work, stops it (#149).
 code-graph-rag's adapter isolates indexing with `unshare -rn`, which Docker's default seccomp
 policy blocks; hence `seccomp=unconfined`. No host credentials or Docker socket are mounted.
 The image runs as uid 1000, not root; `--user "$(id -u):$(id -g)"` runs it as you, so `/results`

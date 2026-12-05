@@ -353,9 +353,9 @@ All notable changes to this project are recorded here. The format follows
   root `go.mod` (#149): a nested module (corpus v3's urfave/cli has `docs/go.mod`) kept its own path and `replace`
   targets, so `go mod download all` runs once per module. Every go.mod is copied (a `replace` target may sit
   anywhere); modules under vendor/, testdata/, node_modules/ or a directory starting with `.` or `_` are not
-  downloaded, as go skips them. The root module's download, and that of any module a root go.work lists (the
-  oracle indexes those), must succeed; any other nested module's failure is recorded in the manifest
-  (`goModuleDownloadFailures`) and the run goes on.
+  downloaded, as go skips them. The root module's download must succeed; any other module's failure is
+  recorded in the manifest (`goModuleDownloadFailures`) and the run goes on. With a root go.work (the oracle may
+  then index any module) every module is downloaded and every failure stops the run.
 - Strict and canonical tables refuse a codegraph fixture replay made without `--canary`, or with a canary that is not
   `PASS`, as the reproduction does (#114).
 - Held-out tables name the rows the corpus errata mark (`corpus/errata.json`, the machine-readable `corpus/ERRATA.md`,

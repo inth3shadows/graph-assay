@@ -143,8 +143,8 @@ try {
       run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
     }
     // code-graph-rag's Go type checker runs offline: fetch the modules into its cache first, from a copy of
-    // every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod; vendor/ and testdata/
-    // are skipped, as go skips them) so the indexed checkout is not touched. The copy keeps the tree's paths,
+    // every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod) so the indexed checkout
+    // is not touched. The copy keeps the tree's paths,
     // so a nested module's `replace x => ../` still finds its target's go.mod. One `go mod download all` per
     // module, in that module's directory. With the checker off (CGQA_CGR_GO_FRONTEND=treesitter) nothing
     // reads the cache, so the download is skipped.
@@ -168,16 +168,16 @@ try {
         // Download only the modules go would build: none under vendor/, testdata/, node_modules/ or a directory
         // starting with . or _ (go skips those when matching packages).
         const skipped = (m: string) => m !== '.' && m.split(path.sep).some((d) => /^[._]/.test(d) || ['vendor', 'testdata', 'node_modules'].includes(d));
-        // A nested module the oracle indexes must download: one a root go.work lists (oracle/run.sh honours
-        // go.work). Any other nested module's failure is recorded in the manifest and the run goes on: only its
-        // own files, outside the root module the oracle indexes, lose type information. Each module resolves on
-        // its own (GOWORK=off), as the root always did.
-        const work = fs.existsSync(path.join(dirs[i], 'go.work')) ? fs.readFileSync(path.join(dirs[i], 'go.work'), 'utf8') : '';
-        const inWork = (m: string) => [...work.matchAll(/^\s*(?:use\s+)?\(?\s*(\.{1,2}\/[^\s)]*|\.)\s*\)?\s*$/gm)].some((x) => path.normalize(x[1]) === path.normalize(m));
-        for (const m of found.filter((m) => !skipped(m)).sort()) {
+        // Without a root go.work the oracle indexes the root module only, so a nested module's failure is recorded
+        // in the manifest and the run goes on: only its own files, which are not scored, lose type information.
+        // With a root go.work (oracle/run.sh honours it, so any module may be indexed), go.work is not parsed here:
+        // every module is downloaded, skipped directories included, and every failure stops the run. Each module
+        // resolves on its own (GOWORK=off), as the root always did; no corpus Go row has a go.work (2026-12-04).
+        const work = (() => { try { return fs.lstatSync(path.join(dirs[i], 'go.work')).isFile(); } catch { return false; } })();
+        for (const m of found.filter((m) => work || !skipped(m)).sort()) {
           const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
           const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
-          if (m === '.' || inWork(m)) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
+          if (m === '.' || work) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
           try { run('go', ['mod', 'download', 'all'], label, opts); } catch (e) {
             (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
             console.warn(`repro: ${label}: nested module download failed, going on (${(e as Error).message}); recorded in manifest.json`);
