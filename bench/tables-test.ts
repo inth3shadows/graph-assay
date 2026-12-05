@@ -5,6 +5,7 @@
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -409,6 +410,10 @@ try {
     write(errata, { entries: {} }); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /needs an entries array/);
     fs.writeFileSync(errata, '{'); assert.match(tables(work, ['--corpus', corpusTxt, '--split', 'heldout', '--errata', errata]).stderr, /errata\.json: not JSON/);
   });
+  // The held-out roles per language the v3 and v4 headers name.
+  const ROLES: Record<string, string[]> = { python: ['cli-framework', 'http-client', 'web-framework'], go: ['cli-framework', 'http-client', 'web-framework'], javascript: ['http-client', 'router', 'web-framework'] };
+  // Row lines as readRepos reads them: trimmed, blank and comment lines dropped.
+  const rowLines = (f: string) => fs.readFileSync(path.join(qa, f), 'utf8').split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('#'));
   check('corpus v3: v1\'s dev rows unchanged, nine new held-out repos, three per scored language and one per role (#108)', () => {
     const v1 = readRepos(path.join(qa, 'corpus/v1.txt')), v3 = readRepos(path.join(qa, 'corpus/v3.txt'));
     const key = (r: any) => [r.name, r.url, r.sha, r.language, r.license, r.split, r.category, r.setup, r.exclude.join()].join(' ');
@@ -417,17 +422,36 @@ try {
     assert.equal(held.length, 9); assert.deepEqual(held.filter((r) => v1.some((x) => x.name === r.name || x.url === r.url)), [], 'no v1 repo is held out again');
     for (const lang of ['python', 'go', 'javascript']) {
       const rows = held.filter((r) => r.language === lang); assert.equal(rows.length, 3, lang);
-      assert.equal(new Set(rows.map((r) => r.category)).size, 3, `${lang}: one repo per role`);
+      assert.deepEqual(rows.map((r) => r.category).sort(), ROLES[lang], `${lang}: one repo per role, the roles the header names`);
       for (const r of rows) assert(new Set(v1.map((x) => x.category)).has(r.category), `${r.name}: ${r.category} is not a role v1 uses`);
     }
     for (const r of held) assert.match(r.sha, /^[0-9a-f]{40}$/);
     assert.equal(new Set(v3.map((r) => r.name)).size, v3.length, 'v3 names are unique');
-    for (const l of fs.readFileSync(path.join(qa, 'corpus/v3.txt'), 'utf8').split('\n').filter((x) => x && !x.startsWith('#'))) assert.equal(l.trim().split(/\s+/).length, 9, l);
+    assert.equal(new Set(v3.map((r) => r.url)).size, v3.length, 'v3 urls are unique');
+    for (const l of rowLines('corpus/v3.txt')) assert.equal(l.split(/\s+/).length, 9, l);
   });
-  check('corpus/errata.json: every row is a corpus v1 row at its pinned commit (#124)', () => {
-    const v1 = readRepos(path.join(qa, 'corpus/v1.txt'));
+  check('corpus v4: v3 with koa replaced by restify (same language and role), every other row and pin v3\'s (#149)', () => {
+    const v1 = readRepos(path.join(qa, 'corpus/v1.txt')), v3 = readRepos(path.join(qa, 'corpus/v3.txt')), v4 = readRepos(path.join(qa, 'corpus/v4.txt'));
+    const key = (r: any) => [r.name, r.url, r.sha, r.language, r.license, r.split, r.category, r.setup, r.exclude.join()].join(' ');
+    assert.deepEqual(v4.filter((r) => r.name !== 'restify').map(key), v3.filter((r) => r.name !== 'koa').map(key), 'v4 is v3 but for koa');
+    const [koa] = v3.filter((r) => r.name === 'koa'), [restify] = v4.filter((r) => r.name === 'restify');
+    assert(koa && restify && !v4.some((r) => r.name === 'koa' || r.url === koa.url), 'koa is replaced');
+    for (const f of ['language', 'split', 'category', 'setup'] as const) assert.equal(restify[f], koa[f], f);
+    assert.equal(restify.url, 'https://github.com/restify/node-restify.git'); assert.equal(restify.sha, '71e09da528112619ec42b600a2bbab240e3eff60'); assert.equal(restify.license, 'MIT');
+    // Preregistered: v3 and v4 are frozen byte for byte (a change needs a new corpus file, AGENTS.md).
+    const sha = (f: string) => createHash('sha256').update(fs.readFileSync(path.join(qa, f))).digest('hex');
+    assert.equal(sha('corpus/v3.txt'), '1191f42a2be387a18a80bf052d71441d8651e225ca58ec10c95856db7cab4026', 'corpus/v3.txt changed after preregistration');
+    assert.equal(sha('corpus/v4.txt'), '1f5d04ca5b9fc29739ae7727d6b4828f7b6838838e613b2b1312219b98d48bcd', 'corpus/v4.txt changed after preregistration');
+    assert(!v1.some((x) => x.name === restify.name || x.url === restify.url), 'restify is not a v1 repo');
+    assert.equal(new Set(v4.map((r) => r.url)).size, v4.length, 'v4 urls are unique'); assert.equal(new Set(v4.map((r) => r.name)).size, v4.length);
+    for (const lang of ['python', 'go', 'javascript']) assert.deepEqual(v4.filter((r) => r.split === 'heldout' && r.language === lang).map((r) => r.category).sort(), ROLES[lang], lang);
+    for (const l of rowLines('corpus/v4.txt')) assert.equal(l.split(/\s+/).length, 9, l);
+  });
+  check('corpus/errata.json: every row is a preregistered corpus row (v1, v3 or v4) at its pinned commit (#124, #149)', () => {
+    const rows = ['v1', 'v3', 'v4'].flatMap((v) => readRepos(path.join(qa, `corpus/${v}.txt`)));
     const doc = JSON.parse(fs.readFileSync(path.join(qa, 'corpus/errata.json'), 'utf8'));
-    for (const e of doc.entries) for (const [n, c] of e.rows) assert(v1.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a corpus v1 row`);
+    for (const e of doc.entries) for (const [n, c] of e.rows) assert(rows.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a preregistered corpus row`);
+    assert(doc.entries.some((e: any) => e.rows.some(([n]: string[]) => n === 'koa') && JSON.stringify(e.subjects) === '["codegraph"]'), 'koa\'s erratum (corpus/ERRATA.md, 2026-12-04) is missing');
     // that it reaches the image and the published held-out tables is tools/repro-test.ts's held-out run
   });
   // SPEC v8.0: the four canonical subjects. Complete canonical evidence: T1 and T3 for every subject, a protocol-pinned noise file.

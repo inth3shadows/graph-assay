@@ -15,6 +15,11 @@
    "rows": [["cobra", "adbc8813901bba65827259daa8e22ff94ec1f30e"]],
    "subjects": ["codegraph"],
    "label": "known to the codegraph project before the corpus was registered (its own agent evaluation lists it); no tuning on it was found"
+  },
+  {
+   "rows": [["koa", "2862e789fc20232aa7ee30a4c99a71862cc8f580"]],
+   "subjects": ["codegraph"],
+   "label": "not blind for codegraph: its commits validated its JavaScript resolver on koa before corpus v3 was registered (colbymchenry/codegraph#2189, #2433, #3162, #3380, #3386); corpus v4 replaces it with restify"
   }
  ]
 }

@@ -360,18 +360,18 @@ try{
    assert.notEqual(x.status,0,name+': the run went on');const mf=read(path.join(o,'manifest.json'));assert.equal(mf.status,'failed',name);
    assert.match(mf.error,name==='root'?/^gomod-mux: /:/^gomod-mux--(tools|_tools): /,name+': failed for another reason: '+mf.error);}
  });
- check('#149: --corpus v3 runs v3\'s held-out rows, records v3\'s sha256 and copies v3 for the tables; the default stays v1',()=>{
-  const V3=path.join(qa,'corpus','v3.txt');const held=readRepos(V3,'heldout').map(r=>r.name).sort();
-  assert.equal(held.length,9);for(const old of ['httpx','cobra','got'])assert(!held.includes(old));
+ check('#149: --corpus v4 runs v4\'s held-out rows, records v4\'s sha256 and copies v4 for the tables; v3 is not published; the default stays v1',()=>{
+  const V4=path.join(qa,'corpus','v4.txt');const held=readRepos(V4,'heldout').map(r=>r.name).sort();
+  assert.equal(held.length,9);for(const old of ['httpx','cobra','got','koa'])assert(!held.includes(old));
   const sh=(f)=>createHash('sha256').update(fs.readFileSync(f)).digest('hex');
-  const out=path.join(tmp,'heldout-v3');
-  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
+  const out=path.join(tmp,'heldout-v4');
+  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--corpus','v4','--split','heldout','--publish','--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
   assert.equal(r.status,0,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));
-  assert.equal(m.status,'complete');assert.deepEqual(fs.readdirSync(path.join(out,'repos')).sort(),held,'fetched repos are not v3\'s held-out rows');
-  assert.deepEqual(m.repos.map(x=>x.name).sort(),held);assert.deepEqual(m.corpus,{file:path.join('corpus','v3.txt'),sha256:sh(V3)});
-  assert.notEqual(m.corpus.sha256,sh(CORPUS));assert.equal(sh(V3),sh(path.join(context,'corpus','v3.txt')));
-  assert.deepEqual(readRepos(path.join(out,'corpus-v3.txt')).map(x=>x.name).sort(),held,'the tables\' corpus copy is not v3\'s');
-  assert.equal(read(path.join(out,'tables.json')).corpus,'corpus-v3.txt','the tables do not name corpus v3');assert.match(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/corpus corpus-v3\.txt/);
+  assert.equal(m.status,'complete');assert.deepEqual(fs.readdirSync(path.join(out,'repos')).sort(),held,'fetched repos are not v4\'s held-out rows');
+  assert.deepEqual(m.repos.map(x=>x.name).sort(),held);assert.deepEqual(m.corpus,{file:path.join('corpus','v4.txt'),sha256:sh(V4)});
+  assert.notEqual(m.corpus.sha256,sh(CORPUS));assert.equal(sh(V4),sh(path.join(context,'corpus','v4.txt')));
+  assert.deepEqual(readRepos(path.join(out,'corpus-v4.txt')).map(x=>x.name).sort(),held,'the tables\' corpus copy is not v4\'s');
+  assert.equal(read(path.join(out,'tables.json')).corpus,'corpus-v4.txt','the tables do not name corpus v4');assert.match(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/corpus corpus-v4\.txt/);
   assert.deepEqual([...read(path.join(out,'tables.json')).repos].sort(),held);
   // the default is v1, and an unknown corpus is refused before anything is created
   assert.equal(read(path.join(tmp,'heldout','manifest.json')).corpus.sha256,sh(CORPUS));
@@ -382,10 +382,13 @@ try{
   for(const argv of [['--corpus','v1','--corpus','v3'],['--corpus','v3','--split','heldout','--corpus','v1'],['--corpus'],['--corpus','--help']]){
    const x=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),...argv,'--out',path.join(tmp,'bad-corpus2')],{cwd:qa,encoding:'utf8'});
    assert.notEqual(x.status,0,argv.join(' '));assert.match(x.stderr,/--corpus (given more than once|needs a value)/,argv.join(' '));assert(!fs.existsSync(path.join(tmp,'bad-corpus2')));}
-  // v3 held-out keeps the canonical-subjects-only refusal; its default run measures all four (SPEC v8.0)
-  assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--subjects','codegraph,code-graph-rag,codebase-memory-mcp','--out',path.join(tmp,'v3-nc')],{cwd:qa,encoding:'utf8'}).stderr,/canonical subjects only/);
+  // v3's held-out set is never published (superseded by v4); v4 keeps the canonical-subjects-only refusal; its default run measures all four (SPEC v8.0)
+  {const x=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--out',path.join(tmp,'v3-pub')],{cwd:qa,encoding:'utf8'});
+   assert.notEqual(x.status,0);assert.match(x.stderr,/--corpus v3 is not published.*corpus\/ERRATA\.md/);assert(!fs.existsSync(path.join(tmp,'v3-pub')));}
+  assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v4','--split','heldout','--publish','--subjects','codegraph,code-graph-rag,codebase-memory-mcp','--out',path.join(tmp,'v4-nc')],{cwd:qa,encoding:'utf8'}).stderr,/canonical subjects only/);
   assert.deepEqual(Object.keys(m.adapters),['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']);assert.equal(m.canonical,true);
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--help'],{cwd:qa,encoding:'utf8'}).stdout,/heldout: urllib3\|falcon\|typer/);
+  {const h=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v4','--help'],{cwd:qa,encoding:'utf8'}).stdout;assert.match(h,/restify/,'v4 lists restify');assert.doesNotMatch(h,/\bkoa\b/,'v4 lists koa');}
  });
  check('#58: every npm repo is set up before any repo is indexed; a failed npm ci indexes nothing',()=>{
   const out=path.join(tmp,'npm-fails');const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_NPM_FAIL:'1'}});
