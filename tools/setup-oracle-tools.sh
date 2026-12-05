@@ -18,16 +18,10 @@ GO=$(pin SCIP_GO_VERSION)
 mkdir -p "$tools"; cd "$tools"
 [ -f package.json ] || echo '{"name":"graph-assay-oracle-tools","private":true}' > package.json
 have() { node -p "try{require('./node_modules/@sourcegraph/$1/package.json').version}catch{''}"; }
-# Reinstalled when a version or the lock itself changed (an override moves a dependency, not a pin). The stamps are
-# written only after npm ci succeeds, so a failed or interrupted install is retried on the next run.
-if [ "$(have scip-typescript)" != "$TS" ] || [ "$(have scip-python)" != "$PY" ] \
-   || ! cmp -s "$qa/docker/package-lock.json" "$tools/.installed-package-lock.json" || ! cmp -s "$qa/docker/package.json" "$tools/.installed-package.json"; then
-  rm -f "$tools/.installed-package-lock.json" "$tools/.installed-package.json"
+if [ "$(have scip-typescript)" != "$TS" ] || [ "$(have scip-python)" != "$PY" ]; then
   # The locked tree, not whatever the registry resolves today: local scores match the reproduction's.
   cp "$qa/docker/package.json" "$qa/docker/package-lock.json" "$tools/"
   npm ci --ignore-scripts --no-audit --no-fund
-  cp "$qa/docker/package-lock.json" "$tools/.installed-package-lock.json"
-  cp "$qa/docker/package.json" "$tools/.installed-package.json"
 fi
 # Version checks read the output into a variable: `cmd | grep -q` under pipefail can fail on SIGPIPE.
 if [[ "$(./scip --version 2>/dev/null || true)" != *"$SCIP"* ]]; then

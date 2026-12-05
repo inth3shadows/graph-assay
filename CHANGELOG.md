@@ -106,8 +106,9 @@ All notable changes to this project are recorded here. The format follows
   and the lock was regenerated: only glob's own dependency subtree changes (the added glob, minimatch, minipass,
   path-scurry, lru-cache and @isaacs/nonrecursive-glob-match are BlueOak-1.0.0, a permissive license; the removed packages were
   ISC or MIT; balanced-match and brace-expansion stay MIT), and the lock's root entry drops a `license` field that `docker/package.json`
-  never had. `tools/setup-oracle-tools.sh` now reinstalls a host's tools when the lock or `docker/package.json` differs
-  from the one last installed successfully (a stamp written after `npm ci` succeeds), not only when a scip version does, so a host gets the new tree on its next setup. Unreachable before and after: glob is declared by
+  never had. The Docker image gets the new tree; a host's tools dir (`tools/setup-oracle-tools.sh`) reinstalls only when
+  a scip version changes, so an existing host keeps glob 7.2.3 (unused) until the `node_modules` there is removed and setup
+  is rerun. Unreachable before and after: glob is declared by
   `@sourcegraph/scip-python@0.6.8` (`^7.2.0`), but none of its shipped JavaScript requires it. Checked: scip-python's index
   of a small project is byte-identical under the old and the new lock.
 - code-graph-rag no longer runs from the indexed repository (#168). It reads a `.env` in its working directory
