@@ -7,7 +7,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
 
 - **The tools under test.** Every subject indexes in a temporary HOME, with telemetry off and an
   allowlisted environment (codegraph sees only paths, locale, `NODE_OPTIONS` and its own
-  `CODEGRAPH_*` switches; code-graph-rag only PATH, locale and its sandbox HOME), isolated by
+  `CODEGRAPH_*` switches; code-graph-rag only PATH, locale and its sandbox HOME, and it runs from that HOME,
+  not from the repository, so a `.env` the repository commits sets none of its settings, #168), isolated by
   `lib/sandbox.ts`, the first of these that works:
   - `unshare -rn` (Linux with unprivileged user namespaces): no network, but the tool still runs
     with your user's file permissions.

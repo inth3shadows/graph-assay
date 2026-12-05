@@ -57,17 +57,21 @@ export const goFrontendSetting = (raw = process.env.CGQA_CGR_GO_FRONTEND) => (['
  * Index `dir` with the cgr binary `build`: one `start --update-graph` (parse, sync into the
  * embedded store under HOME/.cgr, export the project), isolated (lib/sandbox.ts; never with network), with
  * an empty environment apart from PATH, the sandbox HOME and the Go settings of goSetup(). `home` keeps a HOME across calls.
- * `args` other than the default are run as `cgr <args>` in the same sandbox (queries).
+ * `args` other than the default are run as `cgr <args>` in the same sandbox (queries). The tool runs from its HOME, not
+ * from `dir`: code-graph-rag reads a `.env` in its working directory (pydantic-settings and python-dotenv), and a
+ * repository's own `.env` must not set it (#168). A query names the repository itself (`--repo-path`).
  * Returns {ok, status, signal, output, stdout, ms}.
  */
 export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
-  dir = path.resolve(dir); // relative dirs would resolve twice once the tool runs with cwd = dir
+  dir = path.resolve(dir); // the tool gets it absolute: it runs from its HOME, not from dir (#168)
   const ownHome = !home;
   const h = home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
   fs.mkdirSync(h, { recursive: true });
   const out = path.join(dir, OUT);
   const argv = args ?? ['-q', 'start', '--repo-path', '.', '--update-graph', '-o', path.join(out, 'export.json'),
     '--no-start-stack', '--no-embeddings', '--exclude', OUT];
+  // it runs from its HOME, not from dir (#168): the repository is named by its absolute path, not `.`
+  if (!args) argv[argv.indexOf('--repo-path') + 1] = dir;
   const t0 = Date.now();
   try {
     // inside the try: a refused Go setup still removes the HOME made here (#165)
@@ -79,7 +83,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     const prep = sandbox.isolated() ? sandbox.outputDir(out, args === null) : null;
     if (prep) return { ok: false, status: null, signal: null, output: prep, stdout: '', ms: Date.now() - t0 };
     // Fail closed: code-graph-rag never indexes with network access (lib/sandbox.ts `require`).
-    const r = sandbox.run([path.resolve(build), ...argv], { cwd: dir, env, timeoutMs, nice, maxBuffer: 256 << 20, rw: [out, h], ro: [dir, ...go.ro], venv: true, require: true });
+    const r = sandbox.run([path.resolve(build), ...argv], { cwd: h, env, timeoutMs, nice, maxBuffer: 256 << 20, rw: [out, h], ro: [dir, ...go.ro], venv: true, require: true });
     let output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     // the tool could write its output dir: nothing in it may be a link or a special file
     const bad = sandbox.vet(out);
