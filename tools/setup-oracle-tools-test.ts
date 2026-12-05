@@ -21,8 +21,8 @@ try {
   const pin = (k: string) => spawnSync(path.join(real, 'tools/pins-args'), ['--get', k], { encoding: 'utf8' }).stdout.trim();
   const tools = path.join(tmp, 'tools');
   const calls = path.join(tmp, 'npm-calls');
-  // npm: logs each call; the tree it would install is already in place
-  put('bin/npm', `#!/bin/sh\necho "$*" >> ${calls}\n`, 0o755);
+  // npm: logs each call (to $NPM_CALLS); exits 1 when $NPM_FAIL is set; the tree it would install is already in place
+  put('bin/npm', '#!/bin/sh\necho "$*" >> "$NPM_CALLS"\n[ -z "$NPM_FAIL" ]\n', 0o755);
   // the installed state: both scip packages at their pins, the scip CLI and scip-go at theirs
   const installed = () => {
     fs.rmSync(tools, { recursive: true, force: true });
@@ -31,13 +31,16 @@ try {
     }
     put('tools/scip', `#!/bin/sh\necho ${pin('SCIP_VERSION')}\n`, 0o755);
     put('tools/scip-go', `#!/bin/sh\necho ${pin('SCIP_GO_VERSION')}\n`, 0o755);
-    for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(real, 'docker', f), path.join(tools, f));
+    for (const f of ['package.json', 'package-lock.json']) {
+      fs.copyFileSync(path.join(real, 'docker', f), path.join(tools, f));
+      fs.copyFileSync(path.join(real, 'docker', f), path.join(tools, `.installed-${f}`));
+    }
     fs.rmSync(calls, { force: true });
   };
-  const setup = () => {
+  const setup = (fail = false) => {
     const r = spawnSync('bash', [path.join(tmp, 'qa/tools/setup-oracle-tools.sh')], { encoding: 'utf8',
-      env: { PATH: `${path.join(tmp, 'bin')}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmp, ORACLE_TOOLS: tools, NODE_NO_WARNINGS: '1' } });
-    assert.equal(r.status, 0, r.stderr);
+      env: { PATH: `${path.join(tmp, 'bin')}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmp, ORACLE_TOOLS: tools, NODE_NO_WARNINGS: '1', NPM_CALLS: calls, ...(fail ? { NPM_FAIL: '1' } : {}) } });
+    assert.equal(r.status, fail ? 1 : 0, r.stderr);
     return fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : '';
   };
 
@@ -47,19 +50,29 @@ try {
   });
   check('same versions, a different lock: npm ci reinstalls from the repository lock', () => {
     installed();
-    fs.writeFileSync(path.join(tools, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}\n');
+    fs.writeFileSync(path.join(tools, '.installed-package-lock.json'), '{"lockfileVersion":3,"packages":{}}\n');
     assert.match(setup(), /^ci --ignore-scripts/);
     assert.equal(fs.readFileSync(path.join(tools, 'package-lock.json'), 'utf8'), fs.readFileSync(path.join(real, 'docker/package-lock.json'), 'utf8'));
   });
   check('same versions, a different package.json (an override): npm ci reinstalls', () => {
     installed();
-    fs.writeFileSync(path.join(tools, 'package.json'), '{"name":"graph-assay-oracle-tools","private":true}\n');
+    fs.writeFileSync(path.join(tools, '.installed-package.json'), '{"name":"graph-assay-oracle-tools","private":true}\n');
+    assert.match(setup(), /^ci --ignore-scripts/);
+    assert.equal(fs.readFileSync(path.join(tools, 'package.json'), 'utf8'), fs.readFileSync(path.join(real, 'docker/package.json'), 'utf8'), 'the overrides are installed');
+  });
+  check('no stamp yet (a host set up before the stamps): npm ci reinstalls', () => {
+    installed();
+    fs.rmSync(path.join(tools, '.installed-package-lock.json'));
     assert.match(setup(), /^ci --ignore-scripts/);
   });
-  check('no lock installed yet (a host set up before the copy): npm ci reinstalls', () => {
+  check('a failed npm ci leaves no stamp: the next run reinstalls although the copied lock matches', () => {
     installed();
-    fs.rmSync(path.join(tools, 'package-lock.json'));
-    assert.match(setup(), /^ci --ignore-scripts/);
+    fs.writeFileSync(path.join(tools, '.installed-package-lock.json'), '{}\n');
+    assert.match(setup(true), /^ci --ignore-scripts/);
+    fs.rmSync(calls);
+    assert.match(setup(), /^ci --ignore-scripts/, 'retried');
+    fs.rmSync(calls);
+    assert.equal(setup(), '', 'then current');
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`${n} oracle-tools setup checks`);
