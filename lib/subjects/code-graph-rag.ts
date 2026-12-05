@@ -12,6 +12,7 @@ import { adapterHash } from '../provenance.ts';
 import { isMain } from '../main.ts';
 import * as sandbox from '../sandbox.ts';
 import type { Snapshot, SnapshotEdge, SnapshotNode } from '../types.ts';
+import { versionOf, type VersionInfo } from './version.ts';
 
 export const name = 'code-graph-rag';
 /** Where index() leaves the export, inside the indexed dir (and excluded from the index). */
@@ -83,10 +84,10 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   }
 }
 
-export function version(build = defaultBuild()) {
-  const r = spawnSync(build, ['--version'], { encoding: 'utf8' });
-  return r.status === 0 ? (r.stdout.match(/\b\d+\.\d+\.\d+\S*/)?.[0] ?? null) : null;
+export function versionInfo(build = defaultBuild()): VersionInfo {
+  return versionOf(spawnSync(build, ['--version'], { encoding: 'utf8' }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
 }
+export const version = (build = defaultBuild()) => versionInfo(build).version;
 
 const LANG = {
   '.py': 'python', '.pyi': 'python', '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'tsx',

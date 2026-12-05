@@ -45,6 +45,7 @@ on:
       - lib/subjects/codebase-memory-mcp.ts
       - lib/subjects/codegraph.ts
       - lib/subjects/index.ts
+      - lib/subjects/version.ts
       - lib/types.ts
       - tools/fixture-watch.ts
       - tools/package.json

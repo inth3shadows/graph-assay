@@ -16,6 +16,11 @@ All notable changes to this project are recorded here. The format follows
   supersedes it); without the option the run reads v1 as before.
 
 ### Fixed
+- A reproduction run that cannot read a measured subject's version no longer exits 0 with `versions.<subject>: null` (#138).
+  A canonical or `--publish` run fails before fetching or indexing, naming the subject and the underlying error (for
+  example git's `detected dubious ownership`) in `manifest.error`; a development run records the reason as
+  `versionErrors.<subject>` and warns. Each adapter has a `versionInfo()` that reports why; `version()` still returns a
+  string or null.
 - The TS/JS oracle indexes the `.js` files of a JavaScript repo that has no tsconfig / jsconfig and any `.ts` file (an `index.d.ts`, a `test/types/*.tst.ts`) (#149). scip-typescript's `--infer-tsconfig` wrote `{}` (no `allowJs`) as soon as one `.ts` file existed, so no `.js` file was indexed: every `.js` call site became `outside-scip` (unscored) and only the `.ts` sites were scored. `oracle/ts-infer.ts` now writes `{"compilerOptions":{"allowJs":true}}` for such a project (written by the host, untracked, removed after indexing), so run.sh no longer passes `--infer-tsconfig` or needs the bwrap overlay. A JS-only repo indexes as before (same config); repos with a tsconfig / jsconfig are untouched; express (no `.ts` file at its pinned commit) and ky and got (own tsconfig) keep their scores. No SPEC change (§7 already says every tracked file is indexed; no rule or published number moves). The SCIP cache key names an inferred config, so an index made before is not reused; `ts-infer.ts` refuses a project dir that is a link or leads outside the copy, and a non-directory project argument passes through. Tests: `oracle/ts-infer-test.ts` (config, refusals, run.sh wiring) and the case `ts-infer-allowjs`, a frozen-index regression pin (it fails if its index is regenerated with `--infer-tsconfig`; it does not run the indexer).
 
 ### Security

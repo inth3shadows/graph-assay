@@ -39,6 +39,7 @@ on:
       - lib/sandbox.ts
       - lib/snapshot.ts
       - lib/subjects/codegraph.ts
+      - lib/subjects/version.ts
       - lib/types.ts
       - tools/build-codegraph.sh
 permissions:

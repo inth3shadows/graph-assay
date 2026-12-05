@@ -283,7 +283,8 @@ try{
  });
  shim('unshare','process.exit(0);');
  // CGQA_TEST_GOMODS (JSON path -> text): the files a shimmed `git init` leaves in the repo, so a Go repo has go.mod files (#149).
- shim('git',`const fs=require('node:fs'),path=require('node:path');if(process.argv[2]==='init'){fs.mkdirSync('.git',{recursive:true});
+ // CGQA_TEST_GIT_FAIL: \`git -C <dir> rev-parse\` (the codegraph adapter's version read) fails with that text, exit 128 (#138).
+ shim('git',`const fs=require('node:fs'),path=require('node:path');if(process.env.CGQA_TEST_GIT_FAIL&&process.argv.includes('rev-parse')){console.error(process.env.CGQA_TEST_GIT_FAIL);process.exit(128);}if(process.argv.includes('rev-parse'))console.log('a'.repeat(40));if(process.argv[2]==='init'){fs.mkdirSync('.git',{recursive:true});
  for(const [p,c] of Object.entries(JSON.parse(process.env.CGQA_TEST_GOMODS||'{}'))){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,c);}}`);
  // go: records each call (CGQA_TEST_GOLOG) with the cwd's go.mod and whether the parent directory holds one (a \`replace x => ../\` target), then succeeds.
  shim('go',`const fs=require('node:fs');if(process.env.CGQA_TEST_GOLOG)fs.appendFileSync(process.env.CGQA_TEST_GOLOG,JSON.stringify({argv:process.argv.slice(2),mod:fs.existsSync('go.mod')?fs.readFileSync('go.mod','utf8'):null,sum:fs.existsSync('go.sum'),parentMod:fs.existsSync('../go.mod'),cache:process.env.GOMODCACHE,work:process.env.GOWORK,flags:process.env.GOFLAGS})+'\\n');if(fs.existsSync('go.mod')){const m=fs.readFileSync('go.mod','utf8');if(m.includes('FAIL'))process.exit(1);for(const x of m.matchAll(/=>\\s*(\\.\\S*)/g))if(!fs.existsSync(require('node:path').join(x[1],'go.mod')))process.exit(1);}`);
@@ -291,6 +292,7 @@ try{
  const subject=process.env.CGQA_SUBJECT;const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-'+subject));fs.mkdirSync(work,{recursive:true});
  for(const [name,buckets]of[['out.json',{'ok|calls':1}],['out-missing.json',{'missing|found|go':1}]])fs.writeFileSync(path.join(work,name),JSON.stringify({total:1,buckets,groups:{},sites:[],adapterSha256:'a'.repeat(64),spec:process.env.CGQA_TEST_SPEC}));`);
  shim('node',`const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const a=process.argv.slice(2),script=a[0];
+ if(script==='-e'&&process.env.CGQA_TEST_REAL_VERSIONS){const r=cp.spawnSync(process.execPath,a,{stdio:'inherit',env:process.env});process.exit(r.status??1);}
  if(script==='-e'){console.log(JSON.stringify({codegraph:'test',cgr:'test',tools:{}}));process.exit(0);}
  if(script==='bench/tables.ts'){const r=cp.spawnSync(process.execPath,[path.resolve(script),...a.slice(1)],{stdio:'inherit',env:process.env});process.exit(r.status??1);}
  const output=a[a.indexOf('--json')+1],subject=a.includes('--subject')?a[a.indexOf('--subject')+1]:'codegraph';let data;
@@ -304,6 +306,24 @@ try{
  shim('npm',`const fs=require('node:fs'),path=require('node:path');if(process.env.CGQA_NPM_FAIL)process.exit(1);
  const frozen=path.join(process.env.CGQA_TEST_LOCKS,path.basename(process.cwd())+'-package-lock.json');
  if(process.argv[2]!=='ci'||!fs.existsSync('package-lock.json')||!fs.readFileSync('package-lock.json').equals(fs.readFileSync(frozen)))process.exit(9);`);
+ check('#138: a subject whose version cannot be read fails a canonical or publish run before indexing, with the reason; a development run records it and goes on',()=>{
+  // The real adapters read the versions here (CGQA_TEST_REAL_VERSIONS): codegraph through the shimmed failing git, code-graph-rag through a stub build.
+  const subj=path.join(tmp,'subjects138');const cgr=path.join(subj,'cgr/venv/bin/cgr');write(cgr,`#!${process.execPath}\nconsole.log('cgr 0.7.180');`);fs.chmodSync(cgr,0o755);
+  const dubious='fatal: detected dubious ownership in repository at /opt/codegraph';
+  const env={...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_REAL_VERSIONS:'1',CGQA_SUBJECTS:subj,CODEGRAPH_BUILD:'/opt/codegraph/dist/bin/codegraph.js',CGQA_TEST_GIT_FAIL:dubious};
+  const go=(argv,out,e=env)=>spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),...argv,'--out',out],{cwd:context,encoding:'utf8',env:e});
+  for(const [argv,name]of [[['--repo','mux'],'v138-canonical'],[['--split','heldout','--publish','--repo','httpx'],'v138-publish']] as [string[],string][]){
+   const out=path.join(tmp,name);const r=go(argv,out);assert.notEqual(r.status,0,`${name}: ${r.stdout}${r.stderr}`);const m=read(path.join(out,'manifest.json'));
+   assert.equal(m.status,'failed');assert.match(m.error,/codegraph/);assert.match(m.error,/exit 128/);assert.match(m.error,/detected dubious ownership/,name);assert.doesNotMatch(m.error,/code-graph-rag|cgr \(/,'the subject that read fine is not blamed');
+   assert.match(r.stderr,/detected dubious ownership/);assert.equal(m.versions?.codegraph??null,null,'the unreadable subject is not recorded as having a version');
+   assert(!fs.existsSync(path.join(out,'repos'))||!fs.readdirSync(path.join(out,'repos')).length,`${name}: nothing is fetched or indexed once a version is missing`);}
+  // a healthy git still completes the canonical run, so the failure above is the version check and nothing else
+  {const out=path.join(tmp,'v138-ok');const r=go(['--repo','mux'],out,{...env,CGQA_TEST_GIT_FAIL:''});assert.equal(r.status,0,r.stdout+r.stderr);assert.equal(read(path.join(out,"manifest.json")).versionErrors,undefined);}
+  // A development run (another subject added) records the reason, warns and completes.
+  {const out=path.join(tmp,'v138-dev');const r=go(['--repo','mux','--subjects','codegraph,code-graph-rag,code-review-graph'],out);assert.equal(r.status,0,r.stdout+r.stderr);
+   const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'complete');assert.equal(m.canonical,false);assert.equal(m.versions.codegraph,null);assert.equal(m.versions.cgr,'0.7.180');
+   assert.match(m.versionErrors.codegraph,/exit 128.*detected dubious ownership/);assert(!('cgr' in m.versionErrors));assert.match(r.stderr,/warning: no version for codegraph .*detected dubious ownership/);}
+ });
  check('a held-out publish run fetches, sets up and tables the held-out split, never dev',()=>{
   // The split reaches the fetch, the npm setup (got's lock) and bench/tables.ts --split (#53 review M2, H1).
   const out=path.join(tmp,'heldout');const held=readRepos(CORPUS,'heldout').map(r=>r.name).sort();

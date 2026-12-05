@@ -13,6 +13,7 @@ import { adapterHash } from '../provenance.ts';
 import { isMain } from '../main.ts';
 import * as sandbox from '../sandbox.ts';
 import type { Snapshot, SnapshotEdge, SnapshotNode } from '../types.ts';
+import { versionOf, type VersionInfo } from './version.ts';
 
 export const name = 'codebase-memory-mcp';
 /** Where index() leaves the graph, inside the indexed dir; dropped before the next index. */
@@ -88,10 +89,10 @@ export function extract(from: string, to: string) {
 }
 
 /** The release version the binary reports (`codebase-memory-mcp 0.12.1`), or null. */
-export function version(build = defaultBuild()) {
-  const r = spawnSync(build, ['--version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: os.tmpdir() } });
-  return r.status === 0 ? (r.stdout.match(/\b\d+\.\d+\.\d+\S*/)?.[0] ?? null) : null;
+export function versionInfo(build = defaultBuild()): VersionInfo {
+  return versionOf(spawnSync(build, ['--version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: os.tmpdir() } }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
 }
+export const version = (build = defaultBuild()) => versionInfo(build).version;
 
 const LANG = {
   '.py': 'python', '.pyi': 'python', '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'tsx',
