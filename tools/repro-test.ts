@@ -12,7 +12,7 @@ import { SPEC_VERSION } from '../lib/spec.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
 import { versionOf } from '../lib/subjects/version.ts';
-import { goSetup } from '../lib/subjects/code-graph-rag.ts';
+import { goSetup, goFrontendSetting, index as cgrIndex } from '../lib/subjects/code-graph-rag.ts';
 const qa=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'cgqa-repro-test-'));let n=0;
 const check=(name,fn)=>{fn();n++;console.log(`ok    ${name}`);};
@@ -73,6 +73,8 @@ function dockerMatcher(rules){
 }
 const write=(f,s)=>{fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,s);};
 const read=f=>JSON.parse(fs.readFileSync(f,'utf8'));
+// The caller's own code-graph-rag Go settings and CGQA_BUILD never reach a check, in this process or a run under test (PR #167 G5): each check sets what it needs.
+for(const k of ['CGQA_CGR_GO','CGQA_CGR_GOMODCACHE','CGQA_CGR_GO_FRONTEND','CGQA_BUILD'])delete process.env[k];
 const baseEnv: Record<string, string | undefined>={...process.env,XDG_CONFIG_HOME:tmp,XDG_CACHE_HOME:tmp,NODE_NO_WARNINGS:'1',CGQA_TEST_SPEC:SPEC_VERSION};
 try{
  const rules=fs.readFileSync(path.join(qa,'.dockerignore'),'utf8').split('\n').filter(s=>s.trim()&&!s.startsWith('#'));
@@ -301,6 +303,8 @@ try{
  shim('node',`const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const a=process.argv.slice(2),script=a[0];
  // CGQA_TEST_VERSIONS_STDERR: the versions step writes this to stderr first, as Node's ExperimentalWarning does on a host (#162).
  if(script==='-e'&&process.env.CGQA_TEST_VERSIONS_STDERR)console.error(process.env.CGQA_TEST_VERSIONS_STDERR);
+ // CGQA_TEST_VERSIONS_FAIL: the versions step prints that to stdout and exits 3 (#165: a failure points at the step's stdout file).
+ if(script==='-e'&&process.env.CGQA_TEST_VERSIONS_FAIL){console.log(process.env.CGQA_TEST_VERSIONS_FAIL);process.exit(3);}
  if(script==='-e'&&process.env.CGQA_TEST_REAL_VERSIONS){const r=cp.spawnSync(process.execPath,a,{stdio:'inherit',env:process.env});process.exit(r.status??1);}
  if(script==='-e'){console.log(JSON.stringify({codegraph:'test',cgr:'test',cbm:'test',crg:'test',tools:{}}));process.exit(0);}
  if(script==='bench/tables.ts'){const r=cp.spawnSync(process.execPath,[path.resolve(script),...a.slice(1)],{stdio:'inherit',env:process.env});process.exit(r.status??1);}
@@ -341,7 +345,8 @@ try{
   {const out=path.join(tmp,'v138-config');const r=go(['--repo','mux'],out,{...env,CODEGRAPH_BUILD:undefined});assert.notEqual(r.status,0,r.stdout+r.stderr);
    assert.match(read(path.join(out,'manifest.json')).error,/git -C \S*subjects\/codegraph\/dist\/bin rev-parse HEAD.*detected dubious ownership/s);}
   // N5: CGQA_CGR_GO set to a toolchain whose go cannot run fails a canonical run with the reason, records it in a dev run; unset stays null with no error
-  {const bad=path.join(tmp,'nogo');fs.mkdirSync(bad,{recursive:true});const e5={...env,CGQA_TEST_GIT_FAIL:'',CGQA_CGR_GO:bad};
+  // (#165: CGQA_CGR_GOMODCACHE is set too: CGQA_CGR_GO alone cannot index, and the run now refuses it before fetching)
+  {const bad=path.join(tmp,'nogo');fs.mkdirSync(bad,{recursive:true});const e5={...env,CGQA_TEST_GIT_FAIL:'',CGQA_CGR_GO:bad,CGQA_CGR_GOMODCACHE:path.join(tmp,'gomod138')};
    const out=path.join(tmp,'v138-go');const r=go(['--repo','mux'],out,e5);assert.notEqual(r.status,0,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));
    assert.equal(m.status,'failed');assert.match(m.error,/cgrGo \(.*bin\/go version: .*ENOENT/);
    const o2=path.join(tmp,'v138-go-dev');const d=go(['--repo','mux','--subjects','codegraph,code-graph-rag,code-review-graph'],o2,e5);assert.equal(d.status,0,d.stdout+d.stderr);
@@ -374,8 +379,9 @@ try{
   assert.equal(seen.length,4,'one run.sh call per canonical subject');assert.deepEqual(seen.filter((x)=>x.build!==null),[],'run.sh is given no CGQA_BUILD');
   // CGQA_CGR_GO_FRONTEND=treesitter: code-graph-rag runs no Go toolchain, so an unreadable CGQA_CGR_GO does not fail a canonical run; the reason is kept as a note (PR #164 F3).
   // Exactly `treesitter`, as code-graph-rag matches it: `TreeSitter` is its default (auto, which runs Go), so that still fails (PR #164 F1).
+  // (#165: both Go variables are set, so the version gate is what is tested, not the half-set pair refusal)
   const nogo=path.join(tmp,'nogo162');fs.mkdirSync(nogo,{recursive:true});
-  const ts=(frontend:string,name:string)=>{const o=path.join(tmp,name);const t=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',o],{cwd:context,encoding:'utf8',env:{...env,CGQA_TEST_BUILDLOG:undefined,CGQA_CGR_GO:nogo,CGQA_CGR_GO_FRONTEND:frontend}});return{t,m:read(path.join(o,'manifest.json'))};};
+  const ts=(frontend:string,name:string)=>{const o=path.join(tmp,name);const t=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',o],{cwd:context,encoding:'utf8',env:{...env,CGQA_TEST_BUILDLOG:undefined,CGQA_CGR_GO:nogo,CGQA_CGR_GOMODCACHE:path.join(tmp,'gomod162'),CGQA_CGR_GO_FRONTEND:frontend}});return{t,m:read(path.join(o,'manifest.json'))};};
   {const {t,m}=ts('treesitter','v162-ts');assert.equal(t.status,0,`${m.error}\n${t.stdout}${t.stderr}`);assert.equal(m.versionErrors,undefined);assert.equal(m.versions.cgrGoFrontend,'treesitter');
    assert.match(m.versionNotes?.cgrGo??'',/bin\/go version: .*ENOENT.*unused: CGQA_CGR_GO_FRONTEND=treesitter/);}
   {const {t,m}=ts('TreeSitter','v162-ts-case');assert.notEqual(t.status,0,t.stdout+t.stderr);assert.match(m.error,/no version for cgrGo \(.*ENOENT/);}
@@ -385,6 +391,52 @@ try{
     process.env.CGQA_CGR_GO_FRONTEND='treesitter';assert.deepEqual(goSetup('/h'),{path:'',env:{GO_FRONTEND:'treesitter'},ro:[]});
     process.env.CGQA_CGR_GO_FRONTEND='TreeSitter';const g=goSetup('/h');assert.equal(g.path,'/nonexistent-162/go/bin:');assert.deepEqual(g.ro,['/nonexistent-162/go','/nonexistent-162/mod']);
    }finally{for(const [k,v] of [['CGQA_CGR_GO',saved.go],['CGQA_CGR_GOMODCACHE',saved.cache],['CGQA_CGR_GO_FRONTEND',saved.fe]] as [string,string|undefined][]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}}
+ });
+ check('#165: code-graph-rag\'s Go settings: a half-set pair fails before fetching, the manifest records the frontend cgr reads and no unused toolchain',()=>{
+  const subj=path.join(tmp,'subjects165');const cgr=path.join(subj,'cgr/venv/bin/cgr');write(cgr,`#!${process.execPath}\nconsole.log('cgr 0.7.180');`);fs.chmodSync(cgr,0o755);
+  for(const [rel,v] of [['codebase-memory-mcp/codebase-memory-mcp','codebase-memory-mcp 0.6.8'],['code-review-graph/venv/bin/code-review-graph','code-review-graph 2.4.0']]){const f=path.join(subj,rel);write(f,`#!${process.execPath}\nconsole.log('${v}');`);fs.chmodSync(f,0o755);}
+  // a readable Go toolchain: bin/go prints its version
+  const goodGo=path.join(tmp,'go165');write(path.join(goodGo,'bin/go'),`#!${process.execPath}\nconsole.log('go version go1.27.2 linux/amd64');`);fs.chmodSync(path.join(goodGo,'bin/go'),0o755);
+  const cache=path.join(tmp,'gomod165');fs.mkdirSync(cache,{recursive:true});
+  const env={...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_REAL_VERSIONS:'1',CGQA_SUBJECTS:subj,CODEGRAPH_BUILD:'/opt/codegraph/dist/bin/codegraph.js',
+   CGQA_CGR_GO:undefined,CGQA_CGR_GOMODCACHE:undefined,CGQA_CGR_GO_FRONTEND:undefined};
+  const go=(name:string,e:Record<string,string|undefined>,argv:string[]=['--repo','mux'])=>{const o=path.join(tmp,name);const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),...argv,'--out',o],{cwd:context,encoding:'utf8',env:{...env,...e}});return{r,m:read(path.join(o,'manifest.json')),o};};
+  // 1. CGQA_CGR_GO without CGQA_CGR_GOMODCACHE (or the other way) cannot index (goSetup refuses it): the run fails before fetching, a dev run too.
+  for(const [name,e,argv] of [['v165-half',{CGQA_CGR_GO:goodGo},['--repo','mux']],['v165-half-cache',{CGQA_CGR_GOMODCACHE:cache},['--repo','mux']],
+    ['v165-half-dev',{CGQA_CGR_GO:goodGo},['--repo','mux','--subjects','codegraph,code-graph-rag']]] as [string,Record<string,string>,string[]][]){
+   const {r,m,o}=go(name,e,argv);assert.notEqual(r.status,0,`${name}: ${r.stdout}${r.stderr}`);assert.match(m.error,/code-graph-rag: set both CGQA_CGR_GO and CGQA_CGR_GOMODCACHE, or neither/,name);
+   // PR #167 G4: the refused run's manifest still records what the versions step read
+   assert.equal(m.versions?.cgr,'0.7.180',name);assert.equal(m.versions?.cgrGoFrontend,'auto',name);
+   assert(!fs.existsSync(path.join(o,'repos'))||!fs.readdirSync(path.join(o,'repos')).length,`${name}: nothing is fetched`);}
+  //    under exactly treesitter no Go is used, so a half-set pair is no reason to stop (goSetup returns before the pair check);
+  // 2. and a readable toolchain is not the run's: versions.cgrGo is null, its version a note marked unused (one run checks both: each run costs CI time).
+  {const {r,m}=go('v165-half-ts',{CGQA_CGR_GO:goodGo,CGQA_CGR_GO_FRONTEND:'treesitter'});assert.equal(r.status,0,`${m.error}\n${r.stdout}${r.stderr}`);
+   assert.equal(m.versions.cgrGo,null);assert.match(m.versionNotes?.cgrGo??'',/go1\.27\.2.*unused: CGQA_CGR_GO_FRONTEND=treesitter/);
+   assert.equal(m.versions.cgrGoFrontend,'treesitter');assert.equal(m.versions.cgrGoFrontendEnv,'treesitter');}
+  {const saved={go:process.env.CGQA_CGR_GO,cache:process.env.CGQA_CGR_GOMODCACHE,fe:process.env.CGQA_CGR_GO_FRONTEND};
+   try{process.env.CGQA_CGR_GO='/x/go';delete process.env.CGQA_CGR_GOMODCACHE;process.env.CGQA_CGR_GO_FRONTEND='treesitter';
+    assert.deepEqual(goSetup('/h'),{path:'',env:{GO_FRONTEND:'treesitter'},ro:[]});
+    // 6. index() made its own HOME: a goSetup refusal removes it (TMPDIR is read at each os.tmpdir() call)
+    delete process.env.CGQA_CGR_GO_FRONTEND;const td=path.join(tmp,'tmpdir165');fs.mkdirSync(td);const savedTmp=process.env.TMPDIR;process.env.TMPDIR=td;
+    try{assert.throws(()=>cgrIndex(path.join(tmp,'nowhere165'),cgr),/set both CGQA_CGR_GO and CGQA_CGR_GOMODCACHE/);}finally{if(savedTmp===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=savedTmp;}
+    assert.deepEqual(fs.readdirSync(td),[],'the temporary HOME is removed');
+   }finally{for(const [k,v] of [['CGQA_CGR_GO',saved.go],['CGQA_CGR_GOMODCACHE',saved.cache],['CGQA_CGR_GO_FRONTEND',saved.fe]] as [string,string|undefined][]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}}
+  // 3. The frontend recorded is the one code-graph-rag reads (it matches exactly: anything but auto, treesitter or gotypes is auto); the raw value beside it.
+  //    the mapping, as code-graph-rag 0.7.180 reads GO_FRONTEND (checked in its venv); one end to end: TreeSitter, which reads as auto and keeps the toolchain
+  //    (with the variable deleted, so `undefined` is unset and not the caller's own CGQA_CGR_GO_FRONTEND: PR #167 G5)
+  {const fe=process.env.CGQA_CGR_GO_FRONTEND;delete process.env.CGQA_CGR_GO_FRONTEND;
+   try{for(const [raw,setting] of [['treesitter','treesitter'],['gotypes','gotypes'],['auto','auto'],['TreeSitter','auto'],['GOTYPES','auto'],['bogus','auto'],['','auto'],[undefined,'auto']] as [string|undefined,string][])
+    assert.equal(goFrontendSetting(raw),setting,String(raw));
+    // PR #167 G1: GO_FRONTEND is always passed, so a .env in the indexed repo (code-graph-rag reads one from its cwd) cannot set it
+    for(const raw of [undefined,'']){if(raw===undefined)delete process.env.CGQA_CGR_GO_FRONTEND;else process.env.CGQA_CGR_GO_FRONTEND=raw;assert.equal(goSetup('/h').env.GO_FRONTEND,'auto',String(raw));}
+    process.env.CGQA_CGR_GO_FRONTEND='TreeSitter';assert.equal(goSetup('/h').env.GO_FRONTEND,'TreeSitter','the raw value is passed: code-graph-rag reads it as auto');
+   }finally{if(fe===undefined)delete process.env.CGQA_CGR_GO_FRONTEND;else process.env.CGQA_CGR_GO_FRONTEND=fe;}}
+  for(const [raw,setting] of [['TreeSitter','auto']] as [string,string][]){
+   const {r,m}=go(`v165-fe-${raw??'unset'}`,{CGQA_CGR_GO:goodGo,CGQA_CGR_GOMODCACHE:cache,CGQA_CGR_GO_FRONTEND:raw});assert.equal(r.status,0,`${m.error}\n${r.stdout}${r.stderr}`);
+   assert.equal(m.versions.cgrGoFrontend,setting,String(raw));assert.equal(m.versions.cgrGoFrontendEnv,raw??null,String(raw));assert.equal(m.versions.cgrGo,'go version go1.27.2 linux/amd64',String(raw));}
+  // 5. A failed versions step points at its stdout file and prints its tail, not only the stderr log.
+  {const o=path.join(tmp,'v165-vfail');const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',o],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_TEST_VERSIONS_FAIL:'diagnostic-on-stdout-165'}});
+   assert.notEqual(r.status,0);const m=read(path.join(o,'manifest.json'));assert.match(m.error,/versions: exit 3.*logs\/versions\.json/);assert.match(r.stderr,/diagnostic-on-stdout-165/);}
  });
  check('#162: versionOf keeps a long message\'s headline and last two lines, falls back to stdout, and names a missing interpreter',()=>{
   // more than three non-blank lines: the first and the last two, not the last three
