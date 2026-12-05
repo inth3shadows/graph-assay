@@ -164,6 +164,11 @@ try {
     assert.match(all.md, /\| code-review-graph \| 90\.0%/);
     const two = tables(work, ['--subjects', 'codegraph,code-review-graph']);
     assert.deepEqual(Object.keys(two.json.subjects), ['codegraph', 'code-review-graph']);
+    assert.match(two.md, /Jedi enrichment off/); // #109: printed whenever code-review-graph is tabled
+    const noCrg = tables(work, ['--subjects', 'codegraph,code-graph-rag']);
+    assert.doesNotMatch(noCrg.md, /Jedi/);
+    assert.match(all.md, /\| precision \| recall \| guess-only pairs \|/); // pair track counts pairs, call-site track sites (#109)
+    assert.match(all.md, /\| recall strict \| guess-only sites \|/);
     const bad = tables(work, ['--subjects', 'codegraph,nope']);
     assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope/);
   });
