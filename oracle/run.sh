@@ -109,7 +109,7 @@ infer_tag=
 if [ "$lang" = ts ]; then
   for d in "${@:-.}"; do
     [ -d "$d" ] || continue
-    [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer_tag=inferred-allowjs-1
+    [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer_tag="inferred-allowjs-1"
   done
 fi
 # A Python repo is indexed against the source checkout's .venv, when it has one (#4): the clone never

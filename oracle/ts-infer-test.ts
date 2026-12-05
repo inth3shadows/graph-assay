@@ -36,7 +36,7 @@ try {
   const sh = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   assert.ok(!/--infer-tsconfig/.test(sh), 'run.sh no longer asks scip-typescript to infer (it writes `{}` next to a .ts file)');
   assert.ok(/ts-infer\.ts" "\$d" "\$w\/repo"/.test(sh), 'run.sh calls ts-infer.ts for the project dir, inside the repository copy');
-  assert.ok(/infer_tag=inferred-allowjs-1/.test(sh) && /\$cover \$infer_tag \$venv_state/.test(sh), 'the SCIP cache key names an inferred config');
+  assert.ok(/infer_tag="inferred-allowjs-1"/.test(sh) && /\$cover \$infer_tag \$venv_state/.test(sh), 'the SCIP cache key names an inferred config');
   assert.ok(/\[ -d "\$d" \] \|\| continue/.test(sh), 'only a directory project is inferred for');
   console.log('ok    ts-infer: the inferred project has allowJs only; it refuses an existing path or link');
 } finally {
