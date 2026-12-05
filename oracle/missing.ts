@@ -9,7 +9,7 @@
 //   wrong-edge             a same-line edge for that name goes elsewhere (the forward oracle's domain)
 //   file-not-indexed       codegraph has no nodes for the caller's file
 //   target-file-not-indexed  ... or for the definition's file
-//   target-not-a-node      no codegraph node of that name at the definition site
+//   target-not-a-node      no codegraph node holds the definition, as found reads it (name, constructor, overload set)
 //   unresolved-ref         codegraph kept an unresolved reference for that name on that line
 //   no-ref                 codegraph extracted nothing for it
 // Bucket keys are missing|cause|language|SCIP symbol kind (+ @decl when the definition has no body:

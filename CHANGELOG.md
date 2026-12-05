@@ -13,8 +13,10 @@ All notable changes to this project are recorded here. The format follows
     language (§9), the new `dts-sibling-impl` rule changes verdicts, and the `target-not-a-node` fix moves waterfall miss causes: each can move
     a published number (§12). Checked on the 2026-12 bundle: no subject failed in its eight runs, and none of its 188,741 per-site records has
     an oracle target in a project declaration file (the only `.d.ts` targets are installed packages', playwright-core in ky and tough-cookie in
-    got, which have no indexed sibling). What moves: code-graph-rag's published dev waterfall, 117 click sites and 1 requests site from
-    `target-not-a-node` to another cause (measured in the #109 investigation); no precision, recall or function-pair number. The node check
+    got, which have no indexed sibling). What moves: waterfall miss causes only, for both published subjects. code-graph-rag: 117 click sites and 1 requests site from
+    `target-not-a-node` to another cause through the overload set (measured in the #109 investigation); codegraph and code-graph-rag: the
+    sites the node check below moves (measured on the dev bundle, not re-measured on the published one); no precision, recall or
+    function-pair number. The node check
     using `found`'s own test (PR #160 review) moves, on the dev bundle (`runs/dev4-ca5d6aa`, its 20 runs re-scored with e48feed's oracle
     and this one), 19 sites' miss key and no found or missed status. 16 leave `target-not-a-node`: express code-graph-rag 2 and
     codebase-memory-mcp 2 (to `no-ref`), code-review-graph 2 (to `unresolved-ref`); requests codebase-memory-mcp 3 (to `no-ref`),
