@@ -11,6 +11,9 @@ All notable changes to this project are recorded here. The format follows
   manifest record `SPEC v8.1`. Minor, not major: the per-language averages below are computed over the rows the existing averages already use
   and change none of them (checked: on the four-subject dev bundle `runs/dev4-ca5d6aa`, and on every `bench/tables-test.ts` fixture, the
   tables' markdown without the new section and their JSON without `perLanguage` are byte-identical before and after the change, under one spec version). SPEC §8 and §9 say so.
+  What a minor step means for earlier results (§12): the tables compare a result's spec by major (`lib/spec.ts` `sameMajor`), so strict and
+  canonical tables accept SPEC v8.0 oracle, T1 replay and PyCG results under v8.1 and refuse another major's (v7.0), naming the major they need;
+  a development table marks only another major's inputs. The banner says so; it still names the version applied (`Scored under SPEC v8.1`).
 - **SPEC v8.0** (major: it can move a number; on the published 2026-12 evidence no score moves, only waterfall miss causes). Results scored from now on, the tables and the
   reproduction manifest record `SPEC v8.0`; the 2026-12 results stay `SPEC v7.0` and reproduce from the `results-2026-12` tag. Decisions:
   - **Major, not minor.** Widening the canonical set changes which subjects a canonical table's noise gate reads when every subject failed on a
@@ -67,8 +70,9 @@ All notable changes to this project are recorded here. The format follows
   one subject never ran is left out for every subject (a language with none left reads `not run`), a diagnostic language is left out with
   its reason, and codebase-memory-mcp's call-site cells are `n/a` (`null` in the JSON, never 0). Intervals are the existing repo-cluster
   bootstrap within the language, each cell on its own stream seeded from `--seed`, the metric, the subject and the language, so the
-  existing averages' intervals do not move and a canonical cut shows the cells of the full table; a language with one repository has no
-  interval and says so.
+  existing averages' intervals do not move and a canonical cut shows the cells of the full table; a cell over one repository with a rate
+  has no interval and says so. A call-site cell's failed list counts the rows it averages (site lines); function-pair cells over results
+  recorded before the track name them, and a cell with no other repo reads so (`null`, `noPairs` in the JSON).
 - `corpus/v4.txt` (#149): corpus v3 with its held-out koa row replaced by restify, because codegraph's commits
   validated its JavaScript resolver on koa (`corpus/ERRATA.md`). `tools/repro.ts --corpus v4` runs it; v3 stays as
   registered. Candidates are now also screened by the measured tools' commit history.

@@ -16,7 +16,7 @@ const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 // The corpus is read once: the usage and the selection come from the same rows.
 // --corpus picks the preregistered file (default v1, the published 2026-12 run's corpus; that run, SPEC v7.0 over codegraph and
-// code-graph-rag, reproduces from the results-2026-12 tag, not from this SPEC v8.0 tree; v4 is the next held-out
+// code-graph-rag, reproduces from the results-2026-12 tag, not from this SPEC v8 tree; v4 is the next held-out
 // set, #149; v3 stays runnable as registered, but its koa row is not blind for codegraph, corpus/ERRATA.md).
 const CORPORA = ['v1', 'v3', 'v4'];
 // Read before the option loop (the usage lists the chosen corpus's repos); given twice it is refused, not first- or last-wins,

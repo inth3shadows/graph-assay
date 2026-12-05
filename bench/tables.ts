@@ -47,7 +47,9 @@ import { forward, forwardTiers, missing, pairs } from '../lib/scores.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { DIAGNOSTIC_FLOOR, MIN_STRATUM_LABELS, MIN_STRATUM_WEIGHT, noiseGate } from '../labels/score.ts';
 import { stratumCounts, type StratumCount } from '../labels/strata.ts';
-import { SPEC_VERSION } from '../lib/spec.ts';
+import { SPEC_VERSION, sameMajor } from '../lib/spec.ts';
+// SPEC §12: results are compared within one major; the tables accept any minor of it and name the version they apply.
+const SPEC_MAJOR = SPEC_VERSION.replace(/\.\d+$/, '');
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
@@ -138,14 +140,14 @@ if (canonical) {
   const stale = unshown.flatMap((s) => repos.flatMap((r) => {
     const w = workDir(r.name, workSuffix(s));
     const specs = [readJson(path.join(w, 'out.json')).spec ?? null, readJson(path.join(w, 'out-missing.json')).spec ?? null];
-    return specs.some((y) => y !== SPEC_VERSION) ? [`${r.name} (${s}: ${[...new Set(specs)].map((y) => y ?? 'unrecorded').join(', ')})`] : [];
+    return specs.some((y) => !sameMajor(y, SPEC_VERSION)) ? [`${r.name} (${s}: ${[...new Set(specs)].map((y) => y ?? 'unrecorded').join(', ')})`] : [];
   }));
-  if (stale.length) { console.error(`canonical tables need ${SPEC_VERSION} results from every canonical subject, shown or not; got: ${stale.join(', ')}`); process.exit(2); }
+  if (stale.length) { console.error(`canonical tables need ${SPEC_MAJOR} results from every canonical subject, shown or not; got: ${stale.join(', ')}`); process.exit(2); }
 }
 const notRun = new Set(result.missingRuns.map((m) => m.replace(/ \(.*\)$/, '')));
-// SPEC §12: results scored under another spec version never mix into these tables' averages silently.
-result.otherSpec = Object.entries<any>(result.subjects).flatMap(([s, v]) => v.rows.filter((x) => x.spec.some((y) => y !== SPEC_VERSION)).map((x) => `${x.repo} (${s}: ${[...new Set(x.spec)].map((y) => y ?? 'unrecorded').join(', ')})`));
-if (strict && result.otherSpec.length) { console.error(`${evidence} tables need ${SPEC_VERSION} results; got: ${result.otherSpec.join(', ')}`); process.exit(2); }
+// SPEC §12: results scored under another spec major never mix into these tables' averages silently (an earlier minor's do).
+result.otherSpec = Object.entries<any>(result.subjects).flatMap(([s, v]) => v.rows.filter((x) => x.spec.some((y) => !sameMajor(y, SPEC_VERSION))).map((x) => `${x.repo} (${s}: ${[...new Set(x.spec)].map((y) => y ?? 'unrecorded').join(', ')})`));
+if (strict && result.otherSpec.length) { console.error(`${evidence} tables need ${SPEC_MAJOR} results; got: ${result.otherSpec.join(', ')}`); process.exit(2); }
 const averaged = repos.filter((r) => !notRun.has(r.name));
 result.averagedRepos = averaged.map((r) => r.name);
 // SPEC §9: a language whose oracle is too noisy to score against is diagnostic. Its repos are shown
@@ -253,10 +255,10 @@ result.noiseGate = noiseTable ? gates : null;
 // a call-site cell of a subject without site lines there is n/a (null, never 0). `noInterval` says why a cell has none.
 const LANGUAGE_TRACKS = { callSite: { precision: 'precision strict', recall: 'recall strict' }, functionPair: { precision: 'pair precision', recall: 'pair recall' } };
 // The bootstrap resamples every repo with a result, a zero denominator's too (bootstrap() needs two), so a language with one
-// repo that has a rate can still get a degenerate interval [x-x]; an interval over one repository means nothing, so it has none.
+// repo that has a rate can still get a degenerate interval [x-x]; an interval over one repository with a rate means nothing, so it has none.
 const languageCell = (a) => {
   if (!a) return null;
-  const noInterval = a.n === 1 ? 'one repository' : a.n > 1 && Number.isNaN(a.macroCI[0]) ? 'under half the resamples have a rate' : null;
+  const noInterval = a.n === 1 ? 'one repository with a rate' : a.n > 1 && Number.isNaN(a.macroCI[0]) ? 'under half the resamples have a rate' : null;
   return { ...a, ...(a.n < 2 ? { microCI: [NaN, NaN], macroCI: [NaN, NaN] } : {}), ...(noInterval ? { noInterval } : {}) };
 };
 result.perLanguage = Object.fromEntries(Object.entries(LANGUAGE_TRACKS).map(([track, metrics]) => [track, Object.fromEntries([...new Set(repos.map((r) => r.language))].map((l) => {
@@ -265,18 +267,23 @@ result.perLanguage = Object.fromEntries(Object.entries(LANGUAGE_TRACKS).map(([tr
   const status = !scored.length ? 'not run' : diagnostic.has(l) ? 'diagnostic' : 'scored';
   const subjects = Object.fromEntries(Object.entries<any>(result.subjects).map(([s, v]) => {
     if (status !== 'scored') return [s, { precision: null, recall: null }];
-    const failed = v.rows.filter((x) => x.language === l && x.failed && !notRun.has(x.repo)).map((x) => x.repo);
+    // the rows the cell averages: on the call-site track, those with site lines (the filter the averages use)
+    const here = v.rows.filter((x) => x.language === l && !notRun.has(x.repo) && !(track === 'callSite' && x.siteLines === false));
+    const failed = here.filter((x) => x.failed).map((x) => x.repo);
     // no call-site row here: the subject records no site lines on any of the language's repos
     const na = track === 'callSite' && (!v.callSite || !byLanguage[s][metrics.precision][l]);
     if (na) return [s, { precision: null, recall: null, notApplicable: NO_SITES, failed }];
-    return [s, { precision: languageCell(byLanguage[s][metrics.precision][l]), recall: languageCell(byLanguage[s][metrics.recall][l]), failed }];
+    // results recorded before the function-pair track carry no pairs (SPEC §3): named, and a cell with no other repo is null
+    const noPairs = track === 'functionPair' ? here.filter((x) => !x.pairs).map((x) => x.repo) : [];
+    if (noPairs.length && noPairs.length === here.length) return [s, { precision: null, recall: null, noPairs, failed }];
+    return [s, { precision: languageCell(byLanguage[s][metrics.precision][l]), recall: languageCell(byLanguage[s][metrics.recall][l]), failed, ...(noPairs.length ? { noPairs } : {}) }];
   }));
   return [l, { status, repos: scored, notRun: notRunHere, ...(status === 'diagnostic' ? { reason: diagnostic.get(l).reason } : {}), subjects }];
 }))]));
 
 const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}\``, '',
   'Edge tiers lead (decision 2026-11-05); T0 question accuracy is experimental and not shown here. Both T2 tracks (SPEC §3), side by side, never combined.',
-  `Scored under ${SPEC_VERSION} ([SPEC.md](SPEC.md)); inputs of another spec version are marked or refused, never mixed in silently (SPEC §12).`,
+  `Scored under ${SPEC_VERSION} ([SPEC.md](SPEC.md)); inputs of another spec major are marked or refused, never mixed in silently, and an earlier minor's are scored as this one's (SPEC §12).`,
   `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/tables.ts\`. ${canonical ? 'Canonical: reproduced in the Docker image by `tools/repro.ts` (`manifest.json` records every input; SPEC §10).' : 'Development run: canonical tables come only from `tools/repro.ts` in the Docker image (SPEC §10); this machine\'s Python environment can resolve the standard library differently.'}`, ''];
 md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
 // Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
@@ -321,7 +328,8 @@ for (const [s, { agg, callSite }] of Object.entries<any>(result.subjects)) {
   if (!callSite) { md.push(`| ${s} | n/a: ${NO_SITES} | n/a | n/a | n/a | n/a | n/a |`); continue; }
   md.push(`| ${s} | ${g('precision strict', 'macro')} | ${g('precision strict', 'micro')} | ${g('precision tolerant', 'macro')} | ${g('recall strict', 'macro')} | ${g('recall strict', 'micro')} | ${g('recall tolerant', 'macro')} |`);
 }
-// #151: the per-language tables, one per track, printed after the function-pair track's averages.
+// #151: the per-language tables, one per track, printed after the function-pair track's per-repo table and before the per-repo
+// coverage waterfall.
 const perLanguageMd = (() => {
   const cell = (a) => (!a ? '-' : `${pct(a.macro)}${ci(a.macroCI)} n=${a.n}${a.noInterval ? ` (${a.noInterval}: no interval)` : ''}`);
   const table = (track, title, [p, r]) => ['', `### ${title}`, '', `| language | subject | repos | ${p} | ${r} |`, '|---|---|---|---|---|',
@@ -330,12 +338,14 @@ const perLanguageMd = (() => {
       if (x.status === 'not run') return [`| ${l} | every subject | ${repoList} | not run (SPEC §8) | not run (SPEC §8) |`];
       if (x.status === 'diagnostic') return [`| ${l} (diagnostic) | every subject | ${repoList} | left out: diagnostic (SPEC §9) | left out: diagnostic (SPEC §9) |`];
       return Object.entries<any>(x.subjects).map(([s, c]) => {
-        const repoCell = `${repoList}${c.failed.length ? `; failed (scored as misses, SPEC §8): ${c.failed.join(', ')}` : ''}`;
-        return c.notApplicable ? `| ${l} | ${s} | ${repoCell} | n/a: ${c.notApplicable} | n/a |` : `| ${l} | ${s} | ${repoCell} | ${cell(c.precision)} | ${cell(c.recall)} |`;
+        const NO_PAIRS = 'no function-pair results (recorded before the track)';
+        const repoCell = `${repoList}${c.failed.length ? `; failed (scored as misses, SPEC §8): ${c.failed.join(', ')}` : ''}${c.noPairs && c.precision ? `; ${NO_PAIRS}: ${c.noPairs.join(', ')}` : ''}`;
+        if (c.notApplicable) return `| ${l} | ${s} | ${repoCell} | n/a: ${c.notApplicable} | n/a |`;
+        return c.noPairs && !c.precision ? `| ${l} | ${s} | ${repoCell} | ${NO_PAIRS} | ${NO_PAIRS} |` : `| ${l} | ${s} | ${repoCell} | ${cell(c.precision)} | ${cell(c.recall)} |`;
       });
     })];
   return ['', '## T2 compiler agreement per language',
-    '', `Reported per language, by the rules of the averages above (SPEC §8, §9): each cell is the macro average over the language's repos every subject ran, with a failed run scored, a zero denominator left out, a diagnostic language left out and a subject without site lines n/a on the call-site track; no average above changes. Intervals are the same 95% repo-cluster bootstrap (2000 resamples) within the language, each cell drawing from its own stream seeded from seed ${seed}; a language with one repository has no interval, with two the interval spans their two rates, and n is the number of repos a cell averages over. Micro averages are in the JSON (\`perLanguage\`).`,
+    '', `Reported per language, by the rules of the averages above (SPEC §8, §9): each cell is the macro average over the language's repos every subject ran, with a failed run scored, a zero denominator left out, a diagnostic language left out and a subject without site lines n/a on the call-site track; no average above changes. Intervals are the same 95% repo-cluster bootstrap (2000 resamples) within the language, each cell drawing from its own stream seeded from seed ${seed}; a cell over one repository with a rate (n=1) has no interval, over two the interval spans their two rates, and n is the number of repos a cell averages over (a failed run's precision and a zero denominator have no rate). Micro averages are in the JSON (\`perLanguage\`).`,
     ...table('callSite', 'Call-site track', ['precision strict (macro)', 'recall strict (macro)']),
     ...table('functionPair', 'Function-pair track', ['precision (macro)', 'recall (macro)'])];
 })();
@@ -391,14 +401,14 @@ if (t1Dir) {
     const missingT1 = Object.values<any>(SUBJECTS).flatMap(({ tag }) => [`replay-${tag}.json`, `pycg-${tag}.json`]).filter((f) => !fs.existsSync(path.join(t1Dir, f)));
     if (missingT1.length) { console.error(`${evidence} tables need T1 results; missing: ${missingT1.map((f) => path.join(t1Dir, f)).join(', ')}`); process.exit(2); }
     const pycgs = Object.values<any>(SUBJECTS).map(({ tag }) => [`pycg-${tag}.json`, readJson(path.join(t1Dir, `pycg-${tag}.json`))]);
-    const wrongSpec = pycgs.filter(([, d]) => d.spec !== SPEC_VERSION).map(([f, d]) => `${f} (${d.spec ?? 'unrecorded'})`);
-    if (wrongSpec.length) { console.error(`${evidence} tables need T1 PyCG results scored under ${SPEC_VERSION}; got: ${wrongSpec.join(', ')}`); process.exit(2); }
+    const wrongSpec = pycgs.filter(([, d]) => !sameMajor(d.spec, SPEC_VERSION)).map(([f, d]) => `${f} (${d.spec ?? 'unrecorded'})`);
+    if (wrongSpec.length) { console.error(`${evidence} tables need T1 PyCG results scored under ${SPEC_MAJOR}; got: ${wrongSpec.join(', ')}`); process.exit(2); }
     const errored = pycgs.filter(([, d]) => (d.results ?? []).some((r) => r.error)).map(([f]) => f);
     if (errored.length) { console.error(`${evidence} tables need T1 PyCG results without ERROR snippets; errors in: ${errored.join(', ')}`); process.exit(2); }
     // The same refusals tools/repro.ts makes: an empty or errored file is no T1 evidence, a filtered PyCG run is partial recall.
     const replays = Object.values<any>(SUBJECTS).map(({ tag }) => [`replay-${tag}.json`, readJson(path.join(t1Dir, `replay-${tag}.json`))]);
     const badReplay = [
-      ...replays.filter(([, d]) => d.spec !== SPEC_VERSION).map(([f, d]) => `${f} (SPEC ${d.spec ?? 'unrecorded'}, need ${SPEC_VERSION})`),
+      ...replays.filter(([, d]) => !sameMajor(d.spec, SPEC_VERSION)).map(([f, d]) => `${f} (SPEC ${d.spec ?? 'unrecorded'}, need ${SPEC_MAJOR})`),
       ...replays.filter(([, d]) => !Array.isArray(d.results) || !d.results.length).map(([f]) => `${f} (no results)`),
       ...replays.filter(([, d]) => (d.results ?? []).some((r) => r.error || r.verdict === 'ERROR')).map(([f]) => `${f} (ERROR result)`),
       // codegraph's replay runs with --canary (tools/repro.ts), which exits 1 unless every canary is PASS: a replay

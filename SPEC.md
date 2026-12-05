@@ -43,7 +43,7 @@ labelled v7.0 and reproduce from their tag.
 
 v8.1 is a minor step (§12): the tables also report each T2 track per language (§8, §9), a new reported table
 over the repositories and by the rules the averages already use. It moves no existing number: every average,
-interval and per-repository rate is unchanged.
+interval and per-repository rate is unchanged, and v8.0 results are scored with v8.1 ones (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -427,7 +427,8 @@ folders, is indexed through an extra project that extends that config and lists 
 - Each T2 track is also reported per language: each subject's macro precision and recall (strict on the
   call-site track) over the language's averaged repositories, by the rules above (a diagnostic language is
   left out, §8 applies), with the same bootstrap interval computed within the language and the number of
-  repositories behind each average. A language with one repository has no interval. These averages are
+  repositories behind each average. An average over one repository with a rate has no interval (a failed
+  repository's precision and a zero denominator have no rate). These averages are
   reported only: no other average is computed from them.
 - Rates are computed from exact counts and shown to one decimal place.
 
@@ -480,7 +481,9 @@ version it was scored under.
     diagnostic floor), denominators, aggregation, the failure policy, and the T3 reference
     implementation.
   - **M, minor:** bumps for editorial changes, clarifications, and new reported columns that
-    leave existing numbers unchanged.
+    leave existing numbers unchanged. A minor step moves no number, so a table of vN.M scores results
+    recorded under any vN.m with theirs and names the version it applies (vN.M); results of another major
+    are refused in canonical tables and marked in development ones.
 - Corpus versions are separate files. A table names the spec version and the corpus version.
   Results are compared only within one spec major and one corpus version.
 - Results keep the version they were produced under. Results published under SPEC v0 stay labelled
