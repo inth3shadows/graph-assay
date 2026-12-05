@@ -7,9 +7,13 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `corpus/v4.txt` (#149): corpus v3 with its held-out koa row replaced by restify, because codegraph's commits
+  validated its JavaScript resolver on koa (`corpus/ERRATA.md`). `tools/repro.ts --corpus v4` runs it; v3 stays as
+  registered. Candidates are now also screened by the measured tools' commit history.
 - Tables: call-site precision by resolution tier (`resolvedBy`, e.g. code-review-graph's EXTRACTED / INFERRED) per subject and repo, with scored, ok and wrong counts, in `tables.md` and `tables.json` (#109). A reported breakdown only: no average, score or rule changes, and subjects that record no tier print nothing new. Every subject that records `resolvedBy` gets rows, including codegraph's and code-graph-rag's resolution strategies; diagnostic-language repos are marked.
-- `tools/repro.ts --corpus v1|v3` (default v1) (#149). `--split heldout --publish --corpus v3` indexes corpus v3's nine held-out
-  repositories and records v3's sha256 in the manifest; without the option the run reads v1 as before.
+- `tools/repro.ts --corpus v1|v3|v4` (default v1) (#149). `--split heldout --publish --corpus v4` indexes corpus v4's nine
+  held-out repositories and records v4's sha256 in the manifest; v3 runs for dev only (publishing it is refused, since v4
+  supersedes it); without the option the run reads v1 as before.
 
 ### Fixed
 - The TS/JS oracle indexes the `.js` files of a JavaScript repo that has no tsconfig / jsconfig and any `.ts` file (an `index.d.ts`, a `test/types/*.tst.ts`) (#149). scip-typescript's `--infer-tsconfig` wrote `{}` (no `allowJs`) as soon as one `.ts` file existed, so no `.js` file was indexed: every `.js` call site became `outside-scip` (unscored) and only the `.ts` sites were scored. `oracle/ts-infer.ts` now writes `{"compilerOptions":{"allowJs":true}}` for such a project (written by the host, untracked, removed after indexing), so run.sh no longer passes `--infer-tsconfig` or needs the bwrap overlay. A JS-only repo indexes as before (same config); repos with a tsconfig / jsconfig are untouched; express (no `.ts` file at its pinned commit) and ky and got (own tsconfig) keep their scores. No SPEC change (§7 already says every tracked file is indexed; no rule or published number moves). The SCIP cache key names an inferred config, so an index made before is not reused; `ts-infer.ts` refuses a project dir that is a link or leads outside the copy, and a non-directory project argument passes through. Tests: `oracle/ts-infer-test.ts` (config, refusals, run.sh wiring) and the case `ts-infer-allowjs`, a frozen-index regression pin (it fails if its index is regenerated with `--infer-tsconfig`; it does not run the indexer).

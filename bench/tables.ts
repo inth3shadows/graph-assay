@@ -207,7 +207,7 @@ md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).`, '');
 // Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
 // entry's rows, matched by repository name and pinned commit, are named here and in the JSON for every tabled
 // subject that ran them; the note changes no score and claims nothing about averaging (#124). Read from the repository's corpus/
-// directory, not next to --corpus: the reproduction tables a copy of the rows it indexed (corpus.txt, or corpus-v3.txt for v3).
+// directory, not next to --corpus: the reproduction tables a copy of the rows it indexed (corpus.txt, or corpus-<v>.txt for v3 and v4).
 {
   const file = errataFile;
   const fail = (why: string) => { console.error(`${file}: ${why}`); process.exit(2); };
