@@ -101,6 +101,11 @@ All notable changes to this project are recorded here. The format follows
 - The TS/JS oracle indexes the `.js` files of a JavaScript repo that has no tsconfig / jsconfig and any `.ts` file (an `index.d.ts`, a `test/types/*.tst.ts`) (#149). scip-typescript's `--infer-tsconfig` wrote `{}` (no `allowJs`) as soon as one `.ts` file existed, so no `.js` file was indexed: every `.js` call site became `outside-scip` (unscored) and only the `.ts` sites were scored. `oracle/ts-infer.ts` now writes `{"compilerOptions":{"allowJs":true}}` for such a project (written by the host, untracked, removed after indexing), so run.sh no longer passes `--infer-tsconfig` or needs the bwrap overlay. A JS-only repo indexes as before (same config); repos with a tsconfig / jsconfig are untouched; express (no `.ts` file at its pinned commit) and ky and got (own tsconfig) keep their scores. No SPEC change (§7 already says every tracked file is indexed; no rule or published number moves). The SCIP cache key names an inferred config, so an index made before is not reused; `ts-infer.ts` refuses a project dir that is a link or leads outside the copy, and a non-directory project argument passes through. Tests: `oracle/ts-infer-test.ts` (config, refusals, run.sh wiring) and the case `ts-infer-allowjs`, a frozen-index regression pin (it fails if its index is regenerated with `--infer-tsconfig`; it does not run the indexer).
 
 ### Security
+- `docker/package-lock.json` no longer carries glob 7.2.3 (GHSA-c6wh-w8c3-cv3g, ignore patterns bypassed by brace
+  paths; osv-scanner failed CI's security scan on it). `docker/package.json` overrides glob to 14.0.6, the fixed release;
+  only glob's own dependencies change in the lock. Unreachable before and after: glob is declared by
+  `@sourcegraph/scip-python@0.6.8` (`^7.2.0`), but none of its shipped JavaScript requires it. Checked: scip-python's index
+  of a small project is byte-identical under the old and the new lock.
 - code-graph-rag no longer runs from the indexed repository (#168). It reads a `.env` in its working directory
   (pydantic-settings `env_file` and python-dotenv, release 0.7.180), so a `.env` committed in a measured repository could
   set any setting the adapter does not pass, such as `CGR_CAPTURE_LOCAL_DEFINITIONS`, unrecorded. The adapter now runs it
