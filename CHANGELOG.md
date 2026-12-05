@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Maintainer Action** (`action.yml`, `tools/maintainer-action.ts`): replays the whole fixture set on a pull request's build and on its merge base
+  with the existing replay and writes BROKEN/FIXED/GUESSED/CHANGED per fixture and totals to the job summary; `fail-on: regressions` fails
+  when a fixture goes from FIXED to broken. No token, no comments. Not tagged or listed on the Marketplace yet. Example workflow in USAGE.md.
+
 ### Changed
 - **SPEC v8.1** (minor, §12: a new reported table; no existing number moves). Results scored from now on, the tables and the reproduction
   manifest record `SPEC v8.1`. Minor, not major: the per-language averages below are computed over the rows the existing averages already use

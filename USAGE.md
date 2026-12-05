@@ -41,6 +41,48 @@ and the build after it, then compare. Edges that vanished but look correct point
 The build-diff workflow on GitHub does this for a pull request number (in codegraph's repository by
 default; another repository can be named).
 
+**Gate your own pull requests on the known bugs (for a tool's maintainers).** The repository's
+`action.yml` replays the whole fixture set on a pull request's build and on its merge base, and writes
+each fixture's verdict on both, plus the totals, to the job summary. With `fail-on: regressions` the job
+also fails when a fixture goes from FIXED to BROKEN, GUESSED or ERROR; the default only reports. It needs
+no token (give the job `contents: read`), posts no comment and reads no corpus. Your workflow builds both
+sides first (the merge base into its own directory); use the `pull_request` event, never
+`pull_request_target`, so a fork's pull request runs with a read-only token. The action runs the builds
+you hand it with the runner's own permissions, the way your workflow already ran them to build them, so it
+adds no container; the replay itself indexes each fixture in a throwaway HOME with telemetry off and, where
+the runner allows `unshare -rn`, no network. Pin to a full commit sha, not a tag or branch, as for any
+action:
+
+```yaml
+name: graph-assay
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Build the merge base and the pull request
+        run: |
+          git worktree add ../base "$(git merge-base origin/${{ github.base_ref }} HEAD)"
+          (cd ../base && npm ci && npm run build)
+          npm ci && npm run build
+      - uses: inth3shadows/graph-assay@<full commit sha>
+        with:
+          subject: codegraph
+          build: dist/bin/codegraph.js
+          base-build: ../base/dist/bin/codegraph.js
+          fail-on: regressions   # none (default) only reports
+```
+
+Inputs: `build` and `base-build` (the built entry point of each side), `subject` (codegraph by default;
+code-graph-rag and codebase-memory-mcp have their own sets), `fixture-set` (a set under graph-assay's
+`fixtures/`; the subject's own by default; the whole set is always replayed, there is no way to pick
+fixtures), `fail-on`, `node-version`. A fixture whose index fails on the pull request's build counts as
+a regression, so a build that crashes cannot pass by scoring nothing.
+
 **Check that the tool's switches really don't matter.** The execution-mode comparison indexes the
 same code under each mode the tool documents as equivalent (native or WASM parsing, worker counts,
 incremental sync) and reports every difference.

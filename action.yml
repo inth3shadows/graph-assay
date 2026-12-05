@@ -1,0 +1,49 @@
+name: graph-assay fixture replay
+description: Replays graph-assay's known-bug fixtures on a pull request's build of a code-graph tool and on its merge base, and writes which fixtures it fixes or breaks to the job summary.
+author: inth3shadows
+branding:
+  icon: check-circle
+  color: blue
+inputs:
+  build:
+    description: Path to the tool's built entry point for the pull request's build (for codegraph, dist/bin/codegraph.js). Your workflow builds it before this step.
+    required: true
+  base-build:
+    description: Path to the same entry point built from the merge base, in its own directory. Your workflow builds it before this step.
+    required: true
+  subject:
+    description: The tool (codegraph, code-graph-rag or codebase-memory-mcp).
+    required: false
+    default: codegraph
+  fixture-set:
+    description: A set under graph-assay's fixtures/ (default the subject's own set). The whole set is always replayed.
+    required: false
+    default: ''
+  fail-on:
+    description: none (report only) or regressions (fail when a fixture goes from FIXED to BROKEN, GUESSED or ERROR).
+    required: false
+    default: none
+  node-version:
+    description: Node version that runs graph-assay (22.18+, below 25).
+    required: false
+    default: '22.23.2'
+# No token is read or needed: give the job `permissions: contents: read` or less. Nothing is posted anywhere.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Replay the fixtures on both builds
+      shell: bash
+      env:
+        GA_BUILD: ${{ inputs.build }}
+        GA_BASE: ${{ inputs.base-build }}
+        GA_SUBJECT: ${{ inputs.subject }}
+        GA_SET: ${{ inputs.fixture-set }}
+        GA_FAIL_ON: ${{ inputs.fail-on }}
+        GA_ACTION: ${{ github.action_path }}
+      run: |
+        args=(--subject "$GA_SUBJECT" --build "$GA_BUILD" --base-build "$GA_BASE" --fail-on "$GA_FAIL_ON" --summary "$GITHUB_STEP_SUMMARY")
+        if [ -n "$GA_SET" ]; then args+=(--fixture-set "$GA_SET"); fi
+        node "$GA_ACTION/tools/maintainer-action.ts" "${args[@]}"
