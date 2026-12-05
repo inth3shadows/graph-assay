@@ -47,7 +47,7 @@ runs:
           if { [ "$major" -eq 22 ] && [ "$minor" -ge 18 ]; } || { [ "$major" -eq 23 ] && [ "$minor" -ge 6 ]; } || [ "$major" -eq 24 ]; then ok=1; fi
         fi
         if [ "$ok" != 1 ]; then
-          msg="graph-assay needs Node >=22.18.0 <23 || >=23.6.0 <25 (package.json engines) on PATH, the Node your workflow builds with; this is ${v:+v$v}${v:-no node on PATH}. Set it up with actions/setup-node before your build."
+          msg="graph-assay needs Node >=22.18.0 <23 || >=23.6.0 <25 (package.json engines) on PATH, the Node your workflow builds with; this is $([ -n "$v" ] && echo "v$v" || echo 'no node on PATH'). Set it up with actions/setup-node before your build."
           echo "maintainer-action: $msg" >&2
           printf '\n**graph-assay: could not compare: %s**\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           exit 2

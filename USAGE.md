@@ -96,9 +96,10 @@ disagree still counts; or a fixture the merge base scored (any verdict) that fai
 request's build and fails again on the rerun, so a build that crashes cannot pass by scoring nothing, and
 one timeout alone fails nothing. FIXED to CHANGED is a regression: FIXED means no wrong edge and every
 right edge, so CHANGED means a right edge was lost. The step exits 2, "could not compare", with the reason
-in the job summary, when an input is bad, a replay did not score the whole set, either build fails to
-index every fixture (a broken build or a Node it cannot load in), or a fixture fails to index on both
-builds; under `fail-on: none` too, since nothing was compared. The summary is written as the run goes, so
+in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
+whole set, or either build fails to index every fixture (a broken build or a Node it cannot load in);
+under `fail-on: none` too, since nothing was compared. A fixture that fails to index on both builds is
+rerun on both; if it fails on both again it is listed as not compared and fails nothing. The summary is written as the run goes, so
 a job that times out still shows the replays that finished.
 
 **Check that the tool's switches really don't matter.** The execution-mode comparison indexes the

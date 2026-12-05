@@ -167,7 +167,7 @@ db.close();`);
       if (ok) { assert.equal(r.status, 0, `${v}: ${r.stderr}`); assert.match(r.stdout, /ran/); }
       else {
         assert.equal(r.status, 2, `${v}: ${r.stdout}${r.stderr}`); assert.doesNotMatch(r.stdout, /ran/);
-        assert.match(r.stderr, new RegExp(`needs Node .*v${v.replace(/\./g, '\\.')}`));
+        assert.match(r.stderr, new RegExp(`needs Node .*; this is v${v.replace(/\./g, '\\.')}\\. Set it up`), 'the version once (R3)');
         assert.match(fs.readFileSync(summary, 'utf8'), /could not compare: .*needs Node/);
       }
     }
@@ -233,10 +233,38 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
       assert.match(r.md, /\| reg \| #7001 \| BROKEN \| ERROR \|/, 'the table is still written');
     }
   });
-  check('F11: a fixture that errors on both builds is exit 2, and is named', () => {
-    const r = sgo({ same: 'E' }, { same: 'E', fix: 'B' }, 'none');
-    assert.equal(r.status, 2, r.stderr + r.md);
-    assert.match(r.md, /could not compare: 1 fixture\(s\) failed to index on both builds: same/);
+  check('R2: a fixture that errors on both builds is rerun on both; erroring again, it is listed and not failed on', () => {
+    for (const failOn of ['none', 'regressions']) {
+      const r = sgo({ same: 'E' }, { same: 'E', fix: 'B' }, failOn);
+      assert.equal(r.status, failOn === 'none' ? 0 : 1, failOn + r.stderr + r.md); // fix: FIXED to BROKEN
+      assert.match(r.md, /- reran 1 fixture\(s\) erroring on both builds on both\n/);
+      assert.match(r.md, /- erroring on both builds, rerun on both and erroring again \(not compared\): 1 \(same\)/);
+      assert.match(r.md, /\| same \| #7003 \| ERROR \| ERROR \| errors on both builds \(not compared\) \|/);
+      assert.doesNotMatch(r.md, /could not compare/);
+    }
+    assert.equal(sgo({ same: 'E' }, { same: 'E' }, 'regressions').status, 0, 'only both-error: passing');
+  });
+  check('R2: a both-error fixture whose rerun scores on the merge base is compared on the rerun', () => {
+    const r = sgo({ same: 'EF' }, { same: 'E' }, 'regressions');
+    assert.equal(r.status, 1, r.stderr + r.md);
+    assert.match(r.md, /\| same \| #7003 \| FIXED \| ERROR \| REGRESSION \(ERROR\)/);
+    const s = sgo({ same: 'EF' }, { same: 'EF' }, 'regressions');
+    assert.equal(s.status, 0, s.stderr + s.md);
+    assert.match(s.md, /\| same \| #7003 \| FIXED \| FIXED \|  \|/);
+  });
+  check('R4: a fixture set with no fixture is exit 2, not a pass over nothing', () => {
+    fs.mkdirSync(path.join(stubbed, 'fixtures/empty/notafixture'), { recursive: true });
+    const summary = path.join(tmp, 'empty.md');
+    const r = spawnSync(process.execPath, [path.join(stubbed, 'tools/maintainer-action.ts'), '--build', planned({}), '--base-build', planned({}), '--fixture-set', 'empty', '--fail-on', 'regressions', '--summary', summary],
+      { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_ISOLATION: 'none' } });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(fs.readFileSync(summary, 'utf8'), /could not compare: fixture set empty holds no fixture/);
+  });
+  check('R1: run through a symlinked action path, the script still runs (no silent exit 0)', () => {
+    const link = path.join(tmp, 'ga-link'); fs.symlinkSync(stubbed, link);
+    const r = go(planned({}), planned({ ok: 'C' }), 'regressions', [], {}, link);
+    assert.equal(r.status, 1, r.stderr + r.md);
+    assert.match(r.md, /REGRESSION \(changed\)/);
   });
   check('F12: under fail-on regressions a fixture the merge base scored BROKEN that errors (twice) on this build fails', () => {
     const r = sgo({ reg: 'B' }, { reg: 'E' }, 'regressions');
@@ -280,10 +308,10 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
   check('F7/F15: the replay process gets an allow-listed environment: no token, key or URL with credentials', () => {
     const envOut = path.join(tmp, 'replay-env.json');
     const leak = { ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'x', ACTIONS_ID_TOKEN_REQUEST_URL: 'x', SSH_PRIVATE_KEY: 'x', DATABASE_URL: 'x', GITHUB_TOKEN: 'x', NPM_AUTH: 'x', MY_PAT: 'x', AWS_SECRET_ACCESS_KEY: 'x', CODEGRAPH_API_TOKEN: 'x' };
-    const r = sgo({}, {}, 'none', { ...leak, GRAPH_ASSAY_TEST_ENVOUT: envOut, CODEGRAPH_KERNEL: '0', LC_ALL: 'C' });
+    const r = sgo({}, {}, 'none', { ...leak, DOCKER_HOST: 'tcp://user:pass@docker.example:2376', GRAPH_ASSAY_TEST_ENVOUT: envOut, CODEGRAPH_KERNEL: '0', LC_ALL: 'C' });
     assert.equal(r.status, 0, r.stderr + r.md);
     const keys: string[] = JSON.parse(fs.readFileSync(envOut, 'utf8'));
-    for (const k of Object.keys(leak)) assert.ok(!keys.includes(k), `${k} reached the replay`);
+    for (const k of [...Object.keys(leak), 'DOCKER_HOST']) assert.ok(!keys.includes(k), `${k} reached the replay`);
     for (const k of ['PATH', 'HOME', 'GRAPH_ASSAY_TEST_ENVOUT', 'GRAPH_ASSAY_ISOLATION', 'CODEGRAPH_KERNEL', 'LC_ALL']) assert.ok(keys.includes(k), `${k} kept`);
   });
   check('F8: a detail from the PR build is rendered as inline code (no link, image or table break)', () => {
