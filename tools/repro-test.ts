@@ -11,6 +11,8 @@ import { PINS_FILE, readPins } from '../lib/pins.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
+import { versionOf } from '../lib/subjects/version.ts';
+import { goSetup } from '../lib/subjects/code-graph-rag.ts';
 const qa=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'cgqa-repro-test-'));let n=0;
 const check=(name,fn)=>{fn();n++;console.log(`ok    ${name}`);};
@@ -292,10 +294,13 @@ try{
  for(const [p,c] of Object.entries(JSON.parse(process.env.CGQA_TEST_GOMODS||'{}'))){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,c);}}`);
  // go: records each call (CGQA_TEST_GOLOG) with the cwd's go.mod and whether the parent directory holds one (a \`replace x => ../\` target), then succeeds.
  shim('go',`const fs=require('node:fs');if(process.env.CGQA_TEST_GOLOG)fs.appendFileSync(process.env.CGQA_TEST_GOLOG,JSON.stringify({argv:process.argv.slice(2),mod:fs.existsSync('go.mod')?fs.readFileSync('go.mod','utf8'):null,sum:fs.existsSync('go.sum'),parentMod:fs.existsSync('../go.mod'),cache:process.env.GOMODCACHE,work:process.env.GOWORK,flags:process.env.GOFLAGS})+'\\n');if(fs.existsSync('go.mod')){const m=fs.readFileSync('go.mod','utf8');if(m.includes('FAIL'))process.exit(1);for(const x of m.matchAll(/=>\\s*(\\.\\S*)/g))if(!fs.existsSync(require('node:path').join(x[1],'go.mod')))process.exit(1);}`);
+ // bash (oracle/run.sh): CGQA_TEST_BUILDLOG records the CGQA_BUILD each run.sh call sees (#162).
  shim('bash',`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);if(args[0]!=='oracle/run.sh')process.exit(9);
- const subject=process.env.CGQA_SUBJECT;const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-'+subject));fs.mkdirSync(work,{recursive:true});
+ const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-'+subject));fs.mkdirSync(work,{recursive:true});
  for(const [name,buckets]of[['out.json',{'ok|calls':1}],['out-missing.json',{'missing|found|go':1}]])fs.writeFileSync(path.join(work,name),JSON.stringify({total:1,buckets,groups:{},sites:[],adapterSha256:'a'.repeat(64),spec:process.env.CGQA_TEST_SPEC}));`);
  shim('node',`const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const a=process.argv.slice(2),script=a[0];
+ // CGQA_TEST_VERSIONS_STDERR: the versions step writes this to stderr first, as Node's ExperimentalWarning does on a host (#162).
+ if(script==='-e'&&process.env.CGQA_TEST_VERSIONS_STDERR)console.error(process.env.CGQA_TEST_VERSIONS_STDERR);
  if(script==='-e'&&process.env.CGQA_TEST_REAL_VERSIONS){const r=cp.spawnSync(process.execPath,a,{stdio:'inherit',env:process.env});process.exit(r.status??1);}
  if(script==='-e'){console.log(JSON.stringify({codegraph:'test',cgr:'test',cbm:'test',crg:'test',tools:{}}));process.exit(0);}
  if(script==='bench/tables.ts'){const r=cp.spawnSync(process.execPath,[path.resolve(script),...a.slice(1)],{stdio:'inherit',env:process.env});process.exit(r.status??1);}
@@ -347,6 +352,59 @@ try{
   {const out=path.join(tmp,'v138-dev');const r=go(['--repo','mux','--subjects','codegraph,code-graph-rag,code-review-graph'],out);assert.equal(r.status,0,r.stdout+r.stderr);
    const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'complete');assert.equal(m.canonical,false);assert.equal(m.versions.codegraph,null);assert.equal(m.versions.cgr,'0.7.180');
    assert.match(m.versionErrors.codegraph,/exit 128.*detected dubious ownership/);assert(!('cgr' in m.versionErrors));assert.match(r.stderr,/warning: no version for codegraph .*detected dubious ownership/);}
+ });
+ check('#162: the versions step parses stdout only, and the version read is of the build run.sh indexes',()=>{
+  const subj=path.join(tmp,'subjects162');const cgr=path.join(subj,'cgr/venv/bin/cgr');write(cgr,`#!${process.execPath}\nconsole.log('cgr 0.7.180');`);fs.chmodSync(cgr,0o755);
+  for(const [rel,v] of [['codebase-memory-mcp/codebase-memory-mcp','codebase-memory-mcp 0.6.8'],['code-review-graph/venv/bin/code-review-graph','code-review-graph 2.4.0']]){const f=path.join(subj,rel);write(f,`#!${process.execPath}\nconsole.log('${v}');`);fs.chmodSync(f,0o755);}
+  const buildLog=path.join(tmp,'builds162.jsonl');
+  // A host run: no NODE_NO_WARNINGS (the real adapters' import warns on Node 22), a warning on stderr, and CGQA_BUILD left in the environment.
+  const env={...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_REAL_VERSIONS:'1',CGQA_SUBJECTS:subj,CODEGRAPH_BUILD:'/opt/codegraph/dist/bin/codegraph.js',
+   NODE_NO_WARNINGS:undefined,CGQA_TEST_VERSIONS_STDERR:'(node:1) ExperimentalWarning: SQLite is an experimental feature and might change at any time',
+   CGQA_BUILD:path.join(tmp,'some-other-build'),CGQA_TEST_BUILDLOG:buildLog};
+  const out=path.join(tmp,'v162');const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',out],{cwd:context,encoding:'utf8',env});
+  const m=read(path.join(out,'manifest.json'));
+  assert.equal(r.status,0,`${m.error}\n${r.stdout}${r.stderr}`);assert.equal(m.status,'complete');
+  assert.deepEqual([m.versions.codegraph,m.versions.cgr,m.versions.cbm,m.versions.crg],['a'.repeat(40),'0.7.180','0.6.8','2.4.0']);
+  assert.match(fs.readFileSync(path.join(out,'logs/versions.log'),'utf8'),/ExperimentalWarning/,'stderr is kept in the step\'s log');
+  // PR #164 F5: the step's echoed line is its output (the versions JSON), not stderr's last line; F4: the dropped CGQA_BUILD is named.
+  assert.match(r.stdout,/repro: versions\n\{.*"cgr":"0\.7\.180"/);assert.doesNotMatch(r.stdout,/ExperimentalWarning/);
+  assert.match(r.stderr,/warning: CGQA_BUILD \(\S*some-other-build\) is ignored/);
+  // run.sh indexes ${CGQA_BUILD:-default}; versions, T1 and T3 read the default build, so the run never hands run.sh another one.
+  const seen=fs.readFileSync(buildLog,'utf8').trim().split('\n').map((l)=>JSON.parse(l));
+  assert.equal(seen.length,4,'one run.sh call per canonical subject');assert.deepEqual(seen.filter((x)=>x.build!==null),[],'run.sh is given no CGQA_BUILD');
+  // CGQA_CGR_GO_FRONTEND=treesitter: code-graph-rag runs no Go toolchain, so an unreadable CGQA_CGR_GO does not fail a canonical run; the reason is kept as a note (PR #164 F3).
+  // Exactly `treesitter`, as code-graph-rag matches it: `TreeSitter` is its default (auto, which runs Go), so that still fails (PR #164 F1).
+  const nogo=path.join(tmp,'nogo162');fs.mkdirSync(nogo,{recursive:true});
+  const ts=(frontend:string,name:string)=>{const o=path.join(tmp,name);const t=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',o],{cwd:context,encoding:'utf8',env:{...env,CGQA_TEST_BUILDLOG:undefined,CGQA_CGR_GO:nogo,CGQA_CGR_GO_FRONTEND:frontend}});return{t,m:read(path.join(o,'manifest.json'))};};
+  {const {t,m}=ts('treesitter','v162-ts');assert.equal(t.status,0,`${m.error}\n${t.stdout}${t.stderr}`);assert.equal(m.versionErrors,undefined);assert.equal(m.versions.cgrGoFrontend,'treesitter');
+   assert.match(m.versionNotes?.cgrGo??'',/bin\/go version: .*ENOENT.*unused: CGQA_CGR_GO_FRONTEND=treesitter/);}
+  {const {t,m}=ts('TreeSitter','v162-ts-case');assert.notEqual(t.status,0,t.stdout+t.stderr);assert.match(m.error,/no version for cgrGo \(.*ENOENT/);}
+  // PR #164 F2: with exactly `treesitter`, the adapter puts no Go on PATH and mounts none, so a missing CGQA_CGR_GO cannot fail the index either.
+  {const saved={go:process.env.CGQA_CGR_GO,cache:process.env.CGQA_CGR_GOMODCACHE,fe:process.env.CGQA_CGR_GO_FRONTEND};
+   try{process.env.CGQA_CGR_GO='/nonexistent-162/go';process.env.CGQA_CGR_GOMODCACHE='/nonexistent-162/mod';
+    process.env.CGQA_CGR_GO_FRONTEND='treesitter';assert.deepEqual(goSetup('/h'),{path:'',env:{GO_FRONTEND:'treesitter'},ro:[]});
+    process.env.CGQA_CGR_GO_FRONTEND='TreeSitter';const g=goSetup('/h');assert.equal(g.path,'/nonexistent-162/go/bin:');assert.deepEqual(g.ro,['/nonexistent-162/go','/nonexistent-162/mod']);
+   }finally{for(const [k,v] of [['CGQA_CGR_GO',saved.go],['CGQA_CGR_GOMODCACHE',saved.cache],['CGQA_CGR_GO_FRONTEND',saved.fe]] as [string,string|undefined][]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}}
+ });
+ check('#162: versionOf keeps a long message\'s headline and last two lines, falls back to stdout, and names a missing interpreter',()=>{
+  // more than three non-blank lines: the first and the last two, not the last three
+  assert.equal(versionOf({status:1,stderr:'fatal: first\n\nsecond\nthird\nfourth\nfifth\n'},'t').error,'t: exit 1: fatal: first | fourth | fifth');
+  assert.equal(versionOf({status:1,stderr:'a\nb\nc'},'t').error,'t: exit 1: a | b | c');
+  // the error on stdout only (stderr empty or blank); stderr wins when it has one
+  assert.equal(versionOf({status:2,stdout:'Usage: x\nError: no such option --version\n',stderr:' \n'},'t').error,'t: exit 2: Usage: x | Error: no such option --version');
+  assert.equal(versionOf({status:2,stdout:'out',stderr:'err'},'t').error,'t: exit 2: err');
+  assert.equal(versionOf({status:2,stdout:'',stderr:''},'t').error,'t: exit 2');
+  // a script whose interpreter is gone (a removed venv): ENOENT names the interpreter, not the script that exists
+  const script=path.join(tmp,'novenv/bin/tool');write(script,'#!/nonexistent-162/venv/bin/python3 -u\nprint(1)\n');fs.chmodSync(script,0o755);
+  assert.match(versionOf(spawnSync(script,['--version'],{encoding:'utf8'}),`${script} --version`).error??'',/--version: its interpreter \/nonexistent-162\/venv\/bin\/python3 is missing \(.*ENOENT\)/);
+  const gone=path.join(tmp,'novenv/bin/absent');
+  assert.doesNotMatch(versionOf(spawnSync(gone,['--version'],{encoding:'utf8'}),`${gone} --version`).error??'',/interpreter/,'a script that does not exist is still reported as itself');
+  // PR #164 F6: an interpreter that is a link to a removed file is named as such; an interpreter that exists is never blamed (here the ENOENT is a missing cwd)
+  const link=path.join(tmp,'novenv/bin/python3');fs.symlinkSync('/nonexistent-162/python3.12',link);const viaLink=path.join(tmp,'novenv/bin/tool2');write(viaLink,`#!${link}\nprint(1)\n`);fs.chmodSync(viaLink,0o755);
+  assert.match(versionOf(spawnSync(viaLink,['--version'],{encoding:'utf8'}),'t').error??'',/its interpreter \S*novenv\/bin\/python3 is a link to a missing file \(.*ENOENT\)/);
+  const ok=path.join(tmp,'novenv/bin/ok');write(ok,`#!${process.execPath}\nconsole.log(1)\n`);fs.chmodSync(ok,0o755);
+  const r6=spawnSync(ok,['--version'],{encoding:'utf8',cwd:path.join(tmp,'no-such-cwd')});assert.equal((r6.error as NodeJS.ErrnoException)?.code,'ENOENT');
+  assert.doesNotMatch(versionOf(r6,'t').error??'',/interpreter/,'an interpreter that exists is not blamed');
  });
  check('a held-out publish run fetches, sets up and tables the held-out split, never dev',()=>{
   // The split reaches the fetch, the npm setup (got's lock) and bench/tables.ts --split (#53 review M2, H1).

@@ -27,14 +27,15 @@ export const defaultBuild = () => path.join(config.subjects, 'cgr/venv/bin/cgr')
  * checker's modules and each Go repository's (tools/repro.ts fills it): the tool indexes offline.
  * Both unset: no Go on PATH, the tree-sitter fallback (every run before this was added). One set
  * without the other is refused. CGQA_CGR_GO_FRONTEND, when set, is passed as GO_FRONTEND (`treesitter`
- * reproduces the fallback with the toolchain installed).
+ * reproduces the fallback with the toolchain installed). code-graph-rag matches that value exactly (`TreeSitter` is its
+ * default, auto): with exactly `treesitter` no Go is put on PATH or mounted, so the toolchain is neither run nor required (#162).
  */
 export function goSetup(h: string) {
   const go = process.env.CGQA_CGR_GO || null; const cache = process.env.CGQA_CGR_GOMODCACHE || null;
   if (Boolean(go) !== Boolean(cache)) throw new Error('code-graph-rag: set both CGQA_CGR_GO and CGQA_CGR_GOMODCACHE, or neither');
   const env: Record<string, string> = {};
   if (process.env.CGQA_CGR_GO_FRONTEND) env.GO_FRONTEND = process.env.CGQA_CGR_GO_FRONTEND;
-  if (!go) return { path: '', env, ro: [] as string[] };
+  if (!go || process.env.CGQA_CGR_GO_FRONTEND === 'treesitter') return { path: '', env, ro: [] as string[] };
   Object.assign(env, { GOMODCACHE: cache, GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local', GOCACHE: path.join(h, 'gocache') });
   return { path: `${path.join(go, 'bin')}:`, env, ro: [go, cache] };
 }
