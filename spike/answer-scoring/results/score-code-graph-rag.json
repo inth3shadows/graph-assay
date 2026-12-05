@@ -1,0 +1,6441 @@
+{
+ "tool": "code-graph-rag",
+ "version": "0.5.0",
+ "rows": [
+  {
+   "id": "q001",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "_build_raw",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "build_response",
+      "file": "tests/test_requests.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q001",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "_build_raw",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q006",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "send",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0.5,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 1,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0.5,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q006",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "send",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.5,
+    "recallAtK": 0.5
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "build_response",
+      "file": "tests/test_requests.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q008",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "merge_environment_settings",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q008",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "merge_environment_settings",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 5,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q011",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "get",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0,
+    "recallAtK": 0
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q011",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "get",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": false,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q013",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "should_strip_auth",
+   "oracle": 6,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 10,
+   "shown": 6,
+   "total": 6,
+   "targetOk": true,
+   "answer": {
+    "size": 6,
+    "unmapped": 0,
+    "tp": 6,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 6,
+    "tp": 6,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q013",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "should_strip_auth",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "get",
+      "file": "src/requests/api.py",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q014",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "prepare",
+   "oracle": 6,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 16,
+   "shown": 16,
+   "total": 16,
+   "targetOk": true,
+   "answer": {
+    "size": 16,
+    "unmapped": 0,
+    "tp": 6,
+    "fp": 10,
+    "unaligned": 0,
+    "precision": 0.375,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 6,
+    "tp": 6,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "test_request_url_handles_leading_path_separators",
+      "file": "tests/test_adapters.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_params_bytes_are_encoded",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_path_is_not_double_encoded",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_prepare_body_position_non_stream",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_rewind_body",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_rewind_body_failed_seek",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_rewind_body_failed_tell",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_rewind_body_no_seek",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_rewind_partially_read_body",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_whitespaces_are_removed_from_url",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q014",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "prepare",
+   "oracle": 7,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 7,
+   "shown": 7,
+   "total": 7,
+   "targetOk": true,
+   "answer": {
+    "size": 7,
+    "unmapped": 0,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 7,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q015",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "consume_socket_content",
+   "oracle": 11,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 40,
+   "shown": 22,
+   "total": 22,
+   "targetOk": true,
+   "answer": {
+    "size": 19,
+    "unmapped": 0,
+    "tp": 11,
+    "fp": 8,
+    "unaligned": 0,
+    "precision": 0.5789473684210527,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 19,
+    "tp": 11,
+    "fp": 8,
+    "unaligned": 0,
+    "precision": 0.5789473684210527,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q015",
+   "repo": "requests",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "consume_socket_content",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q020",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "get",
+   "oracle": 69,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 94,
+   "shown": 74,
+   "total": 74,
+   "targetOk": true,
+   "answer": {
+    "size": 74,
+    "unmapped": 0,
+    "tp": 69,
+    "fp": 5,
+    "unaligned": 0,
+    "precision": 0.9324324324324325,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 69,
+    "tp": 69,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "handle_401",
+      "file": "src/requests/auth.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "links",
+      "file": "src/requests/models.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "should_strip_auth",
+      "file": "src/requests/sessions.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_status_code_425",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_request_with_bytestring_host",
+      "file": "tests/test_requests.py",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q020",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "get",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q021",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "get",
+   "oracle": 29,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 18,
+   "shown": 14,
+   "total": 14,
+   "targetOk": true,
+   "answer": {
+    "size": 14,
+    "unmapped": 0,
+    "tp": 14,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.4827586206896552,
+    "recallAtK": 0.4827586206896552
+   },
+   "stored": {
+    "size": 14,
+    "tp": 14,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.4827586206896552
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q021",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "get",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q023",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "prepare",
+   "oracle": 49,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 30,
+   "shown": 30,
+   "total": 30,
+   "targetOk": true,
+   "answer": {
+    "size": 30,
+    "unmapped": 0,
+    "tp": 30,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6122448979591837,
+    "recallAtK": 0.6122448979591837
+   },
+   "stored": {
+    "size": 30,
+    "tp": 30,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6122448979591837
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q023",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "prepare",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q024",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "post",
+   "oracle": 22,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 31,
+   "shown": 22,
+   "total": 22,
+   "targetOk": true,
+   "answer": {
+    "size": 22,
+    "unmapped": 0,
+    "tp": 22,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 22,
+    "tp": 22,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q024",
+   "repo": "requests",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "post",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q002",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "_resolve_pager_command",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q002",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "_resolve_pager_command",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q003",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "_is_file_like",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q003",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "_is_file_like",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q004",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "complete",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "shell_complete",
+      "file": "src/click/shell_completion.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q004",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "complete",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 11,
+   "shown": 11,
+   "total": 11,
+   "targetOk": true,
+   "answer": {
+    "size": 11,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 8,
+    "unaligned": 0,
+    "precision": 0.2727272727272727,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 9,
+    "tp": 3,
+    "fp": 6,
+    "unaligned": 0,
+    "precision": 0.3333333333333333,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "format_completion",
+      "file": "src/click/shell_completion.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "get_completion_args",
+      "file": "src/click/shell_completion.py",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q005",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "_wrap_io_open",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q005",
+   "repo": "click",
+   "lang": "python",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "_wrap_io_open",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "open",
+      "file": "examples/termui/termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q007",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "close",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 3,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q007",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "close",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q009",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "format_bar",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "format_progress_line",
+      "file": "src/click/_termui_impl.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_progressbar_format_bar",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q009",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "format_bar",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 2,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "pct",
+      "file": "src/click/_termui_impl.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "time_per_iteration",
+      "file": "src/click/_termui_impl.py",
+      "oracle": false,
+      "guessedEdge": false
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q010",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "collect_usage_pieces",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.5
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "format_usage",
+      "file": "src/click/core.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q010",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "collect_usage_pieces",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q012",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "_describe_range",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6666666666666666
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "get_help_extra",
+      "file": "src/click/core.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q012",
+   "repo": "click",
+   "lang": "python",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "_describe_range",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q016",
+   "repo": "click",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "convert_type",
+   "oracle": 10,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 10,
+   "shown": 10,
+   "total": 10,
+   "targetOk": true,
+   "answer": {
+    "size": 10,
+    "unmapped": 0,
+    "tp": 10,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 10,
+    "tp": 10,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q016",
+   "repo": "click",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "convert_type",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 3,
+   "total": 3,
+   "targetOk": false,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 3,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "FuncParamType",
+      "file": "src/click/types.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "Tuple",
+      "file": "src/click/types.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "_guess_type",
+      "file": "src/click/types.py",
+      "oracle": false,
+      "guessedEdge": false
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q017",
+   "repo": "click",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "prompt",
+   "oracle": 12,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 28,
+   "shown": 13,
+   "total": 13,
+   "targetOk": true,
+   "answer": {
+    "size": 13,
+    "unmapped": 0,
+    "tp": 11,
+    "fp": 2,
+    "unaligned": 0,
+    "precision": 0.8461538461538461,
+    "recall": 0.9166666666666666,
+    "recallAtK": 0.9166666666666666
+   },
+   "stored": {
+    "size": 10,
+    "tp": 9,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0.9,
+    "recall": 0.75
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "test_hide_input_value_never_leaks_when_err_true",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_echo_writing_to_standard_error",
+      "file": "tests/test_utils/test_echo.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q017",
+   "repo": "click",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "prompt",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 11,
+   "shown": 7,
+   "total": 7,
+   "targetOk": false,
+   "answer": {
+    "size": 7,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 7,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "_build_prompt",
+      "file": "src/click/termui.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "_mask_hidden_input",
+      "file": "src/click/termui.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "_readline_prompt",
+      "file": "src/click/termui.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "prompt_func",
+      "file": "src/click/termui.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "convert_type",
+      "file": "src/click/types.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "echo",
+      "file": "src/click/utils.py",
+      "oracle": false,
+      "guessedEdge": false
+     },
+     {
+      "sym": "to_float",
+      "file": "tests/typing/typing_prompt.py",
+      "oracle": false,
+      "guessedEdge": false
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q018",
+   "repo": "click",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "get_pager_file",
+   "oracle": 12,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0,
+    "recallAtK": 0
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q018",
+   "repo": "click",
+   "lang": "python",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "get_pager_file",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q019",
+   "repo": "click",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "_get_words",
+   "oracle": 23,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 69,
+   "shown": 23,
+   "total": 23,
+   "targetOk": true,
+   "answer": {
+    "size": 23,
+    "unmapped": 0,
+    "tp": 23,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 23,
+    "tp": 23,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q019",
+   "repo": "click",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "_get_words",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q022",
+   "repo": "click",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "echo",
+   "oracle": 342,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 745,
+   "shown": 569,
+   "total": 569,
+   "targetOk": true,
+   "answer": {
+    "size": 566,
+    "unmapped": 0,
+    "tp": 342,
+    "fp": 224,
+    "unaligned": 0,
+    "precision": 0.6042402826855123,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 547,
+    "tp": 332,
+    "fp": 215,
+    "unaligned": 0,
+    "precision": 0.6069469835466179,
+    "recall": 0.9707602339181286
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "_write_pager_from_multiple_sites",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_file_prompt_default_format",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_flag_value_prompt",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_hide_input_confirmation_prompt_mismatch_unaffected",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_hide_input_error_message",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_hide_input_value_never_leaks_when_err_true",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_progressbar_item_show_func",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_progressbar_update_with_item_show_func",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_prompt_required_with_required",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cli",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "test_string_show_default_in_prompt",
+      "file": "tests/test_termui.py",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "cmd",
+      "file": "tests/test_termui.py",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q022",
+   "repo": "click",
+   "lang": "python",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "echo",
+   "oracle": 6,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 4,
+   "shown": 4,
+   "total": 4,
+   "targetOk": true,
+   "answer": {
+    "size": 4,
+    "unmapped": 0,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6666666666666666,
+    "recallAtK": 0.6666666666666666
+   },
+   "stored": {
+    "size": 4,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6666666666666666
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q025",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "Match",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0,
+    "recallAtK": 0
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q025",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "Match",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q026",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "extractVars",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q026",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "extractVars",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q027",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "testMethods",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q027",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "testMethods",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "GetMethods",
+      "file": "route.go",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q028",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "copyRouteRegexp",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q028",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "copyRouteRegexp",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q029",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "Metadata",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q029",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "Metadata",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q030",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "OmitRouterFromContext",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q030",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "OmitRouterFromContext",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q031",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "HandlerFunc",
+   "oracle": 4,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 6,
+   "shown": 4,
+   "total": 4,
+   "targetOk": true,
+   "answer": {
+    "size": 4,
+    "unmapped": 0,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 4,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q031",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "HandlerFunc",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q032",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "newRouteRegexp",
+   "oracle": 4,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 4,
+   "shown": 4,
+   "total": 4,
+   "targetOk": true,
+   "answer": {
+    "size": 4,
+    "unmapped": 0,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 4,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q032",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "newRouteRegexp",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6666666666666666,
+    "recallAtK": 0.6666666666666666
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6666666666666666
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q033",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "newRequestHost",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 8,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q033",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "newRequestHost",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "url",
+      "file": "regexp.go",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q034",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "addRegexpMatcher",
+   "oracle": 4,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 4,
+   "shown": 4,
+   "total": 4,
+   "targetOk": true,
+   "answer": {
+    "size": 4,
+    "unmapped": 0,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 4,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q034",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "addRegexpMatcher",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 5,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 3,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q035",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "walk",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q035",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "walk",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q036",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "mapFromPairsToString",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q036",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "mapFromPairsToString",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q037",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "Queries",
+   "oracle": 9,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 12,
+   "shown": 7,
+   "total": 7,
+   "targetOk": true,
+   "answer": {
+    "size": 7,
+    "unmapped": 0,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.7777777777777778,
+    "recallAtK": 0.7777777777777778
+   },
+   "stored": {
+    "size": 7,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.7777777777777778
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q037",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "Queries",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q038",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "testRoute",
+   "oracle": 13,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 13,
+   "shown": 13,
+   "total": 13,
+   "targetOk": true,
+   "answer": {
+    "size": 13,
+    "unmapped": 0,
+    "tp": 13,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 13,
+    "tp": 13,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q038",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "testRoute",
+   "oracle": 7,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 25,
+   "shown": 10,
+   "total": 10,
+   "targetOk": true,
+   "answer": {
+    "size": 10,
+    "unmapped": 0,
+    "tp": 6,
+    "fp": 4,
+    "unaligned": 0,
+    "precision": 0.6,
+    "recall": 0.8571428571428571,
+    "recallAtK": 0.8571428571428571
+   },
+   "stored": {
+    "size": 4,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.5714285714285714
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "Host",
+      "file": "mux.go",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "Match",
+      "file": "mux.go",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "Path",
+      "file": "mux.go",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "Vars",
+      "file": "mux.go",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "URL",
+      "file": "route.go",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "URLPath",
+      "file": "route.go",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q039",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "PathPrefix",
+   "oracle": 7,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 5,
+   "shown": 4,
+   "total": 4,
+   "targetOk": true,
+   "answer": {
+    "size": 4,
+    "unmapped": 0,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.5714285714285714,
+    "recallAtK": 0.5714285714285714
+   },
+   "stored": {
+    "size": 4,
+    "tp": 4,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.5714285714285714
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q039",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "PathPrefix",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q040",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "Walk",
+   "oracle": 6,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 6,
+   "shown": 6,
+   "total": 6,
+   "targetOk": true,
+   "answer": {
+    "size": 6,
+    "unmapped": 0,
+    "tp": 6,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 6,
+    "tp": 6,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q040",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "Walk",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q041",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "PathPrefix",
+   "oracle": 17,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 26,
+   "shown": 16,
+   "total": 16,
+   "targetOk": true,
+   "answer": {
+    "size": 16,
+    "unmapped": 0,
+    "tp": 16,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.9411764705882353,
+    "recallAtK": 0.9411764705882353
+   },
+   "stored": {
+    "size": 13,
+    "tp": 13,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.7647058823529411
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "TestCORSMethodMiddlewareSubrouter",
+      "file": "middleware_test.go",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "TestWalkNested",
+      "file": "mux_test.go",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "TestWalkSubrouters",
+      "file": "mux_test.go",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q041",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "PathPrefix",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q042",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "Name",
+   "oracle": 10,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 15,
+   "shown": 9,
+   "total": 9,
+   "targetOk": true,
+   "answer": {
+    "size": 9,
+    "unmapped": 0,
+    "tp": 9,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.9,
+    "recallAtK": 0.9
+   },
+   "stored": {
+    "size": 9,
+    "tp": 9,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.9
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q042",
+   "repo": "mux",
+   "lang": "go",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "Name",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q043",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "NewRoute",
+   "oracle": 24,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 48,
+   "shown": 24,
+   "total": 24,
+   "targetOk": true,
+   "answer": {
+    "size": 24,
+    "unmapped": 0,
+    "tp": 24,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 24,
+    "tp": 24,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q043",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "NewRoute",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q044",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "newRequest",
+   "oracle": 34,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 180,
+   "shown": 34,
+   "total": 34,
+   "targetOk": true,
+   "answer": {
+    "size": 34,
+    "unmapped": 0,
+    "tp": 34,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 34,
+    "tp": 34,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q044",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "newRequest",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 2,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "Write",
+      "file": "mux_test.go",
+      "oracle": false,
+      "guessedEdge": true
+     },
+     {
+      "sym": "url",
+      "file": "regexp.go",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q045",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "Subrouter",
+   "oracle": 26,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 43,
+   "shown": 23,
+   "total": 23,
+   "targetOk": true,
+   "answer": {
+    "size": 23,
+    "unmapped": 0,
+    "tp": 23,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.8846153846153846,
+    "recallAtK": 0.8846153846153846
+   },
+   "stored": {
+    "size": 22,
+    "tp": 22,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.8461538461538461
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "TestWalkNested",
+      "file": "mux_test.go",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q045",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "Subrouter",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q046",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "Path",
+   "oracle": 22,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 23,
+   "shown": 15,
+   "total": 15,
+   "targetOk": true,
+   "answer": {
+    "size": 15,
+    "unmapped": 0,
+    "tp": 15,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6818181818181818,
+    "recallAtK": 0.6818181818181818
+   },
+   "stored": {
+    "size": 15,
+    "tp": 15,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6818181818181818
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q046",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "Path",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q047",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "NewRecorder",
+   "oracle": 25,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 35,
+   "shown": 25,
+   "total": 25,
+   "targetOk": true,
+   "answer": {
+    "size": 25,
+    "unmapped": 0,
+    "tp": 25,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 25,
+    "tp": 25,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q047",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "NewRecorder",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q048",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "Methods",
+   "oracle": 22,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 26,
+   "shown": 15,
+   "total": 15,
+   "targetOk": true,
+   "answer": {
+    "size": 15,
+    "unmapped": 0,
+    "tp": 15,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6818181818181818,
+    "recallAtK": 0.6818181818181818
+   },
+   "stored": {
+    "size": 15,
+    "tp": 15,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.6818181818181818
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q048",
+   "repo": "mux",
+   "lang": "go",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "Methods",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q049",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "#shouldThrowHttpErrors",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q049",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "#shouldThrowHttpErrors",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q050",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "cloneInitHookOptions",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q050",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "cloneInitHookOptions",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 4,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 3,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q051",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "#limitResponseSize",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q051",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "#limitResponseSize",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 3,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q052",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "#raceBodyRead",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q052",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "#raceBodyRead",
+   "oracle": 8,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 16,
+   "shown": 10,
+   "total": 10,
+   "targetOk": true,
+   "answer": {
+    "size": 8,
+    "unmapped": 2,
+    "tp": 8,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 8,
+    "tp": 8,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q053",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "#getResponseData",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q053",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "#getResponseData",
+   "oracle": 9,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 11,
+   "shown": 9,
+   "total": 9,
+   "targetOk": true,
+   "answer": {
+    "size": 7,
+    "unmapped": 2,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 0.7777777777777778,
+    "recallAtK": 0.7777777777777778
+   },
+   "stored": {
+    "size": 9,
+    "tp": 9,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": [
+     {
+      "sym": "TimeoutError",
+      "file": "source/errors/TimeoutError.ts",
+      "oracle": true
+     },
+     {
+      "sym": "#throwIfTotalTimeoutExhausted",
+      "file": "source/core/Ky.ts",
+      "oracle": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "q054",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "#calculateDelay",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 5,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q054",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "#calculateDelay",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0.5,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "retryDelay",
+      "file": "test/hooks.ts",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q055",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "#getEffectiveTimeout",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q055",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "#getEffectiveTimeout",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0.6666666666666666,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "timeout",
+      "file": "source/utils/timeout.ts",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q056",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "#getNormalizedOptions",
+   "oracle": 5,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 5,
+   "shown": 5,
+   "total": 5,
+   "targetOk": true,
+   "answer": {
+    "size": 5,
+    "unmapped": 0,
+    "tp": 5,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 5,
+    "tp": 5,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q056",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "#getNormalizedOptions",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q057",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "#parseJson",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 3,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 3,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q057",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "#parseJson",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "parseJson",
+      "file": "test/main.ts",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q058",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "isHTTPError",
+   "oracle": 5,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 23,
+   "shown": 7,
+   "total": 7,
+   "targetOk": true,
+   "answer": {
+    "size": 6,
+    "unmapped": 0,
+    "tp": 5,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0.8333333333333334,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 5,
+    "tp": 5,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "file:test/type-guards.ts",
+      "file": "test/type-guards.ts",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q058",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "isHTTPError",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q059",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "#setResponseRequest",
+   "oracle": 5,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 6,
+   "shown": 5,
+   "total": 5,
+   "targetOk": true,
+   "answer": {
+    "size": 5,
+    "unmapped": 0,
+    "tp": 5,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 5,
+    "tp": 5,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q059",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "#setResponseRequest",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q060",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "#throwIfTotalTimeoutExhausted",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 4,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 3,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q060",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "#throwIfTotalTimeoutExhausted",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 2,
+   "total": 2,
+   "targetOk": true,
+   "answer": {
+    "size": 2,
+    "unmapped": 0,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 2,
+    "tp": 2,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q061",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "isNetworkError",
+   "oracle": 6,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 32,
+   "shown": 7,
+   "total": 7,
+   "targetOk": true,
+   "answer": {
+    "size": 7,
+    "unmapped": 0,
+    "tp": 6,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0.8571428571428571,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 6,
+    "tp": 6,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "file:test/type-guards.ts",
+      "file": "test/type-guards.ts",
+      "oracle": false,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q061",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "isNetworkError",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q062",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "#getResponseRequest",
+   "oracle": 7,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 8,
+   "shown": 7,
+   "total": 7,
+   "targetOk": true,
+   "answer": {
+    "size": 7,
+    "unmapped": 0,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 7,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q062",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "#getResponseRequest",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q063",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "6-20",
+   "dirn": "callers",
+   "name": "#getRemainingTotalTimeout",
+   "oracle": 7,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 11,
+   "shown": 7,
+   "total": 7,
+   "targetOk": true,
+   "answer": {
+    "size": 7,
+    "unmapped": 0,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 7,
+    "tp": 7,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q063",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": "6-20",
+   "dirn": "callees",
+   "name": "#getRemainingTotalTimeout",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q064",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": ">20",
+   "dirn": "callers",
+   "name": "createHttpTestServer",
+   "oracle": 30,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 481,
+   "shown": 30,
+   "total": 30,
+   "targetOk": true,
+   "answer": {
+    "size": 30,
+    "unmapped": 0,
+    "tp": 30,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 30,
+    "tp": 30,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q064",
+   "repo": "ky",
+   "lang": "typescript",
+   "bin": ">20",
+   "dirn": "callees",
+   "name": "createHttpTestServer",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 1,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q065",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "createETagGenerator",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q065",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "createETagGenerator",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q066",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "supportsRegexp",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q066",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "supportsRegexp",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q067",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "getExpectedClientAddress",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 2,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q067",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "getExpectedClientAddress",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q068",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "shouldContainInBody",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q068",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "shouldContainInBody",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q069",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "createApp",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 19,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q069",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "createApp",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 1,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q070",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callers",
+   "name": "createApp",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 40,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q070",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "1",
+   "dirn": "callees",
+   "name": "createApp",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": true,
+   "truncated": false,
+   "rows": 3,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 3,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q071",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "shouldSkipQuery",
+   "oracle": 3,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 4,
+   "shown": 3,
+   "total": 3,
+   "targetOk": true,
+   "answer": {
+    "size": 3,
+    "unmapped": 0,
+    "tp": 3,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [
+     {
+      "sym": "file:test/app.router.js",
+      "file": "test/app.router.js",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "file:test/req.fresh.js",
+      "file": "test/req.fresh.js",
+      "oracle": true,
+      "guessedEdge": true
+     },
+     {
+      "sym": "file:test/res.send.js",
+      "file": "test/res.send.js",
+      "oracle": true,
+      "guessedEdge": true
+     }
+    ],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q071",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "shouldSkipQuery",
+   "oracle": 1,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 1,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1,
+    "recallAtK": 1
+   },
+   "stored": {
+    "size": 1,
+    "tp": 1,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": 1,
+    "recall": 1
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q072",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "2-5",
+   "dirn": "callers",
+   "name": "createApplication",
+   "oracle": 2,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 0,
+   "shown": 0,
+   "total": 0,
+   "targetOk": true,
+   "answer": {
+    "size": 0,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0,
+    "recallAtK": 0
+   },
+   "stored": {
+    "size": 0,
+    "tp": 0,
+    "fp": 0,
+    "unaligned": 0,
+    "precision": null,
+    "recall": 0
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  },
+  {
+   "id": "q072",
+   "repo": "express",
+   "lang": "javascript",
+   "bin": "2-5",
+   "dirn": "callees",
+   "name": "createApplication",
+   "oracle": 0,
+   "oracleDrift": false,
+   "error": null,
+   "stable": null,
+   "calls": 2,
+   "ambiguous": false,
+   "truncated": false,
+   "rows": 4,
+   "shown": 1,
+   "total": 1,
+   "targetOk": true,
+   "answer": {
+    "size": 1,
+    "unmapped": 0,
+    "tp": 0,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null,
+    "recallAtK": null
+   },
+   "stored": {
+    "size": 1,
+    "tp": 0,
+    "fp": 1,
+    "unaligned": 0,
+    "precision": 0,
+    "recall": null
+   },
+   "diff": {
+    "answerOnly": [],
+    "storedOnly": []
+   }
+  }
+ ]
+}

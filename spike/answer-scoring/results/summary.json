@@ -1,0 +1,142 @@
+{
+ "codegraph": {
+  "version": "f72c9d2efb14454ff4f9fd7b8460abd82f19a287",
+  "cats": {
+   "questions": 144,
+   "errors": 0,
+   "notFound": 0,
+   "unstable": 0,
+   "stabilityChecked": 144,
+   "ambiguous": 8,
+   "wrongTarget": 0,
+   "targetUnknown": 0,
+   "truncated": 11,
+   "extraCalls": 0,
+   "sameAsStored": 98,
+   "answerOnly": {
+    "total": 65,
+    "guessedRight": 0,
+    "guessedWrongOrSilent": 1,
+    "notGuessedRight": 0,
+    "notGuessedOther": 64
+   },
+   "storedOnly": {
+    "total": 495,
+    "inOracle": 415,
+    "byTruncation": 491,
+    "byError": 0,
+    "byWrongTarget": 0,
+    "inTestFiles": 0,
+    "other": 4
+   },
+   "unmappedAnswerItems": 8,
+   "nonCallAnswerItems": 46,
+   "unalignedAnswerItems": 41
+  }
+ },
+ "code-graph-rag": {
+  "version": "0.5.0",
+  "cats": {
+   "questions": 144,
+   "errors": 0,
+   "notFound": 0,
+   "unstable": 0,
+   "stabilityChecked": 0,
+   "ambiguous": 42,
+   "wrongTarget": 3,
+   "targetUnknown": 0,
+   "truncated": 0,
+   "extraCalls": 144,
+   "sameAsStored": 115,
+   "answerOnly": {
+    "total": 82,
+    "guessedRight": 29,
+    "guessedWrongOrSilent": 41,
+    "notGuessedRight": 0,
+    "notGuessedOther": 12
+   },
+   "storedOnly": {
+    "total": 2,
+    "inOracle": 2,
+    "byTruncation": 0,
+    "byError": 0,
+    "byWrongTarget": 0,
+    "inTestFiles": 0,
+    "other": 2
+   },
+   "unmappedAnswerItems": 10,
+   "nonCallAnswerItems": 0,
+   "unalignedAnswerItems": 10
+  }
+ },
+ "codebase-memory-mcp": {
+  "version": "0.12.1",
+  "cats": {
+   "questions": 144,
+   "errors": 0,
+   "notFound": 0,
+   "unstable": 0,
+   "stabilityChecked": 0,
+   "ambiguous": 24,
+   "wrongTarget": 13,
+   "targetUnknown": 8,
+   "truncated": 0,
+   "extraCalls": 24,
+   "sameAsStored": 94,
+   "answerOnly": {
+    "total": 74,
+    "guessedRight": 40,
+    "guessedWrongOrSilent": 5,
+    "notGuessedRight": 7,
+    "notGuessedOther": 22
+   },
+   "storedOnly": {
+    "total": 237,
+    "inOracle": 216,
+    "byTruncation": 0,
+    "byError": 0,
+    "byWrongTarget": 0,
+    "inTestFiles": 237,
+    "other": 0
+   },
+   "unmappedAnswerItems": 5,
+   "nonCallAnswerItems": 0,
+   "unalignedAnswerItems": 27
+  }
+ },
+ "code-review-graph": {
+  "version": "2.4.0",
+  "cats": {
+   "questions": 144,
+   "errors": 20,
+   "notFound": 20,
+   "unstable": 0,
+   "stabilityChecked": 144,
+   "ambiguous": 39,
+   "wrongTarget": 5,
+   "targetUnknown": 5,
+   "truncated": 2,
+   "extraCalls": 59,
+   "sameAsStored": 115,
+   "answerOnly": {
+    "total": 238,
+    "guessedRight": 0,
+    "guessedWrongOrSilent": 0,
+    "notGuessedRight": 168,
+    "notGuessedOther": 70
+   },
+   "storedOnly": {
+    "total": 38,
+    "inOracle": 38,
+    "byTruncation": 21,
+    "byError": 0,
+    "byWrongTarget": 1,
+    "inTestFiles": 16,
+    "other": 0
+   },
+   "unmappedAnswerItems": 176,
+   "nonCallAnswerItems": 0,
+   "unalignedAnswerItems": 4
+  }
+ }
+}

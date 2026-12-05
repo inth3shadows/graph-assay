@@ -1,0 +1,72 @@
+
+## codegraph (f72c9d2efb14454ff4f9fd7b8460abd82f19a287)
+
+| tool | slice | answers | answer P (micro) | answer R (micro) | answer R (macro) | answer R@k (micro) | stored P (micro) | stored R (micro) | stored R (macro) |
+|---|---|---|---|---|---|---|---|---|---|
+| codegraph | all (errors count as empty) | 144 | 90.7% | 49.9% | 87.5% | 83.8% | 99.5% | 90.2% | 92.8% |
+| codegraph | callers | 72 | 96.8% | 45.5% | 83.0% | 81.8% | 99.4% | 89.4% | 89.5% |
+| codegraph | callees | 72 | 69.0% | 95.6% | 95.7% | 95.6% | 100.0% | 98.9% | 98.8% |
+| codegraph | callers, oracle 1 | 24 | 95.7% | 91.7% | 91.7% | 91.7% | 100.0% | 91.7% | 91.7% |
+| codegraph | callers, oracle 2-5 | 20 | 92.6% | 84.7% | 79.2% | 84.7% | 96.4% | 89.8% | 86.7% |
+| codegraph | callers, oracle 6-20 | 15 | 93.6% | 95.0% | 94.9% | 95.0% | 97.8% | 95.0% | 94.9% |
+| codegraph | callers, oracle >20 | 13 | 100.0% | 31.1% | 59.1% | 74.3% | 100.0% | 88.1% | 83.9% |
+| codegraph | lang python | 48 | 96.3% | 28.4% | 81.2% | 68.9% | 99.6% | 86.1% | 86.4% |
+| codegraph | lang go | 48 | 88.3% | 85.0% | 89.6% | 96.2% | 98.9% | 96.6% | 95.9% |
+| codegraph | lang typescript | 32 | 87.2% | 85.6% | 92.4% | 94.1% | 100.0% | 97.3% | 94.5% |
+| codegraph | lang javascript | 16 | 83.3% | 83.3% | 88.9% | 83.3% | 100.0% | 100.0% | 100.0% |
+
+{"questions":144,"errors":0,"notFound":0,"unstable":0,"stabilityChecked":144,"ambiguous":8,"wrongTarget":0,"targetUnknown":0,"truncated":11,"extraCalls":0,"sameAsStored":98,"answerOnly":{"total":65,"guessedRight":0,"guessedWrongOrSilent":1,"notGuessedRight":0,"notGuessedOther":64},"storedOnly":{"total":495,"inOracle":415,"byTruncation":491,"byError":0,"byWrongTarget":0,"inTestFiles":0,"other":4},"unmappedAnswerItems":8,"nonCallAnswerItems":46,"unalignedAnswerItems":41}
+
+## code-graph-rag (0.5.0)
+
+| tool | slice | answers | answer P (micro) | answer R (micro) | answer R (macro) | answer R@k (micro) | stored P (micro) | stored R (micro) | stored R (macro) |
+|---|---|---|---|---|---|---|---|---|---|
+| code-graph-rag | all (errors count as empty) | 144 | 77.5% | 91.9% | 92.8% | 91.9% | 79.9% | 89.3% | 86.7% |
+| code-graph-rag | callers | 72 | 77.4% | 91.9% | 90.9% | 91.9% | 78.8% | 89.2% | 83.6% |
+| code-graph-rag | callees | 72 | 78.5% | 92.3% | 96.2% | 92.3% | 92.1% | 90.1% | 92.3% |
+| code-graph-rag | callers, oracle 1 | 24 | 95.8% | 95.8% | 95.8% | 95.8% | 95.5% | 87.5% | 87.5% |
+| code-graph-rag | callers, oracle 2-5 | 20 | 98.2% | 93.2% | 90.0% | 93.2% | 100.0% | 81.4% | 75.8% |
+| code-graph-rag | callers, oracle 6-20 | 15 | 85.0% | 85.6% | 87.4% | 85.6% | 92.7% | 82.0% | 85.1% |
+| code-graph-rag | callers, oracle >20 | 13 | 74.4% | 92.9% | 87.3% | 92.9% | 75.3% | 91.4% | 86.7% |
+| code-graph-rag | lang python | 48 | 69.2% | 91.9% | 89.4% | 91.9% | 71.1% | 88.9% | 76.8% |
+| code-graph-rag | lang go | 48 | 97.2% | 89.9% | 92.4% | 89.9% | 100.0% | 87.3% | 88.7% |
+| code-graph-rag | lang typescript | 32 | 95.6% | 98.2% | 99.2% | 98.2% | 100.0% | 100.0% | 100.0% |
+| code-graph-rag | lang javascript | 16 | 90.9% | 83.3% | 88.9% | 83.3% | 87.5% | 58.3% | 77.8% |
+
+{"questions":144,"errors":0,"notFound":0,"unstable":0,"stabilityChecked":0,"ambiguous":42,"wrongTarget":3,"targetUnknown":0,"truncated":0,"extraCalls":144,"sameAsStored":115,"answerOnly":{"total":82,"guessedRight":29,"guessedWrongOrSilent":41,"notGuessedRight":0,"notGuessedOther":12},"storedOnly":{"total":2,"inOracle":2,"byTruncation":0,"byError":0,"byWrongTarget":0,"inTestFiles":0,"other":2},"unmappedAnswerItems":10,"nonCallAnswerItems":0,"unalignedAnswerItems":10}
+
+## codebase-memory-mcp (0.12.1)
+
+| tool | slice | answers | answer P (micro) | answer R (micro) | answer R (macro) | answer R@k (micro) | stored P (micro) | stored R (micro) | stored R (macro) |
+|---|---|---|---|---|---|---|---|---|---|
+| codebase-memory-mcp | all (errors count as empty) | 144 | 95.4% | 20.3% | 53.8% | 20.3% | 94.3% | 36.7% | 72.1% |
+| codebase-memory-mcp | callers | 72 | 95.7% | 14.2% | 36.7% | 14.2% | 93.5% | 31.9% | 67.5% |
+| codebase-memory-mcp | callees | 72 | 95.0% | 83.5% | 84.4% | 83.5% | 97.5% | 85.7% | 80.5% |
+| codebase-memory-mcp | callers, oracle 1 | 24 | 86.7% | 54.2% | 54.2% | 54.2% | 100.0% | 95.8% | 95.8% |
+| codebase-memory-mcp | callers, oracle 2-5 | 20 | 90.6% | 49.2% | 46.8% | 49.2% | 78.0% | 66.1% | 65.2% |
+| codebase-memory-mcp | callers, oracle 6-20 | 15 | 100.0% | 18.0% | 22.2% | 18.0% | 89.9% | 44.6% | 43.7% |
+| codebase-memory-mcp | callers, oracle >20 | 13 | 98.5% | 9.2% | 5.7% | 9.2% | 98.3% | 24.5% | 46.2% |
+| codebase-memory-mcp | lang python | 48 | 97.1% | 15.5% | 49.5% | 15.5% | 95.9% | 14.5% | 66.9% |
+| codebase-memory-mcp | lang go | 48 | 87.2% | 15.4% | 44.2% | 15.4% | 90.5% | 67.4% | 62.5% |
+| codebase-memory-mcp | lang typescript | 32 | 98.6% | 61.3% | 87.8% | 61.3% | 100.0% | 88.3% | 91.5% |
+| codebase-memory-mcp | lang javascript | 16 | 100.0% | 8.3% | 11.1% | 8.3% | 100.0% | 58.3% | 77.8% |
+
+{"questions":144,"errors":0,"notFound":0,"unstable":0,"stabilityChecked":0,"ambiguous":24,"wrongTarget":13,"targetUnknown":8,"truncated":0,"extraCalls":24,"sameAsStored":94,"answerOnly":{"total":74,"guessedRight":40,"guessedWrongOrSilent":5,"notGuessedRight":7,"notGuessedOther":22},"storedOnly":{"total":237,"inOracle":216,"byTruncation":0,"byError":0,"byWrongTarget":0,"inTestFiles":237,"other":0},"unmappedAnswerItems":5,"nonCallAnswerItems":0,"unalignedAnswerItems":27}
+
+## code-review-graph (2.4.0)
+
+| tool | slice | answers | answer P (micro) | answer R (micro) | answer R (macro) | answer R@k (micro) | stored P (micro) | stored R (micro) | stored R (macro) |
+|---|---|---|---|---|---|---|---|---|---|
+| code-review-graph | all (errors count as empty) | 144 | 84.3% | 41.2% | 61.8% | 41.2% | 95.8% | 28.5% | 51.7% |
+| code-review-graph | callers | 72 | 84.2% | 40.1% | 61.3% | 40.1% | 97.2% | 26.2% | 44.9% |
+| code-review-graph | callees | 72 | 85.5% | 51.6% | 62.7% | 51.6% | 88.9% | 52.7% | 64.0% |
+| code-review-graph | callers, oracle 1 | 24 | 50.0% | 70.8% | 70.8% | 70.8% | 100.0% | 62.5% | 62.5% |
+| code-review-graph | callers, oracle 2-5 | 20 | 67.4% | 52.5% | 52.3% | 52.5% | 88.5% | 39.0% | 42.3% |
+| code-review-graph | callers, oracle 6-20 | 15 | 76.6% | 59.0% | 57.5% | 59.0% | 92.5% | 26.6% | 27.2% |
+| code-review-graph | callers, oracle >20 | 13 | 94.6% | 34.4% | 62.2% | 34.4% | 99.4% | 23.8% | 36.8% |
+| code-review-graph | lang python | 48 | 96.6% | 22.5% | 57.3% | 22.5% | 98.2% | 25.0% | 65.5% |
+| code-review-graph | lang go | 48 | 77.8% | 92.1% | 86.7% | 92.1% | 90.8% | 29.6% | 49.3% |
+| code-review-graph | lang typescript | 32 | 85.7% | 21.6% | 22.0% | 21.6% | 95.7% | 40.5% | 24.6% |
+| code-review-graph | lang javascript | 16 | 100.0% | 83.3% | 88.9% | 83.3% | 100.0% | 83.3% | 88.9% |
+
+{"questions":144,"errors":20,"notFound":20,"unstable":0,"stabilityChecked":144,"ambiguous":39,"wrongTarget":5,"targetUnknown":5,"truncated":2,"extraCalls":59,"sameAsStored":115,"answerOnly":{"total":238,"guessedRight":0,"guessedWrongOrSilent":0,"notGuessedRight":168,"notGuessedOther":70},"storedOnly":{"total":38,"inOracle":38,"byTruncation":21,"byError":0,"byWrongTarget":1,"inTestFiles":16,"other":0},"unmappedAnswerItems":176,"nonCallAnswerItems":0,"unalignedAnswerItems":4}
