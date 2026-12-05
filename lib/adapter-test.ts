@@ -4,7 +4,8 @@
 //      plus codegraph's .codegraph DB, code-graph-rag's export, or codebase-memory-mcp's or
 //      code-review-graph's extract) equals the committed golden
 //      snapshot. A change to how an adapter maps a tool's output shows up as a diff here.
-//   2. sandbox: what a codegraph, codebase-memory-mcp or code-review-graph index process can see (environment, HOME, network).
+//   2. sandbox: what a codegraph, codebase-memory-mcp or code-review-graph index process can see (environment, HOME, network),
+//      and that code-graph-rag runs from its sandbox HOME, not from the repo, whose `.env` it would read (#168).
 //   node lib/adapter-test.ts --update   rewrites the golden snapshots (after a deliberate change)
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -541,9 +542,53 @@ check('code-graph-rag: a query run that leaves a link in its export dir is a fai
   try {
     const work = path.join(tmp, 'repo'); fs.mkdirSync(work);
     const probe = path.join(tmp, 'probe.mjs');
-    fs.writeFileSync(probe, `#!${process.execPath}\nimport * as fs from 'node:fs';\nfs.symlinkSync('/etc/passwd', '.graph-assay/leak');\n`, { mode: 0o755 });
+    fs.writeFileSync(probe, `#!${process.execPath}\nimport * as fs from 'node:fs';\nfs.symlinkSync('/etc/passwd', ${JSON.stringify(path.join(work, '.graph-assay', 'leak'))});\n`, { mode: 0o755 });
     const r = cgr.index(work, probe, { args: ['query'] });
     assert.equal(r.ok, false, r.output); assert.match(r.output, /leak is a link/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// code-graph-rag reads a `.env` in its working directory (pydantic-settings env_file, python-dotenv): run from the
+// repository, a `.env` the repository commits would set the tool's settings (#168). It runs from its sandbox HOME.
+check('code-graph-rag: runs from its sandbox HOME with --repo-path <repo>, so a .env in the repo sets nothing (#168)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-dotenv-')));
+  const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); const log = path.join(tmp, 'docker.log');
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] && printf '%s\\n' "$@" > ${log}\nexit 0\n`, { mode: 0o755 });
+  const build = path.join(tmp, 'build'); fs.writeFileSync(build, '', { mode: 0o755 });
+  const work = path.join(tmp, 'repo'); fs.mkdirSync(work); fs.writeFileSync(path.join(work, '.env'), 'GO_FRONTEND=treesitter\n');
+  const home = path.join(tmp, 'home');
+  try {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${bin}:${process.env.PATH}` }, () => {
+      sandbox.resetBackend();
+      cgr.index(work, build, { home });
+      const args = fs.readFileSync(log, 'utf8').split('\n');
+      const workdir = args[args.indexOf('--workdir') + 1];
+      assert.equal(workdir, home, 'the tool does not run from its sandbox HOME');
+      assert(!sandbox.within(work, workdir), 'the tool runs from inside the repository');
+      assert.equal(fs.existsSync(path.join(workdir, '.env')), false);
+      assert.equal(args[args.indexOf('--repo-path') + 1], work, 'the repository is not named by its absolute path');
+    });
+  } finally { sandbox.resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('code-graph-rag (isolated): a stand-in that reads .env from its working directory sees no repo .env (#168)', () => {
+  sandbox.resetBackend();
+  if (!sandbox.isolated()) { console.log('note: no isolation here; code-graph-rag refuses to run, #168 run not checked'); return; }
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-dotenv-run-')));
+  try {
+    const work = path.join(tmp, 'repo'); fs.mkdirSync(work); fs.writeFileSync(path.join(work, '.env'), 'GO_FRONTEND=treesitter\n');
+    // like code-graph-rag: settings from ./.env, the repository from --repo-path, the export to -o
+    const probe = path.join(tmp, 'probe.mjs');
+    fs.writeFileSync(probe, `#!${process.execPath}
+import * as fs from 'node:fs';
+const a = process.argv.slice(2); const at = (k) => a[a.indexOf(k) + 1];
+const dotenv = fs.existsSync('.env') ? fs.readFileSync('.env', 'utf8') : null;
+fs.writeFileSync(at('-o'), JSON.stringify({ nodes: [], relationships: [], dotenv, repo: at('--repo-path'), repoEnv: fs.existsSync(at('--repo-path') + '/.env') }));\n`, { mode: 0o755 });
+    const r = cgr.index(work, probe);
+    assert.equal(r.ok, true, r.output);
+    const seen = JSON.parse(fs.readFileSync(path.join(work, '.graph-assay', 'export.json'), 'utf8'));
+    assert.equal(seen.dotenv, null, `the tool read the repository's .env: ${seen.dotenv}`);
+    assert.equal(seen.repo, work); assert.equal(seen.repoEnv, true, 'the tool did not reach the repository');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 

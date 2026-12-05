@@ -24,7 +24,8 @@ Design decisions:
   (nodes, files, edges with site line/column and the reference as written, unresolved references,
   capabilities). A second tool needs one more adapter, not changes to the scorers:
   `lib/subjects/code-graph-rag.ts` is that adapter for code-graph-rag 0.7.180 (0.5.0's and 0.7.1's exports have the same shape; `cgr start
-  --update-graph -o`, isolated (`lib/sandbox.ts`; it refuses to run without isolation), sandboxed HOME; its `exact` / `heuristic` /
+  --update-graph -o`, isolated (`lib/sandbox.ts`; it refuses to run without isolation), sandboxed HOME, run from that HOME with
+  `--repo-path <repo>` because code-graph-rag reads a `.env` in its working directory (#168; the export's paths are unchanged); its `exact` / `heuristic` /
   `overload` resolution becomes `resolvedBy`, and anything but `exact` becomes provenance; Module
   nodes become file nodes; nodes without a path in the repo are dropped).
   `lib/subjects/codebase-memory-mcp.ts` does the same for codebase-memory-mcp 0.12.1 (`cli
