@@ -15,22 +15,25 @@ All notable changes to this project are recorded here. The format follows
     an oracle target in a project declaration file (the only `.d.ts` targets are installed packages', playwright-core in ky and tough-cookie in
     got, which have no indexed sibling). What moves: code-graph-rag's published dev waterfall, 117 click sites and 1 requests site from
     `target-not-a-node` to another cause (measured in the #109 investigation); no precision, recall or function-pair number. The node check
-    reading every site and both names (PR #160 review) moves, on the dev bundle (`runs/dev4-ca5d6aa`, 20 runs re-scored before and after),
-    9 sites' miss key and no found or missed status: express 2 each for code-graph-rag, codebase-memory-mcp (to `no-ref`) and
-    code-review-graph (to `unresolved-ref`); requests 2 and click 1 codebase-memory-mcp (to `no-ref`); click 1 code-review-graph (to
-    `unresolved-ref`); click 1 codegraph `wrong-edge` gains its `>function` target kind. Pairs and every total are unchanged.
+    using `found`'s own test (PR #160 review) moves, on the dev bundle (`runs/dev4-ca5d6aa`, its 20 runs re-scored with e48feed's oracle
+    and this one), 19 sites' miss key and no found or missed status. 16 leave `target-not-a-node`: express code-graph-rag 2 and
+    codebase-memory-mcp 2 (to `no-ref`), code-review-graph 2 (to `unresolved-ref`); requests codebase-memory-mcp 3 (to `no-ref`),
+    codegraph 1 and code-review-graph 1 (to `unresolved-ref`); click codebase-memory-mcp 2 (to `no-ref`), codegraph 1 and
+    code-review-graph 2 (to `unresolved-ref`). 3 `wrong-edge` keys gain the holding node's kind (requests code-graph-rag, click codegraph
+    and code-graph-rag). Pairs and every total are unchanged.
   - **`target-not-a-node` counts the overload set** (§5): the miss-cause check now asks whether a node holds `D` the way `found` does,
     including the §4 overload set, so a subject that keeps only an `@overload`ed function's implementation has its miss labelled `no-ref`, not
-    `target-not-a-node` (`oracle/missing.ts`; self-test `py-overload-missing-cause` fails without it). As `found` (§2), it reads every site of `D`
-    (a declaration sibling's too) and a node named as the call or as the definition (`import { a as b }; b()` is held by node `a`: self-test
-    `ts-alias-tnode`), and `target-file-not-indexed` asks for none of `D`'s files indexed. `@decl` also tags `.d.mts` and `.d.cts` definitions. Scores were already right: `found`, forward
+    `target-not-a-node` (`oracle/missing.ts`; self-test `py-overload-missing-cause` fails without it). It uses `found`'s own holding test (§2
+    `inTarget` with its callee-name and constructor clauses and DEF_SLACK, plus the overload set) at every site of `D` (a declaration
+    sibling's too): `import { a as b }; b()` is held by node `a` (self-test `ts-alias-tnode`), a Python `super().__init__()` by the class
+    node (`py-ctor-class-tnode`), and an attribute `__init__` assigns by the `__init__` node (`py-missing` now expects `unresolved-ref`); and `target-file-not-indexed` asks for none of `D`'s files indexed. `@decl` also tags `.d.mts` and `.d.cts` definitions. Scores were already right: `found`, forward
     and pairs applied the set. Conditional redefinitions (`if: def f` / `else: def f`, where scip-python picks a reachable branch) stay as they
     are, recorded as a SPEC §4 known limit, not a rule.
   - **All four subjects are canonical** (§10): codebase-memory-mcp and code-review-graph join codegraph and code-graph-rag (#109), so one blind
     held-out run measures them all. `tools/repro.ts` defaults `--subjects` to the four and refuses `--split heldout` with any other set, the
     published two included; a dev run of fewer (still with codegraph and code-graph-rag) gives development tables. `bench/tables.ts --canonical`
     defaults to the four and accepts any of them, cut from a run that holds all four on every repo (a missing run of a subject it does not
-    show is refused too, as is one scored under another spec version or without `out-missing.json`), so each tool's maintainers can get
+    show is refused too, as is one scored under another spec version or, shown or not, without `out-missing.json`), so each tool's maintainers can get
     their own table from the one run. The held-out refusal names the `results-2026-12` tag, where the SPEC v7.0 two-subject run reproduces.
   - **The noise strata stay over codegraph and code-graph-rag** (§9): the labelled sample was drawn from their per-site results, so counting
     the other two would weight strata the sample never drew (and changing the sample is a new labelling protocol). In a canonical table a
@@ -46,7 +49,9 @@ All notable changes to this project are recorded here. The format follows
     definition at the same descriptor path in the indexed sibling `X.js` (`.mjs`, `.cjs`): a JS file's `require('../')` resolves to the
     package's `index.d.ts`, while `index.js` runs, so codegraph's correct edge scored `wrong-target`. An edge to the declaration still holds
     it; without a sibling definition nothing changes. A constructor only the declaration declares (`new Calc(1)`) reads as the implementation's
-    class. Self-test cases `ts-dts-sibling-js` (forward), `-missing`, `-wrong`, `-decl-pairs`, `ts-dts-sibling-ctor` and `-ctor-missing`.
+    class. Its definition moves with the class too, so an edge to the declared `constructor`
+    node pairs as before the rule (forward and missing do not credit that node, as before the rule either). Self-test cases
+    `ts-dts-sibling-js` (forward), `-missing`, `-wrong`, `-decl-pairs`, `ts-dts-sibling-ctor`, `-ctor-missing` and `-ctor-pairs`.
   - Tables name the spec version they were scored under (§12) and record `canonical` in the JSON.
 
 ### Added

@@ -1,0 +1,8 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "patch": [{ "op": "span", "node": { "name": "__init__", "start": 5 }, "name": "helper", "start": 7, "end": 7 }],
+ "expect": [
+  { "at": "m.py:11", "name": "__init__", "key": "missing|unresolved-ref|py|method>class" }
+ ]
+}

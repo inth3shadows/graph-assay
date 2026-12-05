@@ -190,6 +190,14 @@ export function createContext(opts: Options) {
   // `dts-sibling-impl` (above): the declaration's sites are the implementation's too, after the implementation's
   // own (so a missing-direction unit is not tagged `@decl`), and the declaration symbol no longer stands alone.
   for (const [decl, impl] of siblingOf) { defs.set(impl, [...(defs.get(impl) ?? []), ...(defs.get(decl) ?? [])]); defs.delete(decl); }
+  // A constructor only the declaration declares moves with its class, as its references did, so pairs.ts canons an
+  // edge to the declared constructor node to the implementation's class, the oracle's pair (as before the rule).
+  if (siblingOf.size) for (const sym of [...defs.keys()]) {
+    const cls = unctor(sym);
+    if (cls === sym || !siblingOf.has(cls)) continue;
+    const impl = siblingOf.get(cls) + sym.slice(cls.length);
+    defs.set(impl, [...(defs.get(impl) ?? []), ...defs.get(sym)]); defs.delete(sym);
+  }
 
   // ORACLE_LANG=python / go / jvm for a scip-python / scip-go / scip-java index; TS/JS otherwise.
   const LANGS = new Set({ python: ['python'], jvm: ['java', 'kotlin'], go: ['go'] }[lang] ?? ['typescript', 'tsx', 'javascript', 'jsx']);

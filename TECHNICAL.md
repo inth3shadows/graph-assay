@@ -248,7 +248,7 @@ same-line edges are assigned first in SCIP document order, then edges within 3 l
 | `receiver-fallback` / `wrong-edge` | a same-line edge links the receiver, or goes to another definition | the forward oracle's domain |
 | `unresolved-ref` | codegraph kept an unresolved reference for that name on that line | **bug candidate** (missing edge) |
 | `no-ref` | codegraph extracted nothing for the call | **bug candidate** (extraction gap) |
-| `target-not-a-node` | codegraph has no node that holds the definition as `found` reads it (SPEC §2: at any of its sites, a declaration sibling's too, named as the call or as the definition, so `import { a as b }; b()` is held by node `a`), counting the SPEC §4 overload set (instance attributes, nested type literals; a node holding an `@overload`ed function's implementation holds it, so that miss is `no-ref`) | usually by design |
+| `target-not-a-node` | codegraph has no node that holds the definition by `found`'s own test (`holds`: SPEC §2 at any of its sites, a declaration sibling's too, the callee-name and constructor clauses and DEF_SLACK, so `import { a as b }; b()` is held by node `a`, a Python `__init__` by its class's node and an attribute `__init__` assigns by the `__init__` node), counting the SPEC §4 overload set (attributes set outside a constructor, nested type literals; a node holding an `@overload`ed function's implementation holds it, so that miss is `no-ref`) | usually by design |
 | `file-not-indexed` / `target-file-not-indexed` | codegraph has no nodes for one side's file (the target's: none of the definition's files) | a miss (SPEC §5: the denominator never depends on the subject) |
 
 `@decl` marks a definition with no body (a `.d.ts`, `.d.mts` or `.d.cts` file, a type literal or interface member). A `.d.ts`
@@ -567,7 +567,8 @@ stratum of the labelled sample where SCIP answers is weighted by its share of th
 where SCIP answers (`labels/strata.ts` counts them from codegraph's and code-graph-rag's per-site
 results; where one failed on a repo, from the other's alone, an approximation that shifts sites toward
 agree; a language with no counted repo is not gated only when every tabled subject failed on all its
-repos, where recall is 0 and precision undefined; tables without per-site results or missing a
+repos, in a canonical table every canonical subject, shown or not, so tables cut from one run agree
+(`reason`: every canonical subject failed on every repo), where recall is 0 and precision undefined; tables without per-site results or missing a
 codegraph or a code-graph-rag run are refused), and the language is
 diagnostic when the 95% lower bound of the weighted "SCIP right where it answers" is under 80%, or a
 stratum with at least 5% of the weight has under 20 labelled answers (`labels/score.ts` `noiseGate`). The tables list each language's weights, rate and bound. A rule change that lifts a language back needs a fresh

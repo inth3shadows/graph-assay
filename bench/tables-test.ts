@@ -496,6 +496,9 @@ try {
     fs.rmSync(path.join(work, `w-pub-${repos[0]}-code-graph-rag`, 'out-missing.json'));
     const bare = tables(work, ['--canonical', '--subjects', 'codebase-memory-mcp,code-review-graph', ...canonicalInputs()]);
     assert.equal(bare.status, 2, bare.stderr); assert.match(bare.stderr, new RegExp(`missing: ${repos[0]} \\(code-graph-rag\\)`));
+    // a shown one's too: refused the same way, not a crash
+    const shown = tables(work, ['--canonical', '--subjects', 'code-graph-rag', ...canonicalInputs()]);
+    assert.equal(shown.status, 2, shown.stderr); assert.match(shown.stderr, new RegExp(`missing: ${repos[0]} \\(code-graph-rag\\)`));
   });
   check('a subject without site lines reads n/a on the call-site track, also where it failed, and keeps its pairs (SPEC §3, §8, v8.0)', () => {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp` });

@@ -104,7 +104,8 @@ for (const [subj, { sfx }] of Object.entries<any>(SUBJECTS)) {
   const rows = [];
   for (const r of repos) {
     const w = workDir(r.name, sfx);
-    if (!w) { result.missingRuns.push(`${r.name} (${subj})`); continue; }
+    // a run without both outputs (the missing-direction oracle did not finish) is a missing run, as an absent one
+    if (!w || !fs.existsSync(path.join(w, 'out-missing.json'))) { result.missingRuns.push(`${r.name} (${subj})`); continue; }
     const time = fs.existsSync(path.join(w, 'index.time')) ? fs.readFileSync(path.join(w, 'index.time'), 'utf8').trim().split('\n').pop().split(/\s+/).map(Number) : null;
     const fwd = readJson(path.join(w, 'out.json')); const miss = readJson(path.join(w, 'out-missing.json'));
     rows.push({ repo: r.name, language: r.language, spec: [fwd.spec ?? null, miss.spec ?? null],

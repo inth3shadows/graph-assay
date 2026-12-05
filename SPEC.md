@@ -228,7 +228,7 @@ the oracle:
 | `wrong-edge` | a same-line edge for that name goes elsewhere | miss | miss |
 | `unresolved-ref` | the subject kept an unresolved reference for the name | miss | miss |
 | `no-ref` | the subject extracted nothing for the call | miss | miss |
-| `target-not-a-node` | the subject has no node that holds `D` (§2: at any of `D`'s sites, named as the call or as the definition), counting the §4 overload set | miss | miss |
+| `target-not-a-node` | the subject has no node that holds `D` as `found` reads it (§2, at any of `D`'s sites), counting the §4 overload set | miss | miss |
 | `file-not-indexed`, `target-file-not-indexed` | the subject has no nodes for the caller's or the definition's file | miss | miss |
 
 Recall = carried ÷ oracle call sites. A unit in a file the subject did not index is a miss: the

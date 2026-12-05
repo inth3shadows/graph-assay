@@ -19,7 +19,7 @@
 import type { Context } from './context.ts';
 import { pairTrack } from './pairs.ts';
 import type { Tally } from './report.ts';
-import { defName, reLit, scipKind, unctor } from './symbols.ts';
+import { reLit, scipKind, unctor } from './symbols.ts';
 
 export function missing(ctx: Context): Tally {
   const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
@@ -167,13 +167,12 @@ export function missing(ctx: Context): Tally {
       const wrong = same.find((e) => e !== recv);
       // SPEC §5 `target-not-a-node`: no node holds `D` (§2), counting the §4 overload set as `found` does, so a
       // subject that keeps only an `@overload`ed function's implementation has the node (its miss is `no-ref`).
-      // As `found`, any site of `D` counts (a §4 declaration sibling's too), and a node may carry the called name
-      // or the definition's (`import { a as b }; b()` is held by node `a`).
-      const dFiles = [...new Set(d.map((x) => x.file))];
-      const cands = dFiles.flatMap((f) => nodesByFile.get(f) ?? []);
-      const holdsD = (n, nm) => n.name === nm && d.some((x) => x.file === n.file && x.line <= n.e && x.line >= n.s - 2);
-      const tnode = cands.find((n) => holdsD(n, name)) ?? cands.find((n) => holdsD(n, defName(sym)))
-        ?? cands.find((n) => holdsOverloadImpl(d, { tname: n.name, tfile: n.file, tstart: n.s, tend: n.e }, name));
+      // A node holds `D` by `found`'s own test (`holds`: §2 inTarget with its callee names, constructor clauses and
+      // DEF_SLACK, and the §4 overload set), at any site of `D` (a §4 declaration sibling's too): `import { a as b };
+      // b()` is held by node `a`, a Python `__init__` by its class's node. A node named as the call is preferred.
+      const asEdge = (n) => ({ tname: n.name, tkind: n.kind, tfile: n.file, tstart: n.s, tend: n.e });
+      const cands = [...new Set(d.map((x) => x.file))].flatMap((f) => nodesByFile.get(f) ?? []).filter((n) => holds(u, asEdge(n)));
+      const tnode = cands.find((n) => n.name === name) ?? cands[0];
       if (recv) { cause = 'receiver-fallback'; cg = recv; }
       else if (wrong) { cause = 'wrong-edge'; cg = wrong; }
       else if (!indexed.has(file)) cause = 'file-not-indexed';
