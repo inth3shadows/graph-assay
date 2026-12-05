@@ -1,6 +1,6 @@
 // Subject registry: every tool graph-assay can measure. Each module exports name, defaultBuild(),
 // index(dir, build, opts) -> {ok, status, signal, output, stdout, ms}, snapshot(dir, {build}) and
-// version(build).
+// version(build), versionInfo(build) ({version, error?}: why there is no version, #138).
 import * as codegraph from './codegraph.ts';
 import * as cgr from './code-graph-rag.ts';
 import * as cbm from './codebase-memory-mcp.ts';

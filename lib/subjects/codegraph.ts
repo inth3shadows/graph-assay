@@ -75,7 +75,7 @@ function packageRoot(build: string) {
 
 /** The build's checkout sha (or null), for the snapshot's subject.version. */
 export function versionInfo(build): VersionInfo {
-  if (!build) return { version: null, error: 'no codegraph build given (CODEGRAPH_BUILD is unset)' };
+  if (!build) return { version: null, error: 'no codegraph build given' };
   const dir = path.dirname(path.resolve(build));
   return versionOf(spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }), `git -C ${dir} rev-parse HEAD`);
 }

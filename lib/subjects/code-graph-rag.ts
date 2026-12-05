@@ -40,12 +40,13 @@ export function goSetup(h: string) {
 }
 
 /** `go version` of the CGQA_CGR_GO toolchain, or null when none is configured. */
-export function goVersion() {
+export function goVersionInfo(): VersionInfo {
   const go = process.env.CGQA_CGR_GO;
-  if (!go) return null;
-  const r = spawnSync(path.join(go, 'bin', 'go'), ['version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', GOTOOLCHAIN: 'local' } });
-  return r.status === 0 ? r.stdout.trim() : null;
+  if (!go) return { version: null };
+  const bin = path.join(go, 'bin', 'go');
+  return versionOf(spawnSync(bin, ['version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', GOTOOLCHAIN: 'local' } }), `${bin} version`);
 }
+export const goVersion = () => goVersionInfo().version;
 
 /**
  * Index `dir` with the cgr binary `build`: one `start --update-graph` (parse, sync into the

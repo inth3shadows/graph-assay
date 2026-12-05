@@ -309,7 +309,7 @@ try{
  check('#138: a subject whose version cannot be read fails a canonical or publish run before indexing, with the reason; a development run records it and goes on',()=>{
   // The real adapters read the versions here (CGQA_TEST_REAL_VERSIONS): codegraph through the shimmed failing git, code-graph-rag through a stub build.
   const subj=path.join(tmp,'subjects138');const cgr=path.join(subj,'cgr/venv/bin/cgr');write(cgr,`#!${process.execPath}\nconsole.log('cgr 0.7.180');`);fs.chmodSync(cgr,0o755);
-  const dubious='fatal: detected dubious ownership in repository at /opt/codegraph';
+  const dubious=['fatal: detected dubious ownership in repository at \'/opt/codegraph\'','','To add an exception for this directory, call:','','\tgit config --global --add safe.directory /opt/codegraph'].join('\n');
   const env={...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_REAL_VERSIONS:'1',CGQA_SUBJECTS:subj,CODEGRAPH_BUILD:'/opt/codegraph/dist/bin/codegraph.js',CGQA_TEST_GIT_FAIL:dubious};
   const go=(argv,out,e=env)=>spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),...argv,'--out',out],{cwd:context,encoding:'utf8',env:e});
   for(const [argv,name]of [[['--repo','mux'],'v138-canonical'],[['--split','heldout','--publish','--repo','httpx'],'v138-publish']] as [string[],string][]){
@@ -317,6 +317,17 @@ try{
    assert.equal(m.status,'failed');assert.match(m.error,/codegraph/);assert.match(m.error,/exit 128/);assert.match(m.error,/detected dubious ownership/,name);assert.doesNotMatch(m.error,/code-graph-rag|cgr \(/,'the subject that read fine is not blamed');
    assert.match(r.stderr,/detected dubious ownership/);assert.equal(m.versions?.codegraph??null,null,'the unreadable subject is not recorded as having a version');
    assert(!fs.existsSync(path.join(out,'repos'))||!fs.readdirSync(path.join(out,'repos')).length,`${name}: nothing is fetched or indexed once a version is missing`);}
+  // N1: git's real message is five lines; the headline survives the tail, with the hint's last lines
+  {const m=read(path.join(tmp,'v138-canonical/manifest.json'));assert.match(m.error,/fatal: detected dubious ownership/);assert.match(m.error,/safe\.directory \/opt\/codegraph/);assert.doesNotMatch(m.error,/\n\n/);}
+  // N4: with CODEGRAPH_BUILD unset, the build is lib/config.ts's codegraphBuild, the source oracle/run.sh reads, and the message names its directory
+  {const out=path.join(tmp,'v138-config');const r=go(['--repo','mux'],out,{...env,CODEGRAPH_BUILD:undefined});assert.notEqual(r.status,0,r.stdout+r.stderr);
+   assert.match(read(path.join(out,'manifest.json')).error,/git -C \S*subjects\/codegraph\/dist\/bin rev-parse HEAD.*detected dubious ownership/s);}
+  // N5: CGQA_CGR_GO set to a toolchain whose go cannot run fails a canonical run with the reason, records it in a dev run; unset stays null with no error
+  {const bad=path.join(tmp,'nogo');fs.mkdirSync(bad,{recursive:true});const e5={...env,CGQA_TEST_GIT_FAIL:'',CGQA_CGR_GO:bad};
+   const out=path.join(tmp,'v138-go');const r=go(['--repo','mux'],out,e5);assert.notEqual(r.status,0,r.stdout+r.stderr);const m=read(path.join(out,'manifest.json'));
+   assert.equal(m.status,'failed');assert.match(m.error,/cgrGo \(.*bin\/go version: .*ENOENT/);
+   const o2=path.join(tmp,'v138-go-dev');const d=go(['--repo','mux','--subjects','codegraph,code-graph-rag,code-review-graph'],o2,e5);assert.equal(d.status,0,d.stdout+d.stderr);
+   assert.match(read(path.join(o2,'manifest.json')).versionErrors.cgrGo,/ENOENT/);}
   // a healthy git still completes the canonical run, so the failure above is the version check and nothing else
   {const out=path.join(tmp,'v138-ok');const r=go(['--repo','mux'],out,{...env,CGQA_TEST_GIT_FAIL:''});assert.equal(r.status,0,r.stdout+r.stderr);assert.equal(read(path.join(out,"manifest.json")).versionErrors,undefined);}
   // A development run (another subject added) records the reason, warns and completes.

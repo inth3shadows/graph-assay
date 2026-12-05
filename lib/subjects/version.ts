@@ -2,7 +2,11 @@
 // returning the bare string or null; versionInfo() is the same read with the reason, which repro.ts records.
 export type VersionInfo = { version: string | null; error?: string };
 
-const tail = (s: unknown) => String(s ?? '').trim().split('\n').slice(-3).join(' | ').slice(0, 400);
+// The first non-blank line (git's `fatal: ...` headline) and the last two, so a long message keeps both what failed and its hint.
+const tail = (s: unknown) => {
+  const lines = String(s ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return [...new Set(lines.length > 3 ? [lines[0], ...lines.slice(-2)] : lines)].join(' | ').slice(0, 400);
+};
 
 /** The outcome of a spawnSync of `what` (a command line, for the message): the first match of `pattern` in stdout (all of it with none), else why not. */
 export function versionOf(r: { status: number | null; signal?: string | null; error?: Error; stdout?: unknown; stderr?: unknown }, what: string, pattern: RegExp | null = null): VersionInfo {

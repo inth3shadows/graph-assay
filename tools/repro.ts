@@ -136,13 +136,15 @@ try {
   // Fail early with the exact Docker namespace requirement, before fetching the corpus.
   run('unshare', ['-rn', 'true'], 'namespace-check');
   // Each subject's version with the reason when there is none (#138): versionErrors is keyed like versions.
-  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');const vi=await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].versionInfo(n==='codegraph'?process.env.CODEGRAPH_BUILD:undefined)]));console.log(JSON.stringify({...Object.fromEntries(vi.map(([k,i])=>[k,i.version])),versionErrors:Object.fromEntries(vi.filter(([,i])=>i.error).map(([k,i])=>[k,i.error])),cgrGo:(await import('./lib/subjects/code-graph-rag.ts')).goVersion(),cgrGoFrontend:process.env.CGQA_CGR_GO_FRONTEND||'auto',tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions');
+  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');const go=(await import('./lib/subjects/code-graph-rag.ts')).goVersionInfo();const vi=await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].versionInfo(n==='codegraph'?(await import('./lib/config.ts')).config.codegraphBuild:undefined)]));console.log(JSON.stringify({...Object.fromEntries(vi.map(([k,i])=>[k,i.version])),versionErrors:Object.fromEntries(vi.filter(([,i])=>i.error).map(([k,i])=>[k,i.error])),cgrGo:go.version,cgrGoError:go.error,cgrGoFrontend:process.env.CGQA_CGR_GO_FRONTEND||'auto',tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions');
   {
-    const { versionErrors = {}, ...versions } = JSON.parse(fs.readFileSync(path.join(out, 'logs/versions.log'), 'utf8'));
+    const { versionErrors = {}, cgrGoError, ...versions } = JSON.parse(fs.readFileSync(path.join(out, 'logs/versions.log'), 'utf8'));
     manifest.versions = versions;
     // A canonical or published run whose measured subject has no version is not reproducible: it fails here, before any
     // index, with the adapter's reason. A development run records the reason and goes on.
     const unread = subjects.map((s) => (s === 'codegraph' ? s : TAG[s])).filter((k) => !versions[k]);
+    // CGQA_CGR_GO names the Go toolchain code-graph-rag's type checker uses: set but unreadable, it is a missing version too (unset stays null, no error).
+    if (cgrGoError && subjects.includes('code-graph-rag')) { unread.push('cgrGo'); versionErrors.cgrGo = cgrGoError; }
     if (unread.length) {
       const why = (k) => versionErrors[k] ?? 'the version is empty';
       if (canonical || publish) throw new Error(`versions: no version for ${unread.map((k) => `${k} (${why(k)})`).join('; ')}`);
