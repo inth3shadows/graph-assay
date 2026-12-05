@@ -199,9 +199,12 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
   // scip-java's build output included, and never writes an inferred tsconfig through a tracked link (D2)
   assert.equal(lines.filter((l) => /\[ ! -L "\$(2|box\/out\/index\.scip)" \]/.test(l)).length, 2);
   assert.ok(lines.some((l) => /take_scip scip-java "\$w\/jvm-build\/index\.scip"/.test(l)));
-  // scip-typescript infers a plain-JS tsconfig itself, into the throwaway copy, the one writable repo path
-  assert.ok(lines.some((l) => /\[ \$\{#infer\[@\]\} -eq 0 \] \|\| overlay=\(--overlay "\$w\/repo"\)/.test(l)), 'the overlay only when a tsconfig is inferred');
-  assert.ok(lines.some((l) => /\$\{overlay\[@\]\+"\$\{overlay\[@\]\}"\} -- .*scip-typescript" index .*\$\{infer\[@\]\+/.test(l)));
+  // scip-typescript writes nothing into the copy: a project with no tsconfig gets oracle/ts-infer.ts's (allowJs, #149),
+  // written exclusively by the host and removed after indexing; scip-typescript's own --infer-tsconfig (`{}` next to a
+  // .ts file, so no .js indexed) and the overlay it needed are gone
+  assert.ok(lines.some((l) => /node "\$qa\/oracle\/ts-infer\.ts" "\$d"/.test(l)), 'the inferred tsconfig comes from ts-infer.ts');
+  assert.ok(lines.some((l) => /rm -f "\$\{inferred\[@\]\}"/.test(l)), 'and is removed after indexing');
+  assert.ok(!lines.some((l) => /infer-tsconfig"?\s|\$\{infer\[@\]|overlay=\(|--overlay/.test(l.replace(/^\s*#.*/, ''))), 'no scip-typescript inference, no overlay');
   // under pipefail, the go-link check reads all of git's output (stopping early SIGPIPEs git; set -e then ends the run)
   const linked = lines.filter((l) => /^\s*linked=\$\(git ls-files/.test(l));
   assert.equal(linked.length, 1); assert.ok(!/\|\s*head\b|\bexit\b/.test(linked[0]), linked[0]);

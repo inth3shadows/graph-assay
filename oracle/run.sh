@@ -96,10 +96,21 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 # a root tsconfig.json is indexed through oracle/ts-cover.ts's project (at the repo root, untracked,
 # extending that tsconfig, listing every tracked TS/JS file; removed after indexing). Project dirs given
 # on the command line are indexed as given.
-projects=("$@"); cover=
+projects=("$@"); cover=; inferred=()
 if [ "$lang" = ts ] && [ $# -eq 0 ] && [ -f tsconfig.json ]; then
   cover=tracked-files-2
   projects=("$(node "$qa/oracle/ts-cover.ts" . 2> "$w/ts-cover.log")")
+fi
+# A directory project with no tsconfig / jsconfig (e.g. express) is indexed through a tsconfig.json written
+# below (oracle/ts-infer.ts); infer_tag is part of the SCIP cache key, so an index made before it (when
+# scip-typescript's own inference gave `{}` next to a .ts file) is never reused. A project argument that is
+# not a directory (a tsconfig file) is passed through as given.
+infer_tag=
+if [ "$lang" = ts ]; then
+  for d in "${@:-.}"; do
+    [ -d "$d" ] || continue
+    [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer_tag="inferred-allowjs-1"
+  done
 fi
 # A Python repo is indexed against the source checkout's .venv, when it has one (#4): the clone never
 # holds it, so third-party imports would not resolve. What it holds is part of the cache key: the
@@ -165,15 +176,23 @@ if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
   venv=$src/.venv
   venv_state=venv-$(venv_listing | sha256 | cut -c1-16)
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $venv_state | sha256 | cut -c1-16)
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
 elif [ "$lang" = ts ]; then
-  # A plain-JS project (no tsconfig / jsconfig, e.g. express) gets an inferred one, which scip-typescript
-  # writes into the copy, as unisolated: under bwrap into a throwaway overlay of it, so the host's copy
-  # (its .git and .codegraph, the sources the oracle reads) never changes.
-  infer=(); for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer=(--infer-tsconfig); done
+  # A project with no tsconfig / jsconfig (e.g. express) gets the tsconfig.json scip-typescript's
+  # --infer-tsconfig would write, except that oracle/ts-infer.ts always allows JS: the inferred one is `{}` as
+  # soon as the directory holds a .ts file (an index.d.ts), which indexes no .js at all (#149). Written on the
+  # host, untracked and never over a path that exists, and removed after indexing; scip-typescript then writes
+  # nothing into the copy.
+  if [ -n "$infer_tag" ]; then
+    for d in "${@:-.}"; do
+      { [ -d "$d" ] && [ ! -f "$d/tsconfig.json" ]; } || continue
+      p=$(node "$qa/oracle/ts-infer.ts" "$d" "$w/repo") || { echo "$name: writing the inferred tsconfig FAILED"; exit 1; }
+      inferred+=("$p")
+    done
+  fi
   # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their
   # targets, sandboxed.ts remaking each link on the way; not a link the repository itself tracks, and not a
   # target in a dot-dir of $HOME (--ro-extra)
@@ -186,10 +205,8 @@ elif [ "$lang" = ts ]; then
   done < <(find "$real_src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
     | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
-  # the overlay (bwrap >= 0.11) only when scip-typescript writes a tsconfig
-  overlay=(); [ ${#infer[@]} -eq 0 ] || overlay=(--overlay "$w/repo")
-  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} ${overlay[@]+"${overlay[@]}"} -- \
-    "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} ${infer[@]+"${infer[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
+  "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} -- \
+    "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
   take_scip scip-typescript "$w/scip-out/index.scip"
 elif [ "$lang" = go ]; then
@@ -244,6 +261,7 @@ fi
 if [ -f "$w/scip.log" ] && l=$(grep -m1 '^\[graph-assay\] indexer isolation' "$w/scip.log"); then echo "$name:${l#\[graph-assay\]}"; fi
 # The covering project is untracked scaffolding: take it out of the checkout before scoring.
 [ -z "$cover" ] || rm -f "${projects[0]}"
+[ ${#inferred[@]} -eq 0 ] || rm -f "${inferred[@]}"
 
 case $lang in python|go|jvm) export ORACLE_LANG=$lang;; esac
 ORACLE_ALLSITES=1 ORACLE_SHOW=${ORACLE_SHOW:-3} node "$qa/oracle/oracle.ts" "$w/repo" "$scip" "$w/out.json"
