@@ -20,20 +20,16 @@ inputs:
     required: false
     default: ''
   fail-on:
-    description: none (report only) or regressions (fail when a fixture goes from FIXED to BROKEN, GUESSED or ERROR).
+    description: none (report only) or regressions (fail when a fixture FIXED on the merge base is not FIXED on the pull request's build, or a fixture fails to index on it twice).
     required: false
     default: none
-  node-version:
-    description: Node version that runs graph-assay (22.18+, below 25).
-    required: false
-    default: '22.23.2'
+# Node: the one on PATH, which your workflow set up and built with (so a native addon matches it); this action
+# installs none and leaves PATH alone. It must be in package.json's engines range, >=22.18.0 <23 || >=23.6.0 <25,
+# or the step exits 2 before replaying anything.
 # No token is read or needed: give the job `permissions: contents: read` or less. Nothing is posted anywhere.
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
-      with:
-        node-version: ${{ inputs.node-version }}
     - name: Replay the fixtures on both builds
       shell: bash
       env:
@@ -44,6 +40,18 @@ runs:
         GA_FAIL_ON: ${{ inputs.fail-on }}
         GA_ACTION: ${{ github.action_path }}
       run: |
+        v=$(node -p process.versions.node 2>/dev/null) || v=''
+        ok=0
+        if [[ "$v" =~ ^([0-9]+)\.([0-9]+)\. ]]; then
+          major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}
+          if { [ "$major" -eq 22 ] && [ "$minor" -ge 18 ]; } || { [ "$major" -eq 23 ] && [ "$minor" -ge 6 ]; } || [ "$major" -eq 24 ]; then ok=1; fi
+        fi
+        if [ "$ok" != 1 ]; then
+          msg="graph-assay needs Node >=22.18.0 <23 || >=23.6.0 <25 (package.json engines) on PATH, the Node your workflow builds with; this is ${v:+v$v}${v:-no node on PATH}. Set it up with actions/setup-node before your build."
+          echo "maintainer-action: $msg" >&2
+          printf '\n**graph-assay: could not compare: %s**\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          exit 2
+        fi
         args=(--subject "$GA_SUBJECT" --build "$GA_BUILD" --base-build "$GA_BASE" --fail-on "$GA_FAIL_ON" --summary "$GITHUB_STEP_SUMMARY")
         if [ -n "$GA_SET" ]; then args+=(--fixture-set "$GA_SET"); fi
         node "$GA_ACTION/tools/maintainer-action.ts" "${args[@]}"

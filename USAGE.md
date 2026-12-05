@@ -44,14 +44,14 @@ default; another repository can be named).
 **Gate your own pull requests on the known bugs (for a tool's maintainers).** The repository's
 `action.yml` replays the whole fixture set on a pull request's build and on its merge base, and writes
 each fixture's verdict on both, plus the totals, to the job summary. With `fail-on: regressions` the job
-also fails when a fixture goes from FIXED to BROKEN, GUESSED or ERROR; the default only reports. It needs
-no token (give the job `contents: read`), posts no comment and reads no corpus. Your workflow builds both
-sides first (the merge base into its own directory); use the `pull_request` event, never
-`pull_request_target`, so a fork's pull request runs with a read-only token. The action runs the builds
-you hand it with the runner's own permissions, the way your workflow already ran them to build them, so it
-adds no container; the replay itself indexes each fixture in a throwaway HOME with telemetry off and, where
-the runner allows `unshare -rn`, no network. Pin to a full commit sha, not a tag or branch, as for any
-action:
+also fails on a regression; the default only reports. It needs no token (give the job `contents: read`),
+posts no comment and reads no corpus. Your workflow builds both sides first (the merge base into its own
+directory); use the `pull_request` event, never `pull_request_target`, so a fork's pull request runs with a
+read-only token. The action runs the builds you hand it with the runner's own permissions, the way your
+workflow already ran them to build them, so it adds no container; the replay itself indexes each fixture
+in a throwaway HOME with telemetry off, an environment with nothing of the runner's but `PATH`, `HOME`,
+locale, temp and graph-assay's or the tool's own variables (no token, key or credential), and, where the
+runner allows `unshare -rn`, no network. Pin to a full commit sha, not a tag or branch, as for any action:
 
 ```yaml
 name: graph-assay
@@ -61,12 +61,17 @@ permissions:
 jobs:
   fixtures:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60   # each index is capped at 10 minutes; a hanging build ends here, the summary shows how far it got
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v4   # the Node that builds both sides also runs graph-assay
+        with: { node-version: 22 }
       - name: Build the merge base and the pull request
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          git worktree add ../base "$(git merge-base origin/${{ github.base_ref }} HEAD)"
+          git worktree add ../base "$(git merge-base "origin/$BASE_REF" HEAD)"
           (cd ../base && npm ci && npm run build)
           npm ci && npm run build
       - uses: inth3shadows/graph-assay@<full commit sha>
@@ -80,8 +85,21 @@ jobs:
 Inputs: `build` and `base-build` (the built entry point of each side), `subject` (codegraph by default;
 code-graph-rag and codebase-memory-mcp have their own sets), `fixture-set` (a set under graph-assay's
 `fixtures/`; the subject's own by default; the whole set is always replayed, there is no way to pick
-fixtures), `fail-on`, `node-version`. A fixture whose index fails on the pull request's build counts as
-a regression, so a build that crashes cannot pass by scoring nothing.
+fixtures), `fail-on`. The action installs no Node and leaves `PATH` alone: it runs on the `node` your
+workflow set up and built with (so a native addon built for it loads), which must be in graph-assay's
+`engines` range, `>=22.18.0 <23 || >=23.6.0 <25`; any other exits 2 before replaying anything.
+
+A change is confirmed by a rerun, as in the fixture watch. A **regression** (what `fail-on: regressions`
+fails on) is either a fixture FIXED on the merge base that is not FIXED on the pull request's build
+(BROKEN, GUESSED, CHANGED or ERROR), unless its rerun on that build is FIXED, so a change whose reruns
+disagree still counts; or a fixture the merge base scored (any verdict) that fails to index on the pull
+request's build and fails again on the rerun, so a build that crashes cannot pass by scoring nothing, and
+one timeout alone fails nothing. FIXED to CHANGED is a regression: FIXED means no wrong edge and every
+right edge, so CHANGED means a right edge was lost. The step exits 2, "could not compare", with the reason
+in the job summary, when an input is bad, a replay did not score the whole set, either build fails to
+index every fixture (a broken build or a Node it cannot load in), or a fixture fails to index on both
+builds; under `fail-on: none` too, since nothing was compared. The summary is written as the run goes, so
+a job that times out still shows the replays that finished.
 
 **Check that the tool's switches really don't matter.** The execution-mode comparison indexes the
 same code under each mode the tool documents as equivalent (native or WASM parsing, worker counts,

@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 // The maintainer Action's script (action.yml): replay a fixture set on the PR's build and on its merge base's
 // build with fixtures/replay.mts (the same replay the fixture watch and the PR watch run; no scorer of its own),
-// confirm the changes with a rerun on both, and write a verdict per fixture and the totals as markdown.
+// confirm the changes with a rerun, and write a verdict per fixture and the totals as markdown.
 //
 // Usage: node tools/maintainer-action.ts --build <entry> --base-build <entry> [--subject codegraph]
 //          [--fixture-set <name under fixtures/>] [--fail-on none|regressions] [--summary file]
-//   --summary: the markdown is appended to this file (the job summary); without it, printed.
-// Exit: 0 fine; 1 `--fail-on regressions` and a fixture went from FIXED to BROKEN, GUESSED or ERROR;
-//       2 the comparison could not be made (a bad input, or a replay that did not score the whole set).
+//   --summary: the markdown is appended to this file (the job summary) as the run goes, so a run cut short
+//   (a job timeout) still shows how far it got; without it, printed.
+// Exit: 0 fine; 1 `--fail-on regressions` and a regression (isRegression);
+//       2 the comparison could not be made: a bad input, a replay that did not score the whole set, either build
+//         erroring on every fixture, or a fixture erroring on both builds. The reason goes to the summary too.
 // It reads no token and writes only the summary file and its own temp directory.
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { diff, rerunNames, rows, withIssues, type Change, type Row } from './fixture-watch.ts';
+import { code, diff, rerunNames, rows, withIssues, type Change, type Row } from './fixture-watch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const qa = path.join(here, '..');
@@ -22,31 +24,61 @@ const qa = path.join(here, '..');
 export const DEFAULT_SETS: Record<string, string> = { codegraph: 'oracle-candidates', 'code-graph-rag': 'cgr-candidates', 'codebase-memory-mcp': 'cbm-candidates' };
 const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const FAIL_ON = ['none', 'regressions'];
-// Dropped from the replay's environment: credentials and the runner's own variables (no token reaches the build).
-const SECRET_ENV = /^(GITHUB_|ACTIONS_|RUNNER_|INPUT_|GH_|NPM_)|TOKEN|SECRET|PASSWORD|CREDENTIAL|API_?KEY/i;
+// The replay's environment is an allow-list: what Node, the sandbox and the adapters read (each adapter then
+// passes on less). Nothing else of the runner's reaches the build: no GITHUB_*/ACTIONS_* token, key or URL.
+const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ|TMPDIR|TERM|NODE_OPTIONS|NODE_NO_WARNINGS|XDG_(CACHE|CONFIG)_HOME|DOCKER_(HOST|CONFIG|CONTEXT)|(GRAPH_ASSAY|CODEGRAPH|CGQA|CBM|CRG)_[A-Z0-9_]+)$/;
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|KEY|_PAT$/i;
+export const replayEnv = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter(([k]) => PASS_ENV.test(k) && !SECRET_NAME.test(k)));
 
-/** A fixture that was passing and now is not: FIXED to BROKEN, GUESSED, or ERROR (an index that fails hides the bug). */
-export const isRegression = (c: Change) => c.kind === 'regression' || (c.kind === 'error' && c.from?.verdict === 'FIXED');
+/**
+ * Whether a change fails `fail-on regressions`, given the fixture's rerun on this build (`again`):
+ * - FIXED on the merge base and anything else on this build (BROKEN, GUESSED, CHANGED: FIXED means every right
+ *   edge is there; or ERROR), unless the rerun on this build is FIXED. An unstable change counts too.
+ * - any verdict on the merge base and ERROR on this build, when the rerun errors again (a crash cannot pass).
+ */
+export function isRegression(c: Change, again: Row | undefined): boolean {
+  if (!c.from) return false;
+  if (c.from.verdict === 'FIXED' && c.to.verdict !== 'FIXED') return again?.verdict !== 'FIXED';
+  return c.to.verdict === 'ERROR' && (!again || again.verdict === 'ERROR');
+}
 
-const clean = (s: string, n = 160) => s.replace(/[\r\n|`<]+/g, ' ').trim().slice(0, n);
+// Detail text is the PR build's output: inline code only (no link, image or HTML), and a pipe escaped for the table.
+const cell = (s: string) => code(s.slice(0, 160)).replace(/\|/g, '\\|');
 const tally = (rs: Row[]) => Object.entries(rs.reduce((t, r) => ({ ...t, [r.verdict]: (t[r.verdict] ?? 0) + 1 }), {} as Record<string, number>)).sort().map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
 const LABEL: Record<string, string> = { regression: 'REGRESSION', fixed: 'fixed', edges: 'wrong edges changed', changed: 'changed', error: 'ERROR', recovered: 'indexes again', 'prev-error': 'errored on the merge base', unstable: 'unstable (reruns disagree)', new: 'new' };
 
-/** The markdown: totals, then every fixture's verdict on both builds, changed ones first. */
-export function summarize(o: { subject: string; set: string; prev: Row[]; next: Row[]; changes: Change[]; failOn: string }): string {
+/** Why the two replays cannot be compared, or null: either side all ERROR, or a fixture ERROR on both. */
+export function unhealthy(prev: Row[], next: Row[]): string | null {
+  if (prev.length && prev.every((r) => r.verdict === 'ERROR')) return 'the merge base failed to index every fixture (is the base build, or the Node running it, broken?)';
+  if (next.length && next.every((r) => r.verdict === 'ERROR')) return 'this build failed to index every fixture (is the build, or the Node running it, broken?)';
+  const errs = new Set(prev.filter((r) => r.verdict === 'ERROR').map((r) => r.name));
+  const both = next.filter((r) => r.verdict === 'ERROR' && errs.has(r.name)).map((r) => r.name);
+  return both.length ? `${both.length} fixture(s) failed to index on both builds: ${both.join(', ')}` : null;
+}
+
+/** The markdown after the heading: totals, then every fixture's verdict on both builds, changed ones first. */
+export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; again: Map<string, Row>; failOn: string; problem?: string | null }): string {
   const byName = new Map(o.changes.map((c) => [c.name, c]));
   const before = new Map(o.prev.map((r) => [r.name, r]));
-  const regressions = o.changes.filter(isRegression);
+  const failing = (c: Change) => isRegression(c, o.again.get(c.name));
+  const regressions = o.changes.filter(failing);
   const order = [...o.next].sort((a, b) => Number(byName.has(b.name)) - Number(byName.has(a.name)) || a.name.localeCompare(b.name));
-  const lines = [`### graph-assay: ${o.subject}, fixture set ${o.set} (${o.next.length} fixtures)`, '',
-    `- merge base: ${tally(o.prev)}`, `- this build: ${tally(o.next)}`,
+  const verdict = o.problem ? `could not compare: ${o.problem}` : o.failOn === 'regressions' ? (regressions.length ? 'failing: a regression' : 'passing') : '';
+  const lines = ['', `- merge base: ${tally(o.prev)}`, `- this build: ${tally(o.next)}`,
     `- changed: ${o.changes.length} (${regressions.length} regression(s), ${o.changes.filter((c) => c.kind === 'fixed').length} fixed)`,
-    `- fail-on: ${o.failOn}${o.failOn === 'regressions' ? (regressions.length ? ' (failing: a fixture went from FIXED to broken)' : ' (passing)') : ''}`, '',
-    'The whole set is replayed on both builds, by the replay the fixture watch uses; a verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED, CHANGED (wrong edge gone, right edge missing) or ERROR (index failed).', '',
+    `- fail-on: ${o.failOn}${verdict ? ` (${verdict})` : ''}`, '',
+    'The whole set is replayed on both builds, by the replay the fixture watch uses; a verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, right edge missing) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice.', '',
     '| fixture | upstream issue | merge base | this build | change |', '|---|---|---|---|---|'];
   for (const r of order) {
     const c = byName.get(r.name);
-    lines.push(`| ${r.name} | ${r.issue ? `#${r.issue}` : '-'} | ${before.get(r.name)?.verdict ?? '-'} | ${r.verdict} | ${c ? `${LABEL[c.kind] ?? c.kind}${c.kind !== 'fixed' && c.to.detail ? `: ${clean(c.to.detail)}` : ''}` : ''} |`);
+    let text = '';
+    if (c) {
+      const again = o.again.get(c.name);
+      const note = again && again.verdict !== c.to.verdict ? `; rerun on this build: ${again.verdict}` : '';
+      text = failing(c) ? `REGRESSION${c.kind === 'regression' ? '' : ` (${LABEL[c.kind] ?? c.kind}${note})`}` : `${LABEL[c.kind] ?? c.kind}${note}`;
+      if (c.kind !== 'fixed' && c.to.detail) text += `: ${cell(c.to.detail)}`;
+    }
+    lines.push(`| ${r.name} | ${r.issue ? `#${r.issue}` : '-'} | ${before.get(r.name)?.verdict ?? '-'} | ${r.verdict} | ${text} |`);
   }
   return lines.join('\n') + '\n';
 }
@@ -61,14 +93,28 @@ function opt(args: string[], k: string): string | undefined {
 
 /** One replay of `build` over `set`, through fixtures/replay.mts: the rows it scored. Exit 1 (some ERROR) is a result; 2 or no file is not. */
 function replay(subject: string, setDir: string, build: string, out: string, names: string[] = []): Row[] {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SECRET_ENV.test(k)));
-  const r = spawnSync(process.execPath, [path.join(qa, 'fixtures/replay.mts'), '--subject', subject, '--root', setDir, build, ...names, '--json', out], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+  const r = spawnSync(process.execPath, [path.join(qa, 'fixtures/replay.mts'), '--subject', subject, '--root', setDir, build, ...names, '--json', out], { encoding: 'utf8', env: replayEnv(process.env), stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
   if (r.status === null || r.status > 1 || !fs.existsSync(out)) throw new Error(`replay of ${build} failed (exit ${r.status ?? r.signal}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | ')}`);
   console.error(`replayed ${build}: ${r.stdout.trim().split('\n').pop()}`);
   return rows(JSON.parse(fs.readFileSync(out, 'utf8')));
 }
 
+/** Thrown for a comparison that could not be made (exit 2); its message goes to the summary. */
+class CouldNotCompare extends Error {}
+
 export function main(args: string[]): number {
+  // The summary file first, so every later exit-2 path can leave its reason there (F14).
+  const summary = opt(args, '--summary');
+  const out = (s: string) => { if (summary) fs.appendFileSync(summary, s); else process.stdout.write(s); };
+  try {
+    return run(args, out);
+  } catch (e) {
+    out(`\n**graph-assay: could not compare: ${(e as Error).message.replace(/[\r\n]+/g, ' ')}**\n\n`);
+    throw e;
+  }
+}
+
+function run(args: string[], out: (s: string) => void): number {
   const subject = opt(args, '--subject') ?? 'codegraph';
   const build = opt(args, '--build'); const base = opt(args, '--base-build');
   if (!build || !base) throw new Error('--build and --base-build are both needed');
@@ -83,31 +129,41 @@ export function main(args: string[]): number {
   if (fs.realpathSync(build) === fs.realpathSync(base)) throw new Error('--build and --base-build are the same file: nothing would be compared (build the merge base into its own directory)');
   const all = fs.readdirSync(setDir).filter((n) => fs.existsSync(path.join(setDir, n, 'expect.json'))).sort();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-action-'));
+  // Written as it goes: a job that times out still shows the heading and the replays that finished.
+  out(`### graph-assay: ${subject}, fixture set ${set} (${all.length} fixtures)\n\n`);
   try {
     const iss = (rs: Row[]) => withIssues(rs, setDir);
     const prev = iss(replay(subject, setDir, path.resolve(base), path.join(work, 'prev.json')));
+    out(`- replayed the merge base: ${tally(prev)}\n`);
     const next = iss(replay(subject, setDir, path.resolve(build), path.join(work, 'next.json')));
+    out(`- replayed this build: ${tally(next)}\n`);
     // The whole set or nothing: a replay that dropped a fixture is not a pass for it.
     for (const [side, rs] of [['merge base', prev], ['this build', next]] as const) {
       const missing = all.filter((n) => !rs.some((r) => r.name === n));
       if (missing.length || rs.length !== all.length) throw new Error(`the ${side} replay did not score the whole set (missing: ${missing.join(', ') || 'none'})`);
     }
-    const picked = rerunNames(prev, next);
-    let confirm = {};
-    if (picked.length) {
-      // As the PR watch: a change counts only if a rerun on both builds says the same.
-      confirm = { confirmPrev: iss(replay(subject, setDir, path.resolve(base), path.join(work, 'cprev.json'), picked)), confirmNext: iss(replay(subject, setDir, path.resolve(build), path.join(work, 'cnext.json'), picked)) };
+    const problem = unhealthy(prev, next);
+    if (problem) {
+      out(summarize({ prev, next, changes: diff(prev, next), again: new Map(), failOn, problem }));
+      throw new CouldNotCompare(problem);
     }
-    const changes = diff(prev, next, confirm);
-    const md = summarize({ subject, set, prev, next, changes, failOn });
-    const summary = opt(args, '--summary');
-    if (summary) fs.appendFileSync(summary, md + '\n'); else process.stdout.write(md);
-    const bad = changes.filter(isRegression);
-    if (failOn === 'regressions' && bad.length) { console.error(`regressions (FIXED before, broken now): ${bad.map((c) => c.name).join(', ')}`); return 1; }
+    // As the PR watch: a change of verdict or wrong edges counts only if a rerun on both builds says the same.
+    // A fixture the merge base scored that errors here is rerun here: a failure counts only if it repeats.
+    const picked = rerunNames(prev, next);
+    const scored = new Set(prev.filter((r) => r.verdict !== 'ERROR').map((r) => r.name));
+    const errored = next.filter((r) => r.verdict === 'ERROR' && scored.has(r.name)).map((r) => r.name);
+    const confirmPrev = picked.length ? iss(replay(subject, setDir, path.resolve(base), path.join(work, 'cprev.json'), picked)) : [];
+    const confirmNext = picked.length || errored.length ? iss(replay(subject, setDir, path.resolve(build), path.join(work, 'cnext.json'), [...picked, ...errored].sort())) : [];
+    if (picked.length || errored.length) out(`- reran ${picked.length} changed fixture(s) on both builds and ${errored.length} erroring one(s) on this build\n`);
+    const changes = diff(prev, next, picked.length ? { confirmPrev, confirmNext } : {});
+    const again = new Map(confirmNext.map((r) => [r.name, r]));
+    out(summarize({ prev, next, changes, again, failOn }) + '\n');
+    const bad = changes.filter((c) => isRegression(c, again.get(c.name)));
+    if (failOn === 'regressions' && bad.length) { console.error(`regressions (FIXED before and not now, or an index that fails twice): ${bad.map((c) => c.name).join(', ')}`); return 1; }
     return 0;
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { process.exit(main(process.argv.slice(2))); } catch (e) { console.error(`maintainer-action: ${(e as Error).message}`); process.exit(2); }
+  try { process.exit(main(process.argv.slice(2))); } catch (e) { console.error(`maintainer-action: ${e instanceof CouldNotCompare ? 'could not compare: ' : ''}${(e as Error).message}`); process.exit(2); }
 }

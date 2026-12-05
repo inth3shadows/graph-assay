@@ -177,7 +177,7 @@ export function nextState(next: Row[], meta: Omit<State, 'results' | 'erroring'>
 
 const short = (s: string) => s.slice(0, 8);
 // Detail text goes in inline code; a backtick or a line break inside it would end the span.
-const code = (s: string) => `\`${s.replace(/[`\r\n]+/g, ' ').slice(0, 500)}\``;
+export const code = (s: string) => `\`${s.replace(/[`\r\n]+/g, ' ').slice(0, 500)}\``;
 export interface Ctx { prev: string; next: string; graphAssay: string; date: string; states: Record<string, string> }
 
 const fixtureLink = (c: Change, ctx: Ctx) =>
