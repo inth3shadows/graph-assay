@@ -19,6 +19,7 @@ cbm_version=$(pin CBM_VERSION)
 cbm_sha256=$(pin CBM_SHA256)
 do_cg=1 do_cgr=1 do_cbm=1 do_crg=1 do_scip=1 do_sandbox=1 dry=0 unlocked=0
 py=python3; [ -x /usr/bin/python3.12 ] && py=/usr/bin/python3.12
+py=${GRAPH_ASSAY_SETUP_PYTHON:-$py}   # the tests use a stand-in
 while [ $# -gt 0 ]; do
   case $1 in
     --codegraph) [ $# -ge 2 ] || { sed -n '3,7p' "$0"; exit 2; }; cg=$2; shift 2;;
@@ -33,6 +34,8 @@ while [ $# -gt 0 ]; do
     *) sed -n '3,7p' "$0"; exit 2;;
   esac
 done
+# the first 12 hex of the sha256 of stdin: a venv's identity
+hash12() { if command -v sha256sum >/dev/null; then sha256sum | cut -c1-12; else shasum -a 256 | cut -c1-12; fi; }
 subjects=$(node "$qa/lib/config.ts" subjects)
 step() { echo "setup: $*"; }
 run() { if [ "$dry" = 1 ]; then echo "  would run: $*"; else "$@"; fi; }
@@ -69,29 +72,33 @@ if [ "$do_cg" = 1 ]; then
   run "$qa/tools/build-codegraph.sh" "$cg" "$subjects/codegraph"
 fi
 if [ "$do_cgr" = 1 ]; then
-  venv=$subjects/cgr/venv
-  step "code-graph-rag $cgr_version -> $venv"
-  # Re-running venv over an existing one keeps its old interpreter links: start fresh (--clear) only when
-  # one leads elsewhere than $py (compared link by link, not resolved: /usr/bin/python3 resolves to
-  # python3.12 on the host but is missing in the sandbox image) or dangles, so an ordinary re-run keeps
-  # the working install until pip ends.
-  stale=0
-  for l in "$venv"/bin/python*; do
-    [ -L "$l" ] || continue
-    [ -e "$l" ] || stale=1
-    # the venv may record $py as found on PATH or as its real file (a shim or Homebrew link resolved)
-    case $(readlink "$l") in /*) [ "$(readlink "$l")" = "$(command -v "$py")" ] || [ "$(readlink "$l")" = "$(readlink -f "$(command -v "$py")")" ] || stale=1;; esac
-  done
-  if [ "$stale" = 1 ]; then
-    run "$py" -m venv --clear "$venv"
+  # The same scheme as code-review-graph below: each lock (and interpreter) gets its own fresh
+  # venv-<hash>, and `venv` links to it only after pip succeeds, so a lock that drops a package never
+  # inherits it from an older install and a failed install keeps the working one (#125). Once the new
+  # venv is linked, a plain pre-scheme `venv` directory and the venvs of earlier locks are removed.
+  cgr=$subjects/cgr
+  ident() { if [ "$locked" = 1 ]; then cat "$qa/docker/requirements.lock"; else echo "unlocked $cgr_version"; fi; command -v "$py"; "$py" -V; }
+  lockid=$(ident | hash12)
+  target=$cgr/venv-$lockid
+  step "code-graph-rag $cgr_version -> $cgr/venv (-> venv-$lockid)"
+  # reused only if its interpreter still runs (a venv's python is a link to the one it was made from)
+  if [ "$(readlink "$cgr/venv" 2>/dev/null)" = "venv-$lockid" ] && [ -x "$target/bin/cgr" ] && "$target/bin/python" -c '' >/dev/null 2>&1; then
+    echo "  already installed from this lock"
   else
-    run "$py" -m venv "$venv"
-  fi
-  if [ "$locked" = 1 ]; then
-    run "$venv/bin/pip" install -q --only-binary=:all: --require-hashes -r "$qa/docker/requirements.lock"
-  else
-    echo "setup: --unlocked: installing code-graph-rag $cgr_version with floating dependencies" >&2
-    run "$venv/bin/pip" install -q "code-graph-rag[treesitter-full]==$cgr_version"
+    run rm -rf "$target"
+    run mkdir -p "$cgr"
+    run "$py" -m venv "$target"
+    if [ "$locked" = 1 ]; then
+      run "$target/bin/pip" install -q --only-binary=:all: --require-hashes -r "$qa/docker/requirements.lock"
+    else
+      echo "setup: --unlocked: installing code-graph-rag $cgr_version with floating dependencies" >&2
+      run "$target/bin/pip" install -q "code-graph-rag[treesitter-full]==$cgr_version"
+    fi
+    # an older install may be a plain directory; replace it only now that the new one works
+    if [ -d "$cgr/venv" ] && [ ! -L "$cgr/venv" ]; then run rm -rf "$cgr/venv"; fi
+    run ln -sfn "venv-$lockid" "$cgr/venv"
+    # venvs from earlier locks are no longer linked; remove them
+    for old in "$cgr"/venv-*; do [ "$old" = "$target" ] || [ ! -d "$old" ] || run rm -rf "$old"; done
   fi
 fi
 if [ "$do_cbm" = 1 ]; then
@@ -117,8 +124,7 @@ if [ "$do_crg" = 1 ]; then
   crg=$subjects/code-review-graph
   # the venv's identity: the lock and the interpreter it is made from
   ident() { cat "$qa/docker/crg-requirements.lock"; command -v "$py"; "$py" -V; }
-  if command -v sha256sum >/dev/null; then lockid=$(ident | sha256sum | cut -c1-12)
-  else lockid=$(ident | shasum -a 256 | cut -c1-12); fi
+  lockid=$(ident | hash12)
   target=$crg/venv-$lockid
   step "code-review-graph 2.4.0 -> $crg/venv (-> venv-$lockid)"
   if [ "$(readlink "$crg/venv" 2>/dev/null)" = "venv-$lockid" ] && "$target/bin/code-review-graph" --version >/dev/null 2>&1; then
