@@ -34,6 +34,8 @@
 //   decorator-only pairs are shown, not scored.
 // Averages: macro (mean of repos; the headline, SPEC §9) and micro (pooled sites), 95% CIs from a
 // repo-cluster bootstrap, over the repos every subject ran (SPEC §8). A failed subject run is scored.
+// Per language (#151, SPEC §9 v8.1): each track's macro strict precision and recall per language, over the same rows, each
+// cell's bootstrap on its own seeded stream; reported only, no average above moves.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -65,14 +67,15 @@ const workDir = (name, sfx) => [`w-pub-${name}${sfx}`, `w-${name}${sfx}`].map((d
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { throw new Error(`${f}: ${e.message}`); } };
 
 // seeded PRNG for the bootstrap
-const rng = (() => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
+const prng = (s: number) => { let a = s >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+const rng = prng(seed);
 const ratio = ([k, n]) => (n ? k / n : NaN);
 const micro = (xs) => ratio(xs.reduce((a, [k, n]) => [a[0] + k, a[1] + n], [0, 0]));
 const macro = (xs) => { const r = xs.map(ratio).filter((x) => !Number.isNaN(x)); return r.reduce((a, b) => a + b, 0) / r.length; };
-function bootstrap(xs, f, iters = 2000) {
+function bootstrap(xs, f, iters = 2000, draw = rng) {
   if (xs.length < 2) return [NaN, NaN];
   const vals = [];
-  for (let i = 0; i < iters; i++) vals.push(f(xs.map(() => xs[Math.floor(rng() * xs.length)])));
+  for (let i = 0; i < iters; i++) vals.push(f(xs.map(() => xs[Math.floor(draw() * xs.length)])));
   // A draw whose repos all have zero denominators has no rate; NaN would break the sort order.
   const ok = vals.filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
   if (ok.length < iters / 2) return [NaN, NaN];
@@ -211,18 +214,29 @@ if (subjectsOpt === null && notRun.size) {
 // SPEC §3, §8: a subject without site lines has no call-site score: its call-site cells are not applicable,
 // which is neither "not run" nor a failure (a failed run of it is recall 0 on the function-pair track only).
 const NO_SITES = 'records no site lines (SPEC §3)';
+// One metric's averages over the rows given (SPEC §9): macro and micro, each with its repo-cluster bootstrap interval.
+// A repo whose denominator is zero for the metric is left out of its averages and listed.
+const average = (rows, pick, draw = rng) => {
+  const xs = rows.map(pick).filter(Boolean);
+  const zero = rows.filter((x) => { const p = pick(x); return p && !p[1]; }).map((x) => x.repo);
+  return { n: xs.filter((p) => p[1]).length, micro: micro(xs), microCI: bootstrap(xs, micro, 2000, draw), macro: macro(xs), macroCI: bootstrap(xs, macro, 2000, draw), zeroDenominator: zero };
+};
+// The per-language averages (#151) draw their resamples from a stream of their own per cell, seeded from --seed, the metric,
+// the subject and the language: the averages above keep the shared stream they always drew from, and a cell reads the same
+// in every table cut from one run, whichever other subjects it shows.
+const cellDraw = (name, s, lang) => prng(createHash('sha256').update(`${seed}\0${name}\0${s}\0${lang}`).digest().readUInt32LE(0));
+const byLanguage: Record<string, Record<string, Record<string, any>>> = {}; // subject -> metric -> language -> averages
 for (const [s, v] of Object.entries<any>(result.subjects)) {
   v.callSite = !(SITE_LINES[s] === false || (v.rows.length && v.rows.every((x) => x.siteLines === false)));
   const agg: Record<string, any> = {};
+  byLanguage[s] = {};
   for (const [name, pick] of ([['precision strict', (x) => x.fwd.strict], ['precision tolerant', (x) => x.fwd.tolerant], ['recall strict', (x) => x.miss.strict], ['recall tolerant', (x) => x.miss.tolerant],
     ['pair precision', (x) => x.pairs?.precision], ['pair recall', (x) => x.pairs?.recall]] as [string, (x: any) => any][])) {
     const callSite = !name.startsWith('pair');
     const rows = v.rows.filter((x) => !diagnostic.has(x.language) && !notRun.has(x.repo) && !(callSite && x.siteLines === false));
-    const xs = rows.map(pick).filter(Boolean);
-    // SPEC §9: a repo whose denominator is zero for a metric is left out of its averages and listed.
-    const zero = rows.filter((x) => { const p = pick(x); return p && !p[1]; }).map((x) => x.repo);
-    agg[name] = { n: xs.filter((p) => p[1]).length, micro: micro(xs), microCI: bootstrap(xs, micro), macro: macro(xs), macroCI: bootstrap(xs, macro), zeroDenominator: zero,
-      ...(callSite && !v.callSite ? { notApplicable: NO_SITES } : {}) };
+    agg[name] = { ...average(rows, pick), ...(callSite && !v.callSite ? { notApplicable: NO_SITES } : {}) };
+    // the same rows, one language at a time
+    byLanguage[s][name] = Object.fromEntries([...new Set(rows.map((x) => x.language))].map((l) => [l, average(rows.filter((x) => x.language === l), pick, cellDraw(name, s, l))]));
   }
   v.agg = agg;
   v.failed = v.rows.filter((x) => x.failed).map((x) => `${x.repo} (${x.failed})`);
@@ -233,6 +247,32 @@ for (const [s, v] of Object.entries<any>(result.subjects)) {
 result.repos = repos.map((r) => r.name);
 result.diagnostic = Object.fromEntries(diagnostic);
 result.noiseGate = noiseTable ? gates : null;
+// Reported per language (#151, SPEC §8, §9 v8.1): each track's strict precision and recall per language, over the rows the
+// averages above use, so failures, not-run repos, zero denominators, diagnostic languages and n/a follow the same rules and
+// no average above moves. A language whose repos were all left out is `not run`; a diagnostic one is left out as above;
+// a call-site cell of a subject without site lines there is n/a (null, never 0). `noInterval` says why a cell has none.
+const LANGUAGE_TRACKS = { callSite: { precision: 'precision strict', recall: 'recall strict' }, functionPair: { precision: 'pair precision', recall: 'pair recall' } };
+// The bootstrap resamples every repo with a result, a zero denominator's too (bootstrap() needs two), so a language with one
+// repo that has a rate can still get a degenerate interval [x-x]; an interval over one repository means nothing, so it has none.
+const languageCell = (a) => {
+  if (!a) return null;
+  const noInterval = a.n === 1 ? 'one repository' : a.n > 1 && Number.isNaN(a.macroCI[0]) ? 'under half the resamples have a rate' : null;
+  return { ...a, ...(a.n < 2 ? { microCI: [NaN, NaN], macroCI: [NaN, NaN] } : {}), ...(noInterval ? { noInterval } : {}) };
+};
+result.perLanguage = Object.fromEntries(Object.entries(LANGUAGE_TRACKS).map(([track, metrics]) => [track, Object.fromEntries([...new Set(repos.map((r) => r.language))].map((l) => {
+  const scored = averaged.filter((r) => r.language === l).map((r) => r.name);
+  const notRunHere = repos.filter((r) => r.language === l && notRun.has(r.name)).map((r) => r.name);
+  const status = !scored.length ? 'not run' : diagnostic.has(l) ? 'diagnostic' : 'scored';
+  const subjects = Object.fromEntries(Object.entries<any>(result.subjects).map(([s, v]) => {
+    if (status !== 'scored') return [s, { precision: null, recall: null }];
+    const failed = v.rows.filter((x) => x.language === l && x.failed && !notRun.has(x.repo)).map((x) => x.repo);
+    // no call-site row here: the subject records no site lines on any of the language's repos
+    const na = track === 'callSite' && (!v.callSite || !byLanguage[s][metrics.precision][l]);
+    if (na) return [s, { precision: null, recall: null, notApplicable: NO_SITES, failed }];
+    return [s, { precision: languageCell(byLanguage[s][metrics.precision][l]), recall: languageCell(byLanguage[s][metrics.recall][l]), failed }];
+  }));
+  return [l, { status, repos: scored, notRun: notRunHere, ...(status === 'diagnostic' ? { reason: diagnostic.get(l).reason } : {}), subjects }];
+}))]));
 
 const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}\``, '',
   'Edge tiers lead (decision 2026-11-05); T0 question accuracy is experimental and not shown here. Both T2 tracks (SPEC §3), side by side, never combined.',
@@ -281,6 +321,24 @@ for (const [s, { agg, callSite }] of Object.entries<any>(result.subjects)) {
   if (!callSite) { md.push(`| ${s} | n/a: ${NO_SITES} | n/a | n/a | n/a | n/a | n/a |`); continue; }
   md.push(`| ${s} | ${g('precision strict', 'macro')} | ${g('precision strict', 'micro')} | ${g('precision tolerant', 'macro')} | ${g('recall strict', 'macro')} | ${g('recall strict', 'micro')} | ${g('recall tolerant', 'macro')} |`);
 }
+// #151: the per-language tables, one per track, printed after the function-pair track's averages.
+const perLanguageMd = (() => {
+  const cell = (a) => (!a ? '-' : `${pct(a.macro)}${ci(a.macroCI)} n=${a.n}${a.noInterval ? ` (${a.noInterval}: no interval)` : ''}`);
+  const table = (track, title, [p, r]) => ['', `### ${title}`, '', `| language | subject | repos | ${p} | ${r} |`, '|---|---|---|---|---|',
+    ...Object.entries<any>(result.perLanguage[track]).flatMap(([l, x]) => {
+      const repoList = `${x.repos.length}${x.repos.length ? `: ${x.repos.join(', ')}` : ''}${x.notRun.length ? ` (not run: ${x.notRun.join(', ')})` : ''}`;
+      if (x.status === 'not run') return [`| ${l} | every subject | ${repoList} | not run (SPEC §8) | not run (SPEC §8) |`];
+      if (x.status === 'diagnostic') return [`| ${l} (diagnostic) | every subject | ${repoList} | left out: diagnostic (SPEC §9) | left out: diagnostic (SPEC §9) |`];
+      return Object.entries<any>(x.subjects).map(([s, c]) => {
+        const repoCell = `${repoList}${c.failed.length ? `; failed (scored as misses, SPEC §8): ${c.failed.join(', ')}` : ''}`;
+        return c.notApplicable ? `| ${l} | ${s} | ${repoCell} | n/a: ${c.notApplicable} | n/a |` : `| ${l} | ${s} | ${repoCell} | ${cell(c.precision)} | ${cell(c.recall)} |`;
+      });
+    })];
+  return ['', '## T2 compiler agreement per language',
+    '', `Reported per language, by the rules of the averages above (SPEC §8, §9): each cell is the macro average over the language's repos every subject ran, with a failed run scored, a zero denominator left out, a diagnostic language left out and a subject without site lines n/a on the call-site track; no average above changes. Intervals are the same 95% repo-cluster bootstrap (2000 resamples) within the language, each cell drawing from its own stream seeded from seed ${seed}; a language with one repository has no interval, with two the interval spans their two rates, and n is the number of repos a cell averages over. Micro averages are in the JSON (\`perLanguage\`).`,
+    ...table('callSite', 'Call-site track', ['precision strict (macro)', 'recall strict (macro)']),
+    ...table('functionPair', 'Function-pair track', ['precision (macro)', 'recall (macro)'])];
+})();
 const diagNote = [...diagnostic].map(([l, d]) => `${l} (${d.reason})`).join(', ');
 const zeroNotes = Object.entries<any>(result.subjects).flatMap(([s, v]) => Object.entries<any>(v.agg).filter(([, a]) => a.zeroDenominator.length).map(([k, a]) => `${s} ${k}: ${a.zeroDenominator.join(', ')}`));
 md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs the same (SPEC §9); micro pools sites. CIs: 95%, repo-cluster bootstrap (2000 resamples, seed ${seed}); n is the number of repos a cell averages over, and CIs over few repos are wide and undercover.`,
@@ -296,6 +354,7 @@ md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs th
   ...Object.entries<any>(result.subjects).filter(([, v]) => v.noPairs.length).map(([s, v]) => `\n${s}: no function-pair results (recorded before the track): ${v.noPairs.join(', ')}.`),
   '', '| subject | repo | oracle pairs | subject pairs | matched | oracle disagrees | oracle silent (unaligned) | skipped | precision | recall | guess-only | decorator pairs found | edges left out: unmapped / skipped | caller ranges (enclosing / braces) | oracle sites at file level |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
   ...Object.entries<any>(result.subjects).flatMap(([s, { rows }]) => rows.filter((x) => x.pairs).map((x) => { const p = x.pairs; return `| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${p.oracle} | ${p.subject} | ${p.precision[0]} | ${p.disagrees} | ${p.silent} | ${p.skipped} | ${pct(ratio(p.precision))} | ${pct(ratio(p.recall))} | ${p.guessOnly} | ${p.decorators[1] ? `${p.decorators[0]}/${p.decorators[1]}` : '-'} | ${p.unmapped} / ${p.skippedEdges ?? 'unknown (legacy)'} | ${p.callerRanges.enclosing} / ${p.callerRanges.braces} | ${p.atFile} |`; })),
+  ...perLanguageMd,
   '', '## Per repo, with the coverage waterfall', '',
   '| subject | repo | lang | call edges | skipped (guessed / other) | unaligned | scored | precision strict | missing: SCIP sites | recall strict | guess-only | @decl found | decorators found | index s | peak MB |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const [s, { rows }] of Object.entries<any>(result.subjects)) {

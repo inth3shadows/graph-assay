@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.0)
+# Code-graph accuracy: scoring semantics (SPEC v8.1)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-04. Results produced under it record `SPEC v8.0`. Results
-produced under SPEC v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-05. Results produced under it record `SPEC v8.1`. Results
+produced under SPEC v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -40,6 +40,10 @@ there, none of the 188,741 per-site records of its eight runs has an oracle targ
 moves only waterfall reason counts (code-graph-rag: 117 click sites and 1 requests site go from
 `target-not-a-node` to another cause; no precision, recall or function-pair number changes). Those results stay
 labelled v7.0 and reproduce from their tag.
+
+v8.1 is a minor step (§12): the tables also report each T2 track per language (§8, §9), a new reported table
+over the repositories and by the rules the averages already use. It moves no existing number: every average,
+interval and per-repository rate is unchanged.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -320,6 +324,10 @@ folders, is indexed through an extra project that extends that config and lists 
   subject's run is missing on any repository of its run, whether the table shows that subject or not (§10).
 - **Not applicable is neither.** A track a subject cannot be scored on (the call-site track without site
   lines, §3) is shown as `n/a` with its reason; it does not make a table invalid and is never 0.
+- **Per language too.** The per-language averages (§9) follow this policy within each language: a failed
+  repository's recall is 0 and its precision is left out, a repository not run is left out for every subject (a
+  language with none left is shown as not run), and `n/a` stays `n/a`, never 0. Adding them was a minor step
+  (v8.1, §12): a new reported table, and no existing number moves.
 - **One run per subject and repository is scored.** Run-to-run stability is measured by the T3
   `repeat` relation, not by re-running and choosing a run.
 
@@ -416,6 +424,11 @@ folders, is indexed through an extra project that extends that config and lists 
   recorded).
 - A repository whose denominator is zero for a metric is left out of that metric's averages and
   listed.
+- Each T2 track is also reported per language: each subject's macro precision and recall (strict on the
+  call-site track) over the language's averaged repositories, by the rules above (a diagnostic language is
+  left out, §8 applies), with the same bootstrap interval computed within the language and the number of
+  repositories behind each average. A language with one repository has no interval. These averages are
+  reported only: no other average is computed from them.
 - Rates are computed from exact counts and shown to one decimal place.
 
 **Lead.**
