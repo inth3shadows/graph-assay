@@ -27,11 +27,14 @@ const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const FAIL_ON = ['none', 'regressions'];
 // The replay's environment is an allow-list: what Node, the sandbox and the adapters read (each adapter then
 // passes on less). Nothing else of the runner's reaches the build: no GITHUB_*/ACTIONS_* token, key or URL, and no
-// value carrying URL credentials (a DOCKER_HOST of tcp://user:pass@host).
-const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ|TMPDIR|TERM|NODE_OPTIONS|NODE_NO_WARNINGS|XDG_(CACHE|CONFIG)_HOME|DOCKER_(HOST|CONFIG|CONTEXT)|(GRAPH_ASSAY|CODEGRAPH|CGQA|CBM|CRG)_[A-Z0-9_]+)$/;
+// value carrying a password in a URL (a DOCKER_HOST of tcp://user:pass@host; ssh://user@host has none and is kept).
+// DOCKER_* is passed whole, as lib/sandbox.ts's dockerEnv forwards it (DOCKER_TLS_VERIFY, DOCKER_CERT_PATH).
+const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ|TMPDIR|TERM|NODE_OPTIONS|NODE_NO_WARNINGS|XDG_(CACHE|CONFIG)_HOME|(DOCKER|GRAPH_ASSAY|CODEGRAPH|CGQA|CBM|CRG)_[A-Z0-9_]+)$/;
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|KEY|_PAT$/i;
-const URL_CREDENTIALS = /:\/\/[^/\s]*@/;
-export const replayEnv = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && !URL_CREDENTIALS.test(v ?? '')));
+const URL_PASSWORD = /:\/\/[^/@\s:]*:[^/@\s]*@/;
+export const replayEnv = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && !URL_PASSWORD.test(v ?? '')));
+/** The allowed names left out for a password in their value (named on stderr, never the value). */
+export const droppedForPassword = (env: Record<string, string | undefined>) => Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && URL_PASSWORD.test(v ?? '')).map(([k]) => k).sort();
 
 /**
  * Whether a change fails `fail-on regressions`, given the fixture's rerun on this build (`again`):
@@ -70,7 +73,8 @@ export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; agai
   const bothError = new Set(o.bothError ?? []);
   const byName = new Map(o.changes.map((c) => [c.name, c]));
   const before = new Map(o.prev.map((r) => [r.name, r]));
-  const failing = (c: Change) => isRegression(c, o.again.get(c.name));
+  // Nothing was compared when there is a problem: no row is called a regression.
+  const failing = (c: Change) => !o.problem && isRegression(c, o.again.get(c.name));
   const regressions = o.changes.filter(failing);
   const order = [...o.next].sort((a, b) => Number(byName.has(b.name)) - Number(byName.has(a.name)) || a.name.localeCompare(b.name));
   const verdict = o.problem ? `could not compare: ${o.problem}` : o.failOn === 'regressions' ? (regressions.length ? 'failing: a regression' : 'passing') : '';
@@ -105,7 +109,8 @@ function opt(args: string[], k: string): string | undefined {
 /** One replay of `build` over `set`, through fixtures/replay.mts: the rows it scored. Exit 1 (some ERROR) is a result; 2 or no file is not. */
 function replay(subject: string, setDir: string, build: string, out: string, names: string[] = []): Row[] {
   const r = spawnSync(process.execPath, [path.join(qa, 'fixtures/replay.mts'), '--subject', subject, '--root', setDir, build, ...names, '--json', out], { encoding: 'utf8', env: replayEnv(process.env), stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
-  if (r.status === null || r.status > 1 || !fs.existsSync(out)) throw new Error(`replay of ${build} failed (exit ${r.status ?? r.signal}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | ')}`);
+  // The replay's output is the PR build's: inline code only in the summary, as a detail is (F8).
+  if (r.status === null || r.status > 1 || !fs.existsSync(out)) throw new Error(`replay of ${build} failed (exit ${r.status ?? r.signal}): ${code((r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | '))}`);
   console.error(`replayed ${build}: ${r.stdout.trim().split('\n').pop()}`);
   return rows(JSON.parse(fs.readFileSync(out, 'utf8')));
 }
@@ -140,6 +145,8 @@ function run(args: string[], out: (s: string) => void): number {
   if (fs.realpathSync(build) === fs.realpathSync(base)) throw new Error('--build and --base-build are the same file: nothing would be compared (build the merge base into its own directory)');
   const all = fs.readdirSync(setDir).filter((n) => fs.existsSync(path.join(setDir, n, 'expect.json'))).sort();
   if (!all.length) throw new Error(`fixture set ${set} holds no fixture (no directory with an expect.json): nothing would be compared`);
+  const dropped = droppedForPassword(process.env);
+  if (dropped.length) console.error(`maintainer-action: not passed to the replay (a URL with a password in its value): ${dropped.join(', ')}`);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-action-'));
   // Written as it goes: a job that times out still shows the heading and the replays that finished.
   out(`### graph-assay: ${subject}, fixture set ${set} (${all.length} fixtures)\n\n`);
@@ -152,21 +159,25 @@ function run(args: string[], out: (s: string) => void): number {
     // The whole set or nothing: a replay that dropped a fixture is not a pass for it.
     for (const [side, rs] of [['merge base', prev], ['this build', next]] as const) {
       const missing = all.filter((n) => !rs.some((r) => r.name === n));
-      if (missing.length || rs.length !== all.length) throw new Error(`the ${side} replay did not score the whole set (missing: ${missing.join(', ') || 'none'})`);
+      if (missing.length || rs.length !== all.length) throw new Error(`the replay of ${side} did not score the whole set (missing: ${missing.join(', ') || 'none'})`);
     }
     const problem = unhealthy(prev, next);
     if (problem) {
       out(summarize({ prev, next, changes: diff(prev, next), again: new Map(), failOn, problem }));
       throw new CouldNotCompare(problem);
     }
-    // A fixture erroring on both builds is rerun on both: the rerun's verdicts stand in for the first ones, so one
-    // that indexes again on either build is compared as usual, and one erroring on both again is listed, uncompared.
+    // A fixture erroring on both builds is rerun on both, and one erroring only on the merge base is rerun there: the
+    // rerun's verdicts stand in for the first ones, so one that indexes again is compared as usual (a merge base that
+    // timed out once cannot hide a regression), and one erroring on both again is listed, uncompared.
     const both = bothErrors(prev, next);
+    const nextErr = new Set(next.filter((r) => r.verdict === 'ERROR').map((r) => r.name));
+    const baseOnly = prev.filter((r) => r.verdict === 'ERROR' && !nextErr.has(r.name)).map((r) => r.name).sort();
+    if (both.length || baseOnly.length) prev = replaced(prev, iss(replay(subject, setDir, path.resolve(base), path.join(work, 'eprev.json'), [...both, ...baseOnly].sort())));
     if (both.length) {
-      prev = replaced(prev, iss(replay(subject, setDir, path.resolve(base), path.join(work, 'eprev.json'), both)));
       next = replaced(next, iss(replay(subject, setDir, path.resolve(build), path.join(work, 'enext.json'), both)));
       out(`- reran ${both.length} fixture(s) erroring on both builds on both\n`);
     }
+    if (baseOnly.length) out(`- reran ${baseOnly.length} fixture(s) erroring only on the merge base there\n`);
     const bothError = bothErrors(prev, next);
     // As the PR watch: a change of verdict or wrong edges counts only if a rerun on both builds says the same.
     // A fixture the merge base scored that errors here is rerun here: a failure counts only if it repeats.
@@ -186,6 +197,7 @@ function run(args: string[], out: (s: string) => void): number {
 }
 
 // Node loads the main module by its real path, so argv[1] is resolved too: a symlinked action path still runs main.
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const entry = (a: string) => { try { return fs.realpathSync(a); } catch { return path.resolve(a); } };
+if (process.argv[1] && entry(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { process.exit(main(process.argv.slice(2))); } catch (e) { console.error(`maintainer-action: ${e instanceof CouldNotCompare ? 'could not compare: ' : ''}${(e as Error).message}`); process.exit(2); }
 }

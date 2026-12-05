@@ -160,17 +160,25 @@ db.close();`);
     const engines = JSON.parse(fs.readFileSync(path.join(qa, 'package.json'), 'utf8')).engines.node;
     assert.ok(y.includes(engines), `action.yml states the engines range ${engines} exactly`);
     const run = (/run: \|\n((?:        .*\n?)+)/.exec(y)?.[1] ?? '').replace(/^        /gm, '');
-    const bin = path.join(tmp, 'fakenode'); write(path.join(bin, 'node'), '#!/bin/sh\nif [ "$1" = -p ]; then echo "$FAKE_V"; else echo ran; fi\n'); fs.chmodSync(path.join(bin, 'node'), 0o755);
+    const bin = path.join(tmp, 'fakenode'); write(path.join(bin, 'node'), '#!/bin/sh\nif [ "$1" = -p ]; then echo "$FAKE_V"; else echo ran "$@"; fi\n'); fs.chmodSync(path.join(bin, 'node'), 0o755);
     for (const [v, ok] of [['20.11.0', false], ['22.17.1', false], ['22.18.0', true], ['23.5.0', false], ['23.6.0', true], ['24.11.1', true], ['25.0.0', false]] as const) {
       const summary = path.join(tmp, `node-${v}.md`);
       const r = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', run], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin`, FAKE_V: v, GA_ACTION: fake, GA_BUILD: 'b', GA_BASE: 'a', GA_SUBJECT: 'codegraph', GA_SET: '', GA_FAIL_ON: 'none', GITHUB_STEP_SUMMARY: summary } });
-      if (ok) { assert.equal(r.status, 0, `${v}: ${r.stderr}`); assert.match(r.stdout, /ran/); }
+      if (ok) { assert.equal(r.status, 0, `${v}: ${r.stderr}`); assert.match(r.stdout, /ran .* --summary /); }
       else {
         assert.equal(r.status, 2, `${v}: ${r.stdout}${r.stderr}`); assert.doesNotMatch(r.stdout, /ran/);
         assert.match(r.stderr, new RegExp(`needs Node .*; this is v${v.replace(/\./g, '\\.')}\\. Set it up`), 'the version once (R3)');
         assert.match(fs.readFileSync(summary, 'utf8'), /could not compare: .*needs Node/);
       }
     }
+  });
+  check('action.yml: with no GITHUB_STEP_SUMMARY the script gets no --summary and prints the summary (S6)', () => {
+    const y = fs.readFileSync(path.join(qa, 'action.yml'), 'utf8');
+    const run = (/run: \|\n((?:        .*\n?)+)/.exec(y)?.[1] ?? '').replace(/^        /gm, '');
+    const bin = path.join(tmp, 'fakenode');
+    const r = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', run], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin`, FAKE_V: '22.18.0', GA_ACTION: fake, GA_BUILD: 'b', GA_BASE: 'a', GA_SUBJECT: 'codegraph', GA_SET: '', GA_FAIL_ON: 'none' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /ran /); assert.doesNotMatch(r.stdout, /--summary/);
   });
   check('USAGE.md: the example passes base_ref through env, sets a job timeout and its own Node (F9, F14)', () => {
     const u = fs.readFileSync(path.join(qa, 'USAGE.md'), 'utf8');
@@ -195,7 +203,7 @@ const [build, ...only] = a;
 const dir = path.dirname(build);
 const plan = JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'));
 if (process.env.GRAPH_ASSAY_TEST_ENVOUT) fs.writeFileSync(process.env.GRAPH_ASSAY_TEST_ENVOUT, JSON.stringify(Object.keys(process.env)));
-if (plan.exit) { console.error('stub replay failed'); process.exit(plan.exit); }
+if (plan.exit) { console.error(plan.stderr ?? 'stub replay failed'); process.exit(plan.exit); }
 const names = (only.length ? only : fs.readdirSync(root).filter((n) => fs.existsSync(path.join(root, n, 'expect.json')))).sort().filter((n) => n !== plan.drop);
 const countFile = path.join(dir, 'count.json');
 const count = fs.existsSync(countFile) ? JSON.parse(fs.readFileSync(countFile, 'utf8')) : {};
@@ -266,6 +274,40 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     assert.equal(r.status, 1, r.stderr + r.md);
     assert.match(r.md, /REGRESSION \(changed\)/);
   });
+  check('S1: a fixture erroring only on the merge base is rerun there: a FIXED rerun makes BROKEN here a regression', () => {
+    const r = sgo({ ok: 'EF' }, { ok: 'B' }, 'regressions');
+    assert.equal(r.status, 1, r.stderr + r.md);
+    assert.match(r.md, /- reran 1 fixture\(s\) erroring only on the merge base there\n/);
+    assert.match(r.md, /\| ok \| #7004 \| FIXED \| BROKEN \| REGRESSION/);
+    const s = sgo({ ok: 'E' }, { ok: 'B' }, 'regressions');
+    assert.equal(s.status, 0, 'erroring on the merge base twice: nothing to compare against');
+    assert.match(s.md, /\| ok \| #7004 \| ERROR \| BROKEN \| indexes again/);
+  });
+  check('S2: a failed replay\'s output reaches the summary as inline code only', () => {
+    const r = sgo({}, { exit: 2, stderr: 'x\n![x](https://e.example/p.png) [c](https://e.example) <img src=x>' }, 'none');
+    assert.equal(r.status, 2, r.stderr + r.md);
+    assert.match(r.md, /failed \(exit 2\): `x \| !\[x\]\(https:\/\/e\.example\/p\.png\) \[c\]\(https:\/\/e\.example\) <img src=x>`\*\*/);
+  });
+  check('S4: when nothing could be compared, no row is called a regression', () => {
+    const r = sgo({}, ALL_E, 'regressions');
+    assert.equal(r.status, 2, r.stderr + r.md);
+    assert.doesNotMatch(r.md, /REGRESSION/);
+    assert.match(r.md, /- changed: 4 \(0 regression\(s\), 0 fixed\)/);
+  });
+  check('S7: importing the module with an argv[1] that is no file does not throw', () => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(path.join(fake, 'tools/maintainer-action.ts'))}); console.log('imported')`, 'no-such-file'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } });
+    assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /imported/);
+  });
+  check('S10: a both-error fixture that indexes again only on this build is "indexes again"; recovering differently, compared', () => {
+    for (const failOn of ['none', 'regressions']) {
+      const r = sgo({ same: 'E' }, { same: 'EB' }, failOn);
+      assert.equal(r.status, 0, failOn + r.stderr + r.md);
+      assert.match(r.md, /\| same \| #7003 \| ERROR \| BROKEN \| indexes again/);
+    }
+    const r = sgo({ same: 'EB' }, { same: 'EF' }, 'regressions');
+    assert.equal(r.status, 0, r.stderr + r.md);
+    assert.match(r.md, /\| same \| #7003 \| BROKEN \| FIXED \| fixed/);
+  });
   check('F12: under fail-on regressions a fixture the merge base scored BROKEN that errors (twice) on this build fails', () => {
     const r = sgo({ reg: 'B' }, { reg: 'E' }, 'regressions');
     assert.equal(r.status, 1, r.stderr + r.md);
@@ -302,17 +344,19 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
   check('F16: a replay that dropped a fixture is refused (exit 2) and says which', () => {
     const r = sgo({}, { drop: 'same' }, 'none');
     assert.equal(r.status, 2, r.stderr + r.md);
-    assert.match(r.stderr, /the this build replay did not score the whole set \(missing: same\)/);
+    assert.match(r.stderr, /the replay of this build did not score the whole set \(missing: same\)/);
     assert.equal(sgo({ drop: 'ok' }, {}, 'none').status, 2);
   });
   check('F7/F15: the replay process gets an allow-listed environment: no token, key or URL with credentials', () => {
     const envOut = path.join(tmp, 'replay-env.json');
     const leak = { ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'x', ACTIONS_ID_TOKEN_REQUEST_URL: 'x', SSH_PRIVATE_KEY: 'x', DATABASE_URL: 'x', GITHUB_TOKEN: 'x', NPM_AUTH: 'x', MY_PAT: 'x', AWS_SECRET_ACCESS_KEY: 'x', CODEGRAPH_API_TOKEN: 'x' };
-    const r = sgo({}, {}, 'none', { ...leak, DOCKER_HOST: 'tcp://user:pass@docker.example:2376', GRAPH_ASSAY_TEST_ENVOUT: envOut, CODEGRAPH_KERNEL: '0', LC_ALL: 'C' });
+    const r = sgo({}, {}, 'none', { ...leak, DOCKER_HOST: 'tcp://user:pass@docker.example:2376', DOCKER_CONTEXT: 'ssh://ci@build-host', DOCKER_TLS_VERIFY: '1', DOCKER_CERT_PATH: '/certs', CODEGRAPH_TEST_URL: 'file://u@h/x.mjs', GRAPH_ASSAY_TEST_ENVOUT: envOut, CODEGRAPH_KERNEL: '0', LC_ALL: 'C' });
+    assert.match(r.stderr, /not passed to the replay \(a URL with a password in its value\): DOCKER_HOST\n/, 'named (S3)');
+    assert.doesNotMatch(r.stderr + r.md, /user:pass/, 'never the value');
     assert.equal(r.status, 0, r.stderr + r.md);
     const keys: string[] = JSON.parse(fs.readFileSync(envOut, 'utf8'));
     for (const k of [...Object.keys(leak), 'DOCKER_HOST']) assert.ok(!keys.includes(k), `${k} reached the replay`);
-    for (const k of ['PATH', 'HOME', 'GRAPH_ASSAY_TEST_ENVOUT', 'GRAPH_ASSAY_ISOLATION', 'CODEGRAPH_KERNEL', 'LC_ALL']) assert.ok(keys.includes(k), `${k} kept`);
+    for (const k of ['PATH', 'HOME', 'GRAPH_ASSAY_TEST_ENVOUT', 'GRAPH_ASSAY_ISOLATION', 'CODEGRAPH_KERNEL', 'LC_ALL', 'DOCKER_CONTEXT', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'CODEGRAPH_TEST_URL']) assert.ok(keys.includes(k), `${k} kept (S3, S5)`);
   });
   check('F8: a detail from the PR build is rendered as inline code (no link, image or table break)', () => {
     const r = sgo({}, { ok: { seq: 'B', detail: '[x](https://e.example) ![i](https://e.example/i.png) a|b <img src=x>' } }, 'none');

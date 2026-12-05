@@ -63,9 +63,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60   # each index is capped at 10 minutes; a hanging build ends here, the summary shows how far it got
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { fetch-depth: 0, persist-credentials: false }
-      - uses: actions/setup-node@v4   # the Node that builds both sides also runs graph-assay
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0; the Node that builds both sides also runs graph-assay
         with: { node-version: 22 }
       - name: Build the merge base and the pull request
         env:
@@ -99,7 +99,8 @@ right edge, so CHANGED means a right edge was lost. The step exits 2, "could not
 in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
 whole set, or either build fails to index every fixture (a broken build or a Node it cannot load in);
 under `fail-on: none` too, since nothing was compared. A fixture that fails to index on both builds is
-rerun on both; if it fails on both again it is listed as not compared and fails nothing. The summary is written as the run goes, so
+rerun on both, and one that fails only on the merge base is rerun there, so a merge base that timed out
+once cannot hide a regression; one failing on both again is listed as not compared and fails nothing. The summary is written as the run goes, so
 a job that times out still shows the replays that finished.
 
 **Check that the tool's switches really don't matter.** The execution-mode comparison indexes the

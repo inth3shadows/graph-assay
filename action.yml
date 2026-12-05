@@ -52,6 +52,7 @@ runs:
           printf '\n**graph-assay: could not compare: %s**\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           exit 2
         fi
-        args=(--subject "$GA_SUBJECT" --build "$GA_BUILD" --base-build "$GA_BASE" --fail-on "$GA_FAIL_ON" --summary "$GITHUB_STEP_SUMMARY")
+        args=(--subject "$GA_SUBJECT" --build "$GA_BUILD" --base-build "$GA_BASE" --fail-on "$GA_FAIL_ON")
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then args+=(--summary "$GITHUB_STEP_SUMMARY"); fi
         if [ -n "$GA_SET" ]; then args+=(--fixture-set "$GA_SET"); fi
         node "$GA_ACTION/tools/maintainer-action.ts" "${args[@]}"
