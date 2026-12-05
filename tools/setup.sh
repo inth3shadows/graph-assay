@@ -72,16 +72,17 @@ if [ "$do_cg" = 1 ]; then
   run "$qa/tools/build-codegraph.sh" "$cg" "$subjects/codegraph"
 fi
 if [ "$do_cgr" = 1 ]; then
-  # Same scheme as code-review-graph below: each lock (and interpreter) gets its own fresh
+  # The same scheme as code-review-graph below: each lock (and interpreter) gets its own fresh
   # venv-<hash>, and `venv` links to it only after pip succeeds, so a lock that drops a package never
-  # inherits it from an older install and a failed install keeps the working one (#125). Venvs of
-  # earlier locks are left in place (user data); only the link moves.
+  # inherits it from an older install and a failed install keeps the working one (#125). Once the new
+  # venv is linked, a plain pre-scheme `venv` directory and the venvs of earlier locks are removed.
   cgr=$subjects/cgr
   ident() { if [ "$locked" = 1 ]; then cat "$qa/docker/requirements.lock"; else echo "unlocked $cgr_version"; fi; command -v "$py"; "$py" -V; }
   lockid=$(ident | hash12)
   target=$cgr/venv-$lockid
   step "code-graph-rag $cgr_version -> $cgr/venv (-> venv-$lockid)"
-  if [ "$(readlink "$cgr/venv" 2>/dev/null)" = "venv-$lockid" ] && [ -x "$target/bin/cgr" ]; then
+  # reused only if its interpreter still runs (a venv's python is a link to the one it was made from)
+  if [ "$(readlink "$cgr/venv" 2>/dev/null)" = "venv-$lockid" ] && [ -x "$target/bin/cgr" ] && "$target/bin/python" -c '' >/dev/null 2>&1; then
     echo "  already installed from this lock"
   else
     run rm -rf "$target"
@@ -93,12 +94,11 @@ if [ "$do_cgr" = 1 ]; then
       echo "setup: --unlocked: installing code-graph-rag $cgr_version with floating dependencies" >&2
       run "$target/bin/pip" install -q "code-graph-rag[treesitter-full]==$cgr_version"
     fi
-    # an install from before this scheme is a plain directory: set it aside (not deleted), not linked over
-    if [ -d "$cgr/venv" ] && [ ! -L "$cgr/venv" ]; then
-      legacy=$cgr/venv-legacy; [ ! -e "$legacy" ] || legacy=$legacy-$$
-      run mv "$cgr/venv" "$legacy"
-    fi
+    # an older install may be a plain directory; replace it only now that the new one works
+    if [ -d "$cgr/venv" ] && [ ! -L "$cgr/venv" ]; then run rm -rf "$cgr/venv"; fi
     run ln -sfn "venv-$lockid" "$cgr/venv"
+    # venvs from earlier locks are no longer linked; remove them
+    for old in "$cgr"/venv-*; do [ "$old" = "$target" ] || [ ! -d "$old" ] || run rm -rf "$old"; done
   fi
 fi
 if [ "$do_cbm" = 1 ]; then
