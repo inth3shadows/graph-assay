@@ -302,7 +302,7 @@ A unit is a (caller, callee) pair, counted once however many calls carry it.
   pairs"). It is not the call-site track's `found-heuristic-only` count ("guess-only sites"): several sites can
   form one pair, and a guessed edge whose caller node maps to another definition forms another pair (#109:
   codebase-memory-mcp on click, 451 sites in 450 pairs, 37 of them guessed from the file's Module node
-  where the call sits in a nested function, so 413 guess-only pairs). Neither variant
+  where the call sits in a nested definition (a nested function, or a method of a class defined inside one), so 413 guess-only pairs). Neither variant
   of the call-site track's noise and line-window rules applies, so the track has one score.
 
 Self-test cases may reuse another case's inputs (`"inputs"`), drop every site line (`"dropLines"`) and
@@ -625,7 +625,7 @@ guessed. 0.7.1 (2026-11-17, host, three fresh indexes of the dev work copies): k
 71,505 exported relationships (3,637 / 3,629 / 3,636 guessed call edges), requests 3,498 every time
 (170 guessed). 0.7.180 (2026-12-01, in the image, three fresh indexes of each dev repo): identical every time, ky 71,595
 exported relationships (3,697 guessed call edges), requests 3,501 (118 guessed), click 9,914 (924), mux 1,704 (194),
-express 12,987 (1,957). Guessed edges are not scored, but one can move a site in or out of guess-only; on
+express 12,987 (1,957). Guessed edges are not scored, but one can move a site in or out of the guess-only sites; on
 0.5.0 the effect was about 0.1 point, under the tables' precision, so a single run is reported and
 the variation is noted. codegraph's repeat runs were identical in the P1b execution-mode differential (`graph-assay modes`).
 
