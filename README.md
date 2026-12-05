@@ -11,7 +11,8 @@ A code-graph tool (an MCP server or CLI that answers "who calls this?", "what br
 this?") is only as good as its edges. A call linked to the wrong definition makes every answer
 built on it confidently wrong, and these defects rarely show up in the tool's own test suite.
 
-**Status.** SPEC v7.0 is in force. Two tools are measured:
+**Status.** SPEC v8.0 is in force: all four tools below are canonical subjects, measured together in
+the reproduction. Two have published results:
 [codegraph](https://github.com/colbymchenry/codegraph) and
 [code-graph-rag](https://github.com/vitali87/code-graph-rag). Their results are published in
 [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12):
@@ -22,8 +23,9 @@ TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture cor
 repros (67 name the upstream issue or PR they reproduce, 61 distinct), plus 4 for code-graph-rag. Adapters for
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures
-(codebase-memory-mcp also has 2 repros of its own; code-review-graph none yet) but have not had an
-oracle run yet. Their maintainers see their results first, two weeks before anything about their tool
+(codebase-memory-mcp also has 2 repros of its own; code-review-graph none yet); they have run on the
+dev split, and their held-out results come from the next blind run (codebase-memory-mcp records no call-site
+lines, so it is scored on function pairs only). Their maintainers see their results first, two weeks before anything about their tool
 is published.
 
 **Intent.** graph-assay is built for tool maintainers first. Run it on a pull request, replay the

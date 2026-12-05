@@ -165,8 +165,11 @@ export function missing(ctx: Context): Tally {
       const segsOf = (r) => (r ?? '').split(/\.|::/);
       const recv = same.find((e) => e.tname !== name && segsOf(e.ref).length > 1 && segsOf(e.ref).includes(e.tname));
       const wrong = same.find((e) => e !== recv);
+      // SPEC §5 `target-not-a-node`: no node holds `D` (§2), counting the §4 overload set as `found` does, so a
+      // subject that keeps only an `@overload`ed function's implementation has the node (its miss is `no-ref`).
       const tnode = (nodesByFile.get(d[0].file) ?? []).find((n) => n.name === name
-        && d.some((x) => x.file === n.file && x.line <= n.e && x.line >= n.s - 2));
+        && d.some((x) => x.file === n.file && x.line <= n.e && x.line >= n.s - 2))
+        ?? (nodesByFile.get(d[0].file) ?? []).find((n) => holdsOverloadImpl(d, { tname: n.name, tfile: n.file, tstart: n.s, tend: n.e }, name));
       if (recv) { cause = 'receiver-fallback'; cg = recv; }
       else if (wrong) { cause = 'wrong-edge'; cg = wrong; }
       else if (!indexed.has(file)) cause = 'file-not-indexed';
