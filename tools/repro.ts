@@ -97,6 +97,7 @@ const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_C
 // Never inherit oracle switches that could change the scores or select a stale snapshot. CGQA_BUILD would make oracle/run.sh
 // index another build than the default one the versions step, T1 and T3 read, and one value for every non-codegraph subject (#162).
 for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD']) delete env[k];
+if (process.env.CGQA_BUILD) console.error(`repro: warning: CGQA_BUILD (${process.env.CGQA_BUILD}) is ignored: a reproduction run measures each subject's default build`);
 
 // With stdout set, the step's stdout goes to that file alone and its log holds stderr, so a warning cannot corrupt output that is parsed (#162).
 function run(cmd, argv, label, { cwd = qa, extra = {}, allowedExitCodes = [0], stdout = null } = {}) {
@@ -113,7 +114,7 @@ function run(cmd, argv, label, { cwd = qa, extra = {}, allowedExitCodes = [0], s
     console.error(fs.readFileSync(log, 'utf8').trim().split('\n').slice(-12).join('\n'));
     throw new Error(`${label}: ${r.error?.message ?? `exit ${r.status}, signal ${r.signal}`} (log: ${log})`);
   }
-  const last = fs.readFileSync(log, 'utf8').trim().split('\n').pop();
+  const last = fs.readFileSync(stdout ?? log, 'utf8').trim().split('\n').pop();
   if (last) console.log(last);
 }
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -155,8 +156,12 @@ try {
     // index, with the adapter's reason. A development run records the reason and goes on.
     const unread = subjects.map((s) => (s === 'codegraph' ? s : TAG[s])).filter((k) => !versions[k]);
     // CGQA_CGR_GO names the Go toolchain code-graph-rag's type checker uses: set but unreadable, it is a missing version too (unset stays null, no error).
-    // With the checker off (CGQA_CGR_GO_FRONTEND=treesitter, read as the go-mod download below reads it) no Go toolchain runs, so none is required (#162).
-    if (cgrGoError && subjects.includes('code-graph-rag') && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') { unread.push('cgrGo'); versionErrors.cgrGo = cgrGoError; }
+    // With the checker off (CGQA_CGR_GO_FRONTEND exactly `treesitter`, as code-graph-rag matches it: `TreeSitter` is its default, auto) the
+    // adapter puts no Go on PATH (goSetup), so none is required; the reason is kept as a note (#162).
+    if (cgrGoError && subjects.includes('code-graph-rag')) {
+      if (process.env.CGQA_CGR_GO_FRONTEND !== 'treesitter') { unread.push('cgrGo'); versionErrors.cgrGo = cgrGoError; }
+      else { manifest.versionNotes = { cgrGo: `${cgrGoError} (unused: CGQA_CGR_GO_FRONTEND=treesitter)` }; save(); }
+    }
     if (unread.length) {
       const why = (k) => versionErrors[k] ?? 'the version is empty';
       if (canonical || publish) throw new Error(`versions: no version for ${unread.map((k) => `${k} (${why(k)})`).join('; ')}`);
@@ -179,7 +184,7 @@ try {
     // so a nested module's `replace x => ../` still finds its target's go.mod. One `go mod download all` per
     // module, in that module's directory. With the checker off (CGQA_CGR_GO_FRONTEND=treesitter) nothing
     // reads the cache, so the download is skipped.
-    if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') {
+    if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND !== 'treesitter') {
       const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
       try {
         // Copy every go.mod and go.sum at its path (every directory but .git; symlinks are not followed, the repo

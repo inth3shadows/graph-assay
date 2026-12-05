@@ -12,6 +12,7 @@ import { SPEC_VERSION } from '../lib/spec.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
 import { versionOf } from '../lib/subjects/version.ts';
+import { goSetup } from '../lib/subjects/code-graph-rag.ts';
 const qa=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'cgqa-repro-test-'));let n=0;
 const check=(name,fn)=>{fn();n++;console.log(`ok    ${name}`);};
@@ -365,13 +366,25 @@ try{
   assert.equal(r.status,0,`${m.error}\n${r.stdout}${r.stderr}`);assert.equal(m.status,'complete');
   assert.deepEqual([m.versions.codegraph,m.versions.cgr,m.versions.cbm,m.versions.crg],['a'.repeat(40),'0.7.180','0.6.8','2.4.0']);
   assert.match(fs.readFileSync(path.join(out,'logs/versions.log'),'utf8'),/ExperimentalWarning/,'stderr is kept in the step\'s log');
+  // PR #164 F5: the step's echoed line is its output (the versions JSON), not stderr's last line; F4: the dropped CGQA_BUILD is named.
+  assert.match(r.stdout,/repro: versions\n\{.*"cgr":"0\.7\.180"/);assert.doesNotMatch(r.stdout,/ExperimentalWarning/);
+  assert.match(r.stderr,/warning: CGQA_BUILD \(\S*some-other-build\) is ignored/);
   // run.sh indexes ${CGQA_BUILD:-default}; versions, T1 and T3 read the default build, so the run never hands run.sh another one.
   const seen=fs.readFileSync(buildLog,'utf8').trim().split('\n').map((l)=>JSON.parse(l));
   assert.equal(seen.length,4,'one run.sh call per canonical subject');assert.deepEqual(seen.filter((x)=>x.build!==null),[],'run.sh is given no CGQA_BUILD');
-  // CGQA_CGR_GO_FRONTEND=treesitter: code-graph-rag runs no Go toolchain, so an unreadable CGQA_CGR_GO does not fail a canonical run (any case, as the go-mod download reads it).
+  // CGQA_CGR_GO_FRONTEND=treesitter: code-graph-rag runs no Go toolchain, so an unreadable CGQA_CGR_GO does not fail a canonical run; the reason is kept as a note (PR #164 F3).
+  // Exactly `treesitter`, as code-graph-rag matches it: `TreeSitter` is its default (auto, which runs Go), so that still fails (PR #164 F1).
   const nogo=path.join(tmp,'nogo162');fs.mkdirSync(nogo,{recursive:true});
-  const o2=path.join(tmp,'v162-ts');const t=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',o2],{cwd:context,encoding:'utf8',env:{...env,CGQA_TEST_BUILDLOG:undefined,CGQA_CGR_GO:nogo,CGQA_CGR_GO_FRONTEND:'TreeSitter'}});
-  const m2=read(path.join(o2,'manifest.json'));assert.equal(t.status,0,`${m2.error}\n${t.stdout}${t.stderr}`);assert.equal(m2.versionErrors,undefined);assert.equal(m2.versions.cgrGoFrontend,'TreeSitter');
+  const ts=(frontend:string,name:string)=>{const o=path.join(tmp,name);const t=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',o],{cwd:context,encoding:'utf8',env:{...env,CGQA_TEST_BUILDLOG:undefined,CGQA_CGR_GO:nogo,CGQA_CGR_GO_FRONTEND:frontend}});return{t,m:read(path.join(o,'manifest.json'))};};
+  {const {t,m}=ts('treesitter','v162-ts');assert.equal(t.status,0,`${m.error}\n${t.stdout}${t.stderr}`);assert.equal(m.versionErrors,undefined);assert.equal(m.versions.cgrGoFrontend,'treesitter');
+   assert.match(m.versionNotes?.cgrGo??'',/bin\/go version: .*ENOENT.*unused: CGQA_CGR_GO_FRONTEND=treesitter/);}
+  {const {t,m}=ts('TreeSitter','v162-ts-case');assert.notEqual(t.status,0,t.stdout+t.stderr);assert.match(m.error,/no version for cgrGo \(.*ENOENT/);}
+  // PR #164 F2: with exactly `treesitter`, the adapter puts no Go on PATH and mounts none, so a missing CGQA_CGR_GO cannot fail the index either.
+  {const saved={go:process.env.CGQA_CGR_GO,cache:process.env.CGQA_CGR_GOMODCACHE,fe:process.env.CGQA_CGR_GO_FRONTEND};
+   try{process.env.CGQA_CGR_GO='/nonexistent-162/go';process.env.CGQA_CGR_GOMODCACHE='/nonexistent-162/mod';
+    process.env.CGQA_CGR_GO_FRONTEND='treesitter';assert.deepEqual(goSetup('/h'),{path:'',env:{GO_FRONTEND:'treesitter'},ro:[]});
+    process.env.CGQA_CGR_GO_FRONTEND='TreeSitter';const g=goSetup('/h');assert.equal(g.path,'/nonexistent-162/go/bin:');assert.deepEqual(g.ro,['/nonexistent-162/go','/nonexistent-162/mod']);
+   }finally{for(const [k,v] of [['CGQA_CGR_GO',saved.go],['CGQA_CGR_GOMODCACHE',saved.cache],['CGQA_CGR_GO_FRONTEND',saved.fe]] as [string,string|undefined][]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}}
  });
  check('#162: versionOf keeps a long message\'s headline and last two lines, falls back to stdout, and names a missing interpreter',()=>{
   // more than three non-blank lines: the first and the last two, not the last three
@@ -386,6 +399,12 @@ try{
   assert.match(versionOf(spawnSync(script,['--version'],{encoding:'utf8'}),`${script} --version`).error??'',/--version: its interpreter \/nonexistent-162\/venv\/bin\/python3 is missing \(.*ENOENT\)/);
   const gone=path.join(tmp,'novenv/bin/absent');
   assert.doesNotMatch(versionOf(spawnSync(gone,['--version'],{encoding:'utf8'}),`${gone} --version`).error??'',/interpreter/,'a script that does not exist is still reported as itself');
+  // PR #164 F6: an interpreter that is a link to a removed file is named as such; an interpreter that exists is never blamed (here the ENOENT is a missing cwd)
+  const link=path.join(tmp,'novenv/bin/python3');fs.symlinkSync('/nonexistent-162/python3.12',link);const viaLink=path.join(tmp,'novenv/bin/tool2');write(viaLink,`#!${link}\nprint(1)\n`);fs.chmodSync(viaLink,0o755);
+  assert.match(versionOf(spawnSync(viaLink,['--version'],{encoding:'utf8'}),'t').error??'',/its interpreter \S*novenv\/bin\/python3 is a link to a missing file \(.*ENOENT\)/);
+  const ok=path.join(tmp,'novenv/bin/ok');write(ok,`#!${process.execPath}\nconsole.log(1)\n`);fs.chmodSync(ok,0o755);
+  const r6=spawnSync(ok,['--version'],{encoding:'utf8',cwd:path.join(tmp,'no-such-cwd')});assert.equal((r6.error as NodeJS.ErrnoException)?.code,'ENOENT');
+  assert.doesNotMatch(versionOf(r6,'t').error??'',/interpreter/,'an interpreter that exists is not blamed');
  });
  check('a held-out publish run fetches, sets up and tables the held-out split, never dev',()=>{
   // The split reaches the fetch, the npm setup (got's lock) and bench/tables.ts --split (#53 review M2, H1).

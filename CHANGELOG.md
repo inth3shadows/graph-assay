@@ -74,10 +74,11 @@ All notable changes to this project are recorded here. The format follows
   null with no error).
 - Reproduction version check follow-ups (#162). On a host, the versions step's JSON is read from its stdout alone
   (`logs/versions.json`; stderr stays in `logs/versions.log`), so Node 22's SQLite ExperimentalWarning no longer turns
-  `manifest.error` into a JSON parse error. The run drops `CGQA_BUILD` from its environment, so `oracle/run.sh` indexes
-  the default build whose version the manifest records and which T1 and T3 measure. With
-  `CGQA_CGR_GO_FRONTEND=treesitter` an unreadable `CGQA_CGR_GO` no longer fails a canonical run (code-graph-rag runs no
-  Go toolchain then). A version read that exits non-zero with an empty stderr gives stdout's tail as the reason, and a
+  `manifest.error` into a JSON parse error. The run drops `CGQA_BUILD` from its environment, with a warning, so
+  `oracle/run.sh` indexes the default build whose version the manifest records and which T1 and T3 measure. With
+  `CGQA_CGR_GO_FRONTEND=treesitter` (exactly: code-graph-rag reads `TreeSitter` as its default, auto, and so does the
+  run now, for the version check and the go-mod download) an unreadable `CGQA_CGR_GO` no longer fails a canonical run:
+  the adapter puts no Go on PATH and mounts none, and the reason is recorded as `versionNotes.cgrGo`. A version read that exits non-zero with an empty stderr gives stdout's tail as the reason, and a
   script whose `#!` interpreter is missing (a removed venv) is reported as that, not as the script ENOENT. Since
   `lib/subjects/version.ts` is hashed into every adapter's `adapterSha256`, every adapter hash changes; no score does.
 - `tools/setup.sh` installs code-graph-rag's lock into a venv named for the lock's hash (`$subjects/cgr/venv-<hash>`, `cgr/venv` linking to it after pip succeeds), as it already did for code-review-graph (#125). A lock change used to reinstall over `cgr/venv`, so a package the new lock dropped stayed installed and a host that had run setup differed from a fresh host or the image. As for code-review-graph, a venv is reused only if its interpreter still runs, a failed install keeps the working venv linked, and once the new venv is linked the venvs of earlier locks and a plain pre-scheme `cgr/venv` are removed. Nothing that is published moves: the current lock installs the same packages, no manifest or adapter hash records the venv path, and every reader (`lib/subjects/code-graph-rag.ts`) goes through the `cgr/venv` link. `GRAPH_ASSAY_SETUP_PYTHON` overrides the venv interpreter (for the test's stand-in). Test: `tools/setup-test.ts`.
