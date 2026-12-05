@@ -111,8 +111,9 @@ function run(cmd, argv, label, { cwd = qa, extra = {}, allowedExitCodes = [0], s
     finally { if (ofd !== fd) fs.closeSync(ofd); }
   } finally { fs.closeSync(fd); }
   if (!allowedExitCodes.includes(r.status)) {
-    console.error(fs.readFileSync(log, 'utf8').trim().split('\n').slice(-12).join('\n'));
-    throw new Error(`${label}: ${r.error?.message ?? `exit ${r.status}, signal ${r.signal}`} (log: ${log})`);
+    // the stdout file's tail too when the step has one: whatever it printed there is not in the log (#165)
+    for (const f of stdout ? [stdout, log] : [log]) console.error(fs.readFileSync(f, 'utf8').trim().split('\n').slice(-12).join('\n'));
+    throw new Error(`${label}: ${r.error?.message ?? `exit ${r.status}, signal ${r.signal}`} (log: ${log}${stdout ? `, stdout: ${stdout}` : ''})`);
   }
   const last = fs.readFileSync(stdout ?? log, 'utf8').trim().split('\n').pop();
   if (last) console.log(last);
@@ -148,9 +149,15 @@ try {
   // Each subject's version with the reason when there is none (#138): versionErrors is keyed like versions. Only stdout is
   // parsed (logs/versions.json): on a host, importing the adapters prints Node 22's SQLite ExperimentalWarning to stderr (#162).
   const versionsJson = path.join(out, 'logs', 'versions.json');
-  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');const go=(await import('./lib/subjects/code-graph-rag.ts')).goVersionInfo();const vi=await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].versionInfo(n==='codegraph'?(await import('./lib/config.ts')).config.codegraphBuild:undefined)]));console.log(JSON.stringify({...Object.fromEntries(vi.map(([k,i])=>[k,i.version])),versionErrors:Object.fromEntries(vi.filter(([,i])=>i.error).map(([k,i])=>[k,i.error])),cgrGo:go.version,cgrGoError:go.error,cgrGoFrontend:process.env.CGQA_CGR_GO_FRONTEND||'auto',tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions', { stdout: versionsJson });
+  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');const cgr=await import('./lib/subjects/code-graph-rag.ts');const go=cgr.goVersionInfo();let goSetupError=null;try{cgr.goSetup('/nonexistent')}catch(e){goSetupError=e.message};const vi=await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].versionInfo(n==='codegraph'?(await import('./lib/config.ts')).config.codegraphBuild:undefined)]));console.log(JSON.stringify({...Object.fromEntries(vi.map(([k,i])=>[k,i.version])),versionErrors:Object.fromEntries(vi.filter(([,i])=>i.error).map(([k,i])=>[k,i.error])),cgrGo:go.version,cgrGoError:go.error,cgrGoSetupError:goSetupError,cgrGoFrontend:cgr.goFrontendSetting(),cgrGoFrontendEnv:process.env.CGQA_CGR_GO_FRONTEND??null,tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions', { stdout: versionsJson });
   {
-    const { versionErrors = {}, cgrGoError, ...versions } = JSON.parse(fs.readFileSync(versionsJson, 'utf8'));
+    const { versionErrors = {}, cgrGoError, cgrGoSetupError, ...versions } = JSON.parse(fs.readFileSync(versionsJson, 'utf8'));
+    // A Go setting code-graph-rag's adapter refuses (CGQA_CGR_GO without CGQA_CGR_GOMODCACHE) would fail its first index after the
+    // fetch; any run that measures it fails here instead (#165).
+    if (cgrGoSetupError && subjects.includes('code-graph-rag')) throw new Error(cgrGoSetupError);
+    // Under exactly `treesitter` the adapter puts no Go on PATH: a toolchain it read is not the run's (#165).
+    const unusedGo = process.env.CGQA_CGR_GO_FRONTEND === 'treesitter';
+    if (unusedGo && versions.cgrGo) { manifest.versionNotes = { cgrGo: `${versions.cgrGo} (unused: CGQA_CGR_GO_FRONTEND=treesitter)` }; versions.cgrGo = null; }
     manifest.versions = versions;
     // A canonical or published run whose measured subject has no version is not reproducible: it fails here, before any
     // index, with the adapter's reason. A development run records the reason and goes on.
@@ -159,7 +166,7 @@ try {
     // With the checker off (CGQA_CGR_GO_FRONTEND exactly `treesitter`, as code-graph-rag matches it: `TreeSitter` is its default, auto) the
     // adapter puts no Go on PATH (goSetup), so none is required; the reason is kept as a note (#162).
     if (cgrGoError && subjects.includes('code-graph-rag')) {
-      if (process.env.CGQA_CGR_GO_FRONTEND !== 'treesitter') { unread.push('cgrGo'); versionErrors.cgrGo = cgrGoError; }
+      if (!unusedGo) { unread.push('cgrGo'); versionErrors.cgrGo = cgrGoError; }
       else { manifest.versionNotes = { cgrGo: `${cgrGoError} (unused: CGQA_CGR_GO_FRONTEND=treesitter)` }; save(); }
     }
     if (unread.length) {
