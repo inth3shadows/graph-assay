@@ -8,7 +8,7 @@
 // indexing, as for oracle/ts-cover.ts's), so a JS-only project indexes byte for byte as before. Never written
 // over or through an existing path, a dangling link included.
 //
-// Usage: node oracle/ts-infer.ts <project dir>   (writes inferPath(dir), prints its path)
+// Usage: node oracle/ts-infer.ts <project dir> [repository copy]   (writes inferPath(dir), prints its path)
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
@@ -16,8 +16,19 @@ import { isMain } from '../lib/main.ts';
 export const INFERRED_TSCONFIG = { compilerOptions: { allowJs: true } };
 export const inferPath = (dir) => path.join(path.resolve(dir), 'tsconfig.json');
 
-/** Write the inferred project for `dir` (which has no tsconfig.json) and return its path. */
-export function writeInferred(dir) {
+/**
+ * Write the inferred project for `dir` (a directory with no tsconfig.json) and return its path. With `root` (the
+ * repository copy) `dir` must be a real directory inside it: not a link, not under one that leads out, because
+ * this writes on the host, outside the sandbox.
+ */
+export function writeInferred(dir, root?) {
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a directory (a link or a file is not inferred for)`);
+  if (root !== undefined) {
+    const real = fs.realpathSync(dir);
+    const base = fs.realpathSync(root);
+    if (real !== base && !real.startsWith(base + path.sep)) throw new Error(`${dir} resolves to ${real}, outside ${base}`);
+    dir = real;
+  }
   const p = inferPath(dir);
   // 'wx' refuses an existing path, and never follows a link planted there
   fs.writeFileSync(p, `${JSON.stringify(INFERRED_TSCONFIG)}\n`, { flag: 'wx' });
@@ -25,7 +36,7 @@ export function writeInferred(dir) {
 }
 
 if (isMain(import.meta.url)) {
-  const [dir] = process.argv.slice(2);
-  if (!dir) { console.error('usage: ts-infer.ts <project dir>'); process.exit(2); }
-  console.log(writeInferred(path.resolve(dir)));
+  const [dir, root] = process.argv.slice(2);
+  if (!dir) { console.error('usage: ts-infer.ts <project dir> [repository copy]'); process.exit(2); }
+  try { console.log(writeInferred(path.resolve(dir), root)); } catch (e) { console.error(`ts-infer: ${e.message}`); process.exit(1); }
 }

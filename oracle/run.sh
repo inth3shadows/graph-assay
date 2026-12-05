@@ -101,6 +101,17 @@ if [ "$lang" = ts ] && [ $# -eq 0 ] && [ -f tsconfig.json ]; then
   cover=tracked-files-2
   projects=("$(node "$qa/oracle/ts-cover.ts" . 2> "$w/ts-cover.log")")
 fi
+# A directory project with no tsconfig / jsconfig (e.g. express) is indexed through a tsconfig.json written
+# below (oracle/ts-infer.ts); infer_tag is part of the SCIP cache key, so an index made before it (when
+# scip-typescript's own inference gave `{}` next to a .ts file) is never reused. A project argument that is
+# not a directory (a tsconfig file) is passed through as given.
+infer_tag=
+if [ "$lang" = ts ]; then
+  for d in "${@:-.}"; do
+    [ -d "$d" ] || continue
+    [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || infer_tag=inferred-allowjs-1
+  done
+fi
 # A Python repo is indexed against the source checkout's .venv, when it has one (#4): the clone never
 # holds it, so third-party imports would not resolve. What it holds is part of the cache key: the
 # interpreter version, the names in site-packages (with each distribution's version) and the path files.
@@ -165,7 +176,7 @@ if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
   venv=$src/.venv
   venv_state=venv-$(venv_listing | sha256 | cut -c1-16)
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $venv_state | sha256 | cut -c1-16)
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
@@ -175,11 +186,10 @@ elif [ "$lang" = ts ]; then
   # soon as the directory holds a .ts file (an index.d.ts), which indexes no .js at all (#149). Written on the
   # host, untracked and never over a path that exists, and removed after indexing; scip-typescript then writes
   # nothing into the copy.
-  need=0; for d in "${@:-.}"; do [ -f "$d/tsconfig.json" ] || [ -f "$d/jsconfig.json" ] || need=1; done
-  if [ $need -eq 1 ]; then
+  if [ -n "$infer_tag" ]; then
     for d in "${@:-.}"; do
-      [ -f "$d/tsconfig.json" ] && continue
-      p=$(node "$qa/oracle/ts-infer.ts" "$d") || { echo "$name: writing the inferred tsconfig FAILED"; exit 1; }
+      { [ -d "$d" ] && [ ! -f "$d/tsconfig.json" ]; } || continue
+      p=$(node "$qa/oracle/ts-infer.ts" "$d" "$w/repo") || { echo "$name: writing the inferred tsconfig FAILED"; exit 1; }
       inferred+=("$p")
     done
   fi
