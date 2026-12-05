@@ -5,6 +5,7 @@
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -426,7 +427,11 @@ try {
     const [koa] = v3.filter((r) => r.name === 'koa'), [restify] = v4.filter((r) => r.name === 'restify');
     assert(koa && restify && !v4.some((r) => r.name === 'koa' || r.url === koa.url), 'koa is replaced');
     for (const f of ['language', 'split', 'category', 'setup'] as const) assert.equal(restify[f], koa[f], f);
-    assert.match(restify.sha, /^[0-9a-f]{40}$/); assert.equal(restify.license, 'MIT');
+    assert.equal(restify.url, 'https://github.com/restify/node-restify.git'); assert.equal(restify.sha, '71e09da528112619ec42b600a2bbab240e3eff60'); assert.equal(restify.license, 'MIT');
+    // Preregistered: v3 and v4 are frozen byte for byte (a change needs a new corpus file, AGENTS.md).
+    const sha = (f: string) => createHash('sha256').update(fs.readFileSync(path.join(qa, f))).digest('hex');
+    assert.equal(sha('corpus/v3.txt'), '1191f42a2be387a18a80bf052d71441d8651e225ca58ec10c95856db7cab4026', 'corpus/v3.txt changed after preregistration');
+    assert.equal(sha('corpus/v4.txt'), '1f5d04ca5b9fc29739ae7727d6b4828f7b6838838e613b2b1312219b98d48bcd', 'corpus/v4.txt changed after preregistration');
     assert(!v1.some((x) => x.name === restify.name || x.url === restify.url), 'restify is not a v1 repo');
     assert.equal(new Set(v4.map((r) => r.url)).size, v4.length, 'v4 urls are unique'); assert.equal(new Set(v4.map((r) => r.name)).size, v4.length);
     for (const lang of ['python', 'go', 'javascript']) assert.deepEqual(v4.filter((r) => r.split === 'heldout' && r.language === lang).map((r) => r.category).sort(), ROLES[lang], lang);
