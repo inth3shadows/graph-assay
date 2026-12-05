@@ -18,7 +18,9 @@ GO=$(pin SCIP_GO_VERSION)
 mkdir -p "$tools"; cd "$tools"
 [ -f package.json ] || echo '{"name":"graph-assay-oracle-tools","private":true}' > package.json
 have() { node -p "try{require('./node_modules/@sourcegraph/$1/package.json').version}catch{''}"; }
-if [ "$(have scip-typescript)" != "$TS" ] || [ "$(have scip-python)" != "$PY" ]; then
+# Reinstalled when a version or the lock itself changed (an override moves a dependency, not a pin).
+if [ "$(have scip-typescript)" != "$TS" ] || [ "$(have scip-python)" != "$PY" ] \
+   || ! cmp -s "$qa/docker/package-lock.json" "$tools/package-lock.json" || ! cmp -s "$qa/docker/package.json" "$tools/package.json"; then
   # The locked tree, not whatever the registry resolves today: local scores match the reproduction's.
   cp "$qa/docker/package.json" "$qa/docker/package-lock.json" "$tools/"
   npm ci --ignore-scripts --no-audit --no-fund
