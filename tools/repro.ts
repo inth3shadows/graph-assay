@@ -94,16 +94,21 @@ try {
 for (const d of ['logs', 'work', 'scip', 't1', 't3']) fs.mkdirSync(path.join(out, d));
 const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_CACHE: path.join(out, 'scip'),
   PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
-// Never inherit oracle switches that could change the scores or select a stale snapshot.
-for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT']) delete env[k];
+// Never inherit oracle switches that could change the scores or select a stale snapshot. CGQA_BUILD would make oracle/run.sh
+// index another build than the default one the versions step, T1 and T3 read, and one value for every non-codegraph subject (#162).
+for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD']) delete env[k];
 
-function run(cmd, argv, label, { cwd = qa, extra = {}, allowedExitCodes = [0] } = {}) {
+// With stdout set, the step's stdout goes to that file alone and its log holds stderr, so a warning cannot corrupt output that is parsed (#162).
+function run(cmd, argv, label, { cwd = qa, extra = {}, allowedExitCodes = [0], stdout = null } = {}) {
   console.log(`repro: ${label}`);
   const log = path.join(out, 'logs', `${label}.log`);
   const fd = fs.openSync(log, 'w');
   let r;
-  try { r = spawnSync(cmd, argv, { cwd, env: { ...env, ...extra }, stdio: ['ignore', fd, fd] }); }
-  finally { fs.closeSync(fd); }
+  try {
+    const ofd = stdout ? fs.openSync(stdout, 'w') : fd;
+    try { r = spawnSync(cmd, argv, { cwd, env: { ...env, ...extra }, stdio: ['ignore', ofd, fd] }); }
+    finally { if (ofd !== fd) fs.closeSync(ofd); }
+  } finally { fs.closeSync(fd); }
   if (!allowedExitCodes.includes(r.status)) {
     console.error(fs.readFileSync(log, 'utf8').trim().split('\n').slice(-12).join('\n'));
     throw new Error(`${label}: ${r.error?.message ?? `exit ${r.status}, signal ${r.signal}`} (log: ${log})`);
@@ -139,16 +144,19 @@ save();
 try {
   // Fail early with the exact Docker namespace requirement, before fetching the corpus.
   run('unshare', ['-rn', 'true'], 'namespace-check');
-  // Each subject's version with the reason when there is none (#138): versionErrors is keyed like versions.
-  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');const go=(await import('./lib/subjects/code-graph-rag.ts')).goVersionInfo();const vi=await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].versionInfo(n==='codegraph'?(await import('./lib/config.ts')).config.codegraphBuild:undefined)]));console.log(JSON.stringify({...Object.fromEntries(vi.map(([k,i])=>[k,i.version])),versionErrors:Object.fromEntries(vi.filter(([,i])=>i.error).map(([k,i])=>[k,i.error])),cgrGo:go.version,cgrGoError:go.error,cgrGoFrontend:process.env.CGQA_CGR_GO_FRONTEND||'auto',tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions');
+  // Each subject's version with the reason when there is none (#138): versionErrors is keyed like versions. Only stdout is
+  // parsed (logs/versions.json): on a host, importing the adapters prints Node 22's SQLite ExperimentalWarning to stderr (#162).
+  const versionsJson = path.join(out, 'logs', 'versions.json');
+  run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');const go=(await import('./lib/subjects/code-graph-rag.ts')).goVersionInfo();const vi=await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].versionInfo(n==='codegraph'?(await import('./lib/config.ts')).config.codegraphBuild:undefined)]));console.log(JSON.stringify({...Object.fromEntries(vi.map(([k,i])=>[k,i.version])),versionErrors:Object.fromEntries(vi.filter(([,i])=>i.error).map(([k,i])=>[k,i.error])),cgrGo:go.version,cgrGoError:go.error,cgrGoFrontend:process.env.CGQA_CGR_GO_FRONTEND||'auto',tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions', { stdout: versionsJson });
   {
-    const { versionErrors = {}, cgrGoError, ...versions } = JSON.parse(fs.readFileSync(path.join(out, 'logs/versions.log'), 'utf8'));
+    const { versionErrors = {}, cgrGoError, ...versions } = JSON.parse(fs.readFileSync(versionsJson, 'utf8'));
     manifest.versions = versions;
     // A canonical or published run whose measured subject has no version is not reproducible: it fails here, before any
     // index, with the adapter's reason. A development run records the reason and goes on.
     const unread = subjects.map((s) => (s === 'codegraph' ? s : TAG[s])).filter((k) => !versions[k]);
     // CGQA_CGR_GO names the Go toolchain code-graph-rag's type checker uses: set but unreadable, it is a missing version too (unset stays null, no error).
-    if (cgrGoError && subjects.includes('code-graph-rag')) { unread.push('cgrGo'); versionErrors.cgrGo = cgrGoError; }
+    // With the checker off (CGQA_CGR_GO_FRONTEND=treesitter, read as the go-mod download below reads it) no Go toolchain runs, so none is required (#162).
+    if (cgrGoError && subjects.includes('code-graph-rag') && process.env.CGQA_CGR_GO_FRONTEND?.toLowerCase() !== 'treesitter') { unread.push('cgrGo'); versionErrors.cgrGo = cgrGoError; }
     if (unread.length) {
       const why = (k) => versionErrors[k] ?? 'the version is empty';
       if (canonical || publish) throw new Error(`versions: no version for ${unread.map((k) => `${k} (${why(k)})`).join('; ')}`);
