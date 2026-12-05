@@ -38,9 +38,9 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     link the repository tracks) and, for Python, the `.venv`, the directories its path files name and the
     first `pip3` and `python3` on PATH with their interpreter's prefixes and user site-packages; no network;
     its own PID and IPC namespaces. The only writable host path is a fresh output dir; scip-typescript
-    writes a plain-JS project's inferred tsconfig into a throwaway overlay of the copy (bwrap 0.11 or
-    later; with an older one that run alone falls back to `unshare`), so the copy the oracle and git read
-    never changes. Other host directories (`/mnt`, `/media`, `/srv`, `/var/tmp`) stay readable, as does
+    writes nothing into the copy. A project with no tsconfig gets an untracked `tsconfig.json` from the host
+    before the run (`oracle/ts-infer.ts`: created exclusively, so never over or through an existing path or
+    link), removed after it. Other host directories (`/mnt`, `/media`, `/srv`, `/var/tmp`) stay readable, as does
     anything outside `$HOME` and `/tmp`. Links on the way to a bound path are made again inside the sandbox,
     so it resolves as on the host. A path that
     is, or leads through a link to, `$HOME`, `/tmp`, one of their ancestors, or anything under `/run`,

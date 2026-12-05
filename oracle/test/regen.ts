@@ -17,6 +17,7 @@ import { config } from '../../lib/config.ts';
 import { loadScip } from '../../lib/scip.ts';
 import { writeSnapshot } from '../../lib/snapshot.ts';
 import { subject } from '../../lib/subjects/index.ts';
+import { writeInferred } from '../ts-infer.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [build, ...only] = process.argv.slice(2);
@@ -54,9 +55,10 @@ for (const name of cases) {
       run('git', ['add', '-A', '.'], { cwd: repo });
       run('bash', [path.join(here, '..', 'scip-python.sh'), repo, scip]);
     } else {
-      // as oracle/run.sh: a plain-JS case (no tsconfig / jsconfig) gets an inferred one
-      const infer = fs.existsSync(path.join(repo, 'tsconfig.json')) || fs.existsSync(path.join(repo, 'jsconfig.json')) ? [] : ['--infer-tsconfig'];
+      // as oracle/run.sh: a case with no tsconfig / jsconfig is indexed through oracle/ts-infer.ts's allowJs project
+      const infer = fs.existsSync(path.join(repo, 'tsconfig.json')) || fs.existsSync(path.join(repo, 'jsconfig.json')) ? [] : [writeInferred(repo)];
       run(process.execPath, [path.join(config.tools, 'node_modules/.bin/scip-typescript'), 'index', ...infer, '--output', scip], { cwd: repo });
+      for (const p of infer) fs.rmSync(p, { force: true });
     }
     fs.writeFileSync(path.join(dir, 'index.scip.json'), JSON.stringify(loadScip(scip)));
     console.log(`${name}: snapshot.json (${snap.nodes.length} nodes, ${snap.edges.length} edges), index.scip.json`);
