@@ -30,7 +30,7 @@ export const FAIL_ON = ['none', 'regressions'];
 // value carrying a password in a URL (a DOCKER_HOST of tcp://user:pass@host; ssh://user@host has none and is kept).
 // DOCKER_* is passed whole, as lib/sandbox.ts's dockerEnv forwards it (DOCKER_TLS_VERIFY, DOCKER_CERT_PATH).
 const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ|TMPDIR|TERM|NODE_OPTIONS|NODE_NO_WARNINGS|XDG_(CACHE|CONFIG)_HOME|(DOCKER|GRAPH_ASSAY|CODEGRAPH|CGQA|CBM|CRG)_[A-Z0-9_]+)$/;
-const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|KEY|_PAT$/i;
+const SECRET_NAME = /TOKEN|SECRET|PASS|(^|_)PW(_|$)|CREDENTIAL|AUTH|KEY|_PAT$/i;
 const URL_PASSWORD = /:\/\/[^/@\s:]*:[^/@\s]*@/;
 export const replayEnv = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && !URL_PASSWORD.test(v ?? '')));
 /** The allowed names left out for a password in their value (named on stderr, never the value). */
@@ -187,7 +187,9 @@ function run(args: string[], out: (s: string) => void): number {
     const confirmPrev = picked.length ? iss(replay(subject, setDir, path.resolve(base), path.join(work, 'cprev.json'), picked)) : [];
     const confirmNext = picked.length || errored.length ? iss(replay(subject, setDir, path.resolve(build), path.join(work, 'cnext.json'), [...picked, ...errored].sort())) : [];
     if (picked.length || errored.length) out(`- reran ${picked.length} changed fixture(s) on both builds and ${errored.length} erroring one(s) on this build\n`);
-    const changes = diff(prev, next, picked.length ? { confirmPrev, confirmNext } : {});
+    // Only a fixture erroring on both builds after the reruns is quiet; one the merge base could not index twice that
+    // this build scores is listed as having errored on the merge base.
+    const changes = diff(prev, next, { erroring: new Set(bothError), ...(picked.length ? { confirmPrev, confirmNext } : {}) });
     const again = new Map(confirmNext.map((r) => [r.name, r]));
     out(summarize({ prev, next, changes, again, failOn, bothError }) + '\n');
     const bad = changes.filter((c) => isRegression(c, again.get(c.name)));

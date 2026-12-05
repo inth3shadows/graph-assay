@@ -50,7 +50,9 @@ directory); use the `pull_request` event, never `pull_request_target`, so a fork
 read-only token. The action runs the builds you hand it with the runner's own permissions, the way your
 workflow already ran them to build them, so it adds no container; the replay itself indexes each fixture
 in a throwaway HOME with telemetry off, an environment with nothing of the runner's but `PATH`, `HOME`,
-locale, temp and graph-assay's or the tool's own variables (no token, key or credential), and, where the
+locale, `TZ`, `TMPDIR`, `TERM`, `NODE_OPTIONS`, `NODE_NO_WARNINGS`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `DOCKER_*`
+and graph-assay's or the tool's own variables, less any name like a token, password, key or credential and any
+value with a password in a URL (`NODE_OPTIONS` reaches the build's Node), and, where the
 runner allows `unshare -rn`, no network. Pin to a full commit sha, not a tag or branch, as for any action:
 
 ```yaml

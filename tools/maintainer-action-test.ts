@@ -281,7 +281,7 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     assert.match(r.md, /\| ok \| #7004 \| FIXED \| BROKEN \| REGRESSION/);
     const s = sgo({ ok: 'E' }, { ok: 'B' }, 'regressions');
     assert.equal(s.status, 0, 'erroring on the merge base twice: nothing to compare against');
-    assert.match(s.md, /\| ok \| #7004 \| ERROR \| BROKEN \| indexes again/);
+    assert.match(s.md, /\| ok \| #7004 \| ERROR \| BROKEN \| errored on the merge base/, 'not "indexes again" (T3)');
   });
   check('S2: a failed replay\'s output reaches the summary as inline code only', () => {
     const r = sgo({}, { exit: 2, stderr: 'x\n![x](https://e.example/p.png) [c](https://e.example) <img src=x>' }, 'none');
@@ -298,11 +298,11 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(path.join(fake, 'tools/maintainer-action.ts'))}); console.log('imported')`, 'no-such-file'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } });
     assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /imported/);
   });
-  check('S10: a both-error fixture that indexes again only on this build is "indexes again"; recovering differently, compared', () => {
+  check('S10: a both-error fixture that indexes again only on this build errored on the merge base; recovering differently, compared', () => {
     for (const failOn of ['none', 'regressions']) {
       const r = sgo({ same: 'E' }, { same: 'EB' }, failOn);
       assert.equal(r.status, 0, failOn + r.stderr + r.md);
-      assert.match(r.md, /\| same \| #7003 \| ERROR \| BROKEN \| indexes again/);
+      assert.match(r.md, /\| same \| #7003 \| ERROR \| BROKEN \| errored on the merge base/);
     }
     const r = sgo({ same: 'EB' }, { same: 'EF' }, 'regressions');
     assert.equal(r.status, 0, r.stderr + r.md);
@@ -349,7 +349,7 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
   });
   check('F7/F15: the replay process gets an allow-listed environment: no token, key or URL with credentials', () => {
     const envOut = path.join(tmp, 'replay-env.json');
-    const leak = { ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'x', ACTIONS_ID_TOKEN_REQUEST_URL: 'x', SSH_PRIVATE_KEY: 'x', DATABASE_URL: 'x', GITHUB_TOKEN: 'x', NPM_AUTH: 'x', MY_PAT: 'x', AWS_SECRET_ACCESS_KEY: 'x', CODEGRAPH_API_TOKEN: 'x' };
+    const leak = { DOCKER_PASS: 'x', DOCKER_PW: 'x', DOCKER_REGISTRY_PASS: 'x', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'x', ACTIONS_ID_TOKEN_REQUEST_URL: 'x', SSH_PRIVATE_KEY: 'x', DATABASE_URL: 'x', GITHUB_TOKEN: 'x', NPM_AUTH: 'x', MY_PAT: 'x', AWS_SECRET_ACCESS_KEY: 'x', CODEGRAPH_API_TOKEN: 'x' };
     const r = sgo({}, {}, 'none', { ...leak, DOCKER_HOST: 'tcp://user:pass@docker.example:2376', DOCKER_CONTEXT: 'ssh://ci@build-host', DOCKER_TLS_VERIFY: '1', DOCKER_CERT_PATH: '/certs', CODEGRAPH_TEST_URL: 'file://u@h/x.mjs', GRAPH_ASSAY_TEST_ENVOUT: envOut, CODEGRAPH_KERNEL: '0', LC_ALL: 'C' });
     assert.match(r.stderr, /not passed to the replay \(a URL with a password in its value\): DOCKER_HOST\n/, 'named (S3)');
     assert.doesNotMatch(r.stderr + r.md, /user:pass/, 'never the value');
