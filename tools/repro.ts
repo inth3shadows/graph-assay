@@ -154,7 +154,7 @@ try {
     const { versionErrors = {}, cgrGoError, cgrGoSetupError, ...versions } = JSON.parse(fs.readFileSync(versionsJson, 'utf8'));
     // A Go setting code-graph-rag's adapter refuses (CGQA_CGR_GO without CGQA_CGR_GOMODCACHE) would fail its first index after the
     // fetch; any run that measures it fails here instead (#165).
-    if (cgrGoSetupError && subjects.includes('code-graph-rag')) throw new Error(cgrGoSetupError);
+    if (cgrGoSetupError && subjects.includes('code-graph-rag')) { manifest.versions = versions; throw new Error(cgrGoSetupError); }
     // Under exactly `treesitter` the adapter puts no Go on PATH: a toolchain it read is not the run's (#165).
     const unusedGo = process.env.CGQA_CGR_GO_FRONTEND === 'treesitter';
     if (unusedGo && versions.cgrGo) { manifest.versionNotes = { cgrGo: `${versions.cgrGo} (unused: CGQA_CGR_GO_FRONTEND=treesitter)` }; versions.cgrGo = null; }

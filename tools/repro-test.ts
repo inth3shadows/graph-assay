@@ -73,6 +73,8 @@ function dockerMatcher(rules){
 }
 const write=(f,s)=>{fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,s);};
 const read=f=>JSON.parse(fs.readFileSync(f,'utf8'));
+// The caller's own code-graph-rag Go settings and CGQA_BUILD never reach a check, in this process or a run under test (PR #167 G5): each check sets what it needs.
+for(const k of ['CGQA_CGR_GO','CGQA_CGR_GOMODCACHE','CGQA_CGR_GO_FRONTEND','CGQA_BUILD'])delete process.env[k];
 const baseEnv: Record<string, string | undefined>={...process.env,XDG_CONFIG_HOME:tmp,XDG_CACHE_HOME:tmp,NODE_NO_WARNINGS:'1',CGQA_TEST_SPEC:SPEC_VERSION};
 try{
  const rules=fs.readFileSync(path.join(qa,'.dockerignore'),'utf8').split('\n').filter(s=>s.trim()&&!s.startsWith('#'));
@@ -403,6 +405,8 @@ try{
   for(const [name,e,argv] of [['v165-half',{CGQA_CGR_GO:goodGo},['--repo','mux']],['v165-half-cache',{CGQA_CGR_GOMODCACHE:cache},['--repo','mux']],
     ['v165-half-dev',{CGQA_CGR_GO:goodGo},['--repo','mux','--subjects','codegraph,code-graph-rag']]] as [string,Record<string,string>,string[]][]){
    const {r,m,o}=go(name,e,argv);assert.notEqual(r.status,0,`${name}: ${r.stdout}${r.stderr}`);assert.match(m.error,/code-graph-rag: set both CGQA_CGR_GO and CGQA_CGR_GOMODCACHE, or neither/,name);
+   // PR #167 G4: the refused run's manifest still records what the versions step read
+   assert.equal(m.versions?.cgr,'0.7.180',name);assert.equal(m.versions?.cgrGoFrontend,'auto',name);
    assert(!fs.existsSync(path.join(o,'repos'))||!fs.readdirSync(path.join(o,'repos')).length,`${name}: nothing is fetched`);}
   //    under exactly treesitter no Go is used, so a half-set pair is no reason to stop (goSetup returns before the pair check);
   // 2. and a readable toolchain is not the run's: versions.cgrGo is null, its version a note marked unused (one run checks both: each run costs CI time).
@@ -419,8 +423,14 @@ try{
    }finally{for(const [k,v] of [['CGQA_CGR_GO',saved.go],['CGQA_CGR_GOMODCACHE',saved.cache],['CGQA_CGR_GO_FRONTEND',saved.fe]] as [string,string|undefined][]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}}
   // 3. The frontend recorded is the one code-graph-rag reads (it matches exactly: anything but auto, treesitter or gotypes is auto); the raw value beside it.
   //    the mapping, as code-graph-rag 0.7.180 reads GO_FRONTEND (checked in its venv); one end to end: TreeSitter, which reads as auto and keeps the toolchain
-  for(const [raw,setting] of [['treesitter','treesitter'],['gotypes','gotypes'],['auto','auto'],['TreeSitter','auto'],['GOTYPES','auto'],['bogus','auto'],['','auto'],[undefined,'auto']] as [string|undefined,string][])
-   assert.equal(goFrontendSetting(raw),setting,String(raw));
+  //    (with the variable deleted, so `undefined` is unset and not the caller's own CGQA_CGR_GO_FRONTEND: PR #167 G5)
+  {const fe=process.env.CGQA_CGR_GO_FRONTEND;delete process.env.CGQA_CGR_GO_FRONTEND;
+   try{for(const [raw,setting] of [['treesitter','treesitter'],['gotypes','gotypes'],['auto','auto'],['TreeSitter','auto'],['GOTYPES','auto'],['bogus','auto'],['','auto'],[undefined,'auto']] as [string|undefined,string][])
+    assert.equal(goFrontendSetting(raw),setting,String(raw));
+    // PR #167 G1: GO_FRONTEND is always passed, so a .env in the indexed repo (code-graph-rag reads one from its cwd) cannot set it
+    for(const raw of [undefined,'']){if(raw===undefined)delete process.env.CGQA_CGR_GO_FRONTEND;else process.env.CGQA_CGR_GO_FRONTEND=raw;assert.equal(goSetup('/h').env.GO_FRONTEND,'auto',String(raw));}
+    process.env.CGQA_CGR_GO_FRONTEND='TreeSitter';assert.equal(goSetup('/h').env.GO_FRONTEND,'TreeSitter','the raw value is passed: code-graph-rag reads it as auto');
+   }finally{if(fe===undefined)delete process.env.CGQA_CGR_GO_FRONTEND;else process.env.CGQA_CGR_GO_FRONTEND=fe;}}
   for(const [raw,setting] of [['TreeSitter','auto']] as [string,string][]){
    const {r,m}=go(`v165-fe-${raw??'unset'}`,{CGQA_CGR_GO:goodGo,CGQA_CGR_GOMODCACHE:cache,CGQA_CGR_GO_FRONTEND:raw});assert.equal(r.status,0,`${m.error}\n${r.stdout}${r.stderr}`);
    assert.equal(m.versions.cgrGoFrontend,setting,String(raw));assert.equal(m.versions.cgrGoFrontendEnv,raw??null,String(raw));assert.equal(m.versions.cgrGo,'go version go1.27.2 linux/amd64',String(raw));}
