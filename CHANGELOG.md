@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `corpus/v4.txt` (#149): corpus v3 with its held-out koa row replaced by restify, because codegraph's commits
+  validated its JavaScript resolver on koa (`corpus/ERRATA.md`). `tools/repro.ts --corpus v4` runs it; v3 stays as
+  registered. Candidates are now also screened by the measured tools' commit history.
 - Tables: call-site precision by resolution tier (`resolvedBy`, e.g. code-review-graph's EXTRACTED / INFERRED) per subject and repo, with scored, ok and wrong counts, in `tables.md` and `tables.json` (#109). A reported breakdown only: no average, score or rule changes, and subjects that record no tier print nothing new. Every subject that records `resolvedBy` gets rows, including codegraph's and code-graph-rag's resolution strategies; diagnostic-language repos are marked.
 - `tools/repro.ts --corpus v1|v3` (default v1) (#149). `--split heldout --publish --corpus v3` indexes corpus v3's nine held-out
   repositories and records v3's sha256 in the manifest; without the option the run reads v1 as before.

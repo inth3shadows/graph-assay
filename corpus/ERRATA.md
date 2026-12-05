@@ -1,6 +1,6 @@
 # Corpus errata
 
-`corpus/v1.txt` and `corpus/v2.txt` are preregistered and stay unchanged; corrections to what they say go here.
+`corpus/v1.txt`, `corpus/v2.txt` and `corpus/v3.txt` are preregistered and stay unchanged; corrections to what they say go here.
 
 ## 2026-12-01: the held-out repositories were not all unseen
 
@@ -29,3 +29,15 @@ Later held-out runs were not blind for the scorer either: results from earlier o
 
 Read `heldout` in v1 as "not used as a dev repository", not as a blind test. A blind run needs new repositories
 (inth3shadows/graph-assay#108).
+
+## 2026-12-04: corpus v3's koa is not blind for codegraph; v4 replaces it
+
+`v3.txt` screened its held-out candidates by searching the measured tools' code and issues, not their commit
+history. codegraph's own commits used koa to validate its JavaScript resolver between September and November 2026
+(colbymchenry/codegraph#2189, #2433, #3162, #3380, #3386; one reports "koa 415 -> 503: 15 retargeted, all right,
+96 added"). That is the use flask and gin were rejected for. Nothing had been run on v3's held-out rows when this
+was found, so nothing was seen.
+
+`v4.txt` is v3 with koa replaced by restify (JavaScript, web-framework, the same role), which no measured tool names
+in code, issues, pull requests or commit messages. Every other row keeps v3's pin. The held-out run uses v4; v3 stays
+as registered. From v4 on, candidates are also screened by commit messages and history.

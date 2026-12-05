@@ -15,8 +15,9 @@ import { readPins } from '../lib/pins.ts';
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 // The corpus is read once: the usage and the selection come from the same rows.
-// --corpus picks the preregistered file (default v1, so the published 2026-12 reproduction stays reproducible; v3 is the next held-out set, #149).
-const CORPORA = ['v1', 'v3'];
+// --corpus picks the preregistered file (default v1, so the published 2026-12 reproduction stays reproducible; v4 is the next held-out
+// set, #149; v3 stays runnable as registered, but its koa row is not blind for codegraph, corpus/ERRATA.md).
+const CORPORA = ['v1', 'v3', 'v4'];
 // Read before the option loop (the usage lists the chosen corpus's repos); given twice it is refused, not first- or last-wins,
 // so a wrapper that appends --corpus never silently runs the other corpus.
 const ci = args.indexOf('--corpus');
@@ -207,7 +208,7 @@ try {
       `t3-${tag}`, { allowedExitCodes: [0, 1] });
   }
   // The corpus file lists only the repos this run indexed, so a --repo subset's tables cover that subset, never the whole split.
-  // Named for its corpus beyond v1 (corpus-v3.txt), so the tables' heading and `corpus` field say which corpus (SPEC §12);
+  // Named for its corpus beyond v1 (corpus-v3.txt, corpus-v4.txt), so the tables' heading and `corpus` field say which corpus (SPEC §12);
   // v1 keeps corpus.txt, as the published reproduction wrote it.
   const corpus = path.join(out, corpusName === 'v1' ? 'corpus.txt' : `corpus-${corpusName}.txt`);
   fs.writeFileSync(corpus, repos.map((r) => [r.name, r.url, r.sha, r.language, r.license, r.split, r.category, r.setup, r.exclude.length ? r.exclude.join(',') : '-'].join(' ')).join('\n') + '\n');

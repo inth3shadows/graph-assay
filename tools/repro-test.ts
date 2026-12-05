@@ -379,6 +379,7 @@ try{
   // v3 held-out keeps the canonical-subjects-only refusal
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--split','heldout','--publish','--subjects','codegraph,code-graph-rag,codebase-memory-mcp','--out',path.join(tmp,'v3-nc')],{cwd:qa,encoding:'utf8'}).stderr,/canonical subjects only/);
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--help'],{cwd:qa,encoding:'utf8'}).stdout,/heldout: urllib3\|falcon\|typer/);
+  {const h=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v4','--help'],{cwd:qa,encoding:'utf8'}).stdout;assert.match(h,/restify/,'v4 lists restify');assert.doesNotMatch(h,/\bkoa\b/,'v4 lists koa');}
  });
  check('#58: every npm repo is set up before any repo is indexed; a failed npm ci indexes nothing',()=>{
   const out=path.join(tmp,'npm-fails');const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_NPM_FAIL:'1'}});
