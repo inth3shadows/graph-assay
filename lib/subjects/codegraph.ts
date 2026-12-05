@@ -11,6 +11,7 @@ import { adapterHash } from '../provenance.ts';
 import { isMain } from '../main.ts';
 import * as sandbox from '../sandbox.ts';
 import type { Snapshot, SnapshotEdge, SnapshotFile, SnapshotNode, Unresolved } from '../types.ts';
+import { versionOf, type VersionInfo } from './version.ts';
 
 export const name = 'codegraph';
 export const defaultBuild = () => config.codegraphBuild;
@@ -73,10 +74,12 @@ function packageRoot(build: string) {
 }
 
 /** The build's checkout sha (or null), for the snapshot's subject.version. */
-export function version(build) {
-  const r = spawnSync('git', ['-C', path.dirname(path.resolve(build)), 'rev-parse', 'HEAD'], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.trim() : null;
+export function versionInfo(build): VersionInfo {
+  if (!build) return { version: null, error: 'no codegraph build given' };
+  const dir = path.dirname(path.resolve(build));
+  return versionOf(spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }), `git -C ${dir} rev-parse HEAD`);
 }
+export const version = (build) => versionInfo(build).version;
 
 /** Export `dir`/.codegraph/codegraph.db as a snapshot v1. */
 export function snapshot(dir: string, { build = null as string | null, kernel = process.env.CODEGRAPH_KERNEL ?? '0' } = {}): Snapshot {

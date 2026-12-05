@@ -12,6 +12,7 @@ import { adapterHash } from '../provenance.ts';
 import { isMain } from '../main.ts';
 import * as sandbox from '../sandbox.ts';
 import type { Snapshot, SnapshotEdge, SnapshotNode } from '../types.ts';
+import { versionOf, type VersionInfo } from './version.ts';
 
 export const name = 'code-graph-rag';
 /** Where index() leaves the export, inside the indexed dir (and excluded from the index). */
@@ -39,12 +40,13 @@ export function goSetup(h: string) {
 }
 
 /** `go version` of the CGQA_CGR_GO toolchain, or null when none is configured. */
-export function goVersion() {
+export function goVersionInfo(): VersionInfo {
   const go = process.env.CGQA_CGR_GO;
-  if (!go) return null;
-  const r = spawnSync(path.join(go, 'bin', 'go'), ['version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', GOTOOLCHAIN: 'local' } });
-  return r.status === 0 ? r.stdout.trim() : null;
+  if (!go) return { version: null };
+  const bin = path.join(go, 'bin', 'go');
+  return versionOf(spawnSync(bin, ['version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', GOTOOLCHAIN: 'local' } }), `${bin} version`);
 }
+export const goVersion = () => goVersionInfo().version;
 
 /**
  * Index `dir` with the cgr binary `build`: one `start --update-graph` (parse, sync into the
@@ -83,10 +85,10 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   }
 }
 
-export function version(build = defaultBuild()) {
-  const r = spawnSync(build, ['--version'], { encoding: 'utf8' });
-  return r.status === 0 ? (r.stdout.match(/\b\d+\.\d+\.\d+\S*/)?.[0] ?? null) : null;
+export function versionInfo(build = defaultBuild()): VersionInfo {
+  return versionOf(spawnSync(build, ['--version'], { encoding: 'utf8' }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
 }
+export const version = (build = defaultBuild()) => versionInfo(build).version;
 
 const LANG = {
   '.py': 'python', '.pyi': 'python', '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'tsx',
