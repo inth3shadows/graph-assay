@@ -455,13 +455,13 @@ try {
     // that it reaches the image and the published held-out tables is tools/repro-test.ts's held-out run
   });
   // SPEC v8.0: the four canonical subjects. Complete canonical evidence: T1 and T3 for every subject, a protocol-pinned noise file.
-  const canonicalInputs = () => {
+  const canonicalInputs = (t1Spec = SPEC_VERSION) => {
     const t1c = path.join(tmp, 't1-canonical'); const t3c = path.join(tmp, 't3-canonical'); const nz = path.join(tmp, 'noise-canonical.json');
     fs.rmSync(t1c, { recursive: true, force: true }); fs.rmSync(t3c, { recursive: true, force: true });
     for (const s of CANONICAL_SUBJECTS) {
       const tag = TAG[s];
-      write(path.join(t1c, `replay-${tag}.json`), { spec: SPEC_VERSION, results: [{ verdict: 'FIXED' }], ...(s === 'codegraph' ? { canaries: { x: { status: 'PASS' } } } : {}) });
-      write(path.join(t1c, `pycg-${tag}.json`), { spec: SPEC_VERSION, only: [], snippets: 1, categories: { x: { snippets: 1, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors: 0 } }, results: [{ name: 'x/a', expected: 1, hit: 1 }] });
+      write(path.join(t1c, `replay-${tag}.json`), { spec: t1Spec, results: [{ verdict: 'FIXED' }], ...(s === 'codegraph' ? { canaries: { x: { status: 'PASS' } } } : {}) });
+      write(path.join(t1c, `pycg-${tag}.json`), { spec: t1Spec, only: [], snippets: 1, categories: { x: { snippets: 1, pass: 1, expected: 1, hit: 1, extra: 0, guessOnly: 0, errors: 0 } }, results: [{ name: 'x/a', expected: 1, hit: 1 }] });
       write(path.join(t3c, `meta-${tag}.json`), ['decoy', 'shift', 'repeat'].map((relation) => ({ seed: 'f', relation, subject: s, adapterSha256: 'a'.repeat(64), challengeSha256: 'b'.repeat(64), diffs: {} })));
     }
     write(nz, { labellers: ['opus', 'sol'], sided: {}, protocol: { sha256: '0'.repeat(64), promptTemplateSha256: '0'.repeat(64), labellers: {} }, table: { python: good, typescript: good, javascript: good, go: good } });
@@ -489,7 +489,7 @@ try {
     }
     const cut = tables(work, ['--canonical', '--subjects', 'codebase-memory-mcp,code-review-graph', ...canonicalInputs()]);
     assert.equal(cut.status, 2, cut.stderr);
-    assert.match(cut.stderr, new RegExp(`canonical tables need ${SPEC_VERSION.replace('.', '\\.')} results from every canonical subject, shown or not; got: ${repos[0]} \\(codegraph: SPEC v7\\.0\\)`));
+    assert.match(cut.stderr, new RegExp(`canonical tables need ${SPEC_VERSION.replace(/\.\d+$/, '')} results from every canonical subject, shown or not; got: ${repos[0]} \\(codegraph: SPEC v7\\.0\\)`));
     assert.equal(tables(work, ['--canonical', ...canonicalInputs()]).status, 2);
     // an unshown subject's run with no out-missing.json is a missing run
     fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
@@ -542,6 +542,141 @@ try {
     assert.match(md, new RegExp(`80\\.0%( \\[[\\d.]+-[\\d.]+\\])? n=${repos.length} \\|`));
     assert.match(md, /CIs over few repos are wide and undercover/);
     assert.equal(json.subjects.codegraph.agg['recall strict'].macro, 0.8);
+  });
+  // #151: each track per language, by the averages' own rules.
+  const row = (...cells: string[]) => new RegExp(`^\\| ${cells.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(' \\| ')} \\|$`, 'm');
+  check('per-language tables: each subject\'s precision and recall per language, with n and the repos behind it (#151)', () => {
+    fabricate(work);
+    const { status, json, md, stderr } = tables(work);
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(Object.keys(json.perLanguage), ['callSite', 'functionPair']);
+    assert.deepEqual(Object.keys(json.perLanguage.callSite), ['python', 'go', 'typescript', 'javascript']);
+    const py = json.perLanguage.callSite.python;
+    assert.equal(py.status, 'scored'); assert.deepEqual(py.repos, ['requests', 'click']); assert.deepEqual(py.notRun, []);
+    assert.equal(py.subjects.codegraph.precision.macro, 0.9); assert.equal(py.subjects.codegraph.precision.n, 2);
+    assert.equal(py.subjects.codegraph.recall.macro, 0.8); assert.deepEqual(py.subjects.codegraph.recall.macroCI, [0.8, 0.8]);
+    assert.ok(!('noInterval' in py.subjects.codegraph.recall));
+    const fp = json.perLanguage.functionPair.python.subjects['code-graph-rag'];
+    assert.ok(Math.abs(fp.precision.macro - 8 / 9) < 1e-12); assert.ok(Math.abs(fp.recall.macro - 0.8) < 1e-12);
+    assert.match(md, /## T2 compiler agreement per language[\s\S]*### Call-site track[\s\S]*### Function-pair track[\s\S]*## Per repo, with the coverage waterfall/);
+    assert.match(md, row('python', 'codegraph', '2: requests, click', '90.0% [90.0-90.0] n=2', '80.0% [80.0-80.0] n=2'));
+    assert.match(md, row('python', 'code-graph-rag', '2: requests, click', '88.9% [88.9-88.9] n=2', '80.0% [80.0-80.0] n=2'));
+  });
+  check('a language with one repository says so and has no interval (#151)', () => {
+    fabricate(work);
+    const { json, md } = tables(work);
+    const go = json.perLanguage.callSite.go.subjects.codegraph;
+    assert.equal(go.recall.n, 1); assert.equal(go.recall.noInterval, 'one repository with a rate'); assert.deepEqual(go.recall.macroCI, [null, null]);
+    assert.match(md, row('go', 'codegraph', '1: mux', '90.0% n=1 (one repository with a rate: no interval)', '80.0% n=1 (one repository with a rate: no interval)'));
+    assert.match(md, /a cell over one repository with a rate \(n=1\) has no interval/);
+    // the rule is the cell's: python has two repos, but where one failed its precision has one repo with a rate
+    fabricate(work, { failed: 'click' });
+    const py = tables(work).json.perLanguage.callSite.python.subjects.codegraph.precision;
+    assert.deepEqual([py.n, py.noInterval], [1, 'one repository with a rate']);
+  });
+  check('per language, a failed run is scored: recall 0, precision left out and null, never 0 (SPEC §8, #151)', () => {
+    fabricate(work, { failed: ['click', 'mux'] });
+    const { json, md } = tables(work);
+    const py = json.perLanguage.callSite.python.subjects.codegraph;
+    assert.deepEqual(py.failed, ['click']); assert.equal(py.recall.macro, 0.4); assert.equal(py.recall.n, 2);
+    assert.equal(py.precision.macro, 0.9); assert.equal(py.precision.n, 1); assert.deepEqual(py.precision.zeroDenominator, ['click']);
+    assert.equal(json.perLanguage.functionPair.python.subjects.codegraph.recall.macro, 0.4);
+    // its only repo failed: precision has no repo (null), recall is 0
+    const go = json.perLanguage.callSite.go.subjects.codegraph;
+    assert.equal(go.precision.macro, null); assert.equal(go.precision.n, 0); assert.equal(go.recall.macro, 0);
+    assert.deepEqual(json.perLanguage.callSite.python.subjects['code-graph-rag'].failed, []);
+    assert.match(md, row('python', 'codegraph', '2: requests, click; failed (scored as misses, SPEC §8): click', '90.0% n=1 (one repository with a rate: no interval)', '40.0% [0.0-80.0] n=2'));
+    assert.match(md, row('go', 'codegraph', '1: mux; failed (scored as misses, SPEC §8): mux', '- n=0', '0.0% n=1 (one repository with a rate: no interval)'));
+  });
+  check('per language, a repo one subject never ran is left out for every subject; a language with none left is not run (SPEC §8, #151)', () => {
+    fabricate(work, { missingDir: 'mux-code-graph-rag' });
+    const { json, md } = tables(work);
+    for (const track of ['callSite', 'functionPair']) {
+      const go = json.perLanguage[track].go;
+      assert.equal(go.status, 'not run'); assert.deepEqual(go.repos, []); assert.deepEqual(go.notRun, ['mux']);
+      assert.deepEqual(go.subjects.codegraph, { precision: null, recall: null });
+    }
+    assert.match(md, row('go', 'every subject', '0 (not run: mux)', 'not run (SPEC §8)', 'not run (SPEC §8)'));
+    fabricate(work, { missingDir: 'click-code-graph-rag' });
+    const py = tables(work).json.perLanguage.callSite.python;
+    assert.deepEqual([py.status, py.repos, py.notRun, py.subjects.codegraph.recall.n], ['scored', ['requests'], ['click'], 1]);
+  });
+  check('per language, codebase-memory-mcp\'s call-site cells are n/a (null), failed or not; its pairs are scored (SPEC §3, §8, #151)', () => {
+    fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp` });
+    const { json, md } = tables(work);
+    for (const l of ['python', 'go']) {
+      const c = json.perLanguage.callSite[l].subjects['codebase-memory-mcp'];
+      assert.equal(c.precision, null, l); assert.equal(c.recall, null, l); assert.equal(c.notApplicable, 'records no site lines (SPEC §3)', l);
+    }
+    // the call-site cell averages no row of it, so lists no failure; the function-pair cell does (SPEC §3, §8)
+    assert.deepEqual(json.perLanguage.callSite.python.subjects['codebase-memory-mcp'].failed, []);
+    const fp = json.perLanguage.functionPair.python.subjects['codebase-memory-mcp'];
+    assert.ok(Math.abs(fp.recall.macro - 0.4) < 1e-12); assert.deepEqual(fp.failed, [repos[0]]);
+    assert.match(md, row('python', 'codebase-memory-mcp', '2: requests, click', 'n/a: records no site lines (SPEC §3)', 'n/a'));
+    assert.match(md, new RegExp(`^\\| python \\| codebase-memory-mcp \\| 2: requests, click; failed \\(scored as misses, SPEC §8\\): ${repos[0]} \\| [\\d.]+% `, 'm'));
+    assert.match(md, row('go', 'codebase-memory-mcp', '1: mux', 'n/a: records no site lines (SPEC §3)', 'n/a'));
+    // the JSON writes n/a as null, never 0
+    assert.match(JSON.stringify(json.perLanguage.callSite.go.subjects['codebase-memory-mcp']), /^\{"precision":null,"recall":null,/);
+  });
+  check('per language, a diagnostic language is left out on both tracks with its reason (SPEC §9, #151)', () => {
+    fabricate(work, { sites: true });
+    const { json, md } = tables(work, ['--noise', noise]);
+    for (const track of ['callSite', 'functionPair']) {
+      const go = json.perLanguage[track].go;
+      assert.equal(go.status, 'diagnostic'); assert.match(go.reason, /^unmeasured: disagree/); assert.deepEqual(go.subjects.codegraph, { precision: null, recall: null });
+      assert.equal(json.perLanguage[track].python.status, 'scored');
+    }
+    assert.match(md, row('go (diagnostic)', 'every subject', '1: mux', 'left out: diagnostic (SPEC §9)', 'left out: diagnostic (SPEC §9)'));
+  });
+  check('a canonical cut shows the per-language cells of the full four-subject table, gated over every canonical subject (SPEC §9, §10, #151)', () => {
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, failed: ['mux', 'mux-code-graph-rag', 'click-code-review-graph'] });
+    const all = tables(work, ['--canonical', ...canonicalInputs()]);
+    assert.equal(all.status, 0, all.stderr);
+    assert.deepEqual(Object.keys(all.json.perLanguage.callSite.python.subjects), CANONICAL_SUBJECTS);
+    assert.equal(all.json.perLanguage.callSite.go.status, 'diagnostic'); // codegraph and code-graph-rag failed on mux, the others ran
+    for (const set of ['codebase-memory-mcp,code-review-graph', 'code-review-graph']) {
+      const cut = tables(work, ['--canonical', '--subjects', set, ...canonicalInputs()]);
+      assert.equal(cut.status, 0, cut.stderr);
+      for (const track of ['callSite', 'functionPair']) for (const [l, x] of Object.entries<any>(cut.json.perLanguage[track])) {
+        assert.equal(x.status, all.json.perLanguage[track][l].status, `${set} ${track} ${l}`);
+        for (const s of set.split(',')) assert.deepEqual(x.subjects[s], all.json.perLanguage[track][l].subjects[s], `${set} ${track} ${l} ${s}`);
+      }
+    }
+    assert.match(all.md, row('python', 'code-review-graph', '2: requests, click; failed (scored as misses, SPEC §8): click', '90.0% n=1 (one repository with a rate: no interval)', '40.0% [0.0-80.0] n=2'));
+  });
+  check('per language, function-pair cells over results recorded before the track say so, null in the JSON (#151)', () => {
+    fabricate(work, { noPairs: 'mux' });
+    const { json, md } = tables(work);
+    const go = json.perLanguage.functionPair.go.subjects.codegraph;
+    assert.equal(go.precision, null); assert.equal(go.recall, null); assert.deepEqual(go.noPairs, ['mux']);
+    assert.match(md, row('go', 'codegraph', '1: mux', 'no function-pair results (recorded before the track)', 'no function-pair results (recorded before the track)'));
+    // the call-site track is unaffected
+    assert.equal(json.perLanguage.callSite.go.subjects.codegraph.recall.macro, 0.8);
+    fabricate(work, { noPairs: 'click' });
+    const r = tables(work);
+    assert.deepEqual(r.json.perLanguage.functionPair.python.subjects.codegraph.noPairs, ['click']);
+    assert.equal(r.json.perLanguage.functionPair.python.subjects.codegraph.recall.n, 1);
+    assert.match(r.md, row('python', 'codegraph', '2: requests, click; no function-pair results (recorded before the track): click', '88.9% n=1 (one repository with a rate: no interval)', '80.0% n=1 (one repository with a rate: no interval)'));
+  });
+  check('results of an earlier minor of this spec major are accepted by strict and canonical tables; another major is refused (SPEC §12)', () => {
+    const [, major, minor] = SPEC_VERSION.match(/^SPEC v(\d+)\.(\d+)$/) ?? [];
+    assert.ok(major, SPEC_VERSION);
+    const otherMinor = `SPEC v${major}.${minor === '0' ? 1 : 0}`; const otherMajor = `SPEC v${Number(major) - 1}.0`;
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, spec: otherMinor });
+    const strictRun = tables(work, ['--strict', ...canonicalInputs(otherMinor)]);
+    assert.equal(strictRun.status, 0, strictRun.stderr);
+    assert.deepEqual(strictRun.json.otherSpec, []); assert.doesNotMatch(strictRun.md, /Inputs scored under another spec version/);
+    const canon = tables(work, ['--canonical', ...canonicalInputs(otherMinor)]);
+    assert.equal(canon.status, 0, canon.stderr);
+    // the tables still name the version they apply
+    assert.equal(canon.json.spec, SPEC_VERSION); assert.match(canon.md, new RegExp(`Scored under ${SPEC_VERSION.replace('.', '\\.')} `));
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, spec: otherMajor });
+    const refused = tables(work, ['--canonical', ...canonicalInputs()]);
+    assert.equal(refused.status, 2); assert.match(refused.stderr, /canonical tables need SPEC v\d+ results; got: /);
+    assert.match(tables(work).md, /Inputs scored under another spec version/);
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
+    const t1 = tables(work, ['--canonical', ...canonicalInputs(otherMajor)]);
+    assert.equal(t1.status, 2); assert.match(t1.stderr, /need T1 PyCG results scored under SPEC v\d+/);
   });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
