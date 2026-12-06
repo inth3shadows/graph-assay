@@ -1,0 +1,12 @@
+{
+ "issue": 2761,
+ "note": "a.ts is the issue TypeScript repro. A static method does not override an instance method, so the synthesized interface-impl edge from the base method B::s to the static A::s must not exist.",
+ "wrong": [
+  {
+   "from": "B::s",
+   "kind": "calls",
+   "to": "a.ts:A::s"
+  }
+ ],
+ "right": []
+}

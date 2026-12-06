@@ -1,0 +1,1 @@
+{"issue": 1683, "note": "a member call on a call-expression receiver (d.setdefault(k, []).append(v)) loses the receiver and exact-matches the top-level append; control: the plain out.append(k) has no edge", "wrong": [{"from": "chained_receiver", "kind": "calls", "to": "pkg/ledger.py:append"}], "right": []}

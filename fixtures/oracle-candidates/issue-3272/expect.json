@@ -1,0 +1,1 @@
+{"issue":3272,"note":"utils.missing() on a required project module that exports no missing must stay unresolved, not link to Decoy::missing.","wrong":[{"from":"run","kind":"calls","to":"decoy.js:Decoy::missing"}],"right":[]}

@@ -1,0 +1,1 @@
+{"issue": 2584, "note": "from app import email links the module name app to the variable app in app/main.py by exact match; control: the email.send() call", "wrong": [{"from": "tests/test_email.py", "kind": "imports", "to": "app/main.py:app"}], "right": [{"from": "test_send", "kind": "calls", "to": "app/email.py:send"}]}

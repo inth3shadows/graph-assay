@@ -1,0 +1,1 @@
+{"issue": 1684, "note": "o: \"Alpha\" (string annotation) does not type the receiver, so o.render() gets no edge once Beta.render also exists; control: the unquoted bare(o: Alpha)", "wrong": [], "right": [{"from": "quoted", "kind": "calls", "to": "pkg/a.py:Alpha::render"}, {"from": "bare", "kind": "calls", "to": "pkg/a.py:Alpha::render"}]}

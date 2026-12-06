@@ -1,0 +1,1 @@
+{"issue":1125,"note":"Sources as the issue writes them. Logger and Other both have log(), so no single-candidate fallback can resolve; use and useOther must follow the typed parameter.","wrong":[],"right":[{"from":"use","kind":"calls","to":"svc.ts:Logger::log"},{"from":"useOther","kind":"calls","to":"svc.ts:Other::log"}]}

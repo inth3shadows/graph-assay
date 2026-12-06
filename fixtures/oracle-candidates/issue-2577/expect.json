@@ -1,0 +1,28 @@
+{
+ "issue": 2577,
+ "note": "App.tsx uses the trailing-slash spelling, App2.tsx the ./ spelling; both from the issue table (the issue names one SPEC per run). The named import Legend resolves in every spelling and is the control; the lazy Chart const must not capture the call. The lazy ChartView edge is only recorded as guessed, so it is not pinned.",
+ "wrong": [
+  {
+   "from": "App",
+   "kind": "calls",
+   "to": "src/App.tsx:Chart"
+  },
+  {
+   "from": "App2",
+   "kind": "calls",
+   "to": "src/App2.tsx:Chart"
+  }
+ ],
+ "right": [
+  {
+   "from": "App",
+   "kind": "calls",
+   "to": "src/widgets/Chart/index.tsx:Legend"
+  },
+  {
+   "from": "App2",
+   "kind": "calls",
+   "to": "src/widgets/Chart/index.tsx:Legend"
+  }
+ ]
+}

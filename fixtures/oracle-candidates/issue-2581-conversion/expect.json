@@ -1,0 +1,1 @@
+{"issue": 2581, "note": "case 1 of #2581: the conversion Category(s), with type Category string, is recorded as a calls edge to the type. Control: main -> use stays. A references edge to Category would be acceptable and is not named in wrong.", "wrong": [{"from": "use", "kind": "calls", "to": "main.go:Category"}], "right": [{"from": "main", "kind": "calls", "to": "main.go:use"}]}
