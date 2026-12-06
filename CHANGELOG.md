@@ -19,6 +19,9 @@ All notable changes to this project are recorded here. The format follows
 - Fixtures for colbymchenry/codegraph#3685 (Go: a method call on a value whose type is a type parameter gets no edge)
   and #3686 (Python: a call in a parameter's default value or `Annotated[...]` gets no edge). Both read BROKEN on
   codegraph `main`.
+- Fixtures for colbymchenry/codegraph#3687 (Python: after any star import, a builtin like `TimeoutError` links an
+  unrelated project class) and #3688 (JavaScript: an old-style constructor imported under another name, or called
+  without `new`, types nothing; two fixtures, one in the defining file). All three read BROKEN on codegraph `main`.
 - **Maintainer Action** (`action.yml`, `tools/maintainer-action.ts`): replays the whole fixture set on a pull request's build and on its merge base
   with the existing replay and writes BROKEN/FIXED/GUESSED/CHANGED per fixture and totals to the job summary; `fail-on: regressions` fails
   when a fixture FIXED on the merge base is not FIXED on the PR build (unless a rerun there is FIXED), or a fixture the merge base scored

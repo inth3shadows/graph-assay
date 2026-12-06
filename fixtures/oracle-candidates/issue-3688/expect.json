@@ -1,0 +1,1 @@
+{"issue": 3688, "note": "an ES5 constructor (module.exports = Router, methods on Router.prototype) imported under another name, or called without new, types nothing; a class under another name links", "wrong": [], "right": [{"from": "aliasNew", "kind": "calls", "to": "router.js:Router::on"}, {"from": "aliasCall", "kind": "calls", "to": "router.js:Router::on"}]}
