@@ -146,6 +146,15 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
     assert.equal(runs(), before + 1, 'and changes the cache key');
     fs.chmodSync(bad, 0o644);
   }
+  // #169: the indexer never sees a tool's config file, and a clone with files removed has a cache key of its own
+  {const keys = () => fs.readdirSync(path.join(tmp, 'scip-cache')).filter((f) => f.endsWith('.scip')).length;
+   put('src/codegraph.json', '{}'); put('src/.cgrignore', 'a.py\n'); git('add', 'codegraph.json', '.cgrignore'); git('commit', '-qm', 'tool configs');
+   const before = keys(); const masked = run();
+   assert.ok(!masked.files.includes('codegraph.json') && !masked.files.includes('.cgrignore'), `indexer saw a tool config: ${masked.files}`);
+   assert.ok(masked.files.includes('a.py'));
+   assert.deepEqual(fs.readFileSync(path.join(tmp, 'work/w-t/masked.txt'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), ['.cgrignore', 'codegraph.json']);
+   assert.equal(keys(), before + 1); const n = runs(); run(); assert.equal(runs(), n, 'the same masked clone is a cache hit');
+}
   console.log('ok    venv: run.sh indexes Python against the source checkout\'s .venv, and keys the SCIP cache on it');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

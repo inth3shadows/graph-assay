@@ -136,7 +136,8 @@ venv_sources() {
 # by content: pyright reads them from the checkout through the path file, since the copy has none (Y5).
 venv_untracked() {
   # names keep their `./`, so `-lead.py` is never an option; xargs fails if any file cannot be read (B3)
-  (cd "$w/repo/${2:-.}" && git -c core.quotePath=false ls-files | sed 's|^|./|') > "$w/venv-tracked.txt" 2>/dev/null || { venv_warn "$1"; return 0; }
+  # the commit's files (ls-tree HEAD), not the index: a file oracle/mask.ts removed is the commit's, not one it lacks (#169)
+  (cd "$w/repo/${2:-.}" && git -c core.quotePath=false ls-tree -r --name-only HEAD | sed 's|^|./|') > "$w/venv-tracked.txt" 2>/dev/null || { venv_warn "$1"; return 0; }
   (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \
       -o -name .tox -o -name .nox \) -prune -o -type f \( -name '*.py' -o -name '*.pyi' \) -print 2>/dev/null | LC_ALL=C sort \
     | awk 'FILENAME == ARGV[1] { t[$0] = 1; next } !($0 in t)' "$w/venv-tracked.txt" - \
@@ -164,7 +165,7 @@ venv_listing() {
           rel=${p#"$root"}; rel=${rel#/}
           # scip-python.sh does not remap a path holding `"` or `\`: pyright reads all of it from the checkout (B5)
           case $rel in *'"'*|*'\'*) ;; *)
-            if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
+            if [ -n "$(git -C "$w/repo" ls-tree -r --name-only HEAD -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
               echo "path-file directory $p (files the commit lacks)"; venv_untracked "$p" "$rel"; continue
             fi ;;
           esac ;;
@@ -180,7 +181,9 @@ if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
   venv=$src/.venv
   venv_state=venv-$(venv_listing | sha256 | cut -c1-16)
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state | sha256 | cut -c1-16)
+# a clone oracle/mask.ts removed files from is another tree than its commit: never reuse an index of the commit as it was (#169)
+mask_tag=; [ -s "$w/masked.txt" ] && mask_tag=masked-$(sha256 < "$w/masked.txt" | cut -c1-16)
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state $mask_tag | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"

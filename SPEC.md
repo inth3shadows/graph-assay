@@ -481,11 +481,12 @@ version it was scored under.
 - A measured tool's own config files in the repository do not reach any index (v8.2). Before any subject or the
   oracle indexes a corpus repository, every tool-private file is removed from the clone, at any depth, for every
   subject alike: `codegraph.json`; `.cgrignore`, `.cgr.toml` and code-graph-rag's `.cgr-*` state files;
-  `.code-review-graphignore`, `.code-review-graph.db` and `.code-review-graph/`; `.cbmignore`,
+  `.code-review-graphignore`, `.code-review-graph.db` (with its `-wal` and `-shm`), `.code-review-graph-managed.json`
+  and `.code-review-graph/`; `.cbmignore`,
   `.codebase-memory.json` and `.codebase-memory/`. Names match case-insensitively, and a symlink named like a listed
   directory is removed too. Ecosystem manifests and `.gitignore` are the repository's own
-  setup and stay. The removed paths are recorded per repository with the run, and every subject must have had the
-  same files removed.
+  setup and stay. The removed paths are recorded per repository with the run, every subject must have had the
+  same files removed, and the oracle's index of a clone with files removed is never one of the unmasked commit.
 
 ## 12. Versioning and change control
 

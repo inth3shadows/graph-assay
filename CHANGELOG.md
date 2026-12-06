@@ -43,9 +43,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 - **SPEC v8.2** (minor, §11, #169): every subject indexes a clone without any measured tool's private config files
-  (`codegraph.json`, `.cgrignore`, `.cgr.toml`, code-graph-rag's `.cgr-*` state files, `.code-review-graphignore`,
-  `.code-review-graph*`, `.cbmignore`, `.codebase-memory*`), removed at any depth by `oracle/mask.ts` before any index,
-  for every subject alike. The reproduction manifest records the removed paths per repository (`masked`), and subjects
+  (`codegraph.json`; `.cgrignore`, `.cgr.toml`, code-graph-rag's `.cgr-*` state files; `.code-review-graphignore`,
+  `.code-review-graph.db` with its `-wal` and `-shm`, `.code-review-graph-managed.json`, `.code-review-graph/`;
+  `.cbmignore`, `.codebase-memory.json`, `.codebase-memory/`), removed at any depth, case-insensitively, by
+  `oracle/mask.ts` before any index, for every subject alike; a symlink named like a listed directory goes too. A
+  masked clone gets a SCIP cache key of its own. The reproduction manifest records the removed paths per repository (`masked`), and subjects
   that removed different files fail the run. No existing number moves: none of the readable corpus repositories holds
   any of these files at its pin.
 - **PR watch selection**: a PR whose title or body names an issue or PR a fixture pins is checked first, drafts included (fixes for our

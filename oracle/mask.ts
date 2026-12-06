@@ -18,7 +18,8 @@ import { isMain } from '../lib/main.ts';
 export const MASKED_FILES = new Set([
   'codegraph.json', // codegraph: extensions, include/exclude, webRoot (src/project-config.ts)
   '.cgrignore', '.cgr.toml', // code-graph-rag: excludes and `!` rescues; [[string_calls]] edges
-  '.code-review-graphignore', '.code-review-graph.db', // code-review-graph
+  '.code-review-graphignore', '.code-review-graph.db', '.code-review-graph.db-wal', '.code-review-graph.db-shm',
+  '.code-review-graph-managed.json', // code-review-graph
   '.cbmignore', '.codebase-memory.json', // codebase-memory-mcp
 ]);
 /** Tool-private directories: every file under one is removed, and a symlink of that name (a tool would follow it). */
@@ -44,7 +45,8 @@ function git(repo: string, args: string[], input?: string) {
 export function maskRepo(repo: string) {
   const root = path.resolve(repo);
   const hits = git(root, ['ls-files', '-z']).split('\0').filter(Boolean).filter(isMasked).sort();
-  if (hits.length) git(root, ['rm', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], `${hits.join('\0')}\0`);
+  // -f: the clone is throwaway, and a file it already shows as modified (an eol attribute, say) must go too
+  if (hits.length) git(root, ['rm', '-q', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], `${hits.join('\0')}\0`);
   return hits;
 }
 

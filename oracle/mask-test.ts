@@ -21,8 +21,11 @@ try {
     '.code-review-graphignore', '.code-review-graph.db', '.code-review-graph/languages.toml', '.cbmignore',
     '.codebase-memory.json', '.codebase-memory/graph.db.zst', 'pkg/sub/codegraph.json', 'pkg/.cgrignore',
     'pkg/.codebase-memory/artifact.json', 'name with space/.cbmignore',
-    // review of ded5914: a case variant a case-insensitive filesystem would open as the tool's file (3), and a path with a newline (1)
-    'CodeGraph.json', 'pkg/.CGRIGNORE', '.CGR-Hash-Cache.json', 'nl\n/.cbmignore'];
+    // review of ded5914: a case variant a case-insensitive filesystem would open as the tool's file (3; each in a directory of
+    // its own, so the pair does not collapse on such a filesystem), and a path with a newline (1)
+    'case/CodeGraph.json', 'case2/.CGRIGNORE', 'case3/.CGR-Hash-Cache.json', 'nl\n/.cbmignore',
+    // code-review-graph's SQLite side files and managed-file record
+    '.code-review-graph.db-wal', '.code-review-graph.db-shm', '.code-review-graph-managed.json'];
   const kept = ['src/index.ts', 'src/codegraph.ts', 'package.json', 'tsconfig.json', 'go.mod', 'pyproject.toml', '.gitignore',
     'docs/codegraph.json.md', 'cgr-notes.txt', 'src/.cgrignore.ts', 'jsconfig.json', 'codegraph.jsonc'];
   for (const f of [...masked, ...kept]) put(f);
@@ -34,6 +37,8 @@ try {
   git('init', '-q'); git('add', '.'); git('commit', '-qm', 'seed');
   const head = git('rev-parse', 'HEAD').trim();
 
+  // review of efa7825: a masked file the fresh clone shows as modified (an eol attribute, say) is still removed
+  fs.writeFileSync(path.join(tmp, 'codegraph.json'), 'changed');
   for (const f of masked) assert.ok(isMasked(f), `${f} should be masked`);
   for (const f of kept) assert.ok(!isMasked(f), `${f} should be kept`);
 
