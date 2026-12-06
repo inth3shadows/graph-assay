@@ -42,3 +42,12 @@ was found, so nothing was seen.
 in code, issues, pull requests or commit messages. Every other row keeps v3's pin. The held-out run uses v4; v3 stays
 as registered, `tools/repro.ts` refuses to publish it, and `corpus/errata.json` marks koa's codegraph rows if v3 is
 ever tabled. From v4 on, candidates are also screened by commit messages and history.
+
+## 2026-12-06: the first v4 held-out attempt stopped before indexing
+
+The first `--corpus v4 --split heldout --publish` run (image built from `f0befb3`) fetched the nine held-out
+repositories and stopped at urfave-cli's Go module download: its `go.mod` requires go >= 1.26 and the image's Go was
+1.25.4 with `GOTOOLCHAIN=local`. No tool indexed anything, no oracle ran and nothing was scored; the only fact seen
+about a held-out repository was that Go version requirement. The image's Go moved to 1.27.2 (mux, the dev Go
+repository, gives identical oracle output under both), and the held-out run was started again from a new image.
+The answer track's question sample was preregistered before either attempt (#182).

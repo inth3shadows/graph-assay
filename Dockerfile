@@ -9,7 +9,7 @@ ARG CGR_GO_IMAGE
 ARG NODE_IMAGE
 FROM --platform=linux/amd64 ${PYTHON_IMAGE} AS python
 FROM --platform=linux/amd64 ${GO_IMAGE} AS go
-# code-graph-rag's Go type checker asks for Go 1.27.2 or newer (CGR_GO_IMAGE); scip-go keeps GO_IMAGE's Go.
+# code-graph-rag's Go type checker asks for Go 1.27.2 or newer (CGR_GO_IMAGE); scip-go uses GO_IMAGE's Go (also 1.27.2).
 FROM --platform=linux/amd64 ${CGR_GO_IMAGE} AS cgrgo
 FROM --platform=linux/amd64 ${NODE_IMAGE}
 
