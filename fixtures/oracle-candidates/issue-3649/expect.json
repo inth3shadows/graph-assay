@@ -1,0 +1,33 @@
+{
+ "issue": 3649,
+ "note": "Sources as the issue writes them. by_import is the issue's control: it calls util.helper and must keep doing so.",
+ "wrong": [
+  {
+   "from": "by_param",
+   "kind": "calls",
+   "to": "pkg/util.py:helper"
+  },
+  {
+   "from": "by_default",
+   "kind": "calls",
+   "to": "pkg/util.py:helper"
+  },
+  {
+   "from": "by_local",
+   "kind": "calls",
+   "to": "pkg/util.py:helper"
+  },
+  {
+   "from": "by_loop",
+   "kind": "calls",
+   "to": "pkg/util.py:helper"
+  }
+ ],
+ "right": [
+  {
+   "from": "by_import",
+   "kind": "calls",
+   "to": "pkg/util.py:helper"
+  }
+ ]
+}

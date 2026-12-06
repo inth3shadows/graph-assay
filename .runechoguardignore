@@ -14,3 +14,5 @@ M
 launch
 translate
 getRepo
+# A #private method the #3615 repro calls on another instance (fixtures/oracle-candidates/issue-3615/src/box.ts: box.#secret()).
+secret

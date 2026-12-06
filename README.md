@@ -19,8 +19,8 @@ the reproduction. Two have published results:
 codegraph v1.6.7 and code-graph-rag 0.7.180 (the latest releases, and the pins here), plus the
 2026-11-17 builds re-scored, all under SPEC v7.0; corrections to the corpus are in
 [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
-TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 83 codegraph
-repros (82 name the upstream issue or PR they reproduce, 74 distinct), plus 4 for code-graph-rag. Adapters for
+TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 91 codegraph
+repros (90 name the upstream issue or PR they reproduce, 81 distinct), plus 4 for code-graph-rag. Adapters for
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures
 (codebase-memory-mcp also has 2 repros of its own; code-review-graph none yet); they have run on the

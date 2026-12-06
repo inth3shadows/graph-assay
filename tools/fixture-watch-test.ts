@@ -8,7 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LIMIT, diff, draft, erroringOf, nextState, prSection, prSelect, prState, prStateOf, report, rerunNames, reviewDraft, rows, signature, withIssues, type Change } from './fixture-watch.ts';
+import { LIMIT, diff, draft, erroringOf, fixtureIssues, nextState, prRefs, prSection, prSelect, prState, prStateOf, report, rerunNames, reviewDraft, rows, signature, withIssues, type Change } from './fixture-watch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // A test fixture's expect.json carries the issue its rows claim (issue-N -> N; f-k -> 100 + k), as a real one does.
@@ -259,6 +259,48 @@ check('PR watch: select PRs whose head moved since the last check, newest first,
   const next = prState(state, [5, 4, 3, 2], [{ number: 5, head: B, sig: 'k' }]);
   assert.deepEqual(next, { prs: { 2: { head: A, sig: 'x' }, 4: { head: A, sig: '' }, 5: { head: B, sig: 'k' } } });
 });
+check('PR watch: a PR naming a fixture\'s issue is selected first, even as a draft; other drafts are skipped', () => {
+  const prs = [{ number: 9, head: B, base: A, draft: false, refs: [] }, { number: 8, head: B, base: A, draft: true, refs: [3665] },
+    { number: 7, head: B, base: A, draft: true, refs: [1] }, { number: 6, head: B, base: A, draft: false, refs: [3443, 2] },
+    { number: 5, head: B, base: A }];
+  const watched = new Set([3665, 3443]);
+  assert.deepEqual(prSelect(prs, { prs: {} }, 10, '2026-12-06', watched).map((p) => p.number), [8, 6, 9, 5]);
+  assert.deepEqual(prSelect(prs, { prs: {} }, 2, '2026-12-06', watched).map((p) => p.number), [8, 6]);
+  assert.deepEqual(prSelect(prs, { prs: {} }, 10).map((p) => p.number), [9, 6, 5]); // no fixtures: no draft
+  assert.deepEqual(prSelect(prs, { prs: { 8: { head: B, sig: '' } } }, 10, '2026-12-06', watched).map((p) => p.number), [6, 9, 5]); // checked head
+  assert.deepEqual(prSelect(prs, { prs: {} }, 1, '2026-12-06', watched)[0], { number: 8, head: B, base: A }); // draft and refs not passed on
+  // #177 F1: a ref upstream text can produce but no issue has (0, a non-integer) is dropped, never fatal for the run.
+  assert.deepEqual(prSelect([{ number: 1, head: B, base: A, draft: true, refs: [0, -1, 1.5, 'x' as any, 3665] }], { prs: {} }, 5, '2026-12-06', watched).map((p) => p.number), [1]);
+  assert.deepEqual(prSelect([{ number: 1, head: B, base: A, refs: [0] }], { prs: {} }, 5).map((p) => p.number), [1]);
+  assert.throws(() => prSelect([{ number: 1, head: B, base: A, refs: 3612 as any }], { prs: {} }, 5), /bad pr/);
+  // #177 F11/F12: refs come from the PR's text here, not from the workflow's jq.
+  const refCases: Array<[string, number[]]> = [
+    ['#0 #000 /pull/0 #00000001', []], ['#99999999', []], ['#9999999 #10000000', [9999999]], ['', []],
+    ['colbymchenry/codegraph#3612', [3612]], ['codegraph#3612', [3612]], ['CodeGraph#3612', [3612]],
+    ['other/repo#3612', []], ['other/codegraph#3612', []], ['a#3612', []], ['../#3612', []],
+    ['https://github.com/other/repo/issues/3612', []], ['HTTPS://GitHub.com/ColbyMcHenry/CodeGraph/issues/3613', [3613]],
+    ['https://github.com/colbymchenry/codegraph/pull/3612#issuecomment-1', [3612]],
+    ['(#3612)', [3612]], ['Fixes #3612.', [3612]], ['closes:#3612', [3612]], ['[#3615](x)', [3615]], ['`#3612`', [3612]],
+    ['#3612,#3613 #3612', [3612, 3613]], ['#3612a', []], ['fix\n#3665', [3665]],
+    // #177 F16: a list written with / or - keeps its later refs; an HTML entity is not a ref.
+    ['Fixes #3600/#3612', [3600, 3612]], ['#3612-#3615', [3612, 3615]], ['x/#3612', []], ['a-#3612', []], ['&#3612;', []],
+  ];
+  for (const [t, want] of refCases) assert.deepEqual(prRefs(t.replace('\\n', '\n')), want, t);
+  assert.deepEqual(prSelect([{ number: 9, head: B, base: A }, { number: 8, head: B, base: A, draft: true, text: 'fix(py): x\nFixes #3665' },
+    { number: 7, head: B, base: A, draft: true, text: 'see #1' }], { prs: {} }, 5, '2026-12-06', watched).map((p) => p.number), [8, 9]);
+  assert.deepEqual(prSelect([{ number: 8, head: B, base: A, draft: true, text: 'Fixes #3665' }], { prs: {} }, 5, '2026-12-06', watched), [{ number: 8, head: B, base: A }]); // F19: no text passed on
+  assert.throws(() => prSelect([{ number: 1, head: B, base: A, text: 5 as any }], { prs: {} }, 5), (e: Error) => /bad pr/.test(e.message));
+  assert.throws(() => prSelect([{ number: 1, head: 'zz', base: A, text: 'SECRET-UPSTREAM-TEXT' }], { prs: {} }, 5), (e: Error) => /bad pr/.test(e.message) && !e.message.includes('SECRET'));
+  // #177 F2: a draft that a fixture pins by its own number (a pr-NNNN fixture) is ours too.
+  assert.deepEqual(prSelect([{ number: 9, head: B, base: A }, { number: 2754, head: B, base: A, draft: true, refs: [] }], { prs: {} }, 5, '2026-12-06', new Set([2754])).map((p) => p.number), [2754, 9]);
+  assert.throws(() => prSelect([{ number: 1, head: B, base: A, draft: 'no' as any }], { prs: {} }, 5), /bad pr/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fw-fx-'));
+  for (const [n, issue] of [['issue-1', 3665], ['b', null]] as const) { fs.mkdirSync(path.join(dir, n)); fs.writeFileSync(path.join(dir, n, 'expect.json'), JSON.stringify({ issue, wrong: [], right: [] })); }
+  fs.mkdirSync(path.join(dir, 'no-expect'));
+  fs.mkdirSync(path.join(dir, 'broken')); fs.writeFileSync(path.join(dir, 'broken', 'expect.json'), '{"issue": 1,');
+  assert.deepEqual([...fixtureIssues(dir)], [3665]); // a malformed expect.json is skipped, not fatal
+  fs.rmSync(dir, { recursive: true });
+});
 check('PR watch: the signature ignores order and detail-free noise, so a PR is re-reported only when its result changes', () => {
   const a = diff([r('x', 'BROKEN', 'w'), r('y', 'FIXED')], [r('x', 'FIXED'), r('y', 'BROKEN', 'z')]);
   assert.equal(signature(a), signature([...a].reverse()));
@@ -306,7 +348,27 @@ check('PR watch workflow: upstream code runs only in the read-only replay job; t
   assert.doesNotMatch(report, /build-codegraph|replay\.mts/); // the write job never builds or runs upstream code
   assert.doesNotMatch(select, /build-codegraph|replay\.mts/);
   assert.match(wf, /pr-watch-state/); assert.doesNotMatch(wf, /watch-state\b(?<!pr-watch-state)/);
-  assert.doesNotMatch(wf, /\.title/); // upstream-written text never reaches our comment
+  // Upstream-written text never reaches our comment: the PR title and body are read only in `select`, into its own
+  // sel/prs.json as `text`; pr-select reads numbers from it (prRefs) and passes on only {number, head, base}.
+  // Any jq read of a title or body: `.title`, `.["body"]`, or the `{number, title}` shorthand (#177 F9).
+  const readsText = /\.(title|body)\b|\[\s*"(title|body)"\s*\]|[{,]\s*(title|body)\s*[,}]/;
+  for (const bad of ['{number, title}', '{title, number}', '.["body"]', '.title', 'x: .body']) assert.match(bad, readsText, bad);
+  for (const ok of ['--body-file rep/report.md', '--title "PR watch"', 'title and body']) assert.doesNotMatch(ok, readsText, ok);
+  const textLines = wf.split('\n').filter((l) => readsText.test(l));
+  assert.equal(textLines.length, 1, textLines.join('\n'));
+  assert.ok(select.includes(textLines[0]));
+  assert.match(textLines[0], /, text: \(\(\.title \/\/ ""\) \+ "\\n" \+ \(\.body \/\/ ""\)\)\}' \| node -e '$/);
+  assert.match(select, /pr-select --prs sel\/prs\.json [^\n]*--fixtures fixtures\/oracle-candidates[^\n]*> sel\/candidates\.json/);
+  // #177 F19: the text never reaches the replay or report jobs, nor the merge-base loop's log lines.
+  assert.doesNotMatch(replay + report, /\btext\b/);
+  for (const l of select.split('\n').filter((x) => x.includes('console.error'))) assert.doesNotMatch(l, /\btext\b|p\.title|p\.body/, l);
+  // #177 F15: errored merge-base lookups (up to 60 s each) are bounded by a fixed number, not by the cap, and the
+  // select job's timeout covers them.
+  assert.match(select, /const ERR_CAP=6;/);
+  assert.match(select, /if \(errored\.length >= Math\.min\(cap, ERR_CAP\)\)/);
+  assert.match(select, /^ {4}timeout-minutes: 25$/m);
+  // gh's jq is gojq (Go RE2): no lookaround, so a regex in a --jq filter fails every run (#177 F11).
+  assert.doesNotMatch(wf, /\(\?<?[!=]/);
   // P1: a job that runs PR code never saves a cache (a fork could plant a build the fixture watch then restores).
   assert.doesNotMatch(wf, /uses: actions\/cache@/);
   assert.match(select, /console\.error\(`skipping #\$\{p\.number\}: no merge base/); // P4: one PR's failed compare skips that PR only
