@@ -42,6 +42,12 @@ All notable changes to this project are recorded here. The format follows
   installed links a same-named project function (the case #3271's fix left out; `issue-3271` is the installed case). BROKEN on main `2571b3d1`.
 
 ### Changed
+- **SPEC v8.2** (minor, §11, #169): every subject indexes a clone without any measured tool's private config files
+  (`codegraph.json`, `.cgrignore`, `.cgr.toml`, code-graph-rag's `.cgr-*` state files, `.code-review-graphignore`,
+  `.code-review-graph*`, `.cbmignore`, `.codebase-memory*`), removed at any depth by `oracle/mask.ts` before any index,
+  for every subject alike. The reproduction manifest records the removed paths per repository (`masked`), and subjects
+  that removed different files fail the run. No existing number moves: none of the readable corpus repositories holds
+  any of these files at its pin.
 - **PR watch selection**: a PR whose title or body names an issue or PR a fixture pins is checked first, drafts included (fixes for our
   issues were opened as drafts or crowded out: none of the 14 such open PRs had ever been replayed); other drafts are still skipped. The
   title and body stay in the `select` job's own file; `pr-select` reads only the issue numbers they name and passes none of the text on. Cap 6 -> 16 PRs per run; the `select` job's timeout 10 -> 25 minutes, and at most 6 unclear merge-base errors per run (each can take 60 s).

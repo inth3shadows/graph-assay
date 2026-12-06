@@ -54,6 +54,10 @@ if [ -e "$w" ]; then chmod -R u+rwx "$w" 2>/dev/null || true; fi
 rm -rf "$w"; mkdir -p "$w/home" "$scip_cache"
 git clone -q --no-hardlinks "$src" "$w/repo"
 sha=$(git -C "$w/repo" rev-parse HEAD)
+# SPEC §11 (#169): every tool's private config files leave the clone before anything indexes it (all subjects
+# alike; HEAD unchanged); the removed paths go to masked.txt, which tools/repro.ts records in the manifest
+node "$qa/oracle/mask.ts" "$w/repo" > "$w/masked.txt"
+echo "$name: masked $(wc -l < "$w/masked.txt" | tr -d ' ') tool config file(s)"
 cd "$w/repo"
 # scip-typescript needs the dependencies' types; borrow the source checkout's node_modules (the sandbox reads
 # the whole checkout, so a workspace link in node_modules to ../packages/x still resolves).

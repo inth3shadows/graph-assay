@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+// SPEC §11 (#169): a measured tool reads its own config files from the repository it indexes (an ignore list,
+// a resolution config, a committed state cache), so a repository holding one would be measured as that tool
+// configured it. oracle/run.sh removes every tool's files from the throwaway clone before any subject or the
+// SCIP oracle indexes it, for every subject alike, and records what it removed. Only tool-private files are
+// listed: ecosystem manifests (package.json, tsconfig.json, go.mod, pyproject.toml, ...) and .gitignore are
+// the repository's real setup, which the SCIP oracle reads too, and stay.
+//
+// Usage: node oracle/mask.ts <repo dir>   (removes the files from the worktree and the index, no commit;
+//                                          prints each removed path, one per line)
+import { spawnSync } from 'node:child_process';
+import * as path from 'node:path';
+import { isMain } from '../lib/main.ts';
+
+/** Tool-private files, by basename, at any depth. */
+export const MASKED_FILES = new Set([
+  'codegraph.json', // codegraph: extensions, include/exclude, webRoot (src/project-config.ts)
+  '.cgrignore', '.cgr.toml', // code-graph-rag: excludes and `!` rescues; [[string_calls]] edges
+  '.code-review-graphignore', '.code-review-graph.db', // code-review-graph
+  '.cbmignore', '.codebase-memory.json', // codebase-memory-mcp
+]);
+/** Tool-private directories: every file under one is removed. */
+export const MASKED_DIRS = new Set(['.code-review-graph', '.codebase-memory']);
+/** code-graph-rag's state files (CGR_STATE_FILENAMES: .cgr-hash-cache.json, .cgr-parser-fingerprint, ...), adopted by `start`. */
+const CGR_STATE = /^\.cgr-/;
+
+/** Whether a repository-relative path (forward slashes) is a tool-private file. */
+export function isMasked(file: string) {
+  const parts = file.split('/');
+  const base = parts[parts.length - 1];
+  return MASKED_FILES.has(base) || CGR_STATE.test(base) || parts.slice(0, -1).some((d) => MASKED_DIRS.has(d));
+}
+
+function git(repo: string, args: string[], input?: string) {
+  const r = spawnSync('git', ['-C', repo, '-c', 'core.quotePath=false', ...args],
+    { encoding: 'utf8', input, maxBuffer: 256 << 20, env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' } });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed in ${repo}: ${(r.stderr || '').trim()}`);
+  return r.stdout;
+}
+
+/** Removes every tracked tool-private file of `repo` (worktree and index; HEAD is not moved). Returns them, sorted. */
+export function maskRepo(repo: string) {
+  const root = path.resolve(repo);
+  const hits = git(root, ['ls-files', '-z']).split('\0').filter(Boolean).filter(isMasked).sort();
+  if (hits.length) git(root, ['rm', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], `${hits.join('\0')}\0`);
+  return hits;
+}
+
+if (isMain(import.meta.url)) {
+  const [repo] = process.argv.slice(2);
+  if (!repo) { console.error('usage: mask.ts <repo dir>'); process.exit(2); }
+  for (const f of maskRepo(repo)) console.log(f);
+}
