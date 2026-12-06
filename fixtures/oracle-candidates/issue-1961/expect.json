@@ -1,0 +1,17 @@
+{
+ "issue": 1961,
+ "note": "a Java call whose receiver type (StandaloneAhcWSRequest) is declared outside the repo resolves by name to AhcWSRequest::getHeaders: a self-edge from getHeaders and an edge from getHeadersParam. Neither call is in the source. Other::getHeaders is a decoy that makes the name ambiguous. Pre-fix check: BROKEN on codegraph ba3c21e5 (main when the issue was filed, 2026-09-26); already FIXED by 72f398af, the parent of 7973df0 (#1942), so an earlier change fixed it.",
+ "wrong": [
+  {
+   "from": "AhcWSRequest::getHeaders",
+   "kind": "calls",
+   "to": "src/AhcWSRequest.java:AhcWSRequest::getHeaders"
+  },
+  {
+   "from": "AhcWSRequest::getHeadersParam",
+   "kind": "calls",
+   "to": "src/AhcWSRequest.java:AhcWSRequest::getHeaders"
+  }
+ ],
+ "right": []
+}

@@ -1,0 +1,1 @@
+{"issue":2968,"note":"Sources as the issue writes them (gen.ts, then use.ts). An export default line inside a template literal naming a real node (App) must not win over the real export default Main.","wrong":[{"from":"use","kind":"calls","to":"gen.ts:App"}],"right":[{"from":"use","kind":"calls","to":"gen.ts:Main"}]}

@@ -1,0 +1,1 @@
+{"issue": 2580, "note": "second shape of #2580: a call through a func-typed parameter (run func(string) string) binds to the package-level func run; the parameter shadows it. Control: main -> use stays.", "wrong": [{"from": "use", "kind": "calls", "to": "main.go:run"}], "right": [{"from": "main", "kind": "calls", "to": "main.go:use"}]}

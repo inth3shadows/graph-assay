@@ -1,0 +1,27 @@
+{
+ "issue": 2585,
+ "note": "setOpen is a local from useState; a braceless if/while/for body wrongly links to the PaletteCtx.setOpen property. Controls: b (plain statement) and c (braced if) have no edge on main; g is in Loops.tsx with the loop shapes.",
+ "wrong": [
+  {
+   "from": "Dialog::a",
+   "kind": "calls",
+   "to": "src/ctx.ts:PaletteCtx::setOpen"
+  },
+  {
+   "from": "Dialog::d",
+   "kind": "calls",
+   "to": "src/ctx.ts:PaletteCtx::setOpen"
+  },
+  {
+   "from": "Loops::w",
+   "kind": "calls",
+   "to": "src/ctx.ts:PaletteCtx::setOpen"
+  },
+  {
+   "from": "Loops::f",
+   "kind": "calls",
+   "to": "src/ctx.ts:PaletteCtx::setOpen"
+  }
+ ],
+ "right": []
+}

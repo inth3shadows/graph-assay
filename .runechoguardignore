@@ -16,3 +16,12 @@ translate
 getRepo
 # A #private method the #3615 repro calls on another instance (fixtures/oracle-candidates/issue-3615/src/box.ts: box.#secret()).
 secret
+# Methods the closed-issue repros declare and call only through a receiver (fixtures/oracle-candidates/issue-1125, issue-1355, issue-3272, issue-3293).
+log
+triggerRender
+known
+paint
+# Browser and React globals the TSX repros use as types (fixtures/oracle-candidates/issue-2585, issue-2589).
+KeyboardEvent
+HTMLElement
+React

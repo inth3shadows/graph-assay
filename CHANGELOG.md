@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Regression fixtures for 25 closed colbymchenry/codegraph issues (28 fixtures): #1124, #1125, #1355, #1681, #1683
+  (Python and JavaScript), #1684, #1961, #2577, #2580 (two shapes), #2581 (three shapes), #2582, #2583, #2584, #2585,
+  #2586, #2588, #2589, #2594, #2596, #2761, #2945, #2968, #3272 and #3293. Each reads FIXED on codegraph `main`
+  (2571b3d1) and BROKEN, GUESSED or CHANGED on a build from before its fix, so a regression shows. Left out: #1348 (route
+  nodes renamed since, and the edge the issue called wrong is now made on purpose), #1358 and #2587 (the right edge is
+  only ever a synthesized guess), #1522 (the fix only warns) and #3276 (the reconstructed repro already passes before the fix).
+- Canary replay annotates Lua and Luau sources (`--` comments), so the Luau fixture issue-1124 can be canaried like the rest.
 - Fixtures for seven Python issues filed from compiler-oracle runs: colbymchenry/codegraph#3665 (an instance of a class
   named with a leading underscore gets no type), #3666 (`get()` on a module-level instance of a project class), #3667
   (`import mod as m` of a module on `sys.path` above a script), #3668 (`x = self.helper()` ignores the return type and

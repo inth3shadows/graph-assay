@@ -1,0 +1,1 @@
+{"issue":2945,"note":"Sources as the issue writes them (nav.ts, walk.ts). The import must land on the exported function symbolHref, not the hashDriver::symbolHref method that comes first in the file.","wrong":[{"from":"walkTo","kind":"calls","to":"nav.ts:hashDriver::symbolHref"}],"right":[{"from":"walkTo","kind":"calls","to":"nav.ts:symbolHref"}]}

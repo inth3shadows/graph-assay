@@ -1,0 +1,1 @@
+{"issue": 1683, "note": "JavaScript form: m.getOrInit(k, []).push(v) exact-matches the top-level push; controls: lib.push(row) through the namespace import resolves, out.push(k) has no edge", "wrong": [{"from": "chained", "kind": "calls", "to": "src/lib.js:push"}], "right": [{"from": "realNamespaceCall", "kind": "calls", "to": "src/lib.js:push"}]}
