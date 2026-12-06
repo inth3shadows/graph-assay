@@ -11,6 +11,26 @@
    "from": "importedGet",
    "kind": "calls",
    "to": "src/client.ts:client"
+  },
+  {
+   "from": "importedSend",
+   "kind": "calls",
+   "to": "src/other.ts:Other::send"
+  },
+  {
+   "from": "importedGet",
+   "kind": "calls",
+   "to": "src/other.ts:Other::get"
+  },
+  {
+   "from": "sameFileSend",
+   "kind": "calls",
+   "to": "src/other.ts:Other::send"
+  },
+  {
+   "from": "sameFileGet",
+   "kind": "calls",
+   "to": "src/other.ts:Other::get"
   }
  ],
  "right": [

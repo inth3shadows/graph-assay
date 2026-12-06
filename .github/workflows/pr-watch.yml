@@ -66,7 +66,7 @@ env:
 jobs:
   select:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -125,7 +125,8 @@ jobs:
           CAP_N="$cap" node -e '
             const {execFileSync}=require("child_process"); const fs=require("fs");
             const up=process.env.UPSTREAM; const cap=Number(process.env.CAP_N);
-            const ok=[]; const skipped=[]; const errored=[]; let errs=0;
+            // ERR_CAP: unclear errors (up to 60 s each) stop the lookups after this many, or the cap if lower (#177 F15).
+            const ERR_CAP=6; const ok=[]; const skipped=[]; const errored=[]; let errs=0;
             for (const p of JSON.parse(fs.readFileSync("sel/candidates.json","utf8"))) {
               if (ok.length >= cap) break;
               // per_page=1: only the merge base is needed, not the list of commits (a large compare can time out).
@@ -145,7 +146,7 @@ jobs:
                 if (/HTTP 429|rate limit/i.test(msg)) { console.error(`stopping: rate limited at #${p.number} (${msg})`); break; }
                 console.error(`GitHub API error on #${p.number} (${msg}): left for a later run`); errored.push({ number: p.number, head: p.head });
                 if (++errs >= 3) { console.error("stopping: GitHub API errors on 3 PRs in a row"); break; }
-                if (errored.length >= cap) { console.error(`stopping: ${cap} GitHub API errors this run`); break; }
+                if (errored.length >= Math.min(cap, ERR_CAP)) { console.error(`stopping: ${Math.min(cap, ERR_CAP)} GitHub API errors this run`); break; }
               }
             }
             fs.writeFileSync("sel/picked.json", JSON.stringify(ok)); fs.writeFileSync("sel/skipped.json", JSON.stringify(skipped)); fs.writeFileSync("sel/errored.json", JSON.stringify(errored))'

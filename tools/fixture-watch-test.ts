@@ -282,10 +282,13 @@ check('PR watch: a PR naming a fixture\'s issue is selected first, even as a dra
     ['https://github.com/colbymchenry/codegraph/pull/3612#issuecomment-1', [3612]],
     ['(#3612)', [3612]], ['Fixes #3612.', [3612]], ['closes:#3612', [3612]], ['[#3615](x)', [3615]], ['`#3612`', [3612]],
     ['#3612,#3613 #3612', [3612, 3613]], ['#3612a', []], ['fix\n#3665', [3665]],
+    // #177 F16: a list written with / or - keeps its later refs; an HTML entity is not a ref.
+    ['Fixes #3600/#3612', [3600, 3612]], ['#3612-#3615', [3612, 3615]], ['x/#3612', []], ['a-#3612', []], ['&#3612;', []],
   ];
   for (const [t, want] of refCases) assert.deepEqual(prRefs(t.replace('\\n', '\n')), want, t);
   assert.deepEqual(prSelect([{ number: 9, head: B, base: A }, { number: 8, head: B, base: A, draft: true, text: 'fix(py): x\nFixes #3665' },
     { number: 7, head: B, base: A, draft: true, text: 'see #1' }], { prs: {} }, 5, '2026-12-06', watched).map((p) => p.number), [8, 9]);
+  assert.deepEqual(prSelect([{ number: 8, head: B, base: A, draft: true, text: 'Fixes #3665' }], { prs: {} }, 5, '2026-12-06', watched), [{ number: 8, head: B, base: A }]); // F19: no text passed on
   assert.throws(() => prSelect([{ number: 1, head: B, base: A, text: 5 as any }], { prs: {} }, 5), (e: Error) => /bad pr/.test(e.message));
   assert.throws(() => prSelect([{ number: 1, head: 'zz', base: A, text: 'SECRET-UPSTREAM-TEXT' }], { prs: {} }, 5), (e: Error) => /bad pr/.test(e.message) && !e.message.includes('SECRET'));
   // #177 F2: a draft that a fixture pins by its own number (a pr-NNNN fixture) is ours too.
@@ -356,6 +359,14 @@ check('PR watch workflow: upstream code runs only in the read-only replay job; t
   assert.ok(select.includes(textLines[0]));
   assert.match(textLines[0], /, text: \(\(\.title \/\/ ""\) \+ "\\n" \+ \(\.body \/\/ ""\)\)\}' \| node -e '$/);
   assert.match(select, /pr-select --prs sel\/prs\.json [^\n]*--fixtures fixtures\/oracle-candidates[^\n]*> sel\/candidates\.json/);
+  // #177 F19: the text never reaches the replay or report jobs, nor the merge-base loop's log lines.
+  assert.doesNotMatch(replay + report, /\btext\b/);
+  for (const l of select.split('\n').filter((x) => x.includes('console.error'))) assert.doesNotMatch(l, /\btext\b|p\.title|p\.body/, l);
+  // #177 F15: errored merge-base lookups (up to 60 s each) are bounded by a fixed number, not by the cap, and the
+  // select job's timeout covers them.
+  assert.match(select, /const ERR_CAP=6;/);
+  assert.match(select, /if \(errored\.length >= Math\.min\(cap, ERR_CAP\)\)/);
+  assert.match(select, /^ {4}timeout-minutes: 25$/m);
   // gh's jq is gojq (Go RE2): no lookaround, so a regex in a --jq filter fails every run (#177 F11).
   assert.doesNotMatch(wf, /\(\?<?[!=]/);
   // P1: a job that runs PR code never saves a cache (a fork could plant a build the fixture watch then restores).

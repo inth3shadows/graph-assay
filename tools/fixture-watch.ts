@@ -18,9 +18,11 @@
 //       or erroring on either commit; the report job looks up their open/closed state
 //   node tools/fixture-watch.ts pr-select --prs prs.json [--state pr-state.json] [--date YYYY-MM-DD] [--fixtures dir] --cap N
 //       print (JSON) the open PRs [{number, head, base}] whose head moved since the last check, capped. A PR in
-//       prs.json may carry `draft` and `refs` (the issue/PR numbers its title and body name): one whose refs name a
-//       fixture's issue in --fixtures comes first, even as a draft; any other draft is skipped. --date: the day
-//       set-aside is judged by, default today in UTC
+//       prs.json may carry `draft` and `text` (its title, a newline, its body; the workflow writes it): pr-select
+//       reads only the issue/PR numbers the text names (prRefs) and never prints the text, in output or errors. One
+//       a fixture in --fixtures pins, or whose text names a fixture's issue, comes first, even as a draft; any other
+//       draft is skipped. (`refs`, the numbers themselves, is accepted too; tests use it.) --date: the day set-aside
+//       is judged by, default today in UTC
 //   node tools/fixture-watch.ts pr-issues --prs selected.json --dir artifact [--fixtures dir]
 //       print the upstream issues every selected PR's report can list (for their open/closed state)
 //   node tools/fixture-watch.ts pr-report --prs selected.json --dir artifact --graph-assay <sha> --open open.json
@@ -280,9 +282,10 @@ export interface Pr { number: number; head: string; base: string; draft?: boolea
 
 /** The upstream issue and PR numbers a PR's title and body name: a `#N` that is bare or `codegraph#N` /
  *  `colbymchenry/codegraph#N`, or an upstream issue or pull URL; never another repository's reference, nor a
- *  number that can't be an issue (`#000`, a colour). 1-7 digits, so a ref stays a safe integer. Runs here, not in
+ *  number that can't be an issue (`#000`, a colour), nor an HTML entity (`&#3612;`). A `/` or `-` before `#` blocks
+ *  it unless a ref precedes (`#3600/#3612`, `#3612-#3615` name both). 1-7 digits, so a ref stays a safe integer. Runs here, not in
  *  the workflow's jq: gh's jq (gojq, Go RE2) has no lookbehind (#177 F11). */
-const REF = /(?:(?<![\w/.-])(?:(?:colbymchenry\/)?codegraph)?#|github\.com\/colbymchenry\/codegraph\/(?:issues|pull)\/)(\d{1,7})(?!\w)/gi;
+const REF = /(?:(?<![\w.&])(?<!(?<!#\d{1,7})[/-])(?:(?:colbymchenry\/)?codegraph)?#|github\.com\/colbymchenry\/codegraph\/(?:issues|pull)\/)(\d{1,7})(?!\w)/gi;
 export function prRefs(text: string): number[] {
   return [...new Set([...text.matchAll(REF)].map((m) => Number(m[1])).filter((n) => n > 0))].sort((a, b) => a - b);
 }
