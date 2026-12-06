@@ -1,0 +1,58 @@
+name: graph-assay fixture replay
+description: Replays graph-assay's known-bug fixtures on a pull request's build of a code-graph tool and on its merge base, and writes which fixtures it fixes or breaks to the job summary.
+author: inth3shadows
+branding:
+  icon: check-circle
+  color: blue
+inputs:
+  build:
+    description: Path to the tool's built entry point for the pull request's build (for codegraph, dist/bin/codegraph.js). Your workflow builds it before this step.
+    required: true
+  base-build:
+    description: Path to the same entry point built from the merge base, in its own directory. Your workflow builds it before this step.
+    required: true
+  subject:
+    description: The tool (codegraph, code-graph-rag or codebase-memory-mcp).
+    required: false
+    default: codegraph
+  fixture-set:
+    description: A set under graph-assay's fixtures/ (default the subject's own set). The whole set is always replayed.
+    required: false
+    default: ''
+  fail-on:
+    description: none (report only) or regressions (fail when a fixture FIXED on the merge base is not FIXED on the pull request's build, or a fixture fails to index on it twice).
+    required: false
+    default: none
+# Node: the one on PATH, which your workflow set up and built with (so a native addon matches it); this action
+# installs none and leaves PATH alone. It must be in package.json's engines range, >=22.18.0 <23 || >=23.6.0 <25,
+# or the step exits 2 before replaying anything.
+# No token is read or needed: give the job `permissions: contents: read` or less. Nothing is posted anywhere.
+runs:
+  using: composite
+  steps:
+    - name: Replay the fixtures on both builds
+      shell: bash
+      env:
+        GA_BUILD: ${{ inputs.build }}
+        GA_BASE: ${{ inputs.base-build }}
+        GA_SUBJECT: ${{ inputs.subject }}
+        GA_SET: ${{ inputs.fixture-set }}
+        GA_FAIL_ON: ${{ inputs.fail-on }}
+        GA_ACTION: ${{ github.action_path }}
+      run: |
+        v=$(node -p process.versions.node 2>/dev/null) || v=''
+        ok=0
+        if [[ "$v" =~ ^([0-9]+)\.([0-9]+)\. ]]; then
+          major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}
+          if { [ "$major" -eq 22 ] && [ "$minor" -ge 18 ]; } || { [ "$major" -eq 23 ] && [ "$minor" -ge 6 ]; } || [ "$major" -eq 24 ]; then ok=1; fi
+        fi
+        if [ "$ok" != 1 ]; then
+          msg="graph-assay needs Node >=22.18.0 <23 || >=23.6.0 <25 (package.json engines) on PATH, the Node your workflow builds with; this is $([ -n "$v" ] && echo "v$v" || echo 'no node on PATH'). Set it up with actions/setup-node before your build."
+          echo "maintainer-action: $msg" >&2
+          printf '\n**graph-assay: could not compare: %s**\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          exit 2
+        fi
+        args=(--subject "$GA_SUBJECT" --build "$GA_BUILD" --base-build "$GA_BASE" --fail-on "$GA_FAIL_ON")
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then args+=(--summary "$GITHUB_STEP_SUMMARY"); fi
+        if [ -n "$GA_SET" ]; then args+=(--fixture-set "$GA_SET"); fi
+        node "$GA_ACTION/tools/maintainer-action.ts" "${args[@]}"
