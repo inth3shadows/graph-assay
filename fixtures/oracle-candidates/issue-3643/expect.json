@@ -1,0 +1,28 @@
+{
+ "issue": 3643,
+ "note": "Sources as the issue writes them. Linking nothing is also a fix (the issue says so), so right lists only the control returns_constructor; a fix that links AsyncClient.fetch from the broken callers reads FIXED too. returns_local_other_name links nothing on main; its wrong edge guards against a fix that keys on the variable name.",
+ "wrong": [
+  {
+   "from": "returns_local",
+   "kind": "calls",
+   "to": "src/clients.py:Client::fetch"
+  },
+  {
+   "from": "imported_returns_local",
+   "kind": "calls",
+   "to": "src/clients.py:Client::fetch"
+  },
+  {
+   "from": "returns_local_other_name",
+   "kind": "calls",
+   "to": "src/clients.py:Client::fetch"
+  }
+ ],
+ "right": [
+  {
+   "from": "returns_constructor",
+   "kind": "calls",
+   "to": "src/clients.py:AsyncClient::fetch"
+  }
+ ]
+}
