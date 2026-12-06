@@ -5,5 +5,8 @@
   "dependencies": {
     "@sourcegraph/scip-python": "0.6.8",
     "@sourcegraph/scip-typescript": "0.5.2"
+  },
+  "overrides": {
+    "glob": "14.0.6"
   }
 }
