@@ -344,7 +344,9 @@ export const setAside = (e: PrState['prs'][string], day: string) =>
 /** The day a set-aside entry is tried again on the same head. */
 const retryDay = (erroredAt: string) => new Date(Date.parse(erroredAt) + SET_ASIDE_DAYS * 86_400_000).toISOString().slice(0, 10);
 
-/** The open PRs to check this run: head moved since the last check, in the given (newest-updated-first) order, capped. */
+/** The open PRs to check this run: head moved since the last check, capped. PRs that `watched` (the issue and PR
+ *  numbers the fixtures pin) names, by their own number or a ref, come first, drafts included; other drafts are
+ *  skipped; otherwise the given (newest-updated-first) order holds. Returns only {number, head, base}. */
 export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Date().toISOString().slice(0, 10),
   watched: Set<number> = new Set()): Pr[] {
   if (!(cap === Infinity || (Number.isSafeInteger(cap) && cap > 0))) throw new Error(`bad cap: ${cap}`);
@@ -353,13 +355,15 @@ export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Dat
   for (const p of prs) {
     if (!(Number.isSafeInteger(p?.number) && p.number > 0 && SHA.test(p.head) && SHA.test(p.base))) throw new Error(`bad pr: ${JSON.stringify(p)}`);
     if (p.draft !== undefined && typeof p.draft !== 'boolean') throw new Error(`bad pr: ${JSON.stringify(p)}`);
-    if (p.refs !== undefined && !(Array.isArray(p.refs) && p.refs.every((n) => Number.isSafeInteger(n) && n > 0))) throw new Error(`bad pr: ${JSON.stringify(p)}`);
+    if (p.refs !== undefined && !Array.isArray(p.refs)) throw new Error(`bad pr: ${JSON.stringify(p)}`);
   }
   const st = prStateOf(state);
   const seen = new Set<number>();
-  // A PR that names an upstream issue or PR one of our fixtures pins is checked first, even as a draft (an author may
-  // open a fix as a draft); any other draft is skipped. Otherwise the list's order (newest-updated first) holds.
-  const ours = (p: Pr) => (p.refs ?? []).some((n) => watched.has(n));
+  // A PR that names an upstream issue or PR one of our fixtures pins, or is one, is checked first, even as a draft (an
+  // author may open a fix as a draft); any other draft is skipped. Otherwise the list's order (newest-updated first)
+  // holds. Refs come from upstream-written text: one that can't be an issue number (0, say, from a `#000` colour) is
+  // ignored, never fatal, so no PR's text can stop the run (#177 F1).
+  const ours = (p: Pr) => watched.has(p.number) || (p.refs ?? []).some((n) => Number.isSafeInteger(n) && n > 0 && watched.has(n));
   // A head already checked is skipped; one whose check failed gets one retry, then waits for a new head (P5).
   const due = prs.filter((p) => !seen.has(p.number) && seen.add(p.number)).filter((p) => !p.draft || ours(p)).filter((p) => {
     const e = st.prs[String(p.number)];

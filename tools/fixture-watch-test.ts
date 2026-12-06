@@ -269,7 +269,12 @@ check('PR watch: a PR naming a fixture\'s issue is selected first, even as a dra
   assert.deepEqual(prSelect(prs, { prs: {} }, 10).map((p) => p.number), [9, 6, 5]); // no fixtures: no draft
   assert.deepEqual(prSelect(prs, { prs: { 8: { head: B, sig: '' } } }, 10, '2026-12-06', watched).map((p) => p.number), [6, 9, 5]); // checked head
   assert.deepEqual(prSelect(prs, { prs: {} }, 1, '2026-12-06', watched)[0], { number: 8, head: B, base: A }); // draft and refs not passed on
-  assert.throws(() => prSelect([{ number: 1, head: B, base: A, refs: ['x'] as any }], { prs: {} }, 5), /bad pr/);
+  // #177 F1: a ref upstream text can produce but no issue has (0, a non-integer) is dropped, never fatal for the run.
+  assert.deepEqual(prSelect([{ number: 1, head: B, base: A, draft: true, refs: [0, -1, 1.5, 'x' as any, 3665] }], { prs: {} }, 5, '2026-12-06', watched).map((p) => p.number), [1]);
+  assert.deepEqual(prSelect([{ number: 1, head: B, base: A, refs: [0] }], { prs: {} }, 5).map((p) => p.number), [1]);
+  assert.throws(() => prSelect([{ number: 1, head: B, base: A, refs: 3612 as any }], { prs: {} }, 5), /bad pr/);
+  // #177 F2: a draft that a fixture pins by its own number (a pr-NNNN fixture) is ours too.
+  assert.deepEqual(prSelect([{ number: 9, head: B, base: A }, { number: 2754, head: B, base: A, draft: true, refs: [] }], { prs: {} }, 5, '2026-12-06', new Set([2754])).map((p) => p.number), [2754, 9]);
   assert.throws(() => prSelect([{ number: 1, head: B, base: A, draft: 'no' as any }], { prs: {} }, 5), /bad pr/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fw-fx-'));
   for (const [n, issue] of [['issue-1', 3665], ['b', null]] as const) { fs.mkdirSync(path.join(dir, n)); fs.writeFileSync(path.join(dir, n, 'expect.json'), JSON.stringify({ issue, wrong: [], right: [] })); }
@@ -326,10 +331,14 @@ check('PR watch workflow: upstream code runs only in the read-only replay job; t
   assert.match(wf, /pr-watch-state/); assert.doesNotMatch(wf, /watch-state\b(?<!pr-watch-state)/);
   // Upstream-written text never reaches our comment: the PR title and body are read only in `select`, only as the
   // issue numbers they name (scan -> tonumber), and pr-select checks those are integers and passes none of it on.
-  assert.doesNotMatch(replay + report, /\.title|\.body\b/);
-  const textLines = select.split('\n').filter((l) => /\.title|\.body\b/.test(l));
-  assert.equal(textLines.length, 1);
-  assert.match(textLines[0], /refs: \(\[\(\.title \/\/ ""\) \+ " " \+ \(\.body \/\/ ""\) \| scan\("[^"]*"\) \| \.\[0\] \| tonumber\] \| unique\)\}'/);
+  // Any jq read of a title or body: `.title`, `.["body"]`, or the `{number, title}` shorthand (#177 F9).
+  const readsText = /\.(title|body)\b|\[\s*"(title|body)"\s*\]|[{,]\s*(title|body)\s*[,}]/;
+  for (const bad of ['{number, title}', '{title, number}', '.["body"]', '.title', 'x: .body']) assert.match(bad, readsText, bad);
+  for (const ok of ['--body-file rep/report.md', '--title "PR watch"', 'title and body']) assert.doesNotMatch(ok, readsText, ok);
+  const textLines = wf.split('\n').filter((l) => readsText.test(l));
+  assert.equal(textLines.length, 1, textLines.join('\n'));
+  assert.ok(select.includes(textLines[0]));
+  assert.match(textLines[0], /refs: \(\[\(\.title \/\/ ""\) \+ " " \+ \(\.body \/\/ ""\) \| scan\("[^"]*"\) \| \.\[0\] \| tonumber \| select\(\. > 0\)\] \| unique\)\}'/);
   // P1: a job that runs PR code never saves a cache (a fork could plant a build the fixture watch then restores).
   assert.doesNotMatch(wf, /uses: actions\/cache@/);
   assert.match(select, /console\.error\(`skipping #\$\{p\.number\}: no merge base/); // P4: one PR's failed compare skips that PR only

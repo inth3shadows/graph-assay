@@ -1,6 +1,6 @@
 {
  "issue": 3642,
- "note": "Sources as the issue writes them. local_value (ev.wait()) is the issue's control: no edge on main.",
+ "note": "Sources as the issue writes them. local_value (ev.wait()) is the issue's control: main links nothing there, so its wrong edge is a guard against a fix that adds it, not one the bug produces today.",
  "wrong": [
   {
    "from": "imported_module_value",
