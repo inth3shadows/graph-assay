@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **`tools/fixture-links.ts`**: lists the open upstream codegraph issues and PRs a fixture covers whose thread links no fixture (exit 1 when any), so a merged fixture batch is linked on every open thread it covers; AGENTS.md names the step. Five fixture batches had shipped without it, leaving 17 open threads unlinked.
 - **Answer track, preregistered** (#135 §4, `answers/`): the dev spike's sampler, oracle pair dump, index and CLI
   question steps, frozen with their sha256 in `answers/PREREGISTRATION.md` before the corpus v4 held-out run, so the
   held-out question sample is drawn by a rule fixed before any held-out data exists (seed 135; language x oracle

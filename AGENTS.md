@@ -29,6 +29,9 @@ Read [README.md](README.md) for what graph-assay is and [TECHNICAL.md](TECHNICAL
   `wrong` edges the bug produces, `right` edges a fix should produce. Validate with
   `node bin/graph-assay expect`. codegraph fixtures go in `fixtures/oracle-candidates/`; other tools'
   in their own set (`fixtures/cgr-candidates/`).
+- Linking fixtures upstream: after a codegraph fixture PR merges, run `node tools/fixture-links.ts`
+  (exit 1 lists open upstream issues and PRs a fixture covers whose thread links no fixture) and link each
+  by hand: our issue's body gets a dated `Edit` line, someone else's PR gets a comment. It posts nothing.
 - Every path comes from `lib/config.ts`; no hard-coded home paths.
 - Indexing runs in a sandbox (temp HOME, telemetry off); see [SECURITY.md](SECURITY.md) before
   running anything on an untrusted repository.
