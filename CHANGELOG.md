@@ -13,6 +13,7 @@ All notable changes to this project are recorded here. The format follows
   (2571b3d1) and BROKEN, GUESSED or CHANGED on a build from before its fix, so a regression shows. Left out: #1348 (route
   nodes renamed since, and the edge the issue called wrong is now made on purpose), #1358 and #2587 (the right edge is
   only ever a synthesized guess), #1522 (the fix only warns) and #3276 (the reconstructed repro already passes before the fix).
+- Canary replay annotates Lua and Luau sources (`--` comments), so the Luau fixture issue-1124 can be canaried like the rest.
 - Fixtures for seven Python issues filed from compiler-oracle runs: colbymchenry/codegraph#3665 (an instance of a class
   named with a leading underscore gets no type), #3666 (`get()` on a module-level instance of a project class), #3667
   (`import mod as m` of a module on `sys.path` above a script), #3668 (`x = self.helper()` ignores the return type and
