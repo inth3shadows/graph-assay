@@ -43,6 +43,15 @@ assert.deepEqual(b.strata['go|1'], { population: 9, sampled: PER_CELL });
 const other = draw([big], { resty: 'go' }, 7);
 assert.notDeepEqual(other.items.map((x) => x.sym), b.items.map((x) => x.sym), 'another seed draws other functions');
 assert.throws(() => draw([big], {}), /no scored language/);
+// golden shuffle: pins the sort, Fisher-Yates and mulberry32 independently of the file hash
+assert.deepEqual(b.items.map((x) => x.name), ['g6', 'g8', 'g4', 'g3', 'g0', 'g2']);
+// bin edges: 5, 6, 20, 21 callers fall in 2-5, 6-20, 6-20, >20
+const edges = { repo: '/w/work/w-echo/repo', oracle: [], where: {} };
+for (const n of [5, 6, 20, 21]) {
+  const s = `go . e/n${n}().`; edges.where[s] = { file: 'e.go', line: n, name: `n${n}` };
+  for (let c = 0; c < n; c++) edges.oracle.push([`go . e/c${c}().`, s]);
+}
+assert.deepEqual(Object.fromEntries(draw([edges], { echo: 'go' }).items.map((x) => [x.name, x.bin])), { n5: '2-5', n6: '6-20', n20: '6-20', n21: '>20' });
 
 // the frozen files are as PREREGISTRATION.md records them
 const prereg = fs.readFileSync(path.join(here, 'PREREGISTRATION.md'), 'utf8');

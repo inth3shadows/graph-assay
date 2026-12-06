@@ -31,9 +31,25 @@ copy with the tools' own config files removed (SPEC §11).
 - Held-out: the nine v4 held-out rows (Python, Go, JavaScript), at most 72 functions, 144 questions. The oracle
   input is the held-out run's SCIP indexes; any subject's snapshot gives the same oracle pairs.
 
-Held-out answers are not scored before the SPEC defines the answer track on the dev split. The oracle code these files
-import (`oracle/`) is SPEC v8.2's at the commit that adds this file; the dump passes the corpus row's `exclude`
-column as `ORACLE_EXCLUDE`, as the run does.
+Held-out answers are not scored before the SPEC defines the answer track on the dev split.
+
+## Code the frozen files import
+The six files below import code that keeps changing on `main`: `oracle/` (the pair track), `differential/builds.ts`
+(`readRepos`: the corpus language column), `lib/` (the subject adapters, whose `index()` runs every CLI in its
+sandbox, `copyRepo`, snapshots) and `pins.env` (the tool builds). The held-out draw and questions run from the tree
+of the commit that merges this file into `main` (recorded in #135 when it merges), not from a later `main`, so all of
+that is pinned by that commit. The tool builds are those of the held-out run's image.
+
+## Held-out commands
+Run from that commit, on the held-out run's output directory `<out>` (layout of `tools/repro.ts`):
+- Dump, per repository: `ORACLE_EXCLUDE=<the corpus row's exclude column> node answers/oracle-dump.ts
+  <out>/work/w-<repo>-code-graph-rag/repo <out>/scip/<repo>-*.scip <lang> <out>/work/w-<repo>-code-graph-rag/snapshot.json
+  <dump>`. `<lang>` is `python`, `go`, or `ts` for both TypeScript and JavaScript (as `tools/repro.ts` passes it). Any
+  non-codegraph subject's snapshot gives the same oracle pairs (checked on dev); codegraph's work dir has none.
+- Draw: `node answers/sample.ts corpus/v4.txt "<run id and image>" <sample.json> <dump>...` over the nine dumps.
+- Index and ask, per subject: `node answers/index.ts <subject> <repos dir> <scratch> urllib3 falcon typer resty
+  urfave-cli echo superagent find-my-way restify` (the repository list is required: the default is the dev list),
+  then `node answers/ask.ts <subject> <sample.json> <scratch> <answers.json>`.
 
 ## Check that the promotion changed nothing
 The dev spike's draw (branch `spike/answer-scoring`, `sample.json`, 72 functions) is reproduced item for item by
