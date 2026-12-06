@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Answer track, preregistered** (#135 §4, `answers/`): the dev spike's sampler, oracle pair dump, index and CLI
+  question steps, frozen with their sha256 in `answers/PREREGISTRATION.md` before the corpus v4 held-out run, so the
+  held-out question sample is drawn by a rule fixed before any held-out data exists (seed 135; language x oracle
+  caller count, 6 per stratum; who calls F / what does F call through each tool's CLI). Reproduces the spike's 72-item
+  dev draw item for item. `answers/sample-test.ts` pins the rule and the hashes. Not wired into the run.
 - Regression fixtures for 25 closed colbymchenry/codegraph issues (28 fixtures): #1124, #1125, #1355, #1681, #1683
   (Python and JavaScript), #1684, #1961, #2577, #2580 (two shapes), #2581 (three shapes), #2582, #2583, #2584, #2585,
   #2586, #2588, #2589, #2594, #2596, #2761, #2945, #2968, #3272 and #3293. Each reads FIXED on codegraph `main`
