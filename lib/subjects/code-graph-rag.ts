@@ -26,9 +26,9 @@ export const defaultBuild = () => path.join(config.subjects, 'cgr/venv/bin/cgr')
  * without failing). CGQA_CGR_GO is that Go install and CGQA_CGR_GOMODCACHE a module cache holding the
  * checker's modules and each Go repository's (tools/repro.ts fills it): the tool indexes offline.
  * Both unset: no Go on PATH, the tree-sitter fallback (every run before this was added). One set
- * without the other is refused. CGQA_CGR_GO_FRONTEND is passed as GO_FRONTEND (unset: `auto`, its default), always, since
- * code-graph-rag also reads a `.env` in its cwd, the indexed repository, and a real variable wins over it (#167); it
- * reads the value exactly (goFrontendSetting). Exactly `treesitter` reproduces the fallback: no Go is put on PATH or mounted, so neither
+ * without the other is refused. CGQA_CGR_GO_FRONTEND is passed as GO_FRONTEND (unset: `auto`, its default), always, so
+ * the recorded setting is the one it was given (#167); a repository's `.env` cannot set it, since the tool runs outside
+ * the repository (#168). It reads the value exactly (goFrontendSetting). Exactly `treesitter` reproduces the fallback: no Go is put on PATH or mounted, so neither
  * variable is used and a half-set pair is not refused (#162, #165).
  */
 export function goSetup(h: string) {
