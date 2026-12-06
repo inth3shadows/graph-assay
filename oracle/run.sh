@@ -9,8 +9,8 @@
 #
 # The repo is cloned at its HEAD commit (uncommitted changes are not seen).
 # SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool version, the TS covering or
-# inferred project, the Python venv, and the list of tool config files oracle/mask.ts removed), so a re-run against
-# a new codegraph build only re-indexes codegraph.
+# inferred project, the Python venv, oracle/scip-python.sh's hash, and the list of tool config files oracle/mask.ts
+# removed), so a re-run against a new codegraph build only re-indexes codegraph.
 #
 # Env:
 #   CGQA_SUBJECT       subject to test: codegraph (default) or any lib/subjects/names.ts name; work dir w-<name>[-<subject>]
@@ -137,9 +137,11 @@ venv_sources() {
 # by content: pyright reads them from the checkout through the path file, since the copy has none (Y5).
 venv_untracked() {
   # names keep their `./`, so `-lead.py` is never an option; xargs fails if any file cannot be read (B3)
-  # the commit's files under $2 (ls-tree of HEAD's tree there), not the clone's: a file oracle/mask.ts removed is the
-  # commit's, not one it lacks, and a directory masking emptied is gone from the clone but still the commit's (#169)
-  git -C "$w/repo" -c core.quotePath=false ls-tree -r --name-only "HEAD${2:+:$2}" 2>/dev/null | sed 's|^|./|' > "$w/venv-tracked.txt" \
+  # the commit's files under $2, listed from the commit (ls-tree HEAD), not the clone: a file oracle/mask.ts removed is
+  # the commit's, not one it lacks, even where masking emptied the directory (#169). The whole commit, filtered by the
+  # prefix: a submodule's gitlink at $2 has no files under it, so all its files count as ones the commit lacks.
+  git -C "$w/repo" -c core.quotePath=false ls-tree -r --name-only HEAD 2>/dev/null \
+    | awk -v p="${2:+$2/}" 'p == "" || index($0, p) == 1 { print "./" substr($0, length(p) + 1) }' > "$w/venv-tracked.txt" \
     || { venv_warn "$1"; return 0; } # pipefail: a git failure fails the pipeline
   (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \
       -o -name .tox -o -name .nox \) -prune -o -type f \( -name '*.py' -o -name '*.pyi' \) -print 2>/dev/null | LC_ALL=C sort \

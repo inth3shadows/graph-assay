@@ -174,6 +174,15 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
    put('src/gen/made.py', 'def made(): pass\n'); put(`${site}/_gen.pth`, `${path.join(src, 'gen')}\n`);
    run(); const n = runs(); run(); assert.equal(runs(), n, 'unchanged: a cache hit');
    put('src/gen/made.py', 'def made(): return 2\n'); run(); assert.equal(runs(), n + 1, 'an edited untracked source under a masked-away directory is another key');}
+  // Round 3 of PR #180: a path-file directory that is a submodule (a gitlink in the commit, an empty directory in the clone):
+  // pyright reads its sources from the checkout, so editing one is another key.
+  {const mod = path.join(tmp, 'mod'); put('mod/m.py', 'def m(): pass\n');
+   const mgit = (...a: string[]) => assert.equal(spawnSync('git', ['-C', mod, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).status, 0, `git ${a.join(' ')}`);
+   mgit('init', '-q'); mgit('add', 'm.py'); mgit('commit', '-qm', 'm');
+   git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', mod, 'sub'); git('commit', '-qm', 'submodule');
+   put(`${site}/_sub.pth`, `${path.join(src, 'sub')}\n`);
+   run(); const n = runs(); run(); assert.equal(runs(), n, 'unchanged: a cache hit');
+   put('src/sub/m.py', 'def m(): return 3\n'); run(); assert.equal(runs(), n + 1, 'an edited source in a submodule path-file directory is another key');}
   console.log('ok    venv: run.sh indexes Python against the source checkout\'s .venv, and keys the SCIP cache on it');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
