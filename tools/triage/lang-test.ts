@@ -65,7 +65,7 @@ pin('ts', `a b c issue-2944 issue-2946 issue-2947 issue-2948 issue-2949 issue-29
 pin('python', `issue-2957 issue-2958 issue-2963 issue-3430 issue-3445 issue-3446 issue-3470 m1-py-super m2-py-method-return-local
   n1-py-local-import n2-py-comprehension n3-py-enclosing-local n4-py-builtin p1 p3 p4 p5-py-stdlib-import
   issue-3665 issue-3666 issue-3667 issue-3668 issue-3669 issue-3670 issue-3670-subclass issue-3671`);
-pin('go', 'g1-go-new-receiver issue-3447 issue-3448');
+pin('go', 'g1-go-new-receiver issue-3447 issue-3448 issue-3681 issue-3682');
 pin(null, `issue-2975 issue-2976 j1-java-overload java-fq-static-receiver java-typed-var-wildcard kmp-22 laravel-route-fq-class
   laravel-route-group-use laravel-route-namespace-use pr-3132 pr-3206 pr-3262`);
 const root = path.join(qa, 'fixtures', 'oracle-candidates');
