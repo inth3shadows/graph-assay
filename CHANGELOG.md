@@ -25,8 +25,16 @@ All notable changes to this project are recorded here. The format follows
   fails to index on the PR build twice. Exit 2 ("could not compare", reason in the summary) when the set holds no fixture or either build errors
   on every fixture; a fixture erroring on both builds is rerun on both (one erroring only on the merge base, there), and one erroring on both again is listed, not compared. Runs on the caller's Node (no setup-node; checked against engines). No token, no comments. Not tagged or listed
   on the Marketplace yet. Example workflow in USAGE.md.
+- **6 codegraph fixtures** for open upstream issues that had none: `issue-3612`, `-3613`, `-3615`, `-3642`, `-3643`, `-3649`, from
+  each issue's own repro; every one replays BROKEN on codegraph main `2571b3d1` (#3665-#3671 are in #175). Not pinned: #3614 (a call-site
+  line, which expect.v1 cannot state) and #3631, #3638, #3641 (indexing time).
+- **`issue-3684`, `issue-3684-no-package-json`**: codegraph#3684, filed today: a JS/TS import of a package that is neither declared nor
+  installed links a same-named project function (the case #3271's fix left out; `issue-3271` is the installed case). BROKEN on main `2571b3d1`.
 
 ### Changed
+- **PR watch selection**: a PR whose title or body names an issue or PR a fixture pins is checked first, drafts included (fixes for our
+  issues were opened as drafts or crowded out: none of the 14 such open PRs had ever been replayed); other drafts are still skipped. The
+  title and body are read only for those numbers, and `pr-select` passes none of them on. Cap 6 -> 16 PRs per run.
 - **SPEC v8.1** (minor, §12: a new reported table; no existing number moves). Results scored from now on, the tables and the reproduction
   manifest record `SPEC v8.1`. Minor, not major: the per-language averages below are computed over the rows the existing averages already use
   and change none of them (checked: on the four-subject dev bundle `runs/dev4-ca5d6aa`, and on every `bench/tables-test.ts` fixture, the

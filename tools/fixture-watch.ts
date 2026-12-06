@@ -16,8 +16,11 @@
 //   node tools/fixture-watch.ts issues --prev prev.json --next next.json [--fixtures dir]
 //       print the upstream issue numbers (deduplicated) of every fixture the report can list: new, changed,
 //       or erroring on either commit; the report job looks up their open/closed state
-//   node tools/fixture-watch.ts pr-select --prs prs.json [--state pr-state.json] [--date YYYY-MM-DD] --cap N
-//       print (JSON) the open PRs [{number, head, base}] whose head moved since the last check, capped
+//   node tools/fixture-watch.ts pr-select --prs prs.json [--state pr-state.json] [--date YYYY-MM-DD] [--fixtures dir] --cap N
+//       print (JSON) the open PRs [{number, head, base}] whose head moved since the last check, capped. A PR in
+//       prs.json may carry `draft` and `refs` (the issue/PR numbers its title and body name): one whose refs name a
+//       fixture's issue in --fixtures comes first, even as a draft; any other draft is skipped. --date: the day
+//       set-aside is judged by, default today in UTC
 //   node tools/fixture-watch.ts pr-issues --prs selected.json --dir artifact [--fixtures dir]
 //       print the upstream issues every selected PR's report can list (for their open/closed state)
 //   node tools/fixture-watch.ts pr-report --prs selected.json --dir artifact --graph-assay <sha> --open open.json
@@ -273,7 +276,7 @@ export function report(changes: Change[], ctx: Ctx, opts: { baseline?: Record<st
 // The same diff, between a PR's merge base (prev) and its head (next). The output is a section of the tracking
 // issue's comment with a ready-to-paste review comment for the PR; nothing is posted upstream from here.
 
-export interface Pr { number: number; head: string; base: string }
+export interface Pr { number: number; head: string; base: string; draft?: boolean; refs?: number[] }
 export interface PrState { prs: Record<string, { head: string; sig: string; failed?: number; errored?: number; erroredAt?: string }> }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A calendar day as YYYY-MM-DD: the pattern, and a real date (Date.parse alone takes 2026-02-30; #89). */
@@ -342,15 +345,23 @@ export const setAside = (e: PrState['prs'][string], day: string) =>
 const retryDay = (erroredAt: string) => new Date(Date.parse(erroredAt) + SET_ASIDE_DAYS * 86_400_000).toISOString().slice(0, 10);
 
 /** The open PRs to check this run: head moved since the last check, in the given (newest-updated-first) order, capped. */
-export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Date().toISOString().slice(0, 10)): Pr[] {
+export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Date().toISOString().slice(0, 10),
+  watched: Set<number> = new Set()): Pr[] {
   if (!(cap === Infinity || (Number.isSafeInteger(cap) && cap > 0))) throw new Error(`bad cap: ${cap}`);
   if (!validDay(today)) throw new Error(`bad date: ${today}`);
   if (!Array.isArray(prs)) throw new Error('bad pr list');
-  for (const p of prs) if (!(Number.isSafeInteger(p?.number) && p.number > 0 && SHA.test(p.head) && SHA.test(p.base))) throw new Error(`bad pr: ${JSON.stringify(p)}`);
+  for (const p of prs) {
+    if (!(Number.isSafeInteger(p?.number) && p.number > 0 && SHA.test(p.head) && SHA.test(p.base))) throw new Error(`bad pr: ${JSON.stringify(p)}`);
+    if (p.draft !== undefined && typeof p.draft !== 'boolean') throw new Error(`bad pr: ${JSON.stringify(p)}`);
+    if (p.refs !== undefined && !(Array.isArray(p.refs) && p.refs.every((n) => Number.isSafeInteger(n) && n > 0))) throw new Error(`bad pr: ${JSON.stringify(p)}`);
+  }
   const st = prStateOf(state);
   const seen = new Set<number>();
+  // A PR that names an upstream issue or PR one of our fixtures pins is checked first, even as a draft (an author may
+  // open a fix as a draft); any other draft is skipped. Otherwise the list's order (newest-updated first) holds.
+  const ours = (p: Pr) => (p.refs ?? []).some((n) => watched.has(n));
   // A head already checked is skipped; one whose check failed gets one retry, then waits for a new head (P5).
-  return prs.filter((p) => !seen.has(p.number) && seen.add(p.number)).filter((p) => {
+  const due = prs.filter((p) => !seen.has(p.number) && seen.add(p.number)).filter((p) => !p.draft || ours(p)).filter((p) => {
     const e = st.prs[String(p.number)];
     if (!e || e.head !== p.head) return true;
     // A head whose merge-base lookup kept failing with an unclear error is set aside after 3 strikes, one a day (#87, #89), and tried
@@ -358,7 +369,18 @@ export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Dat
     if (setAside(e, today)) return false;
     // A failed replay on this head is retried once, strikes or not (#101, V5); a struck head is tried again.
     return e.failed !== undefined ? e.failed < 2 : e.errored !== undefined;
-  }).slice(0, cap);
+  });
+  return [...due.filter(ours), ...due.filter((p) => !ours(p))].slice(0, cap).map(({ number, head, base }) => ({ number, head, base }));
+}
+
+/** The upstream issue and PR numbers the fixtures in a directory pin (their expect.json `issue`). */
+export function fixtureIssues(dir: string): Set<number> {
+  const out = new Set<number>();
+  for (const n of fs.readdirSync(dir)) {
+    const f = path.join(dir, n, 'expect.json'); if (!fs.existsSync(f)) continue;
+    const e = JSON.parse(fs.readFileSync(f, 'utf8')); if (Number.isSafeInteger(e?.issue) && e.issue > 0) out.add(e.issue);
+  }
+  return out;
 }
 
 /** The PR state after a run: checked PRs updated, PRs no longer open dropped. */
@@ -428,7 +450,8 @@ function main(argv: string[]) {
     const cap = /^\d+$/.test(capArg) ? Number(capArg) : NaN;
     const prsFile = opt(args, '--prs'); if (!prsFile) throw new Error('pr-select needs --prs');
     const st = opt(args, '--state');
-    console.log(JSON.stringify(prSelect(read(prsFile), st ? prStateOf(read(st)) : { prs: {} }, cap, opt(args, '--date') ?? undefined)));
+    const fx = opt(args, '--fixtures');
+    console.log(JSON.stringify(prSelect(read(prsFile), st ? prStateOf(read(st)) : { prs: {} }, cap, opt(args, '--date') ?? undefined, fx ? fixtureIssues(fx) : undefined)));
     return;
   }
   if (cmd === 'pr-issues' || cmd === 'pr-report') {

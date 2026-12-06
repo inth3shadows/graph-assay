@@ -1,0 +1,1 @@
+{"issue": 3684, "note": "The issue table's second row: no package.json and nothing installed.", "wrong": [{"from": "entry", "kind": "calls", "to": "src/decoy.ts:useForm"}], "right": []}

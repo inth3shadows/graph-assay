@@ -1,0 +1,12 @@
+{
+ "issue": 3615,
+ "note": "Sources as the issue writes them. A #private name has one possible target.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "Box::open",
+   "kind": "calls",
+   "to": "src/box.ts:Box::#secret"
+  }
+ ]
+}

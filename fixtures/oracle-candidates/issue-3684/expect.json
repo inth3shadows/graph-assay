@@ -1,0 +1,1 @@
+{"issue": 3684, "note": "Sources as the issue writes them: package.json lists react only and nothing is installed (no node_modules.fixture). issue-3271 is the installed case.", "wrong": [{"from": "entry", "kind": "calls", "to": "src/decoy.ts:useForm"}], "right": []}

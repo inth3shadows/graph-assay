@@ -1,0 +1,32 @@
+{
+ "issue": 3642,
+ "note": "Sources as the issue writes them. local_value (ev.wait()) is the issue's control: no edge on main.",
+ "wrong": [
+  {
+   "from": "imported_module_value",
+   "kind": "calls",
+   "to": "src/server.py:Server::reset"
+  },
+  {
+   "from": "module_value",
+   "kind": "calls",
+   "to": "src/server.py:Server::wait"
+  },
+  {
+   "from": "match_from_module_pattern",
+   "kind": "calls",
+   "to": "src/server.py:Server::start"
+  },
+  {
+   "from": "match_from_stdlib_function",
+   "kind": "calls",
+   "to": "src/server.py:Server::start"
+  },
+  {
+   "from": "local_value",
+   "kind": "calls",
+   "to": "src/server.py:Server::wait"
+  }
+ ],
+ "right": []
+}

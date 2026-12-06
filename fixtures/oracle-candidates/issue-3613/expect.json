@@ -1,0 +1,32 @@
+{
+ "issue": 3613,
+ "note": "Sources as the issue writes them. via_module and factory_via_module are the issue's controls: they link on main and must keep linking.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "via_attr",
+   "kind": "calls",
+   "to": "pkg/urls.py:URL::join"
+  },
+  {
+   "from": "via_package",
+   "kind": "calls",
+   "to": "pkg/urls.py:URL::join"
+  },
+  {
+   "from": "via_module",
+   "kind": "calls",
+   "to": "pkg/urls.py:URL::join"
+  },
+  {
+   "from": "factory_via_package",
+   "kind": "calls",
+   "to": "pkg/sessions.py:Session::fetch"
+  },
+  {
+   "from": "factory_via_module",
+   "kind": "calls",
+   "to": "pkg/sessions.py:Session::fetch"
+  }
+ ]
+}
