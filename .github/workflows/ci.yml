@@ -10,7 +10,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # check takes 8 to 10 minutes on a hosted runner; at 10, a fifth of jobs were cancelled before it finished.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
