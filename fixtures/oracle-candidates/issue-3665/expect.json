@@ -1,0 +1,1 @@
+{"issue": 3665, "note": "an instance of a class whose name starts with an underscore never gets its type", "wrong": [], "right": [{"from": "via_private", "kind": "calls", "to": "src/base.py:Base::restore"}, {"from": "via_private_local", "kind": "calls", "to": "src/base.py:Base::restore"}]}
