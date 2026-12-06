@@ -90,6 +90,8 @@ All notable changes to this project are recorded here. The format follows
   supersedes it); without the option the run reads v1 as before.
 
 ### Fixed
+- CI's `check` job may run for 20 minutes instead of 10: it takes 8 to 10 minutes on a hosted runner, and at 10 about a
+  fifth of jobs (26 of 120 since 2026-12-04) were cancelled before it finished, none of them on a failed step.
 - A reproduction run that cannot read a measured subject's version no longer exits 0 with `versions.<subject>: null` (#138).
   A canonical or `--publish` run fails before fetching or indexing, naming the subject and the underlying error (for
   example git's `detected dubious ownership`) in `manifest.error`; a development run records the reason as
