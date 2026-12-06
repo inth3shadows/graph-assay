@@ -235,7 +235,7 @@ try {
         `oracle-${r.name}-${subj}`, { extra: { CGQA_SUBJECT: subj, ORACLE_EXCLUDE: r.exclude.join(',') } });
       // SPEC §11 (#169): the tool config files oracle/run.sh removed from this repo's clone; the same for every subject.
       const w = path.join(out, 'work', subj === 'codegraph' ? `w-${r.name}` : `w-${r.name}-${subj}`);
-      const masked = fs.readFileSync(path.join(w, 'masked.txt'), 'utf8').split('\n').filter(Boolean);
+      const masked = fs.readFileSync(path.join(w, 'masked.txt'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
       const seen = (manifest.masked ??= {})[r.name];
       if (seen && JSON.stringify(seen) !== JSON.stringify(masked)) throw new Error(`${r.name}: subjects masked different files`);
       manifest.masked[r.name] = masked; save();

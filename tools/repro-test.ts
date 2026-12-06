@@ -300,7 +300,7 @@ try{
  shim('bash',`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);if(args[0]!=='oracle/run.sh')process.exit(9);
  const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-'+subject));fs.mkdirSync(work,{recursive:true});
  // CGQA_TEST_MASKED: the paths (|-separated) run.sh's masking step removed (#169); CGQA_TEST_MASKED_ONLY: only that subject removed them.
- const masked=(process.env.CGQA_TEST_MASKED&&(!process.env.CGQA_TEST_MASKED_ONLY||process.env.CGQA_TEST_MASKED_ONLY===subject))?process.env.CGQA_TEST_MASKED.split('|'):[];fs.writeFileSync(path.join(work,'masked.txt'),masked.map(f=>f+'\\n').join(''));
+ const masked=(process.env.CGQA_TEST_MASKED&&(!process.env.CGQA_TEST_MASKED_ONLY||process.env.CGQA_TEST_MASKED_ONLY===subject))?process.env.CGQA_TEST_MASKED.split('|'):[];fs.writeFileSync(path.join(work,'masked.txt'),masked.map(f=>JSON.stringify(f)+'\\n').join(''));
  for(const [name,buckets]of[['out.json',{'ok|calls':1}],['out-missing.json',{'missing|found|go':1}]])fs.writeFileSync(path.join(work,name),JSON.stringify({total:1,buckets,groups:{},sites:[],adapterSha256:'a'.repeat(64),spec:process.env.CGQA_TEST_SPEC}));`);
  shim('node',`const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const a=process.argv.slice(2),script=a[0];
  // CGQA_TEST_VERSIONS_STDERR: the versions step writes this to stderr first, as Node's ExperimentalWarning does on a host (#162).
@@ -383,7 +383,7 @@ try{
   // see the same tree, so subjects that removed different files fail the run.
   assert.deepEqual(m.masked,{mux:[]});
   {const masked=(name:string,e:Record<string,string>)=>{const o=path.join(tmp,name);const t=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',o],{cwd:context,encoding:'utf8',env:{...env,CGQA_TEST_BUILDLOG:undefined,...e}});return{t,m:read(path.join(o,'manifest.json'))};};
-   {const {t,m}=masked('v169',{CGQA_TEST_MASKED:'codegraph.json|pkg/.cgrignore'});assert.equal(t.status,0,`${m.error}\n${t.stdout}${t.stderr}`);assert.deepEqual(m.masked,{mux:['codegraph.json','pkg/.cgrignore']});}
+   {const {t,m}=masked('v169',{CGQA_TEST_MASKED:'codegraph.json|pkg/.cgrignore|nl\n/.cbmignore'});assert.equal(t.status,0,`${m.error}\n${t.stdout}${t.stderr}`);assert.deepEqual(m.masked,{mux:['codegraph.json','pkg/.cgrignore','nl\n/.cbmignore']});}
    {const {t,m}=masked('v169-differ',{CGQA_TEST_MASKED:'codegraph.json',CGQA_TEST_MASKED_ONLY:'code-graph-rag'});assert.notEqual(t.status,0);assert.equal(m.status,'failed');assert.match(m.error,/mux: subjects masked different files/);}}
   // CGQA_CGR_GO_FRONTEND=treesitter: code-graph-rag runs no Go toolchain, so an unreadable CGQA_CGR_GO does not fail a canonical run; the reason is kept as a note (PR #164 F3).
   // Exactly `treesitter`, as code-graph-rag matches it: `TreeSitter` is its default (auto, which runs Go), so that still fails (PR #164 F1).

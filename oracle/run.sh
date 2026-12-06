@@ -55,7 +55,7 @@ rm -rf "$w"; mkdir -p "$w/home" "$scip_cache"
 git clone -q --no-hardlinks "$src" "$w/repo"
 sha=$(git -C "$w/repo" rev-parse HEAD)
 # SPEC §11 (#169): every tool's private config files leave the clone before anything indexes it (all subjects
-# alike; HEAD unchanged); the removed paths go to masked.txt, which tools/repro.ts records in the manifest
+# alike; HEAD unchanged); the removed paths go to masked.txt (a JSON string per line), which tools/repro.ts records in the manifest
 node "$qa/oracle/mask.ts" "$w/repo" > "$w/masked.txt"
 echo "$name: masked $(wc -l < "$w/masked.txt" | tr -d ' ') tool config file(s)"
 cd "$w/repo"

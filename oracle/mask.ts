@@ -6,8 +6,10 @@
 // listed: ecosystem manifests (package.json, tsconfig.json, go.mod, pyproject.toml, ...) and .gitignore are
 // the repository's real setup, which the SCIP oracle reads too, and stay.
 //
+// Names match case-insensitively: on a case-insensitive filesystem a tool opening `codegraph.json` reads `CodeGraph.json`.
+//
 // Usage: node oracle/mask.ts <repo dir>   (removes the files from the worktree and the index, no commit;
-//                                          prints each removed path, one per line)
+//                                          prints each removed path as a JSON string, one per line)
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
@@ -19,16 +21,16 @@ export const MASKED_FILES = new Set([
   '.code-review-graphignore', '.code-review-graph.db', // code-review-graph
   '.cbmignore', '.codebase-memory.json', // codebase-memory-mcp
 ]);
-/** Tool-private directories: every file under one is removed. */
+/** Tool-private directories: every file under one is removed, and a symlink of that name (a tool would follow it). */
 export const MASKED_DIRS = new Set(['.code-review-graph', '.codebase-memory']);
 /** code-graph-rag's state files (CGR_STATE_FILENAMES: .cgr-hash-cache.json, .cgr-parser-fingerprint, ...), adopted by `start`. */
 const CGR_STATE = /^\.cgr-/;
 
 /** Whether a repository-relative path (forward slashes) is a tool-private file. */
 export function isMasked(file: string) {
-  const parts = file.split('/');
+  const parts = file.toLowerCase().split('/');
   const base = parts[parts.length - 1];
-  return MASKED_FILES.has(base) || CGR_STATE.test(base) || parts.slice(0, -1).some((d) => MASKED_DIRS.has(d));
+  return MASKED_FILES.has(base) || CGR_STATE.test(base) || parts.some((d) => MASKED_DIRS.has(d));
 }
 
 function git(repo: string, args: string[], input?: string) {
@@ -49,5 +51,5 @@ export function maskRepo(repo: string) {
 if (isMain(import.meta.url)) {
   const [repo] = process.argv.slice(2);
   if (!repo) { console.error('usage: mask.ts <repo dir>'); process.exit(2); }
-  for (const f of maskRepo(repo)) console.log(f);
+  for (const f of maskRepo(repo)) console.log(JSON.stringify(f));
 }

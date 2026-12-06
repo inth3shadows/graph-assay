@@ -20,10 +20,17 @@ try {
   const masked = ['codegraph.json', '.cgrignore', '.cgr.toml', '.cgr-hash-cache.json', '.cgr-parser-fingerprint',
     '.code-review-graphignore', '.code-review-graph.db', '.code-review-graph/languages.toml', '.cbmignore',
     '.codebase-memory.json', '.codebase-memory/graph.db.zst', 'pkg/sub/codegraph.json', 'pkg/.cgrignore',
-    'pkg/.codebase-memory/artifact.json', 'name with space/.cbmignore'];
+    'pkg/.codebase-memory/artifact.json', 'name with space/.cbmignore',
+    // review of ded5914: a case variant a case-insensitive filesystem would open as the tool's file (3), and a path with a newline (1)
+    'CodeGraph.json', 'pkg/.CGRIGNORE', '.CGR-Hash-Cache.json', 'nl\n/.cbmignore'];
   const kept = ['src/index.ts', 'src/codegraph.ts', 'package.json', 'tsconfig.json', 'go.mod', 'pyproject.toml', '.gitignore',
     'docs/codegraph.json.md', 'cgr-notes.txt', 'src/.cgrignore.ts', 'jsconfig.json', 'codegraph.jsonc'];
   for (const f of [...masked, ...kept]) put(f);
+  // review of ded5914 (2): a tracked symlink named like a masked directory is masked itself, as a tool would follow it
+  put('.codebase-memory-real/graph.db.zst'); fs.mkdirSync(path.join(tmp, 'linked'));
+  fs.symlinkSync('.codebase-memory-real', path.join(tmp, 'linked', '.codebase-memory'));
+  fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', '.code-review-graph'));
+  masked.push('linked/.codebase-memory', 'linked/.code-review-graph'); kept.push('.codebase-memory-real/graph.db.zst');
   git('init', '-q'); git('add', '.'); git('commit', '-qm', 'seed');
   const head = git('rev-parse', 'HEAD').trim();
 
@@ -38,6 +45,11 @@ try {
   assert.deepEqual(tracked, [...kept].sort());
   assert.equal(git('rev-parse', 'HEAD').trim(), head, 'HEAD moved');
   assert.deepEqual(maskRepo(tmp), [], 'a second pass finds nothing');
+  // (1) the CLI prints one JSON string per line, so a path holding a newline stays one entry in masked.txt
+  git('reset', '-q', '--hard', head);
+  const cli = spawnSync(process.execPath, [path.join(import.meta.dirname, 'mask.ts'), tmp], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.deepEqual(cli.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l)), [...masked].sort());
   console.log(`ok    mask: ${masked.length} tool-private files removed at any depth (worktree and index), ${kept.length} kept, HEAD unchanged`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
