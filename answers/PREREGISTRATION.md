@@ -1,0 +1,52 @@
+# Answer track: preregistered question sample and questions
+
+Frozen 2026-12-06, before any corpus v4 held-out repository was cloned, indexed or read (#135 §4). The decision:
+the answer track scores the held-out repositories as well as the dev ones, asks each tool through its own CLI
+only, and its question sample is fixed before the held-out run. The held-out repositories have no oracle output
+until that run, so what is frozen here is the procedure, as code with its hashes; the draw runs on the run's
+oracle output, unchanged.
+
+## What is asked
+For each sampled function F, two questions: "who calls F" and "what does F call", through the tool's CLI, as
+`answers/ask.ts` asks them (defaults kept except depth 1 where the default is transitive):
+
+| tool | command |
+|---|---|
+| codegraph | `callers` / `callees <name> --file <file>` (text; default limit 20) |
+| code-graph-rag | `graph resolve <name>`, then `graph callers` / `callees <qualified name>` (JSON; depth 1) |
+| codebase-memory-mcp | `cli trace_path --function-name <name> --direction inbound/outbound --depth 1` |
+| code-review-graph | `query callers_of` / `callees_of <name>` (JSON) |
+
+Where a CLI asks which of several candidates is meant, the one in F's file nearest F's line is taken. Each tool
+asks from its own index of the repository, made by `answers/index.ts` through the tool's sandboxed adapter, from a
+copy with the tools' own config files removed (SPEC §11).
+
+## The sample
+`answers/sample.ts`, unchanged after this date:
+- F is an oracle function or method definition (SCIP symbol ending in `().`, not a local) with at least one oracle
+  caller on the SPEC §3 function-pair track (`answers/oracle-dump.ts`, `answers/pairs-full.ts`).
+- Strata: language (the corpus row's) x oracle caller count: 1, 2-5, 6-20, >20.
+- In each stratum, candidates sorted by (repository, symbol), shuffled with mulberry32 seed 135 (Fisher-Yates),
+  first 6 taken (all when fewer). Every stratum is recorded with its population, empty ones too.
+- Held-out: the nine v4 held-out rows (Python, Go, JavaScript), at most 72 functions, 144 questions. The oracle
+  input is the held-out run's SCIP indexes; any subject's snapshot gives the same oracle pairs.
+
+Held-out answers are not scored before the SPEC defines the answer track on the dev split. The oracle code these files
+import (`oracle/`) is SPEC v8.2's at the commit that adds this file; the dump passes the corpus row's `exclude`
+column as `ORACLE_EXCLUDE`, as the run does.
+
+## Check that the promotion changed nothing
+The dev spike's draw (branch `spike/answer-scoring`, `sample.json`, 72 functions) is reproduced item for item by
+these files from the dev run `dev4-ca5d6aa`'s SCIP indexes and code-graph-rag snapshots (2026-12-06). The only
+behaviour change from the spike: `answers/index.ts` removes the tools' config files before indexing (SPEC §11);
+no dev repository holds one.
+
+## Frozen files (sha256)
+`answers/sample-test.ts` checks each line below against the file.
+
+526a0c494bda19b6a79b82c6169f93d7baaa7c57e952a0abbcf1d732f672f83c  answers/sample.ts
+c2175511be7b1c99db3b39533a7565948aebcdeaf5e21b713a3dcf44f800a88c  answers/oracle-dump.ts
+1a142ea9fa018845915733a2d5ff90ca8c6ce2c1bb42dd40c158a1b91f32373d  answers/pairs-full.ts
+553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts
+e4ddd42842383c5ab76fa9d755bcbf13346cd8be4b59e35cb3d80001bf9bf1b6  answers/ask.ts
+3ca9d4afd21425087cf31893b8f9f63c81b0b8408db5e343ca76e5f8aa26ab9a  answers/package.json
