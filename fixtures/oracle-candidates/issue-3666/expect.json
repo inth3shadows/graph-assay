@@ -1,0 +1,1 @@
+{"issue": 3666, "note": "a builtin-named method on a module-level instance of a project class gets no edge", "wrong": [], "right": [{"from": "module_get", "kind": "calls", "to": "src/store.py:Store::get"}, {"from": "same_file_get", "kind": "calls", "to": "src/store.py:Store::get"}]}
