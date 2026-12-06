@@ -103,12 +103,11 @@ jobs:
             gh api "repos/$UPSTREAM/pulls/$PR" --jq '[{number, head: .head.sha, base: .base.sha}]' > sel/prs.json
             echo '{"prs":{}}' > sel/state.json
           else
-            # Newest-updated first, with the issue/PR numbers each title and body names (`refs`: a bare or
-            # colbymchenry/codegraph-qualified #N, or an upstream issue/pull URL; another repo's reference is not one):
-            # pr-select puts a PR naming a fixture's issue first, even a draft, and skips any other draft.
+            # Newest-updated first, with each PR's title and body as `text`, which stays in this job's sel/prs.json:
+            # pr-select reads the issue/PR numbers it names (prRefs), puts a PR naming a fixture's issue first, even a
+            # draft, skips any other draft, and passes on only {number, head, base}.
             gh api --paginate "repos/$UPSTREAM/pulls?state=open&sort=updated&direction=desc&per_page=100" \
-              --jq '.[] | {number, head: .head.sha, base: .base.sha, draft: (.draft == true),
-                refs: ([(.title // "") + " " + (.body // "") | scan("(?:(?<![\\w/.-])(?:colbymchenry/codegraph)?#|github\\.com/colbymchenry/codegraph/(?:issues|pull)/)([0-9]{1,7})\\b") | .[0] | tonumber | select(. > 0)] | unique)}' | node -e '
+              --jq '.[] | {number, head: .head.sha, base: .base.sha, draft: (.draft == true), text: ((.title // "") + "\n" + (.body // ""))}' | node -e '
                 const l=require("fs").readFileSync(0,"utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
                 require("fs").writeFileSync("sel/prs.json", JSON.stringify(l))'
             rc=0; git ls-remote --exit-code "https://github.com/$REPO.git" refs/heads/pr-watch-state >/dev/null || rc=$?

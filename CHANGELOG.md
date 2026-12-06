@@ -34,7 +34,7 @@ All notable changes to this project are recorded here. The format follows
 ### Changed
 - **PR watch selection**: a PR whose title or body names an issue or PR a fixture pins is checked first, drafts included (fixes for our
   issues were opened as drafts or crowded out: none of the 14 such open PRs had ever been replayed); other drafts are still skipped. The
-  title and body are read only for those numbers, and `pr-select` passes none of them on. Cap 6 -> 16 PRs per run.
+  title and body stay in the `select` job's own file; `pr-select` reads only the issue numbers they name and passes none of the text on. Cap 6 -> 16 PRs per run.
 - **SPEC v8.1** (minor, §12: a new reported table; no existing number moves). Results scored from now on, the tables and the reproduction
   manifest record `SPEC v8.1`. Minor, not major: the per-language averages below are computed over the rows the existing averages already use
   and change none of them (checked: on the four-subject dev bundle `runs/dev4-ca5d6aa`, and on every `bench/tables-test.ts` fixture, the

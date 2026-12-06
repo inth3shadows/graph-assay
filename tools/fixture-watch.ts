@@ -276,7 +276,16 @@ export function report(changes: Change[], ctx: Ctx, opts: { baseline?: Record<st
 // The same diff, between a PR's merge base (prev) and its head (next). The output is a section of the tracking
 // issue's comment with a ready-to-paste review comment for the PR; nothing is posted upstream from here.
 
-export interface Pr { number: number; head: string; base: string; draft?: boolean; refs?: number[] }
+export interface Pr { number: number; head: string; base: string; draft?: boolean; refs?: number[]; text?: string }
+
+/** The upstream issue and PR numbers a PR's title and body name: a `#N` that is bare or `codegraph#N` /
+ *  `colbymchenry/codegraph#N`, or an upstream issue or pull URL; never another repository's reference, nor a
+ *  number that can't be an issue (`#000`, a colour). 1-7 digits, so a ref stays a safe integer. Runs here, not in
+ *  the workflow's jq: gh's jq (gojq, Go RE2) has no lookbehind (#177 F11). */
+const REF = /(?:(?<![\w/.-])(?:(?:colbymchenry\/)?codegraph)?#|github\.com\/colbymchenry\/codegraph\/(?:issues|pull)\/)(\d{1,7})(?!\w)/gi;
+export function prRefs(text: string): number[] {
+  return [...new Set([...text.matchAll(REF)].map((m) => Number(m[1])).filter((n) => n > 0))].sort((a, b) => a - b);
+}
 export interface PrState { prs: Record<string, { head: string; sig: string; failed?: number; errored?: number; erroredAt?: string }> }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A calendar day as YYYY-MM-DD: the pattern, and a real date (Date.parse alone takes 2026-02-30; #89). */
@@ -353,9 +362,10 @@ export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Dat
   if (!validDay(today)) throw new Error(`bad date: ${today}`);
   if (!Array.isArray(prs)) throw new Error('bad pr list');
   for (const p of prs) {
-    if (!(Number.isSafeInteger(p?.number) && p.number > 0 && SHA.test(p.head) && SHA.test(p.base))) throw new Error(`bad pr: ${JSON.stringify(p)}`);
-    if (p.draft !== undefined && typeof p.draft !== 'boolean') throw new Error(`bad pr: ${JSON.stringify(p)}`);
-    if (p.refs !== undefined && !Array.isArray(p.refs)) throw new Error(`bad pr: ${JSON.stringify(p)}`);
+    if (!(Number.isSafeInteger(p?.number) && p.number > 0 && SHA.test(p.head) && SHA.test(p.base))) throw new Error(`bad pr: ${JSON.stringify({ ...p, text: undefined })}`); // upstream text stays out of the log
+    if (p.draft !== undefined && typeof p.draft !== 'boolean') throw new Error(`bad pr: ${JSON.stringify({ ...p, text: undefined })}`); // upstream text stays out of the log
+    if (p.refs !== undefined && !Array.isArray(p.refs)) throw new Error(`bad pr: ${JSON.stringify({ number: p.number })}`);
+    if (p.text !== undefined && typeof p.text !== 'string') throw new Error(`bad pr: ${JSON.stringify({ number: p.number })}`);
   }
   const st = prStateOf(state);
   const seen = new Set<number>();
@@ -363,7 +373,8 @@ export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Dat
   // author may open a fix as a draft); any other draft is skipped. Otherwise the list's order (newest-updated first)
   // holds. Refs come from upstream-written text: one that can't be an issue number (0, say, from a `#000` colour) is
   // ignored, never fatal, so no PR's text can stop the run (#177 F1).
-  const ours = (p: Pr) => watched.has(p.number) || (p.refs ?? []).some((n) => Number.isSafeInteger(n) && n > 0 && watched.has(n));
+  const ours = (p: Pr) => watched.has(p.number) || [...(p.refs ?? []), ...(p.text === undefined ? [] : prRefs(p.text))]
+    .some((n) => Number.isSafeInteger(n) && n > 0 && watched.has(n));
   // A head already checked is skipped; one whose check failed gets one retry, then waits for a new head (P5).
   const due = prs.filter((p) => !seen.has(p.number) && seen.add(p.number)).filter((p) => !p.draft || ours(p)).filter((p) => {
     const e = st.prs[String(p.number)];
@@ -382,7 +393,10 @@ export function fixtureIssues(dir: string): Set<number> {
   const out = new Set<number>();
   for (const n of fs.readdirSync(dir)) {
     const f = path.join(dir, n, 'expect.json'); if (!fs.existsSync(f)) continue;
-    const e = JSON.parse(fs.readFileSync(f, 'utf8')); if (Number.isSafeInteger(e?.issue) && e.issue > 0) out.add(e.issue);
+    let e: any;
+    // One unreadable expect.json costs its fixture its priority, not the whole run (`check` validates them before merge).
+    try { e = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (err) { console.error(`fixture-watch: skipping ${f}: ${(err as Error).message}`); continue; }
+    if (Number.isSafeInteger(e?.issue) && e.issue > 0) out.add(e.issue);
   }
   return out;
 }
