@@ -64,10 +64,6 @@
    "head": "34ff5237ae949995681581d81f81cbdd3998cfdc",
    "sig": "issue-3422:fixed:FIXED"
   },
-  "3435": {
-   "head": "4c8e1102a3d1eebd62819fc3745f83d7d289bc35",
-   "sig": "issue-3430:fixed:FIXED"
-  },
   "3438": {
    "head": "d65a8376fd47df6fd9ab1dfc28599f7e0b725c05",
    "sig": "issue-3429:fixed:FIXED"
@@ -132,12 +128,32 @@
    "head": "fd0ab8a708f0801f1baea24a124e12cedb9fbf2e",
    "sig": ""
   },
+  "3610": {
+   "head": "13bad65d476d3e2efbd26fa8a0c72d6919419d69",
+   "sig": "issue-3608:fixed:FIXED"
+  },
+  "3616": {
+   "head": "d9242f340841932eb042d95273d72143232536d8",
+   "sig": "issue-3572:fixed:FIXED"
+  },
+  "3625": {
+   "head": "676eb3aaa850776ff3cba795ce0a56c770699cc7",
+   "sig": "t2-ts-typed-instance-member:fixed:FIXED"
+  },
   "3629": {
    "head": "f96b333d11e83502590c0d26a384cff48fa04256",
    "sig": ""
   },
+  "3630": {
+   "head": "9b73be79ec3f641c0d088f392bf34c6d6fa0b89b",
+   "sig": ""
+  },
   "3633": {
    "head": "298e709033a27fc695375dfdd061a155b1079018",
+   "sig": ""
+  },
+  "3640": {
+   "head": "c42609a4003b21d215cd66eb45fd1721d0134051",
    "sig": ""
   },
   "3644": {
@@ -158,6 +174,10 @@
   },
   "3660": {
    "head": "77c5175fc0abae50c31606634e7ff4bb1ab80263",
+   "sig": ""
+  },
+  "3664": {
+   "head": "5d029a38df0a8b90f541126836c065a7a0d60293",
    "sig": ""
   }
  }
