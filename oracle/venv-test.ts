@@ -146,6 +146,43 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
     assert.equal(runs(), before + 1, 'and changes the cache key');
     fs.chmodSync(bad, 0o644);
   }
+  // #169: the indexer never sees a tool's config file, and a clone with files removed has a cache key of its own
+  {const keys = () => fs.readdirSync(path.join(tmp, 'scip-cache')).filter((f) => f.endsWith('.scip')).length;
+   put('src/codegraph.json', '{}'); put('src/.cgrignore', 'a.py\n'); git('add', 'codegraph.json', '.cgrignore'); git('commit', '-qm', 'tool configs');
+   const before = keys(); const masked = run();
+   assert.ok(!masked.files.includes('codegraph.json') && !masked.files.includes('.cgrignore'), `indexer saw a tool config: ${masked.files}`);
+   assert.ok(masked.files.includes('a.py'));
+   assert.deepEqual(fs.readFileSync(path.join(tmp, 'work/w-t/masked.txt'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), ['.cgrignore', 'codegraph.json']);
+   assert.equal(keys(), before + 1); const n = runs(); run(); assert.equal(runs(), n, 'the same masked clone is a cache hit');
+   // S2 (PR #180 review): an index of this very commit made without the mask tag (as run.sh made before v8.2) is never
+   // reused for the masked clone. run.sh's own text with the tag removed, run as run.sh ($0, so qa resolves).
+   const script = fs.readFileSync(path.join(here, 'run.sh'), 'utf8');
+   const untagged = script.replace(' $venv_state $mask_tag | sha256', ' $venv_state | sha256');
+   assert.notEqual(untagged, script, 'the key line moved: update this test');
+   fs.rmSync(path.join(tmp, 'scip-cache'), { recursive: true, force: true });
+   const env = { ...process.env, NODE_NO_WARNINGS: '1', CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'),
+     ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' };
+   const old = spawnSync('bash', ['-c', untagged, path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env });
+   assert.equal(old.status, 0, old.stdout + old.stderr); assert.equal(keys(), 1);
+   const tagged = spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env });
+   assert.equal(tagged.status, 0, tagged.stdout + tagged.stderr);
+   assert.doesNotMatch(tagged.stdout, /SCIP cache hit/, 'the masked clone reused the unmasked commit\'s index');
+   assert.equal(keys(), 2);}
+  // S4 (PR #180 review): a path-file directory the commit holds only tool config in is gone from the masked clone, and pyright
+  // reads it from the checkout: its untracked sources stay in the key, so editing one is another key.
+  {put('src/gen/codegraph.json', '{}'); git('add', 'gen/codegraph.json'); git('commit', '-qm', 'gen holds only tool config');
+   put('src/gen/made.py', 'def made(): pass\n'); put(`${site}/_gen.pth`, `${path.join(src, 'gen')}\n`);
+   run(); const n = runs(); run(); assert.equal(runs(), n, 'unchanged: a cache hit');
+   put('src/gen/made.py', 'def made(): return 2\n'); run(); assert.equal(runs(), n + 1, 'an edited untracked source under a masked-away directory is another key');}
+  // Round 3 of PR #180: a path-file directory that is a submodule (a gitlink in the commit, an empty directory in the clone):
+  // pyright reads its sources from the checkout, so editing one is another key.
+  {const mod = path.join(tmp, 'mod'); put('mod/m.py', 'def m(): pass\n');
+   const mgit = (...a: string[]) => assert.equal(spawnSync('git', ['-C', mod, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).status, 0, `git ${a.join(' ')}`);
+   mgit('init', '-q'); mgit('add', 'm.py'); mgit('commit', '-qm', 'm');
+   git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', mod, 'sub'); git('commit', '-qm', 'submodule');
+   put(`${site}/_sub.pth`, `${path.join(src, 'sub')}\n`);
+   run(); const n = runs(); run(); assert.equal(runs(), n, 'unchanged: a cache hit');
+   put('src/sub/m.py', 'def m(): return 3\n'); run(); assert.equal(runs(), n + 1, 'an edited source in a submodule path-file directory is another key');}
   console.log('ok    venv: run.sh indexes Python against the source checkout\'s .venv, and keys the SCIP cache on it');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.1)
+# Code-graph accuracy: scoring semantics (SPEC v8.2)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-05. Results produced under it record `SPEC v8.1`. Results
-produced under SPEC v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-06. Results produced under it record `SPEC v8.2`. Results
+produced under SPEC v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -44,6 +44,12 @@ labelled v7.0 and reproduce from their tag.
 v8.1 is a minor step (§12): the tables also report each T2 track per language (§8, §9), a new reported table
 over the repositories and by the rules the averages already use. It moves no existing number: every average,
 interval and per-repository rate is unchanged, and v8.0 results are scored with v8.1 ones (§12).
+
+v8.2 is a minor step (§12): every subject indexes a clone without any measured tool's private config files (§11), so a
+repository cannot configure one tool's index and not another's. It moves no existing number: none of the corpus
+repositories that may be read (v4's dev rows, v1/v2's regression rows and their published held-out rows) holds any of
+those files at its pin, so on each of them the indexed tree is unchanged, and v8.0 and v8.1 results are scored with
+v8.2 ones (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -472,6 +478,15 @@ version it was scored under.
   unresolved name.
 - Canaries probe accidental leakage and dependence on the fixture directory. They do not prove
   freedom from benchmark memorization.
+- A measured tool's own config files in the repository do not reach any index (v8.2). Before any subject or the
+  oracle indexes a corpus repository, every tool-private file is removed from the clone, at any depth, for every
+  subject alike: `codegraph.json`; `.cgrignore`, `.cgr.toml` and code-graph-rag's `.cgr-*` state files;
+  `.code-review-graphignore`, `.code-review-graph.db` (with its `-wal` and `-shm`), `.code-review-graph-managed.json`
+  and `.code-review-graph/`; `.cbmignore`,
+  `.codebase-memory.json` and `.codebase-memory/`. Names match case-insensitively, and a symlink named like a listed
+  directory is removed too. Ecosystem manifests and `.gitignore` are the repository's own
+  setup and stay. The removed paths are recorded per repository with the run, every subject must have had the
+  same files removed, and the oracle's index of a clone with files removed is never one of the unmasked commit.
 
 ## 12. Versioning and change control
 

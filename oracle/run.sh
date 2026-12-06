@@ -8,8 +8,9 @@
 # a fresh output dir writable ($HOME and /tmp empty scratch). Go modules are downloaded first, on the host.
 #
 # The repo is cloned at its HEAD commit (uncommitted changes are not seen).
-# SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool
-# version), so a re-run against a new codegraph build only re-indexes codegraph.
+# SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool version, the TS covering or
+# inferred project, the Python venv, oracle/scip-python.sh's hash, and the list of tool config files oracle/mask.ts
+# removed), so a re-run against a new codegraph build only re-indexes codegraph.
 #
 # Env:
 #   CGQA_SUBJECT       subject to test: codegraph (default) or any lib/subjects/names.ts name; work dir w-<name>[-<subject>]
@@ -54,6 +55,10 @@ if [ -e "$w" ]; then chmod -R u+rwx "$w" 2>/dev/null || true; fi
 rm -rf "$w"; mkdir -p "$w/home" "$scip_cache"
 git clone -q --no-hardlinks "$src" "$w/repo"
 sha=$(git -C "$w/repo" rev-parse HEAD)
+# SPEC §11 (#169): every tool's private config files leave the clone before anything indexes it (all subjects
+# alike; HEAD unchanged); the removed paths go to masked.txt (a JSON string per line), which tools/repro.ts records in the manifest
+node "$qa/oracle/mask.ts" "$w/repo" > "$w/masked.txt"
+echo "$name: masked $(wc -l < "$w/masked.txt" | tr -d ' ') tool config file(s)"
 cd "$w/repo"
 # scip-typescript needs the dependencies' types; borrow the source checkout's node_modules (the sandbox reads
 # the whole checkout, so a workspace link in node_modules to ../packages/x still resolves).
@@ -132,7 +137,12 @@ venv_sources() {
 # by content: pyright reads them from the checkout through the path file, since the copy has none (Y5).
 venv_untracked() {
   # names keep their `./`, so `-lead.py` is never an option; xargs fails if any file cannot be read (B3)
-  (cd "$w/repo/${2:-.}" && git -c core.quotePath=false ls-files | sed 's|^|./|') > "$w/venv-tracked.txt" 2>/dev/null || { venv_warn "$1"; return 0; }
+  # the commit's files under $2, listed from the commit (ls-tree HEAD), not the clone: a file oracle/mask.ts removed is
+  # the commit's, not one it lacks, even where masking emptied the directory (#169). The whole commit, filtered by the
+  # prefix: a submodule's gitlink at $2 has no files under it, so all its files count as ones the commit lacks.
+  git -C "$w/repo" -c core.quotePath=false ls-tree -r --name-only HEAD 2>/dev/null \
+    | awk -v p="${2:+$2/}" 'p == "" || index($0, p) == 1 { print "./" substr($0, length(p) + 1) }' > "$w/venv-tracked.txt" \
+    || { venv_warn "$1"; return 0; } # pipefail: a git failure fails the pipeline
   (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \
       -o -name .tox -o -name .nox \) -prune -o -type f \( -name '*.py' -o -name '*.pyi' \) -print 2>/dev/null | LC_ALL=C sort \
     | awk 'FILENAME == ARGV[1] { t[$0] = 1; next } !($0 in t)' "$w/venv-tracked.txt" - \
@@ -160,7 +170,7 @@ venv_listing() {
           rel=${p#"$root"}; rel=${rel#/}
           # scip-python.sh does not remap a path holding `"` or `\`: pyright reads all of it from the checkout (B5)
           case $rel in *'"'*|*'\'*) ;; *)
-            if [ -n "$(git -C "$w/repo" ls-files -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
+            if [ -n "$(git -C "$w/repo" ls-tree -r --name-only HEAD -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
               echo "path-file directory $p (files the commit lacks)"; venv_untracked "$p" "$rel"; continue
             fi ;;
           esac ;;
@@ -176,7 +186,9 @@ if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
   venv=$src/.venv
   venv_state=venv-$(venv_listing | sha256 | cut -c1-16)
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state | sha256 | cut -c1-16)
+# a clone oracle/mask.ts removed files from is another tree than its commit: never reuse an index of the commit as it was (#169)
+mask_tag=; [ -s "$w/masked.txt" ] && mask_tag=masked-$(sha256 < "$w/masked.txt" | cut -c1-16)
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state $mask_tag | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
