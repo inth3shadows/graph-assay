@@ -31,7 +31,7 @@ try {
   for (const f of [...masked, ...kept]) put(f);
   // review of ded5914 (2): a tracked symlink named like a masked directory is masked itself, as a tool would follow it
   put('.codebase-memory-real/graph.db.zst'); fs.mkdirSync(path.join(tmp, 'linked'));
-  fs.symlinkSync('.codebase-memory-real', path.join(tmp, 'linked', '.codebase-memory'));
+  fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', '.codebase-memory'));
   fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', '.code-review-graph'));
   masked.push('linked/.codebase-memory', 'linked/.code-review-graph'); kept.push('.codebase-memory-real/graph.db.zst');
   git('init', '-q'); git('add', '.'); git('commit', '-qm', 'seed');
@@ -44,7 +44,8 @@ try {
 
   const removed = maskRepo(tmp);
   assert.deepEqual(removed, [...masked].sort());
-  for (const f of masked) assert.ok(!fs.existsSync(path.join(tmp, f)), `${f} still on disk`);
+  const onDisk = (f) => { try { fs.lstatSync(path.join(tmp, f)); return true; } catch { return false; } }; // a link itself, followed or not
+  for (const f of masked) assert.ok(!onDisk(f), `${f} still on disk`);
   for (const f of kept) assert.ok(fs.existsSync(path.join(tmp, f)), `${f} removed`);
   const tracked = git('-c', 'core.quotePath=false', 'ls-files').trim().split('\n').sort();
   assert.deepEqual(tracked, [...kept].sort());

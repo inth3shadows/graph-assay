@@ -154,7 +154,26 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
    assert.ok(masked.files.includes('a.py'));
    assert.deepEqual(fs.readFileSync(path.join(tmp, 'work/w-t/masked.txt'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), ['.cgrignore', 'codegraph.json']);
    assert.equal(keys(), before + 1); const n = runs(); run(); assert.equal(runs(), n, 'the same masked clone is a cache hit');
-}
+   // S2 (PR #180 review): an index of this very commit made without the mask tag (as run.sh made before v8.2) is never
+   // reused for the masked clone. run.sh's own text with the tag removed, run as run.sh ($0, so qa resolves).
+   const script = fs.readFileSync(path.join(here, 'run.sh'), 'utf8');
+   const untagged = script.replace(' $venv_state $mask_tag | sha256', ' $venv_state | sha256');
+   assert.notEqual(untagged, script, 'the key line moved: update this test');
+   fs.rmSync(path.join(tmp, 'scip-cache'), { recursive: true, force: true });
+   const env = { ...process.env, NODE_NO_WARNINGS: '1', CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'),
+     ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' };
+   const old = spawnSync('bash', ['-c', untagged, path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env });
+   assert.equal(old.status, 0, old.stdout + old.stderr); assert.equal(keys(), 1);
+   const tagged = spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env });
+   assert.equal(tagged.status, 0, tagged.stdout + tagged.stderr);
+   assert.doesNotMatch(tagged.stdout, /SCIP cache hit/, 'the masked clone reused the unmasked commit\'s index');
+   assert.equal(keys(), 2);}
+  // S4 (PR #180 review): a path-file directory the commit holds only tool config in is gone from the masked clone, and pyright
+  // reads it from the checkout: its untracked sources stay in the key, so editing one is another key.
+  {put('src/gen/codegraph.json', '{}'); git('add', 'gen/codegraph.json'); git('commit', '-qm', 'gen holds only tool config');
+   put('src/gen/made.py', 'def made(): pass\n'); put(`${site}/_gen.pth`, `${path.join(src, 'gen')}\n`);
+   run(); const n = runs(); run(); assert.equal(runs(), n, 'unchanged: a cache hit');
+   put('src/gen/made.py', 'def made(): return 2\n'); run(); assert.equal(runs(), n + 1, 'an edited untracked source under a masked-away directory is another key');}
   console.log('ok    venv: run.sh indexes Python against the source checkout\'s .venv, and keys the SCIP cache on it');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
