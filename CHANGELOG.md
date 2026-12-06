@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **Go 1.27.2 for scip-go and module downloads** (`pins.env` `GO_IMAGE`, was 1.25.4): corpus v4's held-out urfave-cli
+  requires go >= 1.26, and the image runs with `GOTOOLCHAIN=local`, so the first v4 held-out attempt stopped at its
+  module download, before any tool or oracle ran. mux (the dev Go repository) gives the same oracle output and
+  snapshots under both versions (11 of 11 files byte-identical; the SCIP index bytes differ).
+
 ### Added
 - **Answer track, preregistered** (#135 §4, `answers/`): the dev spike's sampler, oracle pair dump, index and CLI
   question steps, frozen with their sha256 in `answers/PREREGISTRATION.md` before the corpus v4 held-out run, so the
