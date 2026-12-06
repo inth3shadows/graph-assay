@@ -26,16 +26,17 @@ export const defaultBuild = () => path.join(config.subjects, 'cgr/venv/bin/cgr')
  * without failing). CGQA_CGR_GO is that Go install and CGQA_CGR_GOMODCACHE a module cache holding the
  * checker's modules and each Go repository's (tools/repro.ts fills it): the tool indexes offline.
  * Both unset: no Go on PATH, the tree-sitter fallback (every run before this was added). One set
- * without the other is refused. CGQA_CGR_GO_FRONTEND, when set, is passed as GO_FRONTEND (`treesitter`
- * reproduces the fallback with the toolchain installed). code-graph-rag matches that value exactly (`TreeSitter` is its
- * default, auto): with exactly `treesitter` no Go is put on PATH or mounted, so the toolchain is neither run nor required (#162).
+ * without the other is refused. CGQA_CGR_GO_FRONTEND is passed as GO_FRONTEND (unset: `auto`, its default), always, so
+ * the recorded setting is the one it was given (#167); a repository's `.env` cannot set it, since the tool runs outside
+ * the repository (#168). It reads the value exactly (goFrontendSetting). Exactly `treesitter` reproduces the fallback: no Go is put on PATH or mounted, so neither
+ * variable is used and a half-set pair is not refused (#162, #165).
  */
 export function goSetup(h: string) {
   const go = process.env.CGQA_CGR_GO || null; const cache = process.env.CGQA_CGR_GOMODCACHE || null;
+  const env: Record<string, string> = { GO_FRONTEND: process.env.CGQA_CGR_GO_FRONTEND || 'auto' };
+  if (process.env.CGQA_CGR_GO_FRONTEND === 'treesitter') return { path: '', env, ro: [] as string[] };
   if (Boolean(go) !== Boolean(cache)) throw new Error('code-graph-rag: set both CGQA_CGR_GO and CGQA_CGR_GOMODCACHE, or neither');
-  const env: Record<string, string> = {};
-  if (process.env.CGQA_CGR_GO_FRONTEND) env.GO_FRONTEND = process.env.CGQA_CGR_GO_FRONTEND;
-  if (!go || process.env.CGQA_CGR_GO_FRONTEND === 'treesitter') return { path: '', env, ro: [] as string[] };
+  if (!go) return { path: '', env, ro: [] as string[] };
   Object.assign(env, { GOMODCACHE: cache, GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local', GOCACHE: path.join(h, 'gocache') });
   return { path: `${path.join(go, 'bin')}:`, env, ro: [go, cache] };
 }
@@ -48,6 +49,9 @@ export function goVersionInfo(): VersionInfo {
   return versionOf(spawnSync(bin, ['version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', GOTOOLCHAIN: 'local' } }), `${bin} version`);
 }
 export const goVersion = () => goVersionInfo().version;
+
+/** The GO_FRONTEND setting code-graph-rag reads from CGQA_CGR_GO_FRONTEND: its enum matches exactly, anything else (TreeSitter, GOTYPES, unset) is its default, auto (#165, checked on 0.7.180). */
+export const goFrontendSetting = (raw = process.env.CGQA_CGR_GO_FRONTEND) => (['auto', 'treesitter', 'gotypes'].includes(raw ?? '') ? raw : 'auto');
 
 /**
  * Index `dir` with the cgr binary `build`: one `start --update-graph` (parse, sync into the
@@ -64,14 +68,15 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   const h = home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
   fs.mkdirSync(h, { recursive: true });
   const out = path.join(dir, OUT);
-  const go = goSetup(h);
-  const env = { PATH: `${path.dirname(build)}:${go.path}/usr/bin:/bin`, HOME: h, LANG: 'C.UTF-8', NO_COLOR: '1', ...go.env, ...extra };
   const argv = args ?? ['-q', 'start', '--repo-path', '.', '--update-graph', '-o', path.join(out, 'export.json'),
     '--no-start-stack', '--no-embeddings', '--exclude', OUT];
   // it runs from its HOME, not from dir (#168): the repository is named by its absolute path, not `.`
   if (!args) argv[argv.indexOf('--repo-path') + 1] = dir;
   const t0 = Date.now();
   try {
+    // inside the try: a refused Go setup still removes the HOME made here (#165)
+    const go = goSetup(h);
+    const env = { PATH: `${path.dirname(build)}:${go.path}/usr/bin:/bin`, HOME: h, LANG: 'C.UTF-8', NO_COLOR: '1', ...go.env, ...extra };
     // its export dir, the only place in the repo it may write: a plain dir made here, emptied for an
     // index so an export the repository tracks is never taken for the tool's (sandbox.outputDir)
     // only where it will run: a run refused for want of isolation leaves the repo as it was
