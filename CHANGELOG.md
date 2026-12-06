@@ -7,6 +7,15 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Fixtures for seven Python issues filed from compiler-oracle runs: colbymchenry/codegraph#3665 (an instance of a class
+  named with a leading underscore gets no type), #3666 (`get()` on a module-level instance of a project class), #3667
+  (`import mod as m` of a module on `sys.path` above a script), #3668 (`x = self.helper()` ignores the return type and
+  links a class the variable is named like), #3669 (`import pkg.sub` binds only `sub`), #3670 (two classes of one name:
+  the first indexed wins; also a same-named subclass variant) and #3671 (four `with` targets left untyped). All eight read
+  BROKEN on codegraph `main`.
+- Fixtures for two Go issues from the same runs: colbymchenry/codegraph#3681 (a method call on a `range` variable,
+  or on a local copied from a field, gets no edge) and #3682 (a call through a variable that holds a function is untyped,
+  so the method is guessed by name). Both read BROKEN on codegraph `main`.
 - **Maintainer Action** (`action.yml`, `tools/maintainer-action.ts`): replays the whole fixture set on a pull request's build and on its merge base
   with the existing replay and writes BROKEN/FIXED/GUESSED/CHANGED per fixture and totals to the job summary; `fail-on: regressions` fails
   when a fixture FIXED on the merge base is not FIXED on the PR build (unless a rerun there is FIXED), or a fixture the merge base scored

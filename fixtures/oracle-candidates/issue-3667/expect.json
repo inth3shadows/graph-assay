@@ -1,0 +1,1 @@
+{"issue": 3667, "note": "import mod as m of a module on sys.path above a script: m.f() gets no edge (enhancement; by design in #3141)", "wrong": [], "right": [{"from": "test_module_attribute", "kind": "calls", "to": "scripts/report.py:load"}, {"from": "test_module_attribute", "kind": "instantiates", "to": "scripts/report.py:Row"}]}
