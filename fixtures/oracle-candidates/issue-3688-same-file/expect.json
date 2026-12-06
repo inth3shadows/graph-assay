@@ -1,0 +1,1 @@
+{"issue": 3688, "note": "issue-3688 in the defining file: Router() without new is untyped (the instanceof guard returns new Router)", "wrong": [], "right": [{"from": "withoutNew", "kind": "calls", "to": "router.js:Router::on"}]}
