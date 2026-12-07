@@ -20,12 +20,16 @@
    "head": "48f0d886faf8c8fa25c75b1b3db48d293b35f4a9",
    "sig": "pr-2754:edges:BROKEN:show -calls-> forwarded-import/a-decoy/lib.ts:presentUser; work -calls-> new-instance/app/logger.ts:Logger::info; work -calls-> new-instance/app/logger.ts:Logger::warn; start -calls-> wrapper/provisioner.ts:helperFirst; start -calls-> wrapper/job.ts:helperFirst; start -calls-> wrapper/svc.ts:first\npr-2800:fixed:FIXED"
   },
+  "3088": {
+   "head": "75ae6eb4f39002af3ff53fcf93a1ab0b57f65458",
+   "sig": "pr-3088:fixed:FIXED"
+  },
   "3089": {
    "head": "63f6a24fc697e238f06c8e9a7151e6cc5d2deb84",
    "sig": ""
   },
   "3132": {
-   "head": "27a90009bbe59be31387f2cd227f383913b48ee0",
+   "head": "d1abffb4ed8b48296f12e15d8bec48c304108752",
    "sig": "pr-3132:changed:CHANGED:missing app::KLoader::run -calls-> src/main/kotlin/app/KUtil.kt:app::KUtil::load@5"
   },
   "3134": {
@@ -35,6 +39,26 @@
   "3135": {
    "head": "ea49140ce1c0c921ade28391bf85036554fd8602",
    "sig": ""
+  },
+  "3199": {
+   "head": "a31e9a6a55b76821b01c6959c727a3b0342e70b7",
+   "sig": "pr-3199:fixed:FIXED"
+  },
+  "3200": {
+   "head": "bd2e11f0cf5612d406c049faaee12be7bcdfcd61",
+   "sig": "pr-3200:fixed:FIXED"
+  },
+  "3201": {
+   "head": "aacc6d288211bd25f97e56996d5f62fbfa7ff496",
+   "sig": "pr-3201:fixed:FIXED"
+  },
+  "3202": {
+   "head": "edcbf06bdf7163fde14b21f7d8487d7e7acfbb79",
+   "sig": "pr-3202:fixed:FIXED"
+  },
+  "3203": {
+   "head": "6321cfcc65b702f3f274dbce8f4407195aa7d862",
+   "sig": "pr-3203:fixed:FIXED"
   },
   "3206": {
    "head": "44588f826dfefac65a284c46fa0c73285507ea1e",
@@ -60,25 +84,21 @@
    "head": "bda6439b9e3ff787bf81f2a4602783aedaf87533",
    "sig": ""
   },
+  "3420": {
+   "head": "540caded8161a3e640050cceccb6079bf22d48b9",
+   "sig": "pr-3420:fixed:FIXED"
+  },
   "3427": {
    "head": "34ff5237ae949995681581d81f81cbdd3998cfdc",
    "sig": "issue-3422:fixed:FIXED"
   },
   "3438": {
-   "head": "d65a8376fd47df6fd9ab1dfc28599f7e0b725c05",
-   "sig": "issue-3429:fixed:FIXED"
+   "head": "0cb9ed393294016f1c8df8e1bd3f7255e662d5c8",
+   "sig": ""
   },
   "3439": {
    "head": "dc010e8e7526dfa4339b32f386e054866d288262",
    "sig": ""
-  },
-  "3479": {
-   "head": "cfa8812a3da172436454cebbc93ec29170d63a90",
-   "sig": "issue-3473:fixed:FIXED"
-  },
-  "3480": {
-   "head": "72400a055f68b737bff63f2aacaecb8689b21f0e",
-   "sig": "issue-3470:fixed:FIXED"
   },
   "3481": {
    "head": "bdb46fdaf776a299a3bd4ff80cc3d8f0a5070897",
@@ -136,6 +156,18 @@
    "head": "d9242f340841932eb042d95273d72143232536d8",
    "sig": "issue-3572:fixed:FIXED"
   },
+  "3617": {
+   "head": "e21f085704298bf2221f8e1bf3f59bbe74f505b6",
+   "sig": "issue-3607-js-reassign:fixed:FIXED"
+  },
+  "3618": {
+   "head": "a61d885993ba1ceffbaba2aae3f6eb75c6698760",
+   "sig": "issue-3615:fixed:FIXED"
+  },
+  "3620": {
+   "head": "e1d1c8dffdc87131db65a2115938f94b09b893c1",
+   "sig": "issue-3614-regression:regression:BROKEN:B::run -calls-> src/a.ts:B::run; C::go -calls-> src/c.ts:save"
+  },
   "3625": {
    "head": "676eb3aaa850776ff3cba795ce0a56c770699cc7",
    "sig": "t2-ts-typed-instance-member:fixed:FIXED"
@@ -179,6 +211,22 @@
   "3664": {
    "head": "5d029a38df0a8b90f541126836c065a7a0d60293",
    "sig": ""
+  },
+  "3691": {
+   "head": "5a496d436ac7d3dd3d7cb8bb926d827aedbc254a",
+   "sig": "issue-3688-same-file:fixed:FIXED\nissue-3688:fixed:FIXED"
+  },
+  "3694": {
+   "head": "a4e58f07917103e209ebc6507e21c95f2b9544e8",
+   "sig": "issue-3687:fixed:FIXED"
+  },
+  "3696": {
+   "head": "6616b07095fd7aaf239236ac64d3eee950598d7a",
+   "sig": "issue-3685:fixed:FIXED"
+  },
+  "3701": {
+   "head": "d5621ad53e08e9533af64716993b6e7e95a334ff",
+   "sig": "issue-2947:fixed:FIXED\nissue-3684-no-package-json:fixed:FIXED\nissue-3684:fixed:FIXED"
   }
  }
 }
