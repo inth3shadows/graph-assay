@@ -18,6 +18,14 @@ All notable changes to this project are recorded here. The format follows
   snapshots under both versions (11 of 11 files byte-identical; the SCIP index bytes differ).
 
 ### Added
+- **Scored build diff** (`graph-assay scored <base> <head>`, `differential/scored.ts`, #190): joins two finished oracle
+  runs of the same repos, one per build of a tool, and classes each changed call site by SPEC §5's strict variant as
+  fixed, regressed, still wrong or unverified (plus moved, gained and lost for subject edges), regressions listed first.
+  It refuses a pair whose spec, subject, SCIP versions, repo pins or oracle code differ. On the published
+  `results-2026-12` dev runs it reduces 1,028 changed forward and 421 changed missing-direction call sites to 17 and 63 regressions, most
+  of them two shapes. Indexes nothing; exit 1 on a regression, 2 on an incomplete comparison or an error. Changed sites are grouped by
+  triage shape, two examples each with the `oracle/site.ts` command (#191 step 2): on that pair the 80 regressions are
+  3 shapes.
 - **Fixtures for open codegraph call-edge issues and PRs, from anyone** (a triage of 142 open items): #750 (TypeScript, Java
   and Luau rows of the chained-factory tracking issue), #1258 (C++ operators called as `a + b` / `a[i]`), #3492 (a Drupal
   event subscriber's handler), and PRs #3199-#3203 (Swift and Rust). Each reads BROKEN on codegraph `main` (2571b3d1);
