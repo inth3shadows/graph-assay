@@ -3,6 +3,11 @@
 # (differential/builds.ts). The result goes to the job summary and an artifact; nothing is posted.
 # Run it by hand with a PR number of that repo (its merge base vs its head) or two commits. On a PR that
 # touches this pipeline it runs once on the known pair 60b0d7a9 -> f72c9d2e as a self-test.
+# The `scored` job runs the compiler oracle on the same repos with each build (one SCIP index per repo pin, shared by
+# both builds within the run)
+# and says which changed call sites the oracle calls fixed, regressed, still wrong or unverified
+# (differential/scored-builds.ts, #191). A regression is the answer, not a failure; an incomplete comparison fails it.
+# Nothing is saved to a cache after upstream code has run.
 name: edgediff
 on:
   workflow_dispatch:
@@ -42,21 +47,61 @@ on:
       - lib/subjects/version.ts
       - lib/types.ts
       - tools/build-codegraph.sh
+      # The scored job: what differential/scored-builds.ts loads, what oracle/run.sh runs, and the oracle tools' pins.
+      - differential/scored-builds.ts
+      - differential/scored.ts
+      - bench/package.json
+      - bench/triage.ts
+      - lib/expect.ts
+      - lib/manifest.ts
+      - lib/scores.ts
+      - lib/scip.ts
+      - lib/spec.ts
+      - lib/subjects/index.ts
+      - lib/subjects/code-graph-rag.ts
+      - lib/subjects/code-review-graph.ts
+      - lib/subjects/codebase-memory-mcp.ts
+      - lib/subjects/names.ts
+      - oracle/braces.ts
+      - oracle/context.ts
+      - oracle/forward.ts
+      - oracle/go-outside.ts
+      - oracle/go-types.ts
+      - oracle/mask.ts
+      - oracle/missing.ts
+      - oracle/oracle.ts
+      - oracle/package.json
+      - oracle/pairs.ts
+      - oracle/report.ts
+      - oracle/run-all.sh
+      - oracle/run.sh
+      - oracle/sandboxed.ts
+      - oracle/scip-java.sh
+      - oracle/scip-python.sh
+      - oracle/sources.ts
+      - oracle/symbols.ts
+      - oracle/ts-ast.ts
+      - oracle/ts-cover.ts
+      - oracle/ts-infer.ts
+      - pins.env
+      - tools/pins-args
+      - tools/setup-oracle-tools.sh
+      - docker/package.json
+      - docker/package-lock.json
+      - docker/ky-package-lock.json
 permissions:
   contents: read
 jobs:
-  edgediff:
+  commits:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 5
     env:
       REPO: ${{ inputs.repo || 'colbymchenry/codegraph' }}
+    outputs:
+      repo: ${{ steps.shas.outputs.repo }}
+      old: ${{ steps.shas.outputs.old }}
+      new: ${{ steps.shas.outputs.new }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
-        with:
-          node-version: '22.23.2'
       - name: Resolve commits
         id: shas
         env:
@@ -66,7 +111,7 @@ jobs:
           NEW: ${{ inputs.new || 'f72c9d2efb14454ff4f9fd7b8460abd82f19a287' }}
         run: |
           [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "repo must be owner/name" >&2; exit 1; }
-          echo "CODEGRAPH_REPO=https://github.com/$REPO.git" >> "$GITHUB_ENV"
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
           if [ -n "$PR" ]; then
             [[ "$PR" =~ ^[0-9]+$ ]] || { echo "pr must be a number" >&2; exit 1; }
             head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
@@ -77,20 +122,33 @@ jobs:
           for s in "$OLD" "$NEW"; do [[ "$s" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full sha: $s" >&2; exit 1; }; done
           echo "old=$OLD" >> "$GITHUB_OUTPUT"
           echo "new=$NEW" >> "$GITHUB_OUTPUT"
+  edgediff:
+    needs: commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CODEGRAPH_REPO: https://github.com/${{ needs.commits.outputs.repo }}.git
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22.23.2'
       - name: Cache old build
         uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
         with:
-          path: ~/graph-assay-builds/${{ steps.shas.outputs.old }}
-          key: codegraph-build-${{ steps.shas.outputs.old }}-node22.23.2
+          path: ~/graph-assay-builds/${{ needs.commits.outputs.old }}
+          key: codegraph-build-${{ needs.commits.outputs.old }}-node22.23.2
       - name: Cache new build
         uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
         with:
-          path: ~/graph-assay-builds/${{ steps.shas.outputs.new }}
-          key: codegraph-build-${{ steps.shas.outputs.new }}-node22.23.2
+          path: ~/graph-assay-builds/${{ needs.commits.outputs.new }}
+          key: codegraph-build-${{ needs.commits.outputs.new }}-node22.23.2
       - name: Build both commits
         env:
-          OLD: ${{ steps.shas.outputs.old }}
-          NEW: ${{ steps.shas.outputs.new }}
+          OLD: ${{ needs.commits.outputs.old }}
+          NEW: ${{ needs.commits.outputs.new }}
         run: |
           echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
           echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
@@ -105,8 +163,88 @@ jobs:
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         if: always()
         with:
-          name: edgediff-${{ steps.shas.outputs.old }}-${{ steps.shas.outputs.new }}
+          name: edgediff-${{ needs.commits.outputs.old }}-${{ needs.commits.outputs.new }}
           path: |
             edgediff.md
             edgediff.json
+          if-no-files-found: ignore
+  scored:
+    needs: commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CODEGRAPH_REPO: https://github.com/${{ needs.commits.outputs.repo }}.git
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22.23.2'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.2'
+          cache: false
+      # The oracle tools are restored, installed and saved before any upstream code runs: the build below runs a
+      # codegraph commit's npm scripts unsandboxed, so nothing is saved to a cache after it (review C1).
+      - name: Restore oracle tools
+        id: tools
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/.local/share/graph-assay/tools
+          key: oracle-tools-${{ hashFiles('pins.env', 'tools/pins-args', 'docker/package.json', 'docker/package-lock.json', 'tools/setup-oracle-tools.sh') }}-go1.27.2-node22.23.2
+      - name: Install oracle tools
+        run: tools/setup-oracle-tools.sh
+      - name: Save oracle tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/.local/share/graph-assay/tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      # Restore only: the edgediff job saves them (review C1).
+      - name: Restore old build
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/graph-assay-builds/${{ needs.commits.outputs.old }}
+          key: codegraph-build-${{ needs.commits.outputs.old }}-node22.23.2
+      - name: Restore new build
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/graph-assay-builds/${{ needs.commits.outputs.new }}
+          key: codegraph-build-${{ needs.commits.outputs.new }}-node22.23.2
+      - name: Build both commits
+        env:
+          OLD: ${{ needs.commits.outputs.old }}
+          NEW: ${{ needs.commits.outputs.new }}
+        run: |
+          echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
+          echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
+      - name: Fetch pinned public repos
+        run: node differential/builds.ts --fetch ~/graph-assay-repos
+      # One SCIP index per repo pin, shared by the two builds within this run (scored/scip). It is not kept across runs:
+      # the codegraph index runs unsandboxed in the same job and could write there (review C1). The cold base side took
+      # 57 s of oracle time for the five dev repos on GitHub (run 47818323532).
+      - name: Scored diff
+        # A hang ends here, not at the job limit; the upload below still keeps the logs and times.json (one entry per repo
+        # done), which name the repo that hung. A normal run takes a few minutes.
+        timeout-minutes: 60
+        run: |
+          set +e
+          node differential/scored-builds.ts "$OLD_JS" "$NEW_JS" ~/graph-assay-repos --out scored --md scored.md --json scored.json
+          status=$?
+          set -e
+          [ -f scored.md ] && cat scored.md >> "$GITHUB_STEP_SUMMARY"
+          # 1 (some regression) is the answer, not a failure; 2 (incomplete, refused or an error) fails the job. A 0 or 1
+          # without a report is Node failing before the script ran (an import error exits 1): a failure too (review C2).
+          if [ "$status" -gt 1 ] || [ ! -f scored.md ]; then echo "scored-builds: exit $status, report ${PWD}/scored.md $([ -f scored.md ] && echo present || echo missing)" >&2; exit 1; fi
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        if: always()
+        with:
+          name: scored-${{ needs.commits.outputs.old }}-${{ needs.commits.outputs.new }}
+          path: |
+            scored.md
+            scored.json
+            scored/logs
+            scored/times.json
+            scored/*/manifest.json
           if-no-files-found: ignore
