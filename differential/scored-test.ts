@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// Hermetic checks for differential/scored.ts: every class a changed site can get, the join by call site (a target
+// that moves under the same verdict class is no regression), the refusals (another spec, SCIP version or repo pin,
+// no per-site records, an unknown verdict), and the CLI's exit codes.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkManifests, classifyForward, classifyMissing, compareRuns, markdown, regressions } from './scored.ts';
+import { forwardClass, missingCause } from '../lib/scores.ts';
+
+let n = 0;
+const check = (name, fn) => { fn(); n++; console.log(`ok    ${name}`); };
+const here = path.dirname(fileURLToPath(import.meta.url));
+const f = (site, name, key, target) => ({ site, name, key, target });
+const m = (site, name, cause, scip = `sym ${name}.`) => ({ site, name, key: `missing|${cause}|py|method`, target: null, scip });
+const classes = (xs) => Object.fromEntries(xs.map((x) => [`${x.site} ${x.name}`, x.class]));
+
+check('forward: each change gets its class; unchanged sites are left out', () => {
+  const base = [
+    f('a.py:1', 'x', 'ok|calls|import', 'a.py:x:5'), // unchanged
+    f('a.py:2', 'y', 'ok|calls|import', 'a.py:y:9'), // gains a wrong edge -> regressed
+    f('a.py:3', 'z', 'wrong-target|calls|import', 'b.py:z:1'), // -> ok: fixed
+    f('a.py:4', 'w', 'wrong-target|calls|import', 'b.py:w:1'), // -> another wrong target: still wrong
+    f('a.py:5', 'v', 'ok|calls|import', 'a.py:v:3'), // ok -> ok-overload-set at another line: moved
+    f('a.py:7', 'u', 'ok|calls|import', 'a.py:u:3'), // dropped: lost
+    f('a.py:8', 't', 'no-scip-ref|calls|import', 'a.py:t:3'), // unverified edge dropped
+    f('a.py:9', 's', 'local-shadow|calls|import', 'a.py:s:3'), // wrong edge dropped: fixed
+  ];
+  const head = [
+    f('a.py:1', 'x', 'ok|calls|import', 'a.py:x:5'),
+    f('a.py:2', 'y', 'ok|calls|import', 'a.py:y:9'), f('a.py:2', 'y', 'wrong-target|calls|import', 'c.py:y:2'),
+    f('a.py:3', 'z', 'ok|calls|import', 'a.py:z:7'),
+    f('a.py:4', 'w', 'external|calls|import', 'c.py:w:1'),
+    f('a.py:5', 'v', 'ok-overload-set|calls|import', 'a.py:v:8'),
+    f('a.py:6', 'q', 'ok|calls|import', 'a.py:q:2'), // new right edge: gained
+  ];
+  assert.deepEqual(classes(classifyForward(base, head)), {
+    'a.py:2 y': 'regressed', 'a.py:3 z': 'fixed', 'a.py:4 w': 'still-wrong', 'a.py:5 v': 'moved', 'a.py:6 q': 'gained',
+    'a.py:7 u': 'lost', 'a.py:8 t': 'unverified', 'a.py:9 s': 'fixed' });
+});
+
+check('forward: a new wrong edge at a site with no edge before is a regression; repeated edges count', () => {
+  assert.deepEqual(classes(classifyForward([], [f('a.py:1', 'x', 'cross-file-unimported|calls|import', 'b.py:x:1')])), { 'a.py:1 x': 'regressed' });
+  const one = [f('a.py:1', 'x', 'ok|calls|import', 'a.py:x:1')];
+  assert.deepEqual(classes(classifyForward(one, [...one, ...one])), { 'a.py:1 x': 'gained' });
+});
+
+check('forward: strict is the headline: tolerant-only matches and noise are wrong; only unaligned verdicts are unverified', () => {
+  const base = [f('a.py:1', 'x', 'ok|calls', 't'), f('a.py:2', 'y', 'ok|calls', 't'), f('a.py:3', 'z', 'external|calls', 't'), f('a.py:4', 'w', 'scip-local-undefined|calls', 't')];
+  const head = [f('a.py:1', 'x', 'ok-other-column|calls', 't'), f('a.py:2', 'y', 'noise:scip-unresolved-module|calls', 't'), f('a.py:3', 'z', 'noise:scip-shorthand-property|calls', 't'),
+    f('a.py:5', 'v', 'scip-name-mismatch|calls', 'u')];
+  assert.deepEqual(classes(classifyForward(base, head)), { 'a.py:1 x': 'regressed', 'a.py:2 y': 'regressed', 'a.py:3 z': 'still-wrong', 'a.py:4 w': 'unverified', 'a.py:5 v': 'unverified' });
+});
+
+check('forward: more wrong edges at a site that already had one is a regression; fewer is a fix', () => {
+  const ok = f('a.py:1', 'x', 'ok|calls', 'a'); const w1 = f('a.py:1', 'x', 'wrong-target|calls', 'b'); const w2 = f('a.py:1', 'x', 'external|calls', 'c');
+  assert.deepEqual(classes(classifyForward([ok, w1], [ok, w1, w2])), { 'a.py:1 x': 'regressed' });
+  assert.deepEqual(classes(classifyForward([w1, w2], [w1])), { 'a.py:1 x': 'fixed' });
+  assert.deepEqual(classes(classifyForward([w1], [ok, w2])), { 'a.py:1 x': 'still-wrong' });
+  assert.deepEqual(classes(classifyForward([f('a.py:1', 'x', 'ok|calls|import', 'a')], [f('a.py:1', 'x', 'ok|calls|exact', 'a')])), { 'a.py:1 x': 'moved' });
+});
+
+check('missing: classed by the count of wrong causes; sites in one run only are counted', () => {
+  const base = [m('a.py:1', 'x', 'found'), m('a.py:2', 'y', 'unresolved-ref'), m('a.py:3', 'z', 'wrong-edge'),
+    m('a.py:4', 'w', 'found'), m('a.py:5', 'v', 'found-other-line'), m('a.py:6', 'u', 'found')];
+  const head = [m('a.py:1', 'x', 'unresolved-ref'), m('a.py:2', 'y', 'found'), m('a.py:3', 'z', 'no-ref'),
+    m('a.py:4', 'w', 'found'), m('a.py:5', 'v', 'found'), m('a.py:7', 't', 'found')];
+  const r = classifyMissing(base, head);
+  // found-other-line is a strict miss (SPEC §5): reaching found fixes it
+  assert.deepEqual(classes(r.sites), { 'a.py:1 x': 'regressed', 'a.py:2 y': 'fixed', 'a.py:3 z': 'still-wrong', 'a.py:5 v': 'fixed' });
+  assert.equal(r.onlyBase, 1); assert.equal(r.onlyHead, 1);
+  // the same site and name with another oracle symbol is another unit
+  assert.equal(classifyMissing([m('a.py:1', 'x', 'found', 's1')], [m('a.py:1', 'x', 'found', 's2')]).onlyBase, 1);
+});
+
+check('missing: decorator sites are out of the headline (SPEC §4): counted, never classed', () => {
+  const d = (cause) => ({ site: 'a.py:1', name: 'command', key: `decorator|${cause}|py|function`, target: null, scip: 'sym command.' });
+  const r = classifyMissing([d('found'), m('a.py:2', 'y', 'found')], [d('unresolved-ref'), m('a.py:2', 'y', 'found')]);
+  assert.deepEqual(r.sites, []); assert.equal(r.decorators, 1); assert.equal(r.onlyBase + r.onlyHead, 0);
+  assert.throws(() => classifyMissing([{ site: 'a', name: 'x', key: 'other|found|py' }], []), /unknown missing-direction record/);
+});
+
+check('an unknown verdict or cause throws (SPEC §5), on either side', () => {
+  assert.throws(() => classifyForward([f('a.py:1', 'x', 'maybe|calls', 't')], [f('a.py:1', 'x', 'maybe|calls', 't')]), /unknown forward verdict maybe/);
+  assert.throws(() => classifyForward([f('a.py:1', 'x', 'maybe|calls', 't')], []), /unknown forward verdict maybe/);
+  assert.throws(() => classifyMissing([], [m('a.py:1', 'x', 'perhaps')]), /unknown missing-edge verdict/);
+  assert.throws(() => forwardClass('maybe|calls'), /SPEC §5/); assert.throws(() => missingCause('missing|perhaps|py'), /SPEC §5/);
+  assert.equal(forwardClass('ok-overload-set|calls|x'), 'match'); assert.equal(forwardClass('noise:scip-shorthand-property|calls'), 'noise');
+  assert.equal(missingCause('missing|found-other-line|ts|term'), 'found-other-line');
+});
+
+check('manifests: SCIP versions, shared repo pins and the oracle code must agree; a missing manifest is reported, not refused', () => {
+  const man = (tools, sha, files: any = { 'oracle/forward.ts': '1', 'lib/scores.ts': '2' }) => ({ versions: { tools: { 'scip-python': tools } }, repos: [{ name: 'r', sha }, { name: 'only-here', sha: 'x' }], files });
+  assert.equal(checkManifests(man('0.6.8', 'a'), { ...man('0.6.8', 'a'), repos: [{ name: 'r', sha: 'a' }] }), 'checked: same SCIP tool versions, repo pins and oracle code');
+  assert.throws(() => checkManifests(man('0.6.8', 'a'), man('0.6.8', 'a', { 'oracle/forward.ts': '9', 'lib/scores.ts': '2' })), /oracle's code differs between the runs: oracle\/forward.ts/);
+  assert.throws(() => checkManifests(man('0.6.8', 'a'), man('0.6.8', 'a', { 'oracle/forward.ts': '1', 'lib/scores.ts': '3' })), /lib\/scores.ts/);
+  assert.match(checkManifests(man('0.6.8', 'a', { 'oracle/forward.ts': '1', 'lib/subjects/x.ts': '1' }), man('0.6.8', 'a', { 'oracle/forward.ts': '1', 'lib/subjects/x.ts': '2' })), /adapter files differ: lib\/subjects\/x.ts$/);
+  assert.equal(checkManifests({ repos: [] }, { repos: [] }), 'not checked; SCIP tool versions not recorded; no repo pinned on both sides; oracle code hashes not recorded');
+  assert.equal(checkManifests(man('0.6.8', 'a'), { ...man('0.6.8', 'a'), repos: [{ name: 'z', sha: 'a' }] }), 'checked: same SCIP tool versions and oracle code; no repo pinned on both sides');
+  assert.throws(() => checkManifests(man('0.6.8', 'a'), man('0.6.9', 'a')), /SCIP tool versions differ/);
+  assert.throws(() => checkManifests(man('0.6.8', 'a'), man('0.6.8', 'b')), /repos pinned at different commits: r/);
+  assert.equal(checkManifests(null, man('0.6.8', 'a')), 'not checked: no manifest.json on the base side');
+  assert.equal(checkManifests(null, null), 'not checked: no manifest.json on either side');
+});
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-scored-'));
+function run(name, dirs, manifest = null) {
+  const root = path.join(tmp, name); const work = manifest ? path.join(root, 'work') : root;
+  for (const [d, files] of Object.entries<any>(dirs)) {
+    fs.mkdirSync(path.join(work, d), { recursive: true });
+    for (const [file, j] of Object.entries(files)) fs.writeFileSync(path.join(work, d, file), JSON.stringify(j));
+  }
+  if (manifest) fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify(manifest));
+  return root;
+}
+const out = (sites, extra = {}) => ({ spec: 'SPEC v8.2', subject: 'codegraph', sites, ...extra });
+const cli = (...a) => spawnSync(process.execPath, [path.join(here, 'scored.ts'), ...a], { encoding: 'utf8' });
+
+check('compareRuns: counts per work dir and in total; a dir on one side only is listed, not compared', () => {
+  const base = run('b1', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'ok|calls', 'a.py:x:1')]), 'out-missing.json': out([m('a.py:1', 'x', 'found')]) },
+    'w-gone': { 'out.json': out([]) } });
+  const head = run('h1', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'wrong-target|calls', 'b.py:x:1')]), 'out-missing.json': out([m('a.py:1', 'x', 'wrong-edge')]) } });
+  const r = compareRuns(base, head);
+  assert.equal(r.total.forward.regressed, 1); assert.equal(r.total.missing.regressed, 1); assert.equal(regressions(r), 2);
+  assert.deepEqual(r.notCompared, ['w-gone (base only)']);
+  assert.match(r.manifests, /^not checked: no manifest.json on either side/);
+  assert.match(markdown(r), /## regressed[\s\S]*forward w-r `a.py:1` x: ok a.py:x:1 -> wrong-target b.py:x:1/);
+  assert.equal(r.unscored, false);
+});
+
+check('compareRuns: unverified changes outnumbering decided ones mark the diff unscored', () => {
+  const base = run('b2', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'no-scip-ref|calls', 't'), f('a.py:2', 'y', 'outside-scip|calls', 't')]) } });
+  const head = run('h2', { 'w-r': { 'out.json': out([]) } });
+  const r = compareRuns(base, head);
+  assert.equal(r.unscored, true); assert.match(markdown(r), /\*\*Unscored:\*\*/);
+  assert.match(r.notCompared.join(), /w-r \(missing direction: out-missing.json absent on both sides\)/);
+});
+
+check('compareRuns refuses runs under another spec or subject (either direction), without per-site records, or with nothing in common', () => {
+  const head = run('h3', { 'w-r': { 'out.json': out([]), 'out-missing.json': out([]) } });
+  assert.throws(() => compareRuns(run('b6', { 'w-r': { 'out.json': out([]), 'out-missing.json': out([], { spec: 'SPEC v8.1' }) } }), head), /missing-direction runs differ in spec/);
+  assert.throws(() => compareRuns(run('b7', { 'w-r': { 'out.json': out([]), 'out-missing.json': out([], { subject: 'x' }) } }), head), /missing-direction runs differ in subject/);
+  assert.throws(() => compareRuns(run('b8', { 'w-other': { 'out.json': out([]) } }), head), /nothing to compare/);
+  const failed = compareRuns(run('b9', { 'w-r': { 'out.json': out([]), 'out-missing.json': out([]) } }), run('h9', { 'w-r': { 'out.json': out([], { subjectFailed: 'timeout' }), 'out-missing.json': out([]) } }));
+  assert.deepEqual(failed.failed, ['w-r (the subject failed on head)']); assert.deepEqual(failed.dirs, {});
+  // a failed side is left out of the counts: a head that failed must not read as fixes, a base that failed as regressions
+  const wr = { 'out.json': out([f('a.py:1', 'x', 'wrong-target|calls', 'b'), f('a.py:2', 'y', 'ok|calls', 'a')]) };
+  for (const [b, h] of [[wr, { 'out.json': out([], { subjectFailed: 'timeout' }) }], [{ 'out.json': out([], { subjectFailed: 'timeout' }) }, wr]]) {
+    const r = compareRuns(run(`fb${n}${b === wr}`, { 'w-r': b, 'w-s': wr }), run(`fh${n}${b === wr}`, { 'w-r': h, 'w-s': wr }));
+    assert.equal(r.total.forward.fixed + r.total.forward.regressed + r.total.forward.lost + r.total.forward.gained, 0);
+    assert.deepEqual(Object.keys(r.dirs), ['w-s']); assert.equal(r.failed.length, 1);
+  }
+  assert.throws(() => compareRuns(run('b3', { 'w-r': { 'out.json': out([], { spec: 'SPEC v8.1' }) } }), head), /differ in spec/);
+  assert.throws(() => compareRuns(run('b4', { 'w-r': { 'out.json': out([], { subject: 'code-graph-rag' }) } }), head), /differ in subject/);
+  assert.throws(() => compareRuns(run('b5', { 'w-r': { 'out.json': { spec: 'SPEC v8.2', subject: 'codegraph' } } }), head), /ORACLE_ALLSITES/);
+});
+
+check('CLI: exit 0 without a regression, 1 with one, 2 on a refused pair or bad usage', () => {
+  const same = run('s', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'ok|calls', 't')]) } }, { versions: { tools: { s: '1' } }, repos: [{ name: 'r', sha: 'a' }] });
+  const regressed = run('g', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'external|calls', 'u')]) } }, { versions: { tools: { s: '1' } }, repos: [{ name: 'r', sha: 'a' }] });
+  const otherScip = run('o', { 'w-r': { 'out.json': out([]) } }, { versions: { tools: { s: '2' } }, repos: [{ name: 'r', sha: 'a' }] });
+  let p = cli(same, same); assert.equal(p.status, 0, p.stderr); assert.match(p.stdout, /checked: same SCIP tool versions/);
+  const json = path.join(tmp, 'r.json'); const md = path.join(tmp, 'r.md');
+  p = cli(same, regressed, '--json', json, '--md', md); assert.equal(p.status, 1, p.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(json, 'utf8')).total.forward.regressed, 1); assert.match(fs.readFileSync(md, 'utf8'), /## regressed/);
+  p = cli(same, otherScip); assert.equal(p.status, 2); assert.match(p.stderr, /SCIP tool versions differ/);
+  assert.equal(cli(same).status, 2); assert.equal(cli(same, same, '--show', 'x').status, 2); assert.equal(cli(same, same, '--md').status, 2);
+  assert.equal(cli(same, path.join(tmp, 'nope')).status, 2); assert.equal(cli(same, same, '--bogus').status, 2);
+  p = cli(same, run('hf', { 'w-r': { 'out.json': out([], { subjectFailed: 'timeout' }) } })); assert.equal(p.status, 2, p.stderr); assert.match(p.stdout, /\*\*Incomplete:\*\*/);
+  // an error after the comparison (an unwritable --json) is 2, never 1, so it cannot pass for a regression
+  p = cli(same, regressed, '--json', path.join(tmp, 'no-such-dir', 'r.json')); assert.equal(p.status, 2); assert.match(p.stderr, /scored: error: ENOENT/);
+  const many = run('many', { 'w-r': { 'out.json': out([1, 2, 3].map((i) => f(`a.py:${i}`, 'x', 'external|calls', 'u'))) } });
+  p = cli(same, many, '--show', '1'); assert.equal(p.status, 1); assert.match(p.stdout, /\.\.\. 2 more forward sites/);
+  p = cli(same, run('bad', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'maybe|calls', 't')]) } })); assert.equal(p.status, 2); assert.match(p.stderr, /unknown forward verdict/);
+});
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(`scored-test: ${n} checks passed`);

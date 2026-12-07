@@ -11,14 +11,18 @@ interface Trigger { scope: string; metric: string; before: number[] | string; af
 
 export function forward(j: ForwardResult) {
   const c = { match: 0, tol: 0, mismatch: 0, noise: 0, unaligned: 0 };
-  for (const [k, v] of Object.entries(j.buckets)) {
-    const key = `${k}|`;
-    if (STRICT_OK.test(key)) c.match += v; else if (TOL_OK.test(key)) c.tol += v; else if (MISMATCH.test(key)) c.mismatch += v;
-    else if (NOISE.test(key)) c.noise += v; else if (UNALIGNED.test(key)) c.unaligned += v;
-    else throw new Error(`unknown forward verdict ${k} (SPEC §5): fix the oracle or the mapping`);
-  }
+  for (const [k, v] of Object.entries(j.buckets)) c[forwardClass(k)] += v;
   return { ...c, skipped: Object.values(j.skipped ?? {}).reduce((a, b) => a + b, 0), skippedBy: j.skipped ?? {},
     strict: [c.match, c.match + c.tol + c.mismatch + c.noise], tolerant: [c.match + c.tol, c.match + c.tol + c.mismatch] };
+}
+/** One forward verdict key's class, the one mapping forward() and differential/scored.ts count by (SPEC §5): match is a strict match, tol a tolerant-only
+ * match, mismatch a non-match in both variants, noise a documented oracle artifact, unaligned no oracle answer.
+ * Throws on a verdict the spec does not list, as forward() does. */
+export function forwardClass(k: string): 'match' | 'tol' | 'mismatch' | 'noise' | 'unaligned' {
+  const key = `${k}|`;
+  if (STRICT_OK.test(key)) return 'match'; if (TOL_OK.test(key)) return 'tol'; if (MISMATCH.test(key)) return 'mismatch';
+  if (NOISE.test(key)) return 'noise'; if (UNALIGNED.test(key)) return 'unaligned';
+  throw new Error(`unknown forward verdict ${k} (SPEC §5): fix the oracle or the mapping`);
 }
 /** Call-site precision by the subject's recorded resolution tier (snapshot `resolvedBy`), from the third
  * segment of each forward bucket key (`verdict|kind|resolvedBy[|...]`, `-` when the edge records none).
@@ -39,13 +43,16 @@ export function forwardTiers(j: ForwardResult) {
 }
 const CAUSES = new Set(['found', 'found-heuristic-only', 'found-other-line', 'receiver-fallback', 'wrong-edge',
   'unresolved-ref', 'no-ref', 'target-not-a-node', 'file-not-indexed', 'target-file-not-indexed']);
+/** One missing-direction key's cause (`missing|<cause>|...`, or `decorator|<cause>|...` for a decorator site; SPEC §5),
+ * the one mapping missing() and differential/scored.ts read; throws on a cause the spec does not list. */
+export function missingCause(k: string): string {
+  const cause = k.split('|')[1];
+  if (!CAUSES.has(cause)) throw new Error(`unknown missing-edge verdict ${k} (SPEC §5): fix the oracle or the mapping`);
+  return cause;
+}
 export function missing(j: MissingResult) {
   const c: Record<string, number> = {};
-  for (const [k, v] of Object.entries(j.buckets)) {
-    const cause = k.split('|')[1];
-    if (!CAUSES.has(cause)) throw new Error(`unknown missing-edge verdict ${k} (SPEC §5): fix the oracle or the mapping`);
-    c[cause] = (c[cause] ?? 0) + v;
-  }
+  for (const [k, v] of Object.entries(j.buckets)) { const cause = missingCause(k); c[cause] = (c[cause] ?? 0) + v; }
   const total = Object.values(c).reduce((a, b) => a + b, 0);
   // SPEC §4 columns: @decl units (in the headline, also shown alone) and decorator sites (never in it).
   const decl = [0, 0];
