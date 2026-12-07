@@ -1,0 +1,27 @@
+{
+ "issue": 3200,
+ "note": "PR #3200 (no issue; __tests__/swift-enum-multi-case.test.ts): `case object([Int]), array([Value]), boolean(Bool), null` is one enum_entry with four names and only the first became an enum_member, so the enum contains only `object` (and `put` of `case put, delete`).",
+ "wrong": [],
+ "right": [
+  {
+   "from": "CompleteJSON::Value",
+   "kind": "contains",
+   "to": "Sources/App/JSON.swift:CompleteJSON::Value::array"
+  },
+  {
+   "from": "CompleteJSON::Value",
+   "kind": "contains",
+   "to": "Sources/App/JSON.swift:CompleteJSON::Value::boolean"
+  },
+  {
+   "from": "CompleteJSON::Value",
+   "kind": "contains",
+   "to": "Sources/App/JSON.swift:CompleteJSON::Value::null"
+  },
+  {
+   "from": "Method",
+   "kind": "contains",
+   "to": "Sources/App/JSON.swift:Method::delete"
+  }
+ ]
+}

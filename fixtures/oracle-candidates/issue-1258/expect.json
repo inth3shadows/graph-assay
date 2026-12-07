@@ -1,0 +1,4 @@
+{"issue": 1258, "note": "C++ overloaded operators invoked infix (a + b) or by subscript (a[i]) get no calls edge into the operator method. Source verbatim from the issue's repro; plainCaller -> get is the control and is not listed.", "wrong": [], "right": [
+ {"from": "infixCaller", "kind": "calls", "to": "optest.cpp:V::operator+"},
+ {"from": "subscriptCaller", "kind": "calls", "to": "optest.cpp:V::operator[]"}
+]}

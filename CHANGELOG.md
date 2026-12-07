@@ -13,6 +13,12 @@ All notable changes to this project are recorded here. The format follows
   snapshots under both versions (11 of 11 files byte-identical; the SCIP index bytes differ).
 
 ### Added
+- **Fixtures for open codegraph call-edge issues and PRs, from anyone** (a triage of 142 open items): #750 (TypeScript, Java
+  and Luau rows of the chained-factory tracking issue), #1258 (C++ operators called as `a + b` / `a[i]`), #3492 (a Drupal
+  event subscriber's handler), and PRs #3199-#3203 (Swift and Rust). Each reads BROKEN on codegraph `main` (2571b3d1);
+  the eight with a PR read FIXED on its head. `issue-3614-regression` is the reverse: FIXED on `main` and BROKEN on #3620's
+  head, the cases its review found. Left out: #3585, #2076 and #3555 (the fix is a guessed edge, which replay never scores
+  FIXED; #186), and items already right on `main`, about a call's line, explore output or sync only.
 - **`tools/fixture-links.ts`**: lists the open upstream codegraph issues and PRs a fixture covers whose thread links no fixture (exit 1 when any), so a merged fixture batch is linked on every open thread it covers; AGENTS.md names the step. Five fixture batches had shipped without it, leaving 17 open threads unlinked.
 - **Answer track, preregistered** (#135 §4, `answers/`): the dev spike's sampler, oracle pair dump, index and CLI
   question steps, frozen with their sha256 in `answers/PREREGISTRATION.md` before the corpus v4 held-out run, so the

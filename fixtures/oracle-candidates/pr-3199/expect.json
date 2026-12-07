@@ -1,0 +1,76 @@
+{
+ "issue": 3199,
+ "note": "PR #3199 (no issue; test __tests__/swift-std-method-calls.test.ts, first block): sorted/map/filter/contains called on [Int] values link by name to a project TopKHeap.sorted or Bag.map/filter/contains; only receivers typed as those project types should link. Left out: the later blocks (free sorted, extension Array, label-only cases).",
+ "wrong": [
+  {
+   "from": "Holder::localTyped",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::localInferred",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::param",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::property",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::untypedLet",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::mapChain",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::projectTypeNoSorted",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::arrayMap",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:Bag::map"
+  },
+  {
+   "from": "Holder::arrayFilter",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:Bag::filter"
+  },
+  {
+   "from": "Holder::arrayContains",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:Bag::contains"
+  }
+ ],
+ "right": [
+  {
+   "from": "useHeapLocal",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:TopKHeap::sorted"
+  },
+  {
+   "from": "Holder::bagMap",
+   "fromFile": "Sources/Kit/Callers.swift",
+   "kind": "calls",
+   "to": "Sources/Kit/Defs.swift:Bag::map"
+  }
+ ]
+}

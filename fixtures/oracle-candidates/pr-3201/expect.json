@@ -1,0 +1,22 @@
+{
+ "issue": 3201,
+ "note": "PR #3201 (no issue; __tests__/swift-qualified-inheritance.test.ts, the shared FILES set): `class QC: Kit.Runner` extended the first segment (enum Kit), so QC, QG (Kit.Runner<Int>) and QD (Kit.Inner.Deep) each extend enum Kit. On main the edge onto the real nested type is also present, so only the extra edge onto Kit is pinned. Swift.Error / Foundation.Operation, the Left/Right.Box.Base twins and the placement blocks already behave on main or were left out.",
+ "wrong": [
+  {
+   "from": "QC",
+   "kind": "extends",
+   "to": "Sources/App/Kit.swift:Kit"
+  },
+  {
+   "from": "QG",
+   "kind": "extends",
+   "to": "Sources/App/Kit.swift:Kit"
+  },
+  {
+   "from": "QD",
+   "kind": "extends",
+   "to": "Sources/App/Kit.swift:Kit"
+  }
+ ],
+ "right": []
+}

@@ -1,0 +1,22 @@
+{
+ "issue": 3202,
+ "note": "PR #3202 (no issue; __tests__/rust-impl-in-fn-body.test.ts): `impl Trait for LocalType` inside fn host() records no trait, so the local struct has no implements edge (by name, crate:: path or super:: path).",
+ "wrong": [],
+ "right": [
+  {
+   "from": "host::ByName",
+   "kind": "implements",
+   "to": "src/lib.rs:Plain"
+  },
+  {
+   "from": "host::ByCratePath",
+   "kind": "implements",
+   "to": "src/m.rs:Deep"
+  },
+  {
+   "from": "host::BySuper",
+   "kind": "implements",
+   "to": "src/inner/mod.rs:Sup"
+  }
+ ]
+}
