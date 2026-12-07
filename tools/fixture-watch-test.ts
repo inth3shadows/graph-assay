@@ -222,7 +222,8 @@ check('the workflow: the previous commit is replayed with today\'s checkout; rer
   assert.match(wf, /for n in \$\(node tools\/fixture-watch\.ts issues --prev watch\/prev\.json --next watch\/next\.json --fixtures fixtures\/oracle-candidates\)/); // #82
   assert.doesNotMatch(wf, /A change is rerun on both commits before it counts/); // #82: errors are listed without a rerun
   assert.match(wf, /--summary-out watch\/full\.md/); // R2-5/R3-6: the report job's own uncapped summary
-  assert.equal(wf.match(/key: codegraph-build-\$\{\{ steps\.shas\.outputs\.(new|prev) \}\}-node\$\{\{ env\.NODE_VERSION \}\}-\$\{\{ hashFiles\('tools\/build-codegraph\.sh'\) \}\}/g)?.length, 2); // R3-2
+  assert.doesNotMatch(wf, /actions\/cache/i); // #202: builds are no longer cached (supersedes R3-2)
+  assert.match(wf, /set -o pipefail\n[\s\S]*NEW_JS=.*&& \[ -f "\$NEW_JS" \][\s\S]*PREV_JS=.*&& \[ -f "\$PREV_JS" \]/); // #202: failed build fails step
   assert.equal(wf.match(/node-version: \$\{\{ env\.NODE_VERSION \}\}/g)?.length, 2);
   assert.equal(wf.match(/(?:flips|issues) --prev watch\/prev\.json --next watch\/next\.json [^\n]*--fixtures fixtures\/oracle-candidates/g)?.length, 2); // R3-5: both reads of replay names are checked
   assert.equal(wf.match(/if \[ -f watch\/stored\.json \]; then args\+=\(--state watch\/stored\.json\); fi/g)?.length, 2); // R3-3

@@ -64,7 +64,7 @@ concurrency:
   cancel-in-progress: false
 env:
   UPSTREAM: colbymchenry/codegraph
-  # One Node version for setup-node and the build cache keys: a build made with another Node is never reused.
+  # Pinned Node version for setup-node.
   NODE_VERSION: '22.23.2'
 jobs:
   replay:
@@ -118,32 +118,23 @@ jobs:
           fi
           echo "new=$NEW prev=${prev:-none (baseline)} dry=$dry skip=$skip"
           { echo "new=$NEW"; echo "prev=$prev"; echo "dry=$dry"; echo "skip=$skip"; } >> "$GITHUB_OUTPUT"
-      - name: Cache the new build
-        if: steps.shas.outputs.skip == 'false'
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ steps.shas.outputs.new }}
-          # The build script's hash too: both commits are always built by the same script and Node.
-          key: codegraph-build-${{ steps.shas.outputs.new }}-node${{ env.NODE_VERSION }}-${{ hashFiles('tools/build-codegraph.sh') }}
-      - name: Cache the previous build
-        if: steps.shas.outputs.skip == 'false' && steps.shas.outputs.prev != ''
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ steps.shas.outputs.prev }}
-          key: codegraph-build-${{ steps.shas.outputs.prev }}-node${{ env.NODE_VERSION }}-${{ hashFiles('tools/build-codegraph.sh') }}
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
+      # code that ran unsandboxed after it (#199), and a later run would trust it (#202).
       - name: Build both commits, replay both, rerun the changes on both
         if: steps.shas.outputs.skip == 'false'
         env:
           NEW: ${{ steps.shas.outputs.new }}
           PREV: ${{ steps.shas.outputs.prev }}
         run: |
+          set -o pipefail
           replay() { node fixtures/replay.mts "$@" || true; } # exit 1 on an ERROR row; the rows still count
-          NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)
+          # each assignment fails the step on its own: a failed build must not pass an empty path to replay
+          NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$NEW_JS" ] || { echo "build of $NEW failed" >&2; exit 1; }
           replay "$NEW_JS" --json watch/next.json
           test -s watch/next.json
           if [ -n "$PREV" ]; then
             # The previous commit is replayed with this checkout too: both sides scored by the same code.
-            PREV_JS=$(tools/build-codegraph.sh "$PREV" ~/graph-assay-builds/"$PREV" | tail -1)
+            PREV_JS=$(tools/build-codegraph.sh "$PREV" ~/graph-assay-builds/"$PREV" | tail -1) && [ -f "$PREV_JS" ] || { echo "build of $PREV failed" >&2; exit 1; }
             replay "$PREV_JS" --json watch/prev.json
             test -s watch/prev.json
             # Written to a file first: a failing flips command must fail the step, not read as "no changes".
