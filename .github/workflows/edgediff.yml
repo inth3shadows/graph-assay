@@ -7,8 +7,7 @@
 # both builds within the run)
 # and says which changed call sites the oracle calls fixed, regressed, still wrong or unverified
 # (differential/scored-builds.ts, #191). A regression is the answer, not a failure; an incomplete comparison fails it.
-# Nothing is saved to a cache after upstream code has run: the `build` job builds and saves each commit on its own,
-# and the two diff jobs only restore (#200).
+# Nothing is saved to a cache after upstream code has run, and codegraph builds are not cached at all (#200).
 name: edgediff
 on:
   workflow_dispatch:
@@ -123,42 +122,8 @@ jobs:
           for s in "$OLD" "$NEW"; do [[ "$s" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full sha: $s" >&2; exit 1; }; done
           echo "old=$OLD" >> "$GITHUB_OUTPUT"
           echo "new=$NEW" >> "$GITHUB_OUTPUT"
-  # Each commit is built in its own job and its cache saved right after its own build step, so no other commit's code,
-  # and no index, has run while that directory was writable (#200). The jobs below only restore.
-  build:
-    needs: commits
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      matrix:
-        side: [old, new]
-    env:
-      CODEGRAPH_REPO: https://github.com/${{ needs.commits.outputs.repo }}.git
-      SHA: ${{ needs.commits.outputs[matrix.side] }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
-        with:
-          node-version: '22.23.2'
-      - name: Restore build
-        id: restore
-        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs[matrix.side] }}
-          key: codegraph-build-${{ needs.commits.outputs[matrix.side] }}-node22.23.2
-      - name: Build
-        if: steps.restore.outputs.cache-hit != 'true'
-        run: tools/build-codegraph.sh "$SHA" ~/graph-assay-builds/"$SHA"
-      - name: Save build
-        if: steps.restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs[matrix.side] }}
-          key: ${{ steps.restore.outputs.cache-primary-key }}
   edgediff:
-    needs: [commits, build]
+    needs: commits
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -170,30 +135,15 @@ jobs:
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: '22.23.2'
-      # Restore only: the build job saved each build before any other code ran (#200). Nothing in this job saves a cache.
-      - name: Restore old build
-        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.old }}
-          key: codegraph-build-${{ needs.commits.outputs.old }}-node22.23.2
-          fail-on-cache-miss: true
-      - name: Restore new build
-        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.new }}
-          key: codegraph-build-${{ needs.commits.outputs.new }}-node22.23.2
-          fail-on-cache-miss: true
-      - name: Locate both builds
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
+      # code that ran unsandboxed after it (#199), and a later run would trust it (#200).
+      - name: Build both commits
         env:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          for s in "$OLD" "$NEW"; do
-            d=~/graph-assay-builds/"$s"
-            [ "$(cat "$d/.built-sha" 2>/dev/null)" = "$s" ] && [ -f "$d/dist/bin/codegraph.js" ] || { echo "no finished build of $s in $d" >&2; exit 1; }
-          done
-          echo "OLD_JS=$HOME/graph-assay-builds/$OLD/dist/bin/codegraph.js" >> "$GITHUB_ENV"
-          echo "NEW_JS=$HOME/graph-assay-builds/$NEW/dist/bin/codegraph.js" >> "$GITHUB_ENV"
+          echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
+          echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
       - name: Diff
@@ -211,7 +161,7 @@ jobs:
             edgediff.json
           if-no-files-found: ignore
   scored:
-    needs: [commits, build]
+    needs: commits
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -243,30 +193,15 @@ jobs:
         with:
           path: ~/.local/share/graph-assay/tools
           key: ${{ steps.tools.outputs.cache-primary-key }}
-      # Restore only: the build job saved each build before any other code ran (#200). Nothing in this job saves a cache.
-      - name: Restore old build
-        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.old }}
-          key: codegraph-build-${{ needs.commits.outputs.old }}-node22.23.2
-          fail-on-cache-miss: true
-      - name: Restore new build
-        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.new }}
-          key: codegraph-build-${{ needs.commits.outputs.new }}-node22.23.2
-          fail-on-cache-miss: true
-      - name: Locate both builds
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
+      # code that ran unsandboxed after it (#199), and a later run would trust it (#200).
+      - name: Build both commits
         env:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          for s in "$OLD" "$NEW"; do
-            d=~/graph-assay-builds/"$s"
-            [ "$(cat "$d/.built-sha" 2>/dev/null)" = "$s" ] && [ -f "$d/dist/bin/codegraph.js" ] || { echo "no finished build of $s in $d" >&2; exit 1; }
-          done
-          echo "OLD_JS=$HOME/graph-assay-builds/$OLD/dist/bin/codegraph.js" >> "$GITHUB_ENV"
-          echo "NEW_JS=$HOME/graph-assay-builds/$NEW/dist/bin/codegraph.js" >> "$GITHUB_ENV"
+          echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
+          echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
       # One SCIP index per repo pin, shared by the two builds within this run (scored/scip). It is not kept across runs:

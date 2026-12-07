@@ -37,29 +37,28 @@ check('the edgediff workflow runs on a change to any file the build differ loads
   const missing = [...new Set([...importClosure(['differential/builds.ts']), ...scoredJob])].filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `edgediff.yml's path filter leaves out: ${missing.join(', ')}`);
 });
-check('the edgediff workflow saves no cache after code it did not build has run (#200)', () => {
-  // actions/cache saves in a post step, after every step of its job; only restore and save, in order, are allowed. A save
-  // may follow only its own job's single build of one commit, saving that commit's build dir; never an index, a diff or
-  // the oracle (differential/, oracle/), which run the builds under test unsandboxed on GitHub's runners (#199).
+check('the edgediff workflow caches nothing upstream code could have written (#200)', () => {
+  // Allow-list: the only cache is the oracle tools', restored and saved before any step that builds or runs a subject.
+  // Builds are not cached (a cached build could hold what unsandboxed code wrote after it, #199), plain actions/cache is
+  // out (it saves after every step of the job), and a save never runs on failure.
   const wf = fs.readFileSync(path.join(qa, '.github/workflows/edgediff.yml'), 'utf8');
   assert.doesNotMatch(wf, /uses: actions\/cache@/, 'plain actions/cache saves after the whole job');
   const jobs = wf.slice(wf.indexOf('\njobs:\n')).split(/\n(?= {2}[a-z][\w-]*:\n)/).slice(1);
   let saves = 0;
   for (const job of jobs) {
     const name = job.trim().split(':')[0];
-    let builds = 0; let ran = false;
+    let ran = false;
     for (const step of job.split(/\n(?= {6}- )/).slice(1)) {
-      if (/uses: actions\/cache\/save@/.test(step)) {
-        saves++;
-        assert.ok(!ran, `${name}: a cache save follows a step that runs differential/ or oracle/`);
-        if (builds) assert.ok(builds === 1 && /path: ~\/graph-assay-builds\/\$\{\{ needs\.commits\.outputs\[matrix\.side\] \}\}\n/.test(step),
-          `${name}: a cache save after a build must save that one build's own dir`);
+      const cache = /uses: actions\/cache\/(restore|save)@/.exec(step);
+      if (cache) {
+        assert.match(step, /\n {10}path: ~\/\.local\/share\/graph-assay\/tools\n/, `${name}: a cache of anything but the oracle tools`);
+        assert.ok(!ran, `${name}: a cache step after a step that runs code other than the tools install`);
+        if (cache[1] === 'save') { saves++; assert.doesNotMatch(step, /always\(\)|failure\(\)|cancelled\(\)/, `${name}: a save that can run after a failure`); }
       }
-      if (/run:[\s\S]*tools\/build-codegraph\.sh/.test(step)) builds++;
-      if (/run:[\s\S]*(differential|oracle)\//.test(step)) ran = true;
+      if (/(^ {6}- |\n {8})(run|uses):/.test(step) && !/run: tools\/setup-oracle-tools\.sh$/.test(step) && !/uses: actions\/(checkout|setup-node|setup-go|cache\/(restore|save))@/.test(step)) ran = true;
     }
   }
-  assert.ok(saves >= 2, `expected the build and oracle-tools saves, found ${saves}`);
+  assert.equal(saves, 1, 'expected exactly the oracle tools save');
 });
 for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow runs on a change to any file the replay or the watch tool loads`, () => {
   // Same hand list as edgediff's: a PR touching an unlisted import would skip the watch's dry run.
