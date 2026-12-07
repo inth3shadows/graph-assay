@@ -26,6 +26,9 @@ All notable changes to this project are recorded here. The format follows
   of them two shapes. Indexes nothing; exit 1 on a regression, 2 on an incomplete comparison or an error. Changed sites are grouped by
   triage shape, two examples each with the `oracle/site.ts` command (#191 step 2): on that pair the 80 regressions are
   3 shapes.
+- **Scored build diff in CI** (`differential/scored-builds.ts`, the edgediff workflow's `scored` job, #191 step 3): runs
+  the oracle on the dev repos with each build, one SCIP index per repo pin shared by both and cached across runs, and
+  posts the scored diff to the job summary. A regression passes the job; an incomplete comparison fails it.
 - **Fixtures for open codegraph call-edge issues and PRs, from anyone** (a triage of 142 open items): #750 (TypeScript, Java
   and Luau rows of the chained-factory tracking issue), #1258 (C++ operators called as `a + b` / `a[i]`), #3492 (a Drupal
   event subscriber's handler), and PRs #3199-#3203 (Swift and Rust). Each reads BROKEN on codegraph `main` (2571b3d1);

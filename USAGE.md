@@ -44,7 +44,8 @@ To see which changed edges are right, run the compiler comparison on the same pi
 each build, then `graph-assay scored <before> <after>`: it marks each changed call site fixed,
 regressed, still wrong or unverified (the compiler has no answer there), counts the ones that only moved,
 gained or lost a correct edge, and groups the regressions by shape, each with two examples and the command that
-explains one.
+explains one. `node differential/scored-builds.ts <before.js> <after.js> <repos dir> --out <dir>` does all of that
+for the dev projects in one command, and the build-diff workflow runs it too, as a second job.
 
 **Gate your own pull requests on the known bugs (for a tool's maintainers).** The repository's
 `action.yml` replays the whole fixture set on a pull request's build and on its merge base, and writes

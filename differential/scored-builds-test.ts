@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+// Hermetic checks for differential/scored-builds.ts: the refusals made before anything runs, the side manifests
+// scored.ts checks, and runBoth with a stand-in oracle runner (one build per side, one shared SCIP cache, a repo the
+// runner fails on making that side `failed` and the comparison incomplete).
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { plan, runBoth, sideManifest } from './scored-builds.ts';
+import { checkManifests, compareRuns, Refused } from './scored.ts';
+
+let n = 0;
+const check = (name, fn) => { fn(); n++; console.log(`ok    ${name}`); };
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-scored-builds-'));
+const row = (name, language = 'python', setup = '-') => ({ name, url: `https://example.invalid/${name}.git`, sha: 'a'.repeat(40), language, license: 'MIT', split: 'dev', category: 'x', setup, exclude: [] });
+const clone = (dir, name) => fs.mkdirSync(path.join(dir, name, '.git'), { recursive: true });
+
+try {
+  check('plan: a missing clone, an unknown language or setup, and an npm row without its lock are refused', () => {
+    const repos = path.join(tmp, 'repos'); for (const r of ['a', 'b', 'c', 'd']) clone(repos, r);
+    assert.deepEqual(plan([row('a'), row('b', 'go'), row('c', 'javascript')], repos).map((r) => r.lang), ['python', 'go', 'ts']);
+    assert.throws(() => plan([row('zz')], repos), (e) => e instanceof Refused && /no clone/.test(e.message));
+    assert.throws(() => plan([row('a', 'cobol')], repos), (e) => e instanceof Refused && /no oracle runner/.test(e.message));
+    assert.throws(() => plan([row('a', 'python', 'pip')], repos), (e) => e instanceof Refused && /unknown setup/.test(e.message));
+    const root = path.join(tmp, 'root'); fs.mkdirSync(path.join(root, 'docker'), { recursive: true });
+    assert.throws(() => plan([row('d', 'typescript', 'npm')], repos, root), (e) => e instanceof Refused && /docker\/d-package-lock.json/.test(e.message));
+    fs.writeFileSync(path.join(root, 'docker', 'd-package-lock.json'), '{}');
+    assert.equal(plan([row('d', 'typescript', 'npm')], repos, root)[0].lang, 'ts');
+  });
+
+  check('sideManifest: two sides from one checkout pass scored.ts\'s checks; a failed side says so', () => {
+    const rows = [row('a')];
+    const b = sideManifest(rows, 'complete', [], '/b/codegraph.js'); const h = sideManifest(rows, 'complete', [], '/h/codegraph.js');
+    assert.ok(Object.keys(b.files).includes('oracle/oracle.ts') && Object.keys(b.files).includes('lib/scip.ts'));
+    assert.ok(!Object.keys(b.files).some((f) => f.startsWith('lib/subjects/')));
+    assert.deepEqual(b.repos, [{ name: 'a', sha: 'a'.repeat(40) }]);
+    const said = checkManifests(b, h);
+    assert.match(said, /same SCIP tool versions, repo pins and oracle code/);
+    const f = sideManifest(rows, 'failed', ['a: run.sh exited 1'], '/h/codegraph.js');
+    assert.equal(f.status, 'failed'); assert.deepEqual(f.failures, ['a: run.sh exited 1']);
+    assert.equal('failures' in b, false);
+  });
+
+  check('runBoth: each side runs its own build into its own work dir with one SCIP cache; a failing repo makes the comparison incomplete', () => {
+    const repos = path.join(tmp, 'rb-repos'); for (const r of ['a', 'b']) clone(repos, r);
+    const builds = path.join(tmp, 'builds'); fs.mkdirSync(builds);
+    const oldJs = path.join(builds, 'old.js'); const newJs = path.join(builds, 'new.js'); fs.writeFileSync(oldJs, ''); fs.writeFileSync(newJs, '');
+    // Stand-in for oracle/run.sh: records its env, writes one forward site whose verdict depends on the build, and
+    // fails on repo b with the new build.
+    const stub = path.join(tmp, 'stub.sh');
+    fs.writeFileSync(stub, `#!/usr/bin/env bash
+set -eu
+w="$ORACLE_WORK/w-$1"; mkdir -p "$w"
+echo "$CODEGRAPH_BUILD $ORACLE_SCIP_CACHE \${ORACLE_MODE:-unset} $3" > "$w/env.txt"
+case "$CODEGRAPH_BUILD" in *new.js) k='wrong-target|calls|exact|method>method'; t='x.py:g:9';; *) k='ok|calls|exact|method>method'; t='x.py:f:3';; esac
+[ "$1" = b ] && [ "\${CODEGRAPH_BUILD##*/}" = new.js ] && exit 7
+printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","name":"f","key":"%s","target":"%s"}]}' "$k" "$t" > "$w/out.json"
+`);
+    const out = path.join(tmp, 'rb-out');
+    const prev = process.env.ORACLE_MODE; process.env.ORACLE_MODE = 'missing'; // a caller's oracle switch is never inherited
+    let times;
+    try { times = runBoth(oldJs, newJs, plan([row('a'), row('b', 'go')], repos), out, stub); } finally { if (prev === undefined) delete process.env.ORACLE_MODE; else process.env.ORACLE_MODE = prev; }
+    assert.deepEqual(Object.keys(times).sort(), ['base/a', 'base/b', 'head/a', 'head/b']);
+    const env = (side, r) => fs.readFileSync(path.join(out, side, 'work', `w-${r}`, 'env.txt'), 'utf8').trim().split(' ');
+    assert.deepEqual(env('base', 'a'), [oldJs, path.join(out, 'scip'), 'unset', 'python']);
+    assert.deepEqual(env('head', 'a'), [newJs, path.join(out, 'scip'), 'unset', 'python']);
+    assert.equal(env('head', 'b')[3], 'go');
+    const mb = JSON.parse(fs.readFileSync(path.join(out, 'base', 'manifest.json'), 'utf8'));
+    const mh = JSON.parse(fs.readFileSync(path.join(out, 'head', 'manifest.json'), 'utf8'));
+    assert.equal(mb.status, 'complete'); assert.equal(mh.status, 'failed');
+    assert.match(mh.failures.join(), /^b: stub\.sh exited 7 \(logs\/oracle-head-b\.log\)$/);
+    assert.ok(fs.existsSync(path.join(out, 'logs', 'oracle-head-b.log')));
+    const r = compareRuns(path.join(out, 'base'), path.join(out, 'head'));
+    assert.equal(r.dirs['w-a'].counts.forward.regressed, 1);
+    assert.ok(r.incomplete.some((x) => /status failed/.test(x)), r.incomplete.join('; '));
+    assert.ok(r.incomplete.some((x) => /w-b/.test(x)), r.incomplete.join('; '));
+  });
+} finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+console.log(`scored-builds-test: ${n} checks passed`);

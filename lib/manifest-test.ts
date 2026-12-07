@@ -9,6 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { SCORING_ENTRIES, importClosure, scorers } from './manifest.ts';
+import { oracleCode } from '../differential/scored.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let n = 0;
@@ -29,7 +30,10 @@ check('the edgediff workflow runs on a change to any file the build differ loads
   const block = /\n {2}pull_request:\n {4}paths:\n((?: {6}(?:- .*|#.*)\n)+)/.exec(wf);
   assert.ok(block, 'edgediff.yml has no pull_request paths block');
   const paths = new Set([...block[1].matchAll(/^ {6}- (\S+)$/gm)].map((m) => m[1]));
-  const missing = importClosure(['differential/builds.ts']).filter((f) => !paths.has(f));
+  // The scored job (#191) also runs the oracle (oracle/run.sh and what it runs, oracleCode()) and installs its tools.
+  const scoredJob = [...importClosure(['differential/scored-builds.ts']), ...oracleCode(),
+    'pins.env', 'tools/pins-args', 'tools/setup-oracle-tools.sh', 'docker/package.json', 'docker/package-lock.json', 'docker/ky-package-lock.json'];
+  const missing = [...new Set([...importClosure(['differential/builds.ts']), ...scoredJob])].filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `edgediff.yml's path filter leaves out: ${missing.join(', ')}`);
 });
 for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow runs on a change to any file the replay or the watch tool loads`, () => {
