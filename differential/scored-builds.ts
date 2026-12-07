@@ -58,7 +58,9 @@ function run(cmd: string, argv: string[], log: string, opts: { cwd?: string; env
 }
 
 /** `script` is the oracle runner (tests pass a stand-in); every other step is the same. */
-export function runBoth(oldBuild: string, newBuild: string, rows, out: string, script = 'oracle/run.sh', scipCache = path.join(out, 'scip')) {
+export function runBoth(oldBuild: string, newBuild: string, rows, outArg: string, script = 'oracle/run.sh', scipCache = path.join(outArg, 'scip')) {
+  // Every path the runner gets is absolute: oracle/run.sh changes directory, and runs from qa, not the caller's dir.
+  const out = path.resolve(outArg);
   for (const d of ['logs', 'base/work', 'head/work']) fs.mkdirSync(path.join(out, d), { recursive: true });
   fs.mkdirSync(scipCache, { recursive: true });
   const env: Record<string, string> = { ...process.env as Record<string, string>, ORACLE_SCIP_CACHE: path.resolve(scipCache), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
@@ -73,7 +75,7 @@ export function runBoth(oldBuild: string, newBuild: string, rows, out: string, s
     const failures = [];
     for (const r of rows) {
       const t0 = Date.now();
-      const status = run('bash', [script, r.name, r.dir, r.lang], path.join(out, 'logs', `oracle-${side}-${r.name}.log`),
+      const status = run('bash', [path.resolve(qa, script), r.name, path.resolve(r.dir), r.lang], path.join(out, 'logs', `oracle-${side}-${r.name}.log`),
         { env: { ...env, CODEGRAPH_BUILD: path.resolve(build), ORACLE_WORK: path.join(out, side, 'work'), ORACLE_EXCLUDE: r.exclude.join(',') } });
       times[`${side}/${r.name}`] = Math.round((Date.now() - t0) / 1000);
       if (status !== 0) failures.push(`${r.name}: ${path.basename(script)} exited ${status} (logs/oracle-${side}-${r.name}.log)`);
@@ -89,7 +91,7 @@ if (isMain(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
     const opt = (k: string, d: string | null = null) => { const i = args.indexOf(k); if (i < 0) return d; const v = args[i + 1]; if (v === undefined || v.startsWith('--')) throw new Refused(`${k} needs a value`); args.splice(i, 2); return v; };
-    const out = opt('--out'); const corpus = opt('--corpus', CORPUS); const split = opt('--split', 'dev');
+    const outArg = opt('--out'); const out = outArg && path.resolve(outArg); const corpus = opt('--corpus', CORPUS); const split = opt('--split', 'dev');
     const md = opt('--md'); const json = opt('--json'); const showArg = opt('--show'); const scipCache = opt('--scip-cache');
     const show = showArg === null ? 20 : Number(showArg);
     if (args.length !== 3 || args.some((a) => a.startsWith('--')) || !out || !Number.isInteger(show) || show < 0) throw new Refused(usage);
@@ -99,6 +101,8 @@ if (isMain(import.meta.url)) {
     const rows = plan(readRepos(corpus, split), reposDir);
     if (!rows.length) throw new Refused(`${corpus} has no ${split} rows`);
     const times = runBoth(oldBuild, newBuild, rows, out, 'oracle/run.sh', scipCache ?? undefined);
+    // name every failed oracle run first: when all failed, compareRuns refuses with nothing to compare
+    for (const side of ['base', 'head']) for (const f of JSON.parse(fs.readFileSync(path.join(out, side, 'manifest.json'), 'utf8')).failures ?? []) console.error(`scored-builds: ${side}: ${f}`);
     const r = compareRuns(path.join(out, 'base'), path.join(out, 'head'));
     const total = Object.values<number>(times).reduce((a, b) => a + b, 0);
     const text = `${markdown(r, show)}\nOracle wall time: ${total}s over ${rows.length} repos and two builds (${Object.entries(times).map(([k, v]) => `${k} ${v}s`).join(', ')}).\n`;

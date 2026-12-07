@@ -50,6 +50,7 @@ try {
     const stub = path.join(tmp, 'stub.sh');
     fs.writeFileSync(stub, `#!/usr/bin/env bash
 set -eu
+cd "$2" # as oracle/run.sh changes directory: a relative ORACLE_WORK or cache would land in the wrong place
 w="$ORACLE_WORK/w-$1"; mkdir -p "$w"
 echo "$CODEGRAPH_BUILD $ORACLE_SCIP_CACHE \${ORACLE_MODE:-unset} $3" > "$w/env.txt"
 case "$CODEGRAPH_BUILD" in *new.js) k='wrong-target|calls|exact|method>method'; t='x.py:g:9';; *) k='ok|calls|exact|method>method'; t='x.py:f:3';; esac
@@ -59,7 +60,11 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     const out = path.join(tmp, 'rb-out');
     const prev = process.env.ORACLE_MODE; process.env.ORACLE_MODE = 'missing'; // a caller's oracle switch is never inherited
     let times;
-    try { times = runBoth(oldJs, newJs, plan([row('a'), row('b', 'go')], repos), out, stub); } finally { if (prev === undefined) delete process.env.ORACLE_MODE; else process.env.ORACLE_MODE = prev; }
+    // --out as CI passes it: a bare name, relative to the caller's working directory
+    const cwd = process.cwd(); process.chdir(tmp);
+    try { times = runBoth(oldJs, newJs, plan([row('a'), row('b', 'go')], repos), path.basename(out), stub); } finally {
+      process.chdir(cwd); if (prev === undefined) delete process.env.ORACLE_MODE; else process.env.ORACLE_MODE = prev;
+    }
     assert.deepEqual(Object.keys(times).sort(), ['base/a', 'base/b', 'head/a', 'head/b']);
     const env = (side, r) => fs.readFileSync(path.join(out, side, 'work', `w-${r}`, 'env.txt'), 'utf8').trim().split(' ');
     assert.deepEqual(env('base', 'a'), [oldJs, path.join(out, 'scip'), 'unset', 'python']);
