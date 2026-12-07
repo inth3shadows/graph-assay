@@ -1,1 +1,0 @@
-{"issue": 3491, "note": "a PHP call on an interface-typed receiver stops at the interface method; the implementing class's method gets no caller (PR #3585 adds a synthesized interface-impl calls edge from the interface method to each implementation)", "wrong": [], "right": [{"from": "NotifierInterface::send", "kind": "calls", "to": "notifier.php:EmailNotifier::send"}]}
