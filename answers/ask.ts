@@ -150,13 +150,13 @@ for (const repo of repos) {
       a.rows = a.items.length; a.truncated = (j.results_omitted ?? 0) > 0;
     } else if (tool === 'code-graph-rag') {
       let r; let list = [];
-      for (const nm of names) { r = call(['graph', 'resolve', nm, '--repo-path', '.']); try { list = JSON.parse(r.out); } catch { list = []; } if (list.length) break; }
+      for (const nm of names) { r = call(['graph', 'resolve', nm, '--repo-path', dir]); try { list = JSON.parse(r.out); } catch { list = []; } if (list.length) break; }
       if (!list.length) { a.error = `not found (status ${r.status})`; return a; }
       a.ambiguous = list.length > 1;
       const fnRows = list.filter((x) => x.label === 'Function' || x.label === 'Method');
       const c = pick(fnRows.length ? fnRows : list, (x: any) => x.path, (x: any) => x.start_line, q);
       a.target = qnToId.get(c.qualified_name) ?? null;
-      r = call(['graph', dirn, c.qualified_name, '--repo-path', '.']);
+      r = call(['graph', dirn, c.qualified_name, '--repo-path', dir]);
       let rows; try { rows = JSON.parse(r.out); } catch { a.error = `status ${r.status}: unparsed`; return a; }
       a.rows = rows.length;
       // one row per call site: the distinct definitions are the answer

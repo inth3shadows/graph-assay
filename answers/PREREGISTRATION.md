@@ -57,6 +57,16 @@ these files from the dev run `dev4-ca5d6aa`'s SCIP indexes and code-graph-rag sn
 behaviour change from the spike: `answers/index.ts` removes the tools' config files before indexing (SPEC §11);
 no dev repository holds one.
 
+## Deviations
+- **2026-12-07, `answers/ask.ts`, code-graph-rag only.** The frozen file asked code-graph-rag with
+  `graph resolve <name> --repo-path .` and `graph callers|callees <qualified name> --repo-path .`. The adapter runs
+  the CLI from the sandbox's HOME, and code-graph-rag 0.7.180 (the held-out image's; the dev spike used 0.5.0) resolves
+  `.` there, so all 140 held-out questions failed with `No project is indexed for <scratch>/<repo>/home ... Indexed
+  projects: repo__<hash>` (status 3) and no answer was returned. Both calls now pass the repository's own path, the
+  directory `answers/index.ts` indexed. Nothing else changed; the fix depends on no answer (none existed), the sample
+  (`sample.json` sha256 `7f8176d980608eaece444f6046433c11547171567c79a89d9ae506314ae7a889`) is unchanged, and only
+  code-graph-rag is asked again. ask.ts before: `e4ddd42842383c5ab76fa9d755bcbf13346cd8be4b59e35cb3d80001bf9bf1b6`.
+
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
 
@@ -64,5 +74,5 @@ no dev repository holds one.
 c2175511be7b1c99db3b39533a7565948aebcdeaf5e21b713a3dcf44f800a88c  answers/oracle-dump.ts
 1a142ea9fa018845915733a2d5ff90ca8c6ce2c1bb42dd40c158a1b91f32373d  answers/pairs-full.ts
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts
-e4ddd42842383c5ab76fa9d755bcbf13346cd8be4b59e35cb3d80001bf9bf1b6  answers/ask.ts
+9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
 3ca9d4afd21425087cf31893b8f9f63c81b0b8408db5e343ca76e5f8aa26ab9a  answers/package.json

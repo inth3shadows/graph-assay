@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Answer track: code-graph-rag questions** (`answers/ask.ts`, a logged deviation in `answers/PREREGISTRATION.md`):
+  code-graph-rag 0.7.180 resolved `--repo-path .` against the sandbox's HOME, so every held-out question failed with
+  "No project is indexed"; both calls now pass the indexed repository's path. Only code-graph-rag is asked again.
+
+### Fixed
 - **Go 1.27.2 for scip-go and module downloads** (`pins.env` `GO_IMAGE`, was 1.25.4): corpus v4's held-out urfave-cli
   requires go >= 1.26, and the image runs with `GOTOOLCHAIN=local`, so the first v4 held-out attempt stopped at its
   module download, before any tool or oracle ran. mux (the dev Go repository) gives the same oracle output and
