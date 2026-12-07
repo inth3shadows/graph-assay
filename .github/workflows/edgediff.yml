@@ -6,6 +6,7 @@
 # The `scored` job runs the compiler oracle on the same repos with each build (one SCIP index per repo pin, cached)
 # and says which changed call sites the oracle calls fixed, regressed, still wrong or unverified
 # (differential/scored-builds.ts, #191). A regression is the answer, not a failure; an incomplete comparison fails it.
+# Nothing is saved to a cache after upstream code has run.
 name: edgediff
 on:
   workflow_dispatch:
@@ -56,6 +57,9 @@ on:
       - lib/scip.ts
       - lib/spec.ts
       - lib/subjects/index.ts
+      - lib/subjects/code-graph-rag.ts
+      - lib/subjects/code-review-graph.ts
+      - lib/subjects/codebase-memory-mcp.ts
       - lib/subjects/names.ts
       - oracle/braces.ts
       - oracle/context.ts
@@ -180,20 +184,30 @@ jobs:
         with:
           go-version: '1.27.2'
           cache: false
-      - name: Cache oracle tools
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+      # The oracle tools are restored, installed and saved before any upstream code runs: the build below runs a
+      # codegraph commit's npm scripts unsandboxed, so nothing is saved to a cache after it (review C1).
+      - name: Restore oracle tools
+        id: tools
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
         with:
           path: ~/.local/share/graph-assay/tools
-          key: oracle-tools-${{ hashFiles('pins.env', 'docker/package.json', 'docker/package-lock.json', 'tools/setup-oracle-tools.sh') }}-go1.27.2-node22.23.2
+          key: oracle-tools-${{ hashFiles('pins.env', 'tools/pins-args', 'docker/package.json', 'docker/package-lock.json', 'tools/setup-oracle-tools.sh') }}-go1.27.2-node22.23.2
       - name: Install oracle tools
         run: tools/setup-oracle-tools.sh
-      - name: Cache old build
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+      - name: Save oracle tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/.local/share/graph-assay/tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      # Restore only: the edgediff job saves them (review C1).
+      - name: Restore old build
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
         with:
           path: ~/graph-assay-builds/${{ needs.commits.outputs.old }}
           key: codegraph-build-${{ needs.commits.outputs.old }}-node22.23.2
-      - name: Cache new build
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+      - name: Restore new build
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
         with:
           path: ~/graph-assay-builds/${{ needs.commits.outputs.new }}
           key: codegraph-build-${{ needs.commits.outputs.new }}-node22.23.2
@@ -206,22 +220,19 @@ jobs:
           echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
-      # One SCIP index per repo pin, shared by both builds. oracle/run.sh keys each index by the repo's commit and the
-      # SCIP tools; this key adds the oracle code, so an index made by other oracle code is never restored.
-      - name: Cache SCIP indexes
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-scip
-          key: scip-${{ hashFiles('corpus/v1.txt', 'pins.env', 'docker/*-package-lock.json', 'oracle/**', 'lib/config.ts', 'lib/scip.ts', 'lib/snapshot.ts', 'lib/spec.ts') }}
+      # One SCIP index per repo pin, shared by the two builds within this run (scored/scip). It is not kept across runs:
+      # the codegraph index runs unsandboxed in the same job and could write there (review C1); a cold index costs
+      # about a minute for the five dev repos.
       - name: Scored diff
         run: |
           set +e
-          node differential/scored-builds.ts "$OLD_JS" "$NEW_JS" ~/graph-assay-repos --out scored --scip-cache ~/graph-assay-scip --md scored.md --json scored.json
+          node differential/scored-builds.ts "$OLD_JS" "$NEW_JS" ~/graph-assay-repos --out scored --md scored.md --json scored.json
           status=$?
           set -e
           [ -f scored.md ] && cat scored.md >> "$GITHUB_STEP_SUMMARY"
-          # 1 (some regression) is the answer, not a failure; 2 (incomplete, refused or an error) fails the job
-          [ "$status" -le 1 ]
+          # 1 (some regression) is the answer, not a failure; 2 (incomplete, refused or an error) fails the job. A 0 or 1
+          # without a report is Node failing before the script ran (an import error exits 1): a failure too (review C2).
+          if [ "$status" -gt 1 ] || [ ! -f scored.md ]; then echo "scored-builds: exit $status, report ${PWD}/scored.md $([ -f scored.md ] && echo present || echo missing)" >&2; exit 1; fi
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         if: always()
         with:

@@ -6,7 +6,7 @@
 //          [--corpus corpus/v1.txt] [--split dev] [--scip-cache dir] [--md out] [--json out] [--show N]
 //   <repos dir>: the corpus clones, as `node differential/builds.ts --fetch <repos dir>` makes them (one dir per name).
 //   --out: a new or empty dir; it gets base/ and head/ (each a results dir: work/ and manifest.json), scip/ (the SCIP
-//   cache both builds share, unless --scip-cache names a lasting one, as CI's cache does), logs/ (one log per oracle run)
+//   cache both builds share, unless --scip-cache names a lasting one), logs/ (one log per oracle run)
 //   and times.json (seconds per side and repo).
 // Each repo runs oracle/run.sh once per build (CODEGRAPH_BUILD), with one SCIP cache for both: run.sh keys the index by
 // the repo's commit and the SCIP tools, so the second build indexes codegraph only. npm rows are set up first from
@@ -28,15 +28,22 @@ const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const LANG = { python: 'python', go: 'go', typescript: 'ts', javascript: 'ts' };
 export const lockOf = (name: string, root = qa) => path.join(root, 'docker', `${name}-package-lock.json`);
 // Oracle switches never inherited from the caller: each could change the verdicts or select a stale snapshot (tools/repro.ts).
-const DROP = ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT'];
+// ORACLE_SUBJECT_FAILED is set by run.sh itself; one left in the caller's shell would mark every run failed.
+export const DROP = ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED'];
+/** One oracle run's limit: a hung index is a failed repo, not a cancelled job with no report. */
+export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
+const gitHead = (dir: string) => spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout?.trim() ?? '';
 
-/** The rows to run, with their clone dirs; refuses a missing clone, a language the oracle has no runner for here,
- * and an npm row without its lock, before anything runs. */
-export function plan(repos, reposDir: string, root = qa) {
+/** The rows to run, with their clone dirs; refuses a missing clone, a clone not at its pin (the manifest records the
+ * pin, so it must be what is indexed), a language the oracle has no runner for here, and an npm row without its lock,
+ * before anything runs. */
+export function plan(repos, reposDir: string, root = qa, headOf = gitHead) {
   return repos.map((r) => {
     const dir = path.join(reposDir, r.name);
     if (!fs.existsSync(path.join(dir, '.git'))) throw new Refused(`${r.name}: no clone at ${dir} (node differential/builds.ts --fetch ${reposDir})`);
-    const lang = LANG[r.language];
+    const head = headOf(dir);
+    if (head !== r.sha) throw new Refused(`${r.name}: clone at ${dir} is at ${head || 'no commit'}, not its pin ${r.sha} (node differential/builds.ts --fetch ${reposDir})`);
+    const lang = Object.hasOwn(LANG, r.language) ? LANG[r.language] : undefined;
     if (!lang) throw new Refused(`${r.name}: language ${r.language} has no oracle runner here`);
     if (r.setup === 'npm' && !fs.existsSync(lockOf(r.name, root))) throw new Refused(`${r.name}: setup npm needs ${path.relative(root, lockOf(r.name, root))}`);
     if (r.setup !== '-' && r.setup !== 'npm' && r.setup !== undefined) throw new Refused(`${r.name}: unknown setup ${r.setup}`);
@@ -52,9 +59,18 @@ export function sideManifest(rows, status: string, failures: string[], build: st
     files: Object.fromEntries([...oracleCode(root)].sort().map((f) => [f, sha256(path.join(root, f))])) };
 }
 
-function run(cmd: string, argv: string[], log: string, opts: { cwd?: string; env?: Record<string, string> } = {}) {
+/** Runs one step into its log; returns null on success, else why it failed (exit code, signal or spawn error), also
+ * appended to the log. */
+export function run(cmd: string, argv: string[], log: string, opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}) {
   const fd = fs.openSync(log, 'w');
-  try { return spawnSync(cmd, argv, { cwd: opts.cwd ?? qa, env: opts.env, stdio: ['ignore', fd, fd] }).status; } finally { fs.closeSync(fd); }
+  try {
+    const r = spawnSync(cmd, argv, { cwd: opts.cwd ?? qa, env: opts.env, stdio: ['ignore', fd, fd], timeout: opts.timeout, killSignal: 'SIGKILL' });
+    const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+    const why = code === 'ETIMEDOUT' ? `timed out after ${opts.timeout / 1000}s` : r.error ? `failed to run (${code ?? r.error.message})`
+      : r.signal ? `killed by ${r.signal}` : r.status !== 0 ? `exited ${r.status}` : null;
+    if (why) fs.writeSync(fd, `\nscored-builds: ${path.basename(cmd)} ${why}\n`);
+    return why;
+  } finally { fs.closeSync(fd); }
 }
 
 /** `script` is the oracle runner (tests pass a stand-in); every other step is the same. */
@@ -65,24 +81,34 @@ export function runBoth(oldBuild: string, newBuild: string, rows, outArg: string
   fs.mkdirSync(scipCache, { recursive: true });
   const env: Record<string, string> = { ...process.env as Record<string, string>, ORACLE_SCIP_CACHE: path.resolve(scipCache), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
   for (const k of DROP) delete env[k];
-  for (const r of rows.filter((x) => x.setup === 'npm')) {
-    fs.copyFileSync(lockOf(r.name), path.join(r.dir, 'package-lock.json'));
-    const status = run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], path.join(out, 'logs', `setup-${r.name}.log`), { cwd: r.dir, env });
-    if (status !== 0) throw new Error(`${r.name}: npm ci failed (logs/setup-${r.name}.log)`);
-  }
+  // npm rows: run.sh borrows the clone's node_modules. What this adds to the clone (the lock, node_modules) is removed
+  // at the end, so the shared --fetch clone is left as it was for builds.ts.
+  const added: string[] = [];
+  try {
+    for (const r of rows.filter((x) => x.setup === 'npm')) {
+      for (const f of ['package-lock.json', 'node_modules']) if (!fs.existsSync(path.join(r.dir, f))) added.push(path.join(r.dir, f));
+      fs.copyFileSync(lockOf(r.name), path.join(r.dir, 'package-lock.json'));
+      const why = run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], path.join(out, 'logs', `setup-${r.name}.log`), { cwd: r.dir, env, timeout: RUN_TIMEOUT_MS });
+      if (why) throw new Error(`${r.name}: npm ci ${why} (logs/setup-${r.name}.log)`);
+    }
+    return oracleBoth(oldBuild, newBuild, rows, out, script, env);
+  } finally { for (const f of added) fs.rmSync(f, { recursive: true, force: true }); }
+}
+
+function oracleBoth(oldBuild: string, newBuild: string, rows, out: string, script: string, env: Record<string, string>) {
   const times = {};
   for (const [side, build] of [['base', oldBuild], ['head', newBuild]] as const) {
     const failures = [];
     for (const r of rows) {
       const t0 = Date.now();
-      const status = run('bash', [path.resolve(qa, script), r.name, path.resolve(r.dir), r.lang], path.join(out, 'logs', `oracle-${side}-${r.name}.log`),
-        { env: { ...env, CODEGRAPH_BUILD: path.resolve(build), ORACLE_WORK: path.join(out, side, 'work'), ORACLE_EXCLUDE: r.exclude.join(',') } });
+      const why = run('bash', [path.resolve(qa, script), r.name, path.resolve(r.dir), r.lang], path.join(out, 'logs', `oracle-${side}-${r.name}.log`),
+        { env: { ...env, CODEGRAPH_BUILD: path.resolve(build), ORACLE_WORK: path.join(out, side, 'work'), ORACLE_EXCLUDE: r.exclude.join(',') }, timeout: RUN_TIMEOUT_MS });
       times[`${side}/${r.name}`] = Math.round((Date.now() - t0) / 1000);
-      if (status !== 0) failures.push(`${r.name}: ${path.basename(script)} exited ${status} (logs/oracle-${side}-${r.name}.log)`);
+      fs.writeFileSync(path.join(out, 'times.json'), JSON.stringify(times, null, 1));
+      if (why) failures.push(`${r.name}: ${path.basename(script)} ${why} (logs/oracle-${side}-${r.name}.log)`);
     }
     fs.writeFileSync(path.join(out, side, 'manifest.json'), JSON.stringify(sideManifest(rows, failures.length ? 'failed' : 'complete', failures, path.resolve(build)), null, 1));
   }
-  fs.writeFileSync(path.join(out, 'times.json'), JSON.stringify(times, null, 1));
   return times;
 }
 

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { plan, runBoth, sideManifest } from './scored-builds.ts';
+import { DROP, plan, run, runBoth, sideManifest } from './scored-builds.ts';
 import { checkManifests, compareRuns, Refused } from './scored.ts';
 
 let n = 0;
@@ -14,18 +14,24 @@ const check = (name, fn) => { fn(); n++; console.log(`ok    ${name}`); };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-scored-builds-'));
 const row = (name, language = 'python', setup = '-') => ({ name, url: `https://example.invalid/${name}.git`, sha: 'a'.repeat(40), language, license: 'MIT', split: 'dev', category: 'x', setup, exclude: [] });
 const clone = (dir, name) => fs.mkdirSync(path.join(dir, name, '.git'), { recursive: true });
+const atPin = () => 'a'.repeat(40); // every fake clone is at its row's pin
 
 try {
   check('plan: a missing clone, an unknown language or setup, and an npm row without its lock are refused', () => {
     const repos = path.join(tmp, 'repos'); for (const r of ['a', 'b', 'c', 'd']) clone(repos, r);
-    assert.deepEqual(plan([row('a'), row('b', 'go'), row('c', 'javascript')], repos).map((r) => r.lang), ['python', 'go', 'ts']);
-    assert.throws(() => plan([row('zz')], repos), (e) => e instanceof Refused && /no clone/.test(e.message));
-    assert.throws(() => plan([row('a', 'cobol')], repos), (e) => e instanceof Refused && /no oracle runner/.test(e.message));
-    assert.throws(() => plan([row('a', 'python', 'pip')], repos), (e) => e instanceof Refused && /unknown setup/.test(e.message));
+    assert.deepEqual(plan([row('a'), row('b', 'go'), row('c', 'javascript')], repos, undefined, atPin).map((r) => r.lang), ['python', 'go', 'ts']);
+    assert.throws(() => plan([row('zz')], repos, undefined, atPin), (e) => e instanceof Refused && /no clone/.test(e.message));
+    assert.throws(() => plan([row('a', 'cobol')], repos, undefined, atPin), (e) => e instanceof Refused && /no oracle runner/.test(e.message));
+    // review C10: a name every object inherits is no language
+    assert.throws(() => plan([row('a', 'constructor')], repos, undefined, atPin), (e) => e instanceof Refused && /no oracle runner/.test(e.message));
+    // review C3: the manifest records the pin, so a clone elsewhere is refused, not indexed
+    assert.throws(() => plan([row('a')], repos, undefined, () => 'b'.repeat(40)), (e) => e instanceof Refused && new RegExp(`at ${'b'.repeat(40)}, not its pin`).test(e.message));
+    assert.throws(() => plan([row('a')], repos, undefined, () => ''), (e) => e instanceof Refused && /at no commit/.test(e.message));
+    assert.throws(() => plan([row('a', 'python', 'pip')], repos, undefined, atPin), (e) => e instanceof Refused && /unknown setup/.test(e.message));
     const root = path.join(tmp, 'root'); fs.mkdirSync(path.join(root, 'docker'), { recursive: true });
-    assert.throws(() => plan([row('d', 'typescript', 'npm')], repos, root), (e) => e instanceof Refused && /docker\/d-package-lock.json/.test(e.message));
+    assert.throws(() => plan([row('d', 'typescript', 'npm')], repos, root, atPin), (e) => e instanceof Refused && /docker\/d-package-lock.json/.test(e.message));
     fs.writeFileSync(path.join(root, 'docker', 'd-package-lock.json'), '{}');
-    assert.equal(plan([row('d', 'typescript', 'npm')], repos, root)[0].lang, 'ts');
+    assert.equal(plan([row('d', 'typescript', 'npm')], repos, root, atPin)[0].lang, 'ts');
   });
 
   check('sideManifest: two sides from one checkout pass scored.ts\'s checks; a failed side says so', () => {
@@ -62,7 +68,7 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     let times;
     // --out as CI passes it: a bare name, relative to the caller's working directory
     const cwd = process.cwd(); process.chdir(tmp);
-    try { times = runBoth(oldJs, newJs, plan([row('a'), row('b', 'go')], repos), path.basename(out), stub); } finally {
+    try { times = runBoth(oldJs, newJs, plan([row('a'), row('b', 'go')], repos, undefined, atPin), path.basename(out), stub); } finally {
       process.chdir(cwd); if (prev === undefined) delete process.env.ORACLE_MODE; else process.env.ORACLE_MODE = prev;
     }
     assert.deepEqual(Object.keys(times).sort(), ['base/a', 'base/b', 'head/a', 'head/b']);
@@ -79,6 +85,27 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     assert.equal(r.dirs['w-a'].counts.forward.regressed, 1);
     assert.ok(r.incomplete.some((x) => /status failed/.test(x)), r.incomplete.join('; '));
     assert.ok(r.incomplete.some((x) => /w-b/.test(x)), r.incomplete.join('; '));
+  });
+  check('review C6-C9: run() names a spawn error, a signal and a timeout; npm leftovers are removed; no inherited failure switch', () => {
+    const log = path.join(tmp, 'run.log');
+    assert.equal(run('true', [], log), null);
+    assert.equal(run('bash', ['-c', 'exit 3'], log), 'exited 3');
+    assert.match(fs.readFileSync(log, 'utf8'), /scored-builds: bash exited 3/);
+    assert.equal(run('/nonexistent/npm', [], log), 'failed to run (ENOENT)');
+    assert.equal(run('bash', ['-c', 'kill -TERM $$'], log), 'killed by SIGTERM');
+    assert.equal(run('sleep', ['5'], log, { timeout: 200 }), 'timed out after 0.2s');
+    assert.ok(DROP.includes('ORACLE_SUBJECT_FAILED'));
+    // an npm row with a stand-in npm: the lock and node_modules it adds to the shared clone are gone afterwards,
+    // a file the clone already had stays
+    const repos = path.join(tmp, 'npm-repos'); clone(repos, 'ky'); fs.writeFileSync(path.join(repos, 'ky', 'kept.txt'), 'x');
+    const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'npm'), '#!/usr/bin/env bash\nmkdir -p node_modules/x\n', { mode: 0o755 });
+    const stub = path.join(tmp, 'ok.sh'); fs.writeFileSync(stub, '#!/usr/bin/env bash\n[ -z "${ORACLE_SUBJECT_FAILED:-}" ] || exit 8\n[ -d "$2/node_modules/x" ] || exit 9\nmkdir -p "$ORACLE_WORK/w-$1"\n');
+    const js = path.join(tmp, 'b.js'); fs.writeFileSync(js, '');
+    const prev = process.env.PATH; process.env.PATH = `${bin}:${prev}`;
+    process.env.ORACLE_SUBJECT_FAILED = '1';
+    try { runBoth(js, js, plan([row('ky', 'typescript', 'npm')], repos, undefined, atPin), path.join(tmp, 'npm-out'), stub); } finally { process.env.PATH = prev; delete process.env.ORACLE_SUBJECT_FAILED; }
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, 'npm-out', 'base', 'manifest.json'), 'utf8')).status, 'complete');
+    assert.deepEqual(fs.readdirSync(path.join(repos, 'ky')).sort(), ['.git', 'kept.txt']);
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`scored-builds-test: ${n} checks passed`);

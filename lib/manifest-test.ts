@@ -31,7 +31,8 @@ check('the edgediff workflow runs on a change to any file the build differ loads
   assert.ok(block, 'edgediff.yml has no pull_request paths block');
   const paths = new Set([...block[1].matchAll(/^ {6}- (\S+)$/gm)].map((m) => m[1]));
   // The scored job (#191) also runs the oracle (oracle/run.sh and what it runs, oracleCode()) and installs its tools.
-  const scoredJob = [...importClosure(['differential/scored-builds.ts']), ...oracleCode(),
+  // run.sh runs lib/subjects/index.ts, which oracleCode() leaves out (adapters are hashed apart); review C4.
+  const scoredJob = [...importClosure(['differential/scored-builds.ts', 'lib/subjects/index.ts']), ...oracleCode(),
     'pins.env', 'tools/pins-args', 'tools/setup-oracle-tools.sh', 'docker/package.json', 'docker/package-lock.json', 'docker/ky-package-lock.json'];
   const missing = [...new Set([...importClosure(['differential/builds.ts']), ...scoredJob])].filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `edgediff.yml's path filter leaves out: ${missing.join(', ')}`);
