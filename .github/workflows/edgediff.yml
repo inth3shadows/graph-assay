@@ -142,8 +142,11 @@ jobs:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
-          echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
+          # each assignment fails the step on its own: inside echo "$(...)" a failed build would leave an empty path
+          old_js=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1) && [ -f "$old_js" ] || { echo "build of $OLD failed" >&2; exit 1; }
+          new_js=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$new_js" ] || { echo "build of $NEW failed" >&2; exit 1; }
+          echo "OLD_JS=$old_js" >> "$GITHUB_ENV"
+          echo "NEW_JS=$new_js" >> "$GITHUB_ENV"
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
       - name: Diff
@@ -200,8 +203,11 @@ jobs:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
-          echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
+          # each assignment fails the step on its own: inside echo "$(...)" a failed build would leave an empty path
+          old_js=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1) && [ -f "$old_js" ] || { echo "build of $OLD failed" >&2; exit 1; }
+          new_js=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$new_js" ] || { echo "build of $NEW failed" >&2; exit 1; }
+          echo "OLD_JS=$old_js" >> "$GITHUB_ENV"
+          echo "NEW_JS=$new_js" >> "$GITHUB_ENV"
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
       # One SCIP index per repo pin, shared by the two builds within this run (scored/scip). It is not kept across runs:

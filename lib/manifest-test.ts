@@ -43,19 +43,31 @@ check('the edgediff workflow caches nothing upstream code could have written (#2
   // out (it saves after every step of the job), and a save never runs on failure.
   const wf = fs.readFileSync(path.join(qa, '.github/workflows/edgediff.yml'), 'utf8');
   assert.doesNotMatch(wf, /uses: actions\/cache@/, 'plain actions/cache saves after the whole job');
+  // any other cache action (quoted, third-party) is out too: only actions/cache/restore and /save, checked below
+  for (const m of wf.matchAll(/uses:\s*["']?([^\s"']*cache[^\s"']*)/gi)) assert.match(m[1], /^actions\/cache\/(restore|save)@[0-9a-f]{40}$/, `cache action ${m[1]}`);
+  // the tools cache: restored by the pins' hash (no restore-keys), saved under the key the restore computed
+  assert.doesNotMatch(wf, /restore-keys:/, 'restore-keys can restore another key\'s tools');
   const jobs = wf.slice(wf.indexOf('\njobs:\n')).split(/\n(?= {2}[a-z][\w-]*:\n)/).slice(1);
   let saves = 0;
   for (const job of jobs) {
     const name = job.trim().split(':')[0];
     let ran = false;
-    for (const step of job.split(/\n(?= {6}- )/).slice(1)) {
+    const steps = job.split(/\n(?= {6}- )/).slice(1);
+    // a failing step that the job steps over could leave a half-made dir for the save (verify round)
+    if (steps.some((st) => /uses: actions\/cache\/save@/.test(st))) assert.ok(!steps.some((st) => /\n {8}continue-on-error:/.test(st)), `${name}: continue-on-error in a job that saves a cache`);
+    for (const step of steps) {
+      // setup actions cache in a post step, after every step of the job: setup-node takes no cache, setup-go cache: false
+      if (/uses: actions\/setup-node@/.test(step)) assert.doesNotMatch(step, /\n {10}cache(-dependency-path)?:/, `${name}: setup-node with a cache`);
+      if (/uses: actions\/setup-go@/.test(step)) assert.match(step, /\n {10}cache: false\n?/, `${name}: setup-go without cache: false`);
       const cache = /uses: actions\/cache\/(restore|save)@/.exec(step);
       if (cache) {
         assert.match(step, /\n {10}path: ~\/\.local\/share\/graph-assay\/tools\n/, `${name}: a cache of anything but the oracle tools`);
         assert.ok(!ran, `${name}: a cache step after a step that runs code other than the tools install`);
+        if (cache[1] === 'restore') assert.match(step, /\n {10}key: oracle-tools-\$\{\{ hashFiles\('pins\.env', 'tools\/pins-args', /, `${name}: tools restore not keyed by the pins`);
+        if (cache[1] === 'save') assert.match(step, /\n {10}key: \$\{\{ steps\.tools\.outputs\.cache-primary-key \}\}/, `${name}: tools save not under the restored key`);
         if (cache[1] === 'save') { saves++; assert.doesNotMatch(step, /always\(\)|failure\(\)|cancelled\(\)/, `${name}: a save that can run after a failure`); }
       }
-      if (/(^ {6}- |\n {8})(run|uses):/.test(step) && !/run: tools\/setup-oracle-tools\.sh$/.test(step) && !/uses: actions\/(checkout|setup-node|setup-go|cache\/(restore|save))@/.test(step)) ran = true;
+      if (/(^ {6}- |\n {8})(run|uses):/.test(step) && !/^ {8}run: tools\/setup-oracle-tools\.sh$/m.test(step) && !/uses: actions\/(checkout|setup-node|setup-go|cache\/(restore|save))@/.test(step)) ran = true;
     }
   }
   assert.equal(saves, 1, 'expected exactly the oracle tools save');
