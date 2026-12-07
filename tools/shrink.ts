@@ -1,0 +1,232 @@
+#!/usr/bin/env node
+// Phase A: the fixture shrinker's interestingness gate. No reduction is performed here.
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { config } from '../lib/config.ts';
+import { copyFixture, scoreFixture } from '../lib/fixture.ts';
+import { chainMatch, definedNames, validateExpect } from '../lib/expect.ts';
+import { isMain } from '../lib/main.ts';
+import { loadScip } from '../lib/scip.ts';
+import { subject } from '../lib/subjects/index.ts';
+import { rangeOf } from '../oracle/symbols.ts';
+import * as sandbox from '../lib/sandbox.ts';
+import type { Expectation, Snapshot } from '../lib/types.ts';
+
+const qa = path.resolve(import.meta.dirname, '..');
+const usage = 'usage: node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go> [--build <codegraph.js>] [--json <file>]';
+export type Language = 'ts' | 'python' | 'go';
+export type Condition = { ok: boolean; detail: string; error?: boolean };
+export type Oracle = { index: any; forward: { sites: any[] }; missing: { sites: any[] } };
+export type Runners = {
+  subject: (dir: string, build: string) => Snapshot;
+  oracle: (dir: string, lang: Language, build: string, work: string) => Oracle;
+  compile: (dir: string, lang: Language, work: string) => Condition;
+};
+
+export function parseArgs(argv: string[]) {
+  const args = [...argv];
+  const opt = (key: string) => {
+    const i = args.indexOf(key); if (i < 0) return undefined;
+    const value = args[i + 1];
+    if (!value || value.startsWith('--')) throw new Error(`${key} needs a value; ${usage}`);
+    args.splice(i, 2); return path.resolve(value);
+  };
+  const build = opt('--build') ?? config.codegraphBuild; const json = opt('--json');
+  if (args.length !== 4 || args[0] !== '--check' || args.slice(1).some((a) => a.startsWith('--'))
+    || !['ts', 'python', 'go'].includes(args[3])) throw new Error(usage);
+  return { dir: path.resolve(args[1]), expect: path.resolve(args[2]), lang: args[3] as Language, build: path.resolve(build), json };
+}
+
+/** The chain after the final namespace descriptor. TS uses a file namespace, Python a module,
+ * Go a package. The *definition document*, not that namespace, supplies the target's file.
+ * Parse quoted descriptors too (a literal dot in a name is not a chain separator). Locals and
+ * unknown descriptor encodings are deliberately unconfirmed rather than matched by last name. */
+export function symbolChain(symbol: string): string | null {
+  const rest = /^\S+ \S+ \S+ \S+ (.+)$/.exec(symbol)?.[1];
+  if (!rest) return null;
+  let i = 0; let names: string[] = [];
+  while (i < rest.length) {
+    let name = '';
+    if (rest[i] === '`') {
+      i++; let closed = false;
+      while (i < rest.length) {
+        if (rest[i] !== '`') { name += rest[i++]; continue; }
+        if (rest[i + 1] === '`') { name += '`'; i += 2; continue; }
+        i++; closed = true; break;
+      }
+      if (!closed) return null;
+    } else {
+      const m = /^[^/#.:()[\]`]+/.exec(rest.slice(i));
+      if (!m) return null;
+      name = m[0]; i += name.length;
+    }
+    const suffix = rest[i++];
+    if (suffix === '/') names = [];
+    else if (suffix === '#' || suffix === '.' || suffix === ':') names.push(name);
+    else if (suffix === '(') {
+      const end = rest.indexOf(').', i); if (end < 0) return null;
+      i = end + 2; names.push(name);
+    } else return null;
+  }
+  return names.length ? names.join('::') : null;
+}
+
+/** Confirm compiler symbols at call sites, regardless of the subject's inverse verdict (found,
+ * wrong-edge, unresolved-ref, ...). Use subject node spans for callers: SCIP occurrence ranges
+ * name only the definition token, and enclosing_range is not written by all three indexers. */
+export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Oracle): Condition {
+  const defined = definedNames(snapshot);
+  const defs = new Map<string, { file: string; line: number; chain: string }[]>();
+  for (const doc of oracle.index.documents ?? []) for (const o of doc.occurrences ?? []) {
+    if (!(o.symbol_roles & 1) || typeof o.symbol !== 'string') continue;
+    const chain = symbolChain(o.symbol); if (!chain) continue;
+    if (!defs.has(o.symbol)) defs.set(o.symbol, []);
+    defs.get(o.symbol).push({ file: doc.relative_path, line: rangeOf(o)[0] + 1, chain });
+  }
+  const records = [...oracle.forward.sites.filter((r) => /^ok(?:$|[-|])/.test(r.key)),
+    ...oracle.missing.sites.filter((r) => r.key.startsWith('missing|'))];
+  const absent = expect.right.filter((edge) => {
+    const cut = edge.to.indexOf(':'); const file = edge.to.slice(0, cut); const chain = edge.to.slice(cut + 1);
+    const callers = snapshot.nodes.filter((n) => (!edge.fromFile || n.file === edge.fromFile)
+      && chainMatch(n.qname ?? n.name, edge.from, defined(n.file), { file: n.file }));
+    return !records.some((r) => {
+      const site = /^(.*):(\d+)$/.exec(r.site); if (!site) return false;
+      return callers.some((n) => n.file === site[1] && n.start <= Number(site[2]) && Number(site[2]) <= n.end)
+        && (defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && (!edge.toLine || edge.toLine === d.line));
+    });
+  });
+  return { ok: !absent.length, detail: absent.length ? `unconfirmed right edge(s): ${absent.map((e) => `${e.from} -> ${e.to}`).join('; ')}` : `confirmed ${expect.right.length} right edge(s)` };
+}
+
+function run(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
+  const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (r.error || r.signal || r.status === null) throw new Error(`${path.basename(cmd)}: ${r.error?.message ?? r.signal ?? 'no exit status'}`);
+  return r;
+}
+
+/** sandbox.run takes an absolute executable (the Docker backend mounts its real toolchain). */
+export function executable(name: string, search = process.env.PATH ?? ''): string {
+  for (const dir of search.split(path.delimiter)) {
+    const file = path.resolve(dir, name);
+    try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch { /* next PATH entry */ }
+  }
+  throw new Error(`compiler executable not found on PATH: ${name}`);
+}
+
+export function oracleEnv(work: string, build: string) {
+  const env = { ...process.env };
+  // tools/repro.ts's switches, plus subject selection/failure and corpus exclusions: the caller
+  // must not substitute a snapshot, suppress a rule, or exclude the candidate from this check.
+  for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT',
+    'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED', 'ORACLE_EXCLUDE']) delete env[k];
+  return { ...env, CODEGRAPH_BUILD: build, CODEGRAPH_KERNEL: '0', ORACLE_WORK: path.join(work, 'oracle'),
+    ORACLE_SCIP_CACHE: path.join(work, 'scip'), ORACLE_GOMODCACHE: path.join(work, 'gomod'), ORACLE_SHOW: '0' };
+}
+
+const runners: Runners = {
+  subject(dir, build) {
+    const s = subject('codegraph'); const r = s.index(dir, build, { kernel: '0' });
+    if (!r.ok) throw new Error(`subject index failed: ${r.output.trim().slice(-1200)}`);
+    return s.snapshot(dir, { build, kernel: '0' });
+  },
+  oracle(dir, lang, build, work) {
+    // Only the source copy is committed; no answers, subject store or compiler output in its HEAD.
+    for (const args of [['init', '-q'], ['add', '-f', '--', '.', ':(exclude)node_modules', ':(exclude)**/node_modules/**'],
+      ['-c', 'user.name=Fixture check', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Candidate']]) {
+      const r = run('git', ['-c', 'core.hooksPath=/dev/null', ...args], dir); if (r.status) throw new Error(`candidate git: ${r.stderr.trim()}`);
+    }
+    const r = run('bash', [path.join(qa, 'oracle/run.sh'), 'candidate', dir, lang], qa, oracleEnv(work, build));
+    if (r.status) throw new Error(`oracle runner exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}`);
+    const read = (name: string) => {
+      const o = JSON.parse(fs.readFileSync(path.join(work, 'oracle/w-candidate', name), 'utf8'));
+      if (!Array.isArray(o.sites) || o.subjectFailed) throw new Error(`incomplete oracle output: ${name}`);
+      return o;
+    };
+    const indices = fs.readdirSync(path.join(work, 'scip')).filter((f) => f.endsWith('.scip'));
+    if (indices.length !== 1) throw new Error('oracle runner did not produce exactly one SCIP index');
+    return { index: loadScip(path.join(work, 'scip', indices[0])), forward: read('out.json'), missing: read('out-missing.json') };
+  },
+  compile(dir, lang, work) {
+    const files = fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.split(path.sep).some((p) => ['node_modules', 'node_modules.fixture', '.git', '.codegraph'].includes(p))
+      && fs.statSync(path.join(dir, f)).isFile());
+    let cmd: string; let args: string[];
+    if (lang === 'ts') {
+      cmd = process.execPath; args = [path.join(qa, 'node_modules/typescript/bin/tsc'), '--noEmit'];
+      if (!fs.existsSync(args[0])) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
+      if (!fs.existsSync(path.join(dir, 'tsconfig.json'))) {
+        const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
+        if (!sources.length) throw new Error('candidate has no TypeScript sources or tsconfig.json');
+        args.push('--ignoreConfig', ...sources.map((f) => `./${f}`));
+      }
+    } else if (lang === 'go') { cmd = executable('go'); args = ['build', './...']; }
+    else {
+      // Docker's interpreter is part of the sandbox image; a host Homebrew Python needs a
+      // different dynamic loader and cannot simply be mounted into that image.
+      cmd = sandbox.backend() === 'docker' ? sandbox.IMAGE_PYTHON : executable('python3');
+      const sources = files.filter((f) => f.endsWith('.py'));
+      if (!sources.length) throw new Error('candidate has no Python sources');
+      args = ['-m', 'py_compile', ...sources.map((f) => `./${f}`)];
+    }
+    const home = path.join(work, 'compile-home'); fs.mkdirSync(home);
+    // Compilation can load config/plugins (Go/cgo in particular), so use the existing subject
+    // sandbox runner, with no host credentials in the environment and writes only in temp dirs.
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TMPDIR: work,
+      GOCACHE: path.join(work, 'gocache'), GOMODCACHE: path.join(work, 'gomod'), GOWORK: 'off', GOFLAGS: '',
+      GOTOOLCHAIN: 'local', GOPROXY: 'off', GOSUMDB: 'off', PYTHONPYCACHEPREFIX: path.join(work, 'pycache') };
+    const toolchain = path.dirname(path.dirname(fs.realpathSync(cmd)));
+    // System runtimes come from the image itself: never mount /usr over its own toolchain.
+    const ro = [qa, ...(['/usr', '/usr/local', '/'].includes(toolchain) ? [] : [toolchain])];
+    const r = sandbox.run([cmd, ...args], { cwd: dir, env, timeoutMs: 600_000, rw: [work], ro });
+    if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
+      throw new Error(`compiler: ${r.error?.message ?? r.signal ?? ((r.stdout + r.stderr).trim() || 'no exit status')}`);
+    return { ok: r.status === 0, detail: r.status === 0 ? `${lang} compiles` : `compiler exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
+  },
+};
+
+/** Runners are injected for hermetic tests; copying, scoring and confirmation stay real. */
+export function checkCandidate(dir: string, expect: Expectation, lang: Language, build: string, runWith: Runners = runners) {
+  const t0 = Date.now(); const work = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-check-'));
+  const conditions: Record<string, Condition> = {};
+  const attempt = (name: string, fn: () => Condition) => {
+    try { conditions[name] = fn(); } catch (e) { conditions[name] = { ok: false, error: true, detail: e.message }; }
+  };
+  let snapshot: Snapshot;
+  try {
+    attempt('subject', () => {
+      const copy = path.join(work, 'subject'); copyFixture(dir, copy);
+      snapshot = runWith.subject(copy, build);
+      const scored = scoreFixture(snapshot, expect);
+      return { ok: scored.verdict === 'BROKEN', detail: `${scored.verdict}${scored.detail ? `: ${scored.detail}` : ''}` };
+    });
+    attempt('oracle', () => {
+      if (!expect.right.length) return { ok: true, detail: 'skipped (right: [])' };
+      if (!snapshot) return { ok: false, error: true, detail: 'caller spans unavailable: subject failed' };
+      const copy = path.join(work, 'source'); copyFixture(dir, copy);
+      return confirmRight(snapshot, expect, runWith.oracle(copy, lang, build, work));
+    });
+    attempt('compile', () => {
+      const copy = path.join(work, 'compile'); copyFixture(dir, copy);
+      return runWith.compile(copy, lang, work);
+    });
+    const values = Object.values(conditions);
+    return { conditions, ms: Date.now() - t0, exitCode: values.some((c) => c.error) ? 2 : values.every((c) => c.ok) ? 0 : 1 };
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+}
+
+export function main(argv: string[], runWith: Runners = runners, print = console.log) {
+  try {
+    const o = parseArgs(argv);
+    if (!fs.statSync(o.dir).isDirectory()) throw new Error('candidate is not a directory');
+    if (!fs.statSync(o.build).isFile()) throw new Error(`no build at ${o.build}`);
+    const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
+    const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
+    const result = checkCandidate(o.dir, expect, o.lang, o.build, runWith);
+    if (o.json) fs.writeFileSync(o.json, `${JSON.stringify(result, null, 2)}\n`);
+    for (const [name, c] of Object.entries(result.conditions)) print(`${name}: ${c.ok ? 'ok' : c.error ? 'error' : 'not interesting'} - ${c.detail.replace(/\s+/g, ' ')}`);
+    return result.exitCode;
+  } catch (e) { print(`shrink: error - ${e.message}`); return 2; }
+}
+
+if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));

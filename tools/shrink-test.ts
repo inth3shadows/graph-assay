@@ -1,0 +1,103 @@
+// Hermetic interestingness tests: real copying, fixture verdicts, compiler-symbol join and CLI;
+// only expensive subject/oracle/compiler execution is replaced.
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { checkCandidate, confirmRight, executable, main, oracleEnv, parseArgs, symbolChain } from './shrink.ts';
+import type { Oracle, Runners } from './shrink.ts';
+import type { Expectation, Snapshot } from '../lib/types.ts';
+
+const snapshot: Snapshot = {
+  schema: 'graph-assay/snapshot@1', subject: { name: 'codegraph' },
+  capabilities: { siteLines: true, siteColumns: false, unresolved: true, provenance: true },
+  files: [{ path: 'caller.ts' }, { path: 'target.ts' }, { path: 'wrong.ts' }],
+  nodes: [
+    { id: 'caller', kind: 'method', file: 'caller.ts', name: 'run', qname: 'Handler::run', start: 3, end: 7 },
+    { id: 'right', kind: 'method', file: 'target.ts', name: 'find', qname: 'Handler::find', start: 9, end: 11 },
+    { id: 'wrong', kind: 'function', file: 'wrong.ts', name: 'find', start: 1, end: 1 },
+  ],
+  edges: [{ src: 'caller', dst: 'wrong', kind: 'calls', line: 5 }], unresolved: [],
+};
+const expect: Expectation = { issue: null, wrong: [{ from: 'Handler::run', kind: 'calls', to: 'wrong.ts:find' }],
+  right: [{ from: 'Handler::run', kind: 'calls', to: 'target.ts:Handler::find' }] };
+const sym = 'scip-typescript npm . . `target.ts`/Handler#find().';
+const oracle: Oracle = { index: { documents: [{ relative_path: 'target.ts', occurrences: [{ symbol: sym, symbol_roles: 1, range: [8, 0, 4] }] }] },
+  forward: { sites: [] }, missing: { sites: [{ site: 'caller.ts:5', key: 'missing|wrong-edge|ts|method>method', scip: sym }] } };
+const clone = <T>(v: T): T => structuredClone(v);
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shrink-test-'));
+const dir = path.join(root, 'candidate'); fs.mkdirSync(dir);
+fs.writeFileSync(path.join(dir, 'caller.ts'), 'export function run() {}\n');
+const answers = path.join(dir, 'expect.json'); fs.writeFileSync(answers, JSON.stringify(expect));
+const build = path.join(root, 'codegraph.js'); fs.writeFileSync(build, '');
+let runs = 0;
+const runners: Runners = {
+  subject(copy) { assert.notEqual(copy, dir); assert.ok(fs.existsSync(path.join(copy, 'caller.ts'))); assert.ok(!fs.existsSync(path.join(copy, 'expect.json'))); return clone(snapshot); },
+  oracle(copy) { runs++; assert.notEqual(copy, dir); assert.ok(!fs.existsSync(path.join(copy, '.codegraph'))); return clone(oracle); },
+  compile(copy) { assert.notEqual(copy, dir); fs.writeFileSync(path.join(copy, 'compiler-output'), ''); return { ok: true, detail: 'compiles' }; },
+};
+const check = (overrides: Partial<Runners> = {}, exp = expect) => checkCandidate(dir, exp, 'ts', build, { ...runners, ...overrides });
+const changedOracle = (change: (o: Oracle) => void) => { const o = clone(oracle); change(o); return o; };
+const right = (o: Oracle, exp = expect, snap = snapshot) => confirmRight(snap, exp, o).ok;
+try {
+  assert.equal(check().exitCode, 0);
+  const fixed = clone(snapshot); fixed.edges = [{ src: 'caller', dst: 'right', kind: 'calls', line: 5 }];
+  assert.equal(check({ subject: () => fixed }).exitCode, 1, 'FIXED must reject');
+  const guessed = clone(snapshot); guessed.edges[0].provenance = 'heuristic';
+  assert.equal(check({ subject: () => guessed }).exitCode, 1, 'GUESSED must reject');
+  const missing = changedOracle((o) => { o.missing.sites = []; });
+  assert.equal(check({ oracle: () => missing }).exitCode, 1, 'unconfirmed target must reject');
+  assert.equal(check({ compile: () => ({ ok: false, detail: 'type error' }) }).exitCode, 1, 'invalid code must reject');
+  for (const site of ['caller.ts:2', 'caller.ts:8', 'other.ts:5']) {
+    const o = changedOracle((o) => { o.missing.sites[0].site = site; });
+    assert.equal(check({ oracle: () => o }).exitCode, 1, 'symbol outside caller must reject');
+  }
+  for (const site of ['caller.ts:3', 'caller.ts:7']) assert.ok(right(changedOracle((o) => { o.missing.sites[0].site = site; })));
+  assert.ok(!right(changedOracle((o) => { o.index.documents[0].relative_path = 'wrong.ts'; })), 'file comes from definition');
+  assert.ok(!right(changedOracle((o) => { o.index.documents[0].occurrences[0].symbol_roles = 0; })), 'reference is not definition');
+  assert.ok(!right(changedOracle((o) => { o.missing.sites[0].scip = 'local 0'; })), 'local symbol cannot confirm global target');
+  assert.ok(!right(changedOracle((o) => { o.missing.sites[0].target = 'target.ts:Handler::find:9'; o.missing.sites[0].scip = null; })), 'use scip, not subject target');
+  const wrongChain = clone(expect); wrongChain.right[0].to = 'target.ts:Other::find';
+  assert.ok(!right(oracle, wrongChain), 'last name alone is insufficient');
+  const fromFile = clone(expect); fromFile.right[0].fromFile = 'other.ts'; assert.ok(!right(oracle, fromFile));
+  const toLine = clone(expect); toLine.right[0].toLine = 9; assert.ok(right(oracle, toLine));
+  toLine.right[0].toLine = 10; assert.ok(!right(oracle, toLine));
+  const forward = changedOracle((o) => { o.forward.sites = [{ ...o.missing.sites[0], key: 'ok-overload-set|calls' }]; o.missing.sites = []; });
+  assert.ok(right(forward)); forward.forward.sites[0].key = 'wrong-target|calls'; assert.ok(!right(forward));
+  const several = clone(expect); several.right.push({ ...expect.right[0], to: 'target.ts:Other::find' }); assert.ok(!right(oracle, several), 'every right edge');
+  const noRight = { ...expect, right: [] }; const before = runs;
+  assert.equal(check({ oracle: () => { throw new Error('must skip'); } }, noRight).exitCode, 0);
+  assert.equal(runs, before);
+  assert.match(check({}, noRight).conditions.oracle.detail, /skipped/);
+  for (const lane of ['subject', 'oracle', 'compile']) {
+    const r = check({ [lane]: () => { throw new Error('tool unavailable'); } });
+    assert.equal(r.exitCode, 2, 'execution errors differ from uninteresting candidates'); assert.ok(r.conditions[lane].error);
+  }
+  // The measured symbols from one real fixture per language. The shared descriptor grammar
+  // yields the same chains; the SCIP definition document handles Go's package namespace.
+  for (const [symbol, chain] of [
+    [sym, 'Handler::find'],
+    ['scip-python python repo 0 base/GenericCRUDService#delete().', 'GenericCRUDService::delete'],
+    ['scip-go gomod example.com/p bf1de1fc45a4 `example.com/p`/Route#Host().', 'Route::Host'],
+    ['scip-typescript npm . . `a.ts`/`a.b`#`x``y`().', 'a.b::x`y'],
+  ]) assert.equal(symbolChain(symbol), chain);
+  for (const symbol of ['local 0', 'garbage', 'scip-go gomod p v p/Bad[', 'scip-typescript npm . . `unclosed']) assert.equal(symbolChain(symbol), null);
+  for (const args of [[], ['--check', dir, answers, 'jvm'], ['--check', dir, answers, 'ts', '--wat'], ['--check', dir, answers, 'ts', '--json'], ['--check', dir, answers, 'ts', '--build', build, '--build', build]]) {
+    assert.throws(() => parseArgs(args)); assert.equal(main(args, runners, () => {}), 2);
+  }
+  const json = path.join(root, 'result.json'); const lines: string[] = [];
+  assert.equal(main(['--check', dir, answers, 'ts', '--build', build, '--json', json], runners, (s) => lines.push(s)), 0);
+  const result = JSON.parse(fs.readFileSync(json, 'utf8')); assert.equal(result.exitCode, 0); assert.ok(result.ms >= 0);
+  assert.equal(lines.length, 3); assert.ok(lines.every((s) => s.includes(': ok')));
+  fs.writeFileSync(answers, '{}'); assert.equal(main(['--check', dir, answers, 'ts', '--build', build], runners, () => {}), 2);
+  assert.ok(!fs.existsSync(path.join(dir, 'compiler-output')), 'original candidate is unchanged');
+  const env = oracleEnv(root, build);
+  for (const key of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED', 'ORACLE_EXCLUDE']) assert.ok(!(key in env));
+  assert.equal(env.CODEGRAPH_BUILD, build); assert.equal(env.ORACLE_SCIP_CACHE, path.join(root, 'scip'));
+  fs.chmodSync(build, 0o755); assert.equal(executable('codegraph.js', root), build);
+  assert.throws(() => executable('missing-compiler', root), /not found on PATH/);
+  const cli = spawnSync(process.execPath, [path.join(import.meta.dirname, 'shrink.ts'), '--check', dir, answers, 'jvm'], { encoding: 'utf8' });
+  assert.equal(cli.status, 2); assert.match(cli.stdout, /usage:/);
+  console.log('shrink: verdict, oracle target and caller span, compilation, skip, errors and CLI passed');
+} finally { fs.rmSync(root, { recursive: true, force: true }); }

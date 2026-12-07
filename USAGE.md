@@ -34,6 +34,11 @@ the tool changed recently, and run the compiler comparison on it.
    said at that exact call, and how to re-run the comparison.
 4. Confirm by reading the code that the compiler is right. Then shrink the problem to the smallest
    example that still shows it, and check that example against the tool's latest version.
+   `node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go>` checks that the
+   subject is still BROKEN, the compiler oracle confirms every right edge, and the code compiles
+   (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks a
+   candidate you have reduced by hand; `--build <codegraph.js>` selects a build and `--json <file>`
+   records the conditions and wall time.
 5. Search the tool's existing issues, open and closed, before filing anything new.
 
 **Review a change to the tool.** Index the same pinned projects with the build before the change
