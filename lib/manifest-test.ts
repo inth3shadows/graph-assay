@@ -37,6 +37,30 @@ check('the edgediff workflow runs on a change to any file the build differ loads
   const missing = [...new Set([...importClosure(['differential/builds.ts']), ...scoredJob])].filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `edgediff.yml's path filter leaves out: ${missing.join(', ')}`);
 });
+check('the edgediff workflow saves no cache after code it did not build has run (#200)', () => {
+  // actions/cache saves in a post step, after every step of its job; only restore and save, in order, are allowed. A save
+  // may follow only its own job's single build of one commit, saving that commit's build dir; never an index, a diff or
+  // the oracle (differential/, oracle/), which run the builds under test unsandboxed on GitHub's runners (#199).
+  const wf = fs.readFileSync(path.join(qa, '.github/workflows/edgediff.yml'), 'utf8');
+  assert.doesNotMatch(wf, /uses: actions\/cache@/, 'plain actions/cache saves after the whole job');
+  const jobs = wf.slice(wf.indexOf('\njobs:\n')).split(/\n(?= {2}[a-z][\w-]*:\n)/).slice(1);
+  let saves = 0;
+  for (const job of jobs) {
+    const name = job.trim().split(':')[0];
+    let builds = 0; let ran = false;
+    for (const step of job.split(/\n(?= {6}- )/).slice(1)) {
+      if (/uses: actions\/cache\/save@/.test(step)) {
+        saves++;
+        assert.ok(!ran, `${name}: a cache save follows a step that runs differential/ or oracle/`);
+        if (builds) assert.ok(builds === 1 && /path: ~\/graph-assay-builds\/\$\{\{ needs\.commits\.outputs\[matrix\.side\] \}\}\n/.test(step),
+          `${name}: a cache save after a build must save that one build's own dir`);
+      }
+      if (/run:[\s\S]*tools\/build-codegraph\.sh/.test(step)) builds++;
+      if (/run:[\s\S]*(differential|oracle)\//.test(step)) ran = true;
+    }
+  }
+  assert.ok(saves >= 2, `expected the build and oracle-tools saves, found ${saves}`);
+});
 for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow runs on a change to any file the replay or the watch tool loads`, () => {
   // Same hand list as edgediff's: a PR touching an unlisted import would skip the watch's dry run.
   const wf = fs.readFileSync(path.join(qa, `.github/workflows/${name}.yml`), 'utf8');

@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Build diff workflow: no build cache saved after other code has run** (`edgediff.yml`, #200): each codegraph commit
+  is now built in its own job, which saves its cache right after its own build; the diff jobs only restore. Before, the
+  `edgediff` job saved both builds at its end, after the other commit's build scripts and the unsandboxed index had run.
 - **Answer track: code-graph-rag questions** (`answers/ask.ts`, a logged deviation in `answers/PREREGISTRATION.md`):
   code-graph-rag 0.7.180 resolved `--repo-path .` against the sandbox's HOME, so every held-out question failed with
   "No project is indexed"; both calls now pass the indexed repository's path. Only code-graph-rag is asked again.
