@@ -1,0 +1,7 @@
+{
+  "name": "drupal/mymodule",
+  "type": "drupal-module",
+  "require": {
+    "drupal/core": "^10"
+  }
+}

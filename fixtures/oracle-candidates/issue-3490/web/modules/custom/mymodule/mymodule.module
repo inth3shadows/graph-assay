@@ -1,0 +1,3 @@
+<?php
+
+function mymodule_node_insert($node) {}
