@@ -24,6 +24,8 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 - **Fixture interestingness check** (`tools/shrink.ts --check`, #189 phase A): checks replay's BROKEN
   verdict, compiler confirmation of every right edge, and compilation for TypeScript, Python and Go.
+  TypeScript checks cover every candidate source and enforce semantic checking even when its config
+  excludes files or enables `noCheck`.
   Runs on temporary copies, supports `--build` and `--json`, and distinguishes rejected candidates
   (exit 1) from usage or tool errors (exit 2). The reducer remains future work.
 - **Scored build diff** (`graph-assay scored <base> <head>`, `differential/scored.ts`, #190): joins two finished oracle

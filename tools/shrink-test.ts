@@ -1,11 +1,11 @@
 // Hermetic interestingness tests: real copying, fixture verdicts, compiler-symbol join and CLI;
-// only expensive subject/oracle/compiler execution is replaced.
+// Expensive subject/oracle execution is replaced; compiler regressions use pinned TypeScript.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { checkCandidate, confirmRight, executable, main, oracleEnv, parseArgs, symbolChain } from './shrink.ts';
+import { checkCandidate, confirmRight, executable, main, oracleEnv, parseArgs, runners as realRunners, symbolChain } from './shrink.ts';
 import type { Oracle, Runners } from './shrink.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
 
@@ -99,5 +99,29 @@ try {
   assert.throws(() => executable('missing-compiler', root), /not found on PATH/);
   const cli = spawnSync(process.execPath, [path.join(import.meta.dirname, 'shrink.ts'), '--check', dir, answers, 'jvm'], { encoding: 'utf8' });
   assert.equal(cli.status, 2); assert.match(cli.stdout, /usage:/);
+  // Exercise the actual pinned compiler, still with stand-in subject/oracle runners: no
+  // indexers or tool builds. A candidate's tsconfig must not hide invalid source from the gate.
+  const cases = [
+    { name: 'files', config: { compilerOptions: { types: [] }, files: ['caller.ts'] }, bad: 'bad.ts', code: 1 },
+    { name: 'include-exclude', config: { compilerOptions: { types: [] }, include: ['caller.ts'], exclude: ['nested'] }, bad: 'nested/bad.cts', code: 1 },
+    { name: 'nocheck', config: { extends: './base.json' }, base: { compilerOptions: { noCheck: true, types: [] } }, bad: 'bad.ts', code: 1 },
+    { name: 'configured-js', config: { compilerOptions: { allowJs: true, checkJs: true, types: [] }, files: ['caller.ts'] }, bad: 'bad.js', code: 1 },
+    { name: 'project-options', config: { extends: './base.json', files: ['caller.ts'] }, base: { compilerOptions: { target: 'ES2022', types: [] } }, good: 'nested/good.mts', code: 0 },
+  ];
+  const failures: string[] = [];
+  for (const c of cases) {
+    const input = path.join(root, c.name); fs.mkdirSync(input);
+    fs.writeFileSync(path.join(input, 'caller.ts'), 'export const caller = 1;\n');
+    fs.writeFileSync(path.join(input, 'tsconfig.json'), JSON.stringify(c.config));
+    if (c.base) fs.writeFileSync(path.join(input, 'base.json'), JSON.stringify(c.base));
+    const extra = c.bad ?? c.good;
+    fs.mkdirSync(path.dirname(path.join(input, extra)), { recursive: true });
+    fs.writeFileSync(path.join(input, extra), c.bad ? c.bad.endsWith('.js')
+      ? "/** @type {number} */ const bad = 'not a number';\n" : "const bad: number = 'not a number';\n" : 'export const good = 1n;\n');
+    const checked = checkCandidate(input, expect, 'ts', build, { ...runners, compile: realRunners.compile });
+    if (checked.exitCode !== c.code || (c.bad && !checked.conditions.compile.detail.includes('TS2322')))
+      failures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
+  }
+  assert.deepEqual(failures, [], 'candidate configuration cannot suppress TypeScript validity checking');
   console.log('shrink: verdict, oracle target and caller span, compilation, skip, errors and CLI passed');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -125,7 +125,7 @@ export function oracleEnv(work: string, build: string) {
     ORACLE_SCIP_CACHE: path.join(work, 'scip'), ORACLE_GOMODCACHE: path.join(work, 'gomod'), ORACLE_SHOW: '0' };
 }
 
-const runners: Runners = {
+export const runners: Runners = {
   subject(dir, build) {
     const s = subject('codegraph'); const r = s.index(dir, build, { kernel: '0' });
     if (!r.ok) throw new Error(`subject index failed: ${r.output.trim().slice(-1200)}`);
@@ -153,10 +153,19 @@ const runners: Runners = {
       && fs.statSync(path.join(dir, f)).isFile());
     let cmd: string; let args: string[];
     if (lang === 'ts') {
-      cmd = process.execPath; args = [path.join(qa, 'node_modules/typescript/bin/tsc'), '--noEmit'];
+      cmd = process.execPath; args = [path.join(qa, 'node_modules/typescript/bin/tsc'), '--noEmit', '--noCheck', 'false'];
       if (!fs.existsSync(args[0])) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
-      if (!fs.existsSync(path.join(dir, 'tsconfig.json'))) {
-        const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
+      const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
+      const project = path.join(dir, 'tsconfig.json');
+      if (fs.existsSync(project)) {
+        // Preserve project options (including extends), but never let files/include/exclude
+        // hide invalid candidate TS. JS includes still obey the project's allowJs/checkJs.
+        const cover = path.join(work, 'tsconfig.check.json');
+        fs.writeFileSync(cover, JSON.stringify({ extends: project,
+          ...(sources.length ? { files: sources.map((f) => path.join(dir, f)) } : {}),
+          include: files.filter((f) => /\.[cm]?jsx?$/.test(f)).map((f) => path.join(dir, f)), exclude: [] }), { flag: 'wx' });
+        args.push('--project', cover);
+      } else {
         if (!sources.length) throw new Error('candidate has no TypeScript sources or tsconfig.json');
         args.push('--ignoreConfig', ...sources.map((f) => `./${f}`));
       }
