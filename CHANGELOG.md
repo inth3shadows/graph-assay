@@ -19,6 +19,13 @@ All notable changes to this project are recorded here. The format follows
   the eight with a PR read FIXED on its head. `issue-3614-regression` is the reverse: FIXED on `main` and BROKEN on #3620's
   head, the cases its review found. Left out: #3585, #2076 and #3555 (the fix is a guessed edge, which replay never scores
   FIXED; #186), and items already right on `main`, about a call's line, explore output or sync only.
+- **Second round of open-item fixtures**, from an independent audit of the 135 items the first round excluded or
+  dropped: #3490 (a Drupal hook implementation that references itself; fixed by #3583), #3088 (Symfony route to
+  controller), #3135 (Vue component to its handlers) and #3420 (a Flow function type that hides `Handler`). Each reads
+  BROKEN on codegraph `main` (2571b3d1) and FIXED on its PR's head, with no other fixture changed. #2651 and #3437 were
+  checked again and left out: `main` already stores the edges they name. The anonymous canary now annotates Drupal's
+  `.module`, `.install`, `.theme` and `.inc` files as PHP, and `.vue` files with an HTML comment after the last block,
+  so these fixtures replay under it.
 - **`tools/fixture-links.ts`**: lists the open upstream codegraph issues and PRs a fixture covers whose thread links no fixture (exit 1 when any), so a merged fixture batch is linked on every open thread it covers; AGENTS.md names the step. Five fixture batches had shipped without it, leaving 17 open threads unlinked.
 - **Answer track, preregistered** (#135 §4, `answers/`): the dev spike's sampler, oracle pair dump, index and CLI
   question steps, frozen with their sha256 in `answers/PREREGISTRATION.md` before the corpus v4 held-out run, so the

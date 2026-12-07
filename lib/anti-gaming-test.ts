@@ -172,6 +172,18 @@ try {
     const noSource = path.join(tmp, 'no-source'); write(path.join(noSource, 'data.txt'), 'text');
     assert.throws(() => copyFixture(noSource, path.join(tmp, 'no-source-out'), { canary: true }), /no supported source/);
   });
+  check('canaries annotate Drupal PHP files as PHP and Vue files with an HTML comment', () => {
+    const src = path.join(tmp, 'drupal-vue');
+    write(path.join(src, 'web/modules/custom/m/m.module'), '<?php\nfunction m_node_insert() {}\n');
+    write(path.join(src, 'App.vue'), '<template><div/></template>\n<script>\nexport default {};\n</script>\n');
+    write(path.join(src, 'mixed.inc'), '<?php echo 1; ?>\n<p>x</p>\n<?php echo 2; ?>\n');
+    assert.throws(() => copyFixture(src, path.join(tmp, 'drupal-vue-mixed'), { canary: true }), /mixed PHP templates/);
+    fs.rmSync(path.join(src, 'mixed.inc'));
+    const out = path.join(tmp, 'drupal-vue-out'); const c = copyFixture(src, out, { canary: true });
+    assert.deepEqual(c.files, ['App.vue', 'web/modules/custom/m/m.module']);
+    assert.match(fs.readFileSync(path.join(out, 'web/modules/custom/m/m.module'), 'utf8'), new RegExp(`^<\\?php\\nfunction m_node_insert\\(\\) \\{\\}\\n\\n// ${c.marker}\\n$`));
+    assert.match(fs.readFileSync(path.join(out, 'App.vue'), 'utf8'), new RegExp(`</script>\\n\\n<!-- ${c.marker} -->\\n$`));
+  });
   check('every committed fixture has a source the canary can annotate (the reproduction replays them all)', () => {
     const sets = ['oracle-candidates', 'cgr-candidates', 'cbm-candidates'];
     const bad = [];
