@@ -9,7 +9,10 @@ import { placeFixtureInstall } from './fixture-install.ts';
 export { FIXTURE_INSTALL, placeFixtureInstall } from './fixture-install.ts';
 
 const HIDDEN = new Set(['expect.json', '.git', '.claude', '.codex', '.agents', 'AGENTS.md', 'CLAUDE.md', '.mcp.json']);
-const comment = (file) => /\.pyi?$/.test(file) ? '#' : /\.luau?$/.test(file) ? '--' : /\.(?:[cm]?[jt]sx?|go|java|rs|c|h|cpp|hpp|cs|php|kts?|swift)$/.test(file) ? '//' : null;
+// Drupal writes PHP in .module/.install/.theme/.inc files; they get the PHP rules below.
+const PHP = /\.(?:php|module|install|theme|inc)$/;
+const comment = (file) => /\.pyi?$/.test(file) ? '#' : /\.luau?$/.test(file) ? '--' : /\.vue$/.test(file) ? '<!--'
+  : PHP.test(file) || /\.(?:[cm]?[jt]sx?|go|java|rs|c|h|cpp|hpp|cs|kts?|swift)$/.test(file) ? '//' : null;
 
 /** Copies source only. Canary comments append after the original source, preserving its coordinates. */
 export function copyFixture(source, target, { canary = false } = {}) {
@@ -30,7 +33,9 @@ export function copyFixture(source, target, { canary = false } = {}) {
       if (entry.isDirectory()) visit(file);
       else if (entry.isFile() && comment(file)) {
         let suffix = `\n${comment(file)} ${marker}\n`;
-        if (file.endsWith('.php')) {
+        // A Vue file's top level is HTML: a comment after the last block is outside every block.
+        if (file.endsWith('.vue')) suffix = `\n<!-- ${marker} -->\n`;
+        if (PHP.test(file)) {
           const text = fs.readFileSync(file, 'utf8');
           const opens = text.match(/<\?php\b/g) ?? []; const closes = text.match(/\?>/g) ?? [];
           // Support a single PHP block, open at EOF or ending in ?>. Do not guess the state of
