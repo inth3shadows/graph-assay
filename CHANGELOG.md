@@ -17,7 +17,7 @@ All notable changes to this project are recorded here. The format follows
   runs of the same repos, one per build of a tool, and classes each changed call site by SPEC §5's strict variant as
   fixed, regressed, still wrong or unverified (plus moved, gained and lost for subject edges), regressions listed first.
   It refuses a pair whose spec, subject, SCIP versions, repo pins or oracle code differ. On the published
-  `results-2026-12` dev runs it reduces 1,024 changed call sites to 17 forward and 63 missing-direction regressions, most
+  `results-2026-12` dev runs it reduces 1,028 changed forward and 421 changed missing-direction call sites to 17 and 63 regressions, most
   of them two shapes. Indexes nothing; exit 1 on a regression, 2 on an incomplete comparison or an error. Changed sites are grouped by
   triage shape, two examples each with the `oracle/site.ts` command (#191 step 2): on that pair the 80 regressions are
   3 shapes.

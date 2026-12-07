@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkManifests, classifyForward, classifyMissing, compareRuns, describeShape, markdown, regressions, shellWord } from './scored.ts';
+import { checkManifests, classifyForward, classifyMissing, compareRuns, describeShape, markdown, oracleCode, regressions, shellWord } from './scored.ts';
 import { forwardClass, missingCause } from '../lib/scores.ts';
 
 let n = 0;
@@ -97,7 +97,17 @@ check('manifests: SCIP versions, shared repo pins and the oracle code must agree
   const man = (tools, sha, files: any = { 'oracle/forward.ts': '1', 'lib/scores.ts': '2' }) => ({ versions: { tools: { 'scip-python': tools } }, repos: [{ name: 'r', sha }, { name: 'only-here', sha: 'x' }], files });
   assert.equal(checkManifests(man('0.6.8', 'a'), { ...man('0.6.8', 'a'), repos: [{ name: 'r', sha: 'a' }] }), 'checked: same SCIP tool versions, repo pins and oracle code');
   assert.throws(() => checkManifests(man('0.6.8', 'a'), man('0.6.8', 'a', { 'oracle/forward.ts': '9', 'lib/scores.ts': '2' })), /oracle's code differs between the runs: oracle\/forward.ts/);
-  assert.throws(() => checkManifests(man('0.6.8', 'a'), man('0.6.8', 'a', { 'oracle/forward.ts': '1', 'lib/scores.ts': '3' })), /lib\/scores.ts/);
+  // lib/scores.ts is not oracle code (the oracle never imports it); lib/scip.ts, lib/snapshot.ts and lib/spec.ts are
+  assert.match(checkManifests(man('0.6.8', 'a'), man('0.6.8', 'a', { 'oracle/forward.ts': '1', 'lib/scores.ts': '3' })), /^checked: same SCIP tool versions, repo pins and oracle code$/);
+  for (const f of ['lib/scip.ts', 'lib/snapshot.ts', 'lib/spec.ts', 'oracle/run.sh']) {
+    assert.throws(() => checkManifests(man('0.6.8', 'a', { [f]: '1' }), man('0.6.8', 'a', { [f]: '2' })), new RegExp(`oracle's code differs between the runs: ${f.replace(/[./]/g, '\\$&')}`));
+  }
+  // a file only one side records counts as a difference
+  assert.throws(() => checkManifests(man('0.6.8', 'a', {}), man('0.6.8', 'a', { 'lib/scip.ts': '1' })), /lib\/scip.ts/);
+  const code = oracleCode();
+  for (const f of ['oracle/oracle.ts', 'oracle/forward.ts', 'oracle/missing.ts', 'lib/scip.ts', 'lib/snapshot.ts', 'lib/spec.ts', 'oracle/run.sh']) assert.ok(code.has(f), f);
+  for (const f of ['lib/scores.ts', 'oracle/baseline.ts', 'lib/subjects/codegraph.ts']) assert.ok(!code.has(f), f);
+  assert.ok(![...code].some((f) => f.startsWith('oracle/test/')));
   assert.match(checkManifests(man('0.6.8', 'a', { 'oracle/forward.ts': '1', 'lib/subjects/x.ts': '1' }), man('0.6.8', 'a', { 'oracle/forward.ts': '1', 'lib/subjects/x.ts': '2' })), /adapter files differ: lib\/subjects\/x.ts$/);
   assert.equal(checkManifests({ repos: [] }, { repos: [] }), 'not checked; SCIP tool versions not recorded; no repo pinned on both sides; oracle code hashes not recorded');
   assert.equal(checkManifests(man('0.6.8', 'a'), { ...man('0.6.8', 'a'), repos: [{ name: 'z', sha: 'a' }] }), 'checked: same SCIP tool versions and oracle code; no repo pinned on both sides');
@@ -174,7 +184,58 @@ check('shapes: each class takes the changed edge of its own family and side', ()
   assert.deepEqual([e.removed, e.added, e.unchanged], [[`${W} t`], [`${W2} t`], 0]);
   assert.match(e.inspect, / a.py:1 '\$el' --subject codegraph$/);
   assert.equal(shellWord("it's"), `'it'\\''s'`); assert.equal(shellWord('src/a.py:12'), 'src/a.py:12');
-  assert.equal(describeShape('ok|calls|exact'), '`ok|calls|exact` (no kinds recorded)'); assert.match(describeShape(W), /the subject links a method, the compiler says method/);
+  assert.equal(describeShape('ok|calls|exact'), '`ok|calls|exact` (no kinds in this key)'); assert.match(describeShape(W), /the subject links a method, the compiler says method/);
+});
+
+check('dual review: unaligned-only changes are unverified, missing right-only changes are moved, examples show keys', () => {
+  const U = 'no-scip-ref|calls|exact|method>method'; const OK = 'ok|calls|exact|method>method'; const OK2 = 'ok-overload-set|calls|exact|method>method';
+  const one = (b, h) => classifyForward(b, h)[0].class;
+  assert.equal(one([f('a', 'x', U, 'A')], [f('a', 'x', U, 'B')]), 'unverified');
+  assert.equal(one([f('a', 'x', OK, 'A'), f('a', 'x', U, 'u')], [f('a', 'x', OK2, 'B'), f('a', 'x', U, 'u')]), 'moved');
+  assert.equal(one([f('a', 'x', OK, 'A'), f('a', 'x', U, 'u')], [f('a', 'x', OK, 'A'), f('a', 'x', U, 'v')]), 'unverified');
+  const ms = (b, h) => classifyMissing(b.map((k) => ({ site: 'a.py:1', name: 'x', key: k, scip: 's' })), h.map((k) => ({ site: 'a.py:1', name: 'x', key: k, scip: 's' }))).sites[0];
+  const mv = ms(['missing|found|py|method', 'missing|found|py|method'], ['missing|found|py|method']);
+  assert.deepEqual([mv.class, mv.shape], ['moved', 'missing|found|py|method']);
+  assert.deepEqual([ms(['missing|found|py|method'], ['missing|found|py|method@decl']).class], ['moved']);
+  // a key change under the same cause shows in the example
+  const base = run('kb', { 'w-r': { 'out.json': out([]), 'out-missing.json': out([{ site: 'a.py:1', name: 'x', key: 'missing|no-ref|py|method', scip: 's' }]) } });
+  const head = run('kh', { 'w-r': { 'out.json': out([]), 'out-missing.json': out([{ site: 'a.py:1', name: 'x', key: 'missing|no-ref|py|method>method', scip: 's' }]) } });
+  const g = compareRuns(base, head).groups.find((x) => x.class === 'still-wrong');
+  assert.deepEqual([g.examples[0].removed, g.examples[0].added], [['missing|no-ref|py|method'], ['missing|no-ref|py|method>method']]);
+  // moved, gained and lost are counted, never grouped
+  const gr = compareRuns(run('gb2', { 'w-r': { 'out.json': out([f('a', 'x', OK, 'A'), f('b', 'y', OK, 'A')]) } }), run('gh2', { 'w-r': { 'out.json': out([f('a', 'x', OK2, 'B'), f('c', 'z', OK, 'A')]) } }));
+  assert.deepEqual([gr.total.forward.moved, gr.total.forward.lost, gr.total.forward.gained, gr.groups.length], [1, 1, 1, 0]);
+  assert.equal(describeShape('ok-other-column|calls|exact'), '`ok-other-column|calls|exact` (no kinds in this key)');
+  // an unlisted verdict that only starts like an unaligned one is unknown (SPEC §5)
+  assert.throws(() => classifyForward([f('a', 'x', 'no-scip-ref-new|calls|x', 't')], []), /unknown forward verdict/);
+});
+
+check('dual review: a comparison missing something on one side, or from an unfinished run, is incomplete', () => {
+  const both = { 'out.json': out([]), 'out-missing.json': out([m('a.py:1', 'x', 'found')]) };
+  const fwdOnly = { 'out.json': out([]) };
+  let r = compareRuns(run('ib', { 'w-r': both }), run('ih', { 'w-r': fwdOnly }));
+  assert.deepEqual(r.incomplete, ['w-r (missing direction: out-missing.json absent on the head side)']);
+  r = compareRuns(run('ib2', { 'w-r': both, 'w-s': both }), run('ih2', { 'w-r': both }));
+  assert.deepEqual(r.incomplete, ['w-s (base only)']); assert.match(markdown(r), /\*\*Incomplete:\*\* w-s \(base only\)/);
+  r = compareRuns(run('ib3', { 'w-r': fwdOnly }), run('ih3', { 'w-r': fwdOnly }));
+  assert.deepEqual(r.incomplete, []); assert.match(markdown(r), /Not compared: w-r \(missing direction: out-missing.json absent on both sides\)/);
+  const man = (status) => ({ versions: { tools: { s: '1' } }, repos: [{ name: 'r', sha: 'a' }], files: { 'lib/spec.ts': '1' }, ...(status ? { status } : {}) });
+  r = compareRuns(run('ib4', { 'w-r': both }, man('complete')), run('ih4', { 'w-r': both }, man('failed')));
+  assert.deepEqual(r.incomplete, ["the head run's manifest says status failed, not complete"]);
+  // a subject failure recorded only in out-missing.json leaves the dir out too
+  r = compareRuns(run('ib5', { 'w-r': both }), run('ih5', { 'w-r': { 'out.json': out([]), 'out-missing.json': out([], { subjectFailed: 'timeout' }) } }));
+  assert.deepEqual([r.failed, Object.keys(r.dirs)], [['w-r (the subject failed on head)'], []]);
+  // a results dir whose manifest.json is missing still reads its work/
+  const noMan = run('nm', { 'w-r': both }, man('complete')); fs.rmSync(path.join(noMan, 'manifest.json'));
+  r = compareRuns(run('ib6', { 'w-r': both }, man('complete')), noMan);
+  assert.deepEqual(Object.keys(r.dirs), ['w-r']); assert.equal(r.manifests, 'not checked: no manifest.json on the head side');
+  const p = cli(run('ib7', { 'w-r': both }), run('ih7', { 'w-r': fwdOnly })); assert.equal(p.status, 2, p.stderr);
+});
+
+check('unscored: only when unverified changes outnumber fixed and regressed together (a tie is scored)', () => {
+  const U = 'no-scip-ref|calls|exact|method>method'; const W = 'wrong-target|calls|exact|method>method';
+  const tie = compareRuns(run('ub', { 'w-r': { 'out.json': out([f('a', 'x', U, 't'), f('b', 'y', W, 't')]) } }), run('uh', { 'w-r': { 'out.json': out([]) } }));
+  assert.deepEqual([tie.total.forward.unverified, tie.total.forward.fixed, tie.unscored], [1, 1, false]);
 });
 
 check('compareRuns: unverified changes outnumbering decided ones mark the diff unscored', () => {
@@ -205,9 +266,9 @@ check('compareRuns refuses runs under another spec or subject (either direction)
 });
 
 check('CLI: exit 0 without a regression, 1 with one, 2 on a refused pair or bad usage', () => {
-  const same = run('s', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'ok|calls', 't')]) } }, { versions: { tools: { s: '1' } }, repos: [{ name: 'r', sha: 'a' }] });
-  const regressed = run('g', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'external|calls', 'u')]) } }, { versions: { tools: { s: '1' } }, repos: [{ name: 'r', sha: 'a' }] });
-  const otherScip = run('o', { 'w-r': { 'out.json': out([]) } }, { versions: { tools: { s: '2' } }, repos: [{ name: 'r', sha: 'a' }] });
+  const same = run('s', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'ok|calls', 't')]) } }, { versions: { tools: { s: '1' } }, repos: [{ name: 'r', sha: 'a' }], status: 'complete' });
+  const regressed = run('g', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'external|calls', 'u')]) } }, { versions: { tools: { s: '1' } }, repos: [{ name: 'r', sha: 'a' }], status: 'complete' });
+  const otherScip = run('o', { 'w-r': { 'out.json': out([]) } }, { versions: { tools: { s: '2' } }, repos: [{ name: 'r', sha: 'a' }], status: 'complete' });
   let p = cli(same, same); assert.equal(p.status, 0, p.stderr); assert.match(p.stdout, /checked: same SCIP tool versions/);
   const json = path.join(tmp, 'r.json'); const md = path.join(tmp, 'r.md');
   p = cli(same, regressed, '--json', json, '--md', md); assert.equal(p.status, 1, p.stderr);
