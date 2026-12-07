@@ -7,7 +7,7 @@
 # both builds within the run)
 # and says which changed call sites the oracle calls fixed, regressed, still wrong or unverified
 # (differential/scored-builds.ts, #191). A regression is the answer, not a failure; an incomplete comparison fails it.
-# Nothing is saved to a cache after upstream code has run.
+# Nothing is saved to a cache after upstream code has run, and codegraph builds are not cached at all (#200).
 name: edgediff
 on:
   workflow_dispatch:
@@ -135,23 +135,18 @@ jobs:
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: '22.23.2'
-      - name: Cache old build
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.old }}
-          key: codegraph-build-${{ needs.commits.outputs.old }}-node22.23.2
-      - name: Cache new build
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.new }}
-          key: codegraph-build-${{ needs.commits.outputs.new }}-node22.23.2
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
+      # code that ran unsandboxed after it (#199), and a later run would trust it (#200).
       - name: Build both commits
         env:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
-          echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
+          # each assignment fails the step on its own: inside echo "$(...)" a failed build would leave an empty path
+          old_js=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1) && [ -f "$old_js" ] || { echo "build of $OLD failed" >&2; exit 1; }
+          new_js=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$new_js" ] || { echo "build of $NEW failed" >&2; exit 1; }
+          echo "OLD_JS=$old_js" >> "$GITHUB_ENV"
+          echo "NEW_JS=$new_js" >> "$GITHUB_ENV"
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
       - name: Diff
@@ -201,24 +196,18 @@ jobs:
         with:
           path: ~/.local/share/graph-assay/tools
           key: ${{ steps.tools.outputs.cache-primary-key }}
-      # Restore only: the edgediff job saves them (review C1).
-      - name: Restore old build
-        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.old }}
-          key: codegraph-build-${{ needs.commits.outputs.old }}-node22.23.2
-      - name: Restore new build
-        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
-        with:
-          path: ~/graph-assay-builds/${{ needs.commits.outputs.new }}
-          key: codegraph-build-${{ needs.commits.outputs.new }}-node22.23.2
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
+      # code that ran unsandboxed after it (#199), and a later run would trust it (#200).
       - name: Build both commits
         env:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          echo "OLD_JS=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1)" >> "$GITHUB_ENV"
-          echo "NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1)" >> "$GITHUB_ENV"
+          # each assignment fails the step on its own: inside echo "$(...)" a failed build would leave an empty path
+          old_js=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1) && [ -f "$old_js" ] || { echo "build of $OLD failed" >&2; exit 1; }
+          new_js=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$new_js" ] || { echo "build of $NEW failed" >&2; exit 1; }
+          echo "OLD_JS=$old_js" >> "$GITHUB_ENV"
+          echo "NEW_JS=$new_js" >> "$GITHUB_ENV"
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
       # One SCIP index per repo pin, shared by the two builds within this run (scored/scip). It is not kept across runs:
