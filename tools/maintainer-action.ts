@@ -27,14 +27,79 @@ const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const FAIL_ON = ['none', 'regressions'];
 // The replay's environment is an allow-list: what Node, the sandbox and the adapters read (each adapter then
 // passes on less). Nothing else of the runner's reaches the build: no GITHUB_*/ACTIONS_* token, key or URL, and no
-// value carrying a password in a URL (a DOCKER_HOST of tcp://user:pass@host; ssh://user@host has none and is kept).
+// value carrying credentials in a URL (any userinfo on a non-ssh scheme, or a password on ssh://; ssh://user@host is kept).
 // DOCKER_* is passed whole, as lib/sandbox.ts's dockerEnv forwards it (DOCKER_TLS_VERIFY, DOCKER_CERT_PATH).
 const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ|TMPDIR|TERM|NODE_OPTIONS|NODE_NO_WARNINGS|XDG_(CACHE|CONFIG)_HOME|(DOCKER|GRAPH_ASSAY|CODEGRAPH|CGQA|CBM|CRG)_[A-Z0-9_]+)$/;
 const SECRET_NAME = /TOKEN|SECRET|PASS|(^|_)PW(_|$)|CREDENTIAL|AUTH|KEY|_PAT$/i;
-const URL_PASSWORD = /:\/\/[^/@\s:]*:[^/@\s]*@/;
-export const replayEnv = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && !URL_PASSWORD.test(v ?? '')));
-/** The allowed names left out for a password in their value (named on stderr, never the value). */
-export const droppedForPassword = (env: Record<string, string | undefined>) => Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && URL_PASSWORD.test(v ?? '')).map(([k]) => k).sort();
+function urlHasCredentials(s: string): boolean {
+  try {
+    const u = new URL(s);
+    return Boolean((u.username || u.password) && (u.protocol !== 'ssh:' || u.password !== ''));
+  } catch { return false; }
+}
+/** Whether `v` holds a URL with credentials: any userinfo on a non-ssh scheme, or a password (`:`) on `ssh://`. */
+export function hasUrlCredentials(v: string): boolean {
+  if (!v.includes('@')) return false;
+  // Whole-value WHATWG URL parse handles spaces, embedded control chars and special-scheme slash variants verbatim,
+  // unless a tab/newline precedes a known URL scheme before the first `:` (where WHATWG would glue a prior line onto it).
+  const firstColon = v.indexOf(':');
+  if (!(firstColon > 0 && /[\t\r\n](?:ssh|https?|wss?|ftp|file)$/i.test(v.slice(0, firstColon))) && urlHasCredentials(v)) return true;
+  // Split on ASCII whitespace so newline/tab-separated tokens never glue onto the next URL, then scan each token
+  // monotonically (strictly O(n) — no regex backtracking).
+  for (const tok of v.split(/[ \t\r\n]+/)) {
+    if (!tok.includes('@') || !tok.includes(':')) continue;
+    if (urlHasCredentials(tok)) return true;
+    let pos = 0;
+    while (pos < tok.length) {
+      const colon = tok.indexOf(':', pos);
+      if (colon < 0) break;
+      let start = colon;
+      while (start > 0 && /[A-Za-z0-9+.-]/.test(tok[start - 1])) start--;
+      while (start < colon && !/[A-Za-z]/.test(tok[start])) start++;
+      const rawScheme = tok.slice(start, colon);
+      const after = colon + 1;
+      const isSlash = (c: string | undefined) => c === '/' || c === '\\';
+      const hasSlashes = tok[after] === '/' && tok[after + 1] === '/';
+      const hasDoubleSlash = isSlash(tok[after]) && isSlash(tok[after + 1]);
+      const spMatch = /(?:https?|wss?|ftp|file)$/i.exec(rawScheme);
+      const exactSpecial = Boolean(spMatch && spMatch[0].length === rawScheme.length && spMatch[0].toLowerCase() !== 'file' && !isSlash(tok[start - 1]));
+      if (spMatch && (hasDoubleSlash || exactSpecial)) {
+        const spScheme = spMatch[0].toLowerCase();
+        let authStart = after;
+        while (authStart < tok.length && isSlash(tok[authStart])) authStart++;
+        // `file:///` (3+ slashes) has an empty host and starts a local path, not an authority.
+        if (spScheme === 'file' && authStart - after !== 2) { pos = Math.max(after, authStart); continue; }
+        let end = authStart, at = -1;
+        while (end < tok.length && !isSlash(tok[end]) && tok[end] !== '?' && tok[end] !== '#') {
+          if (tok[end] === '@') at = end;
+          end++;
+        }
+        if (at > authStart) return true;
+        pos = tok[end - 1] === ':' && end - 1 > colon ? end - 1 : Math.max(after, end);
+        continue;
+      }
+      if (hasSlashes && rawScheme.length > 0) {
+        const authStart = after + 2;
+        let end = authStart, at = -1;
+        while (end < tok.length && tok[end] !== '/' && tok[end] !== '?' && tok[end] !== '#') {
+          if (tok[end] === '@') at = end;
+          end++;
+        }
+        if (at > authStart) {
+          const userinfo = tok.slice(authStart, at);
+          if (rawScheme.toLowerCase() !== 'ssh' || userinfo.includes(':')) return true;
+        }
+        pos = tok[end - 1] === ':' && end - 1 > colon ? end - 1 : Math.max(after + 2, end);
+        continue;
+      }
+      pos = after;
+    }
+  }
+  return false;
+}
+export const replayEnv = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && !hasUrlCredentials(v ?? '')));
+/** The allowed names left out for URL credentials in their value (named on stderr, never the value). */
+export const droppedForUrlCredentials = (env: Record<string, string | undefined>) => Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && hasUrlCredentials(v ?? '')).map(([k]) => k).sort();
 
 /**
  * Whether a change fails `fail-on regressions`, given the fixture's rerun on this build (`again`):
@@ -53,10 +118,10 @@ const cell = (s: string) => code(s.slice(0, 160)).replace(/\|/g, '\\|');
 const tally = (rs: Row[]) => Object.entries(rs.reduce((t, r) => ({ ...t, [r.verdict]: (t[r.verdict] ?? 0) + 1 }), {} as Record<string, number>)).sort().map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
 const LABEL: Record<string, string> = { regression: 'REGRESSION', fixed: 'fixed', edges: 'wrong edges changed', changed: 'changed', error: 'ERROR', recovered: 'indexes again', 'prev-error': 'errored on the merge base', unstable: 'unstable (reruns disagree)', new: 'new' };
 
-/** Why the two replays cannot be compared, or null: either side all ERROR. */
-export function unhealthy(prev: Row[], next: Row[]): string | null {
+/** Why the two replays cannot be compared, or null: either side all ERROR after error reruns. */
+export function unhealthy(prev: Row[], next: Row[], again?: Map<string, Row>): string | null {
   if (prev.length && prev.every((r) => r.verdict === 'ERROR')) return 'the merge base failed to index every fixture (is the base build, or the Node running it, broken?)';
-  if (next.length && next.every((r) => r.verdict === 'ERROR')) return 'this build failed to index every fixture (is the build, or the Node running it, broken?)';
+  if (next.length && next.every((r) => r.verdict === 'ERROR' && (again?.get(r.name)?.verdict ?? 'ERROR') === 'ERROR')) return 'this build failed to index every fixture (is the build, or the Node running it, broken?)';
   return null;
 }
 
@@ -77,12 +142,12 @@ export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; agai
   const failing = (c: Change) => !o.problem && isRegression(c, o.again.get(c.name));
   const regressions = o.changes.filter(failing);
   const order = [...o.next].sort((a, b) => Number(byName.has(b.name)) - Number(byName.has(a.name)) || a.name.localeCompare(b.name));
-  const verdict = o.problem ? `could not compare: ${o.problem}` : o.failOn === 'regressions' ? (regressions.length ? 'failing: a regression' : 'passing') : '';
-  const lines = ['', `- merge base: ${tally(o.prev)}`, `- this build: ${tally(o.next)}`,
+  const verdict = o.problem ? 'not compared' : o.failOn === 'regressions' ? (regressions.length ? 'failing: a regression' : 'passing') : '';
+  const lines = ['', `- merge base (table): ${tally(o.prev)}`, `- this build (table): ${tally(o.next)}`,
     `- changed: ${o.changes.length} (${regressions.length} regression(s), ${o.changes.filter((c) => c.kind === 'fixed').length} fixed)`,
     ...(bothError.size ? [`- erroring on both builds, rerun on both and erroring again (not compared): ${bothError.size} (${[...bothError].join(', ')})`] : []),
     `- fail-on: ${o.failOn}${verdict ? ` (${verdict})` : ''}`, '',
-    'The whole set is replayed on both builds, by the replay the fixture watch uses; a verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, right edge missing) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice.', '',
+    'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, right edge missing) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice.', '',
     '| fixture | upstream issue | merge base | this build | change |', '|---|---|---|---|---|'];
   for (const r of order) {
     const c = byName.get(r.name);
@@ -115,6 +180,14 @@ function replay(subject: string, setDir: string, build: string, out: string, nam
   return rows(JSON.parse(fs.readFileSync(out, 'utf8')));
 }
 
+/** Require `rs` to hold every fixture in `want` and nothing extra (a partial replay is not a pass for the missing ones). */
+function requireFixtures(side: string, rs: Row[], want: string[]): Row[] {
+  const got = new Set(rs.map((r) => r.name));
+  const missing = want.filter((n) => !got.has(n));
+  if (missing.length || rs.length !== want.length) throw new Error(`the replay of ${side} did not score the whole set (missing: ${missing.join(', ') || 'none'})`);
+  return rs;
+}
+
 /** Thrown for a comparison that could not be made (exit 2); its message goes to the summary. */
 class CouldNotCompare extends Error {}
 
@@ -145,52 +218,54 @@ function run(args: string[], out: (s: string) => void): number {
   if (fs.realpathSync(build) === fs.realpathSync(base)) throw new Error('--build and --base-build are the same file: nothing would be compared (build the merge base into its own directory)');
   const all = fs.readdirSync(setDir).filter((n) => fs.existsSync(path.join(setDir, n, 'expect.json'))).sort();
   if (!all.length) throw new Error(`fixture set ${set} holds no fixture (no directory with an expect.json): nothing would be compared`);
-  const dropped = droppedForPassword(process.env);
-  if (dropped.length) console.error(`maintainer-action: not passed to the replay (a URL with a password in its value): ${dropped.join(', ')}`);
+  const dropped = droppedForUrlCredentials(process.env);
+  if (dropped.length) console.error(`maintainer-action: not passed to the replay (a URL with credentials in its value): ${dropped.join(', ')}`);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-action-'));
   // Written as it goes: a job that times out still shows the heading and the replays that finished.
   out(`### graph-assay: ${subject}, fixture set ${set} (${all.length} fixtures)\n\n`);
   try {
     const iss = (rs: Row[]) => withIssues(rs, setDir);
     let prev = iss(replay(subject, setDir, path.resolve(base), path.join(work, 'prev.json')));
-    out(`- replayed the merge base: ${tally(prev)}\n`);
+    out(`- replayed the merge base (first replay): ${tally(prev)}\n`);
     let next = iss(replay(subject, setDir, path.resolve(build), path.join(work, 'next.json')));
-    out(`- replayed this build: ${tally(next)}\n`);
+    out(`- replayed this build (first replay): ${tally(next)}\n`);
     // The whole set or nothing: a replay that dropped a fixture is not a pass for it.
-    for (const [side, rs] of [['merge base', prev], ['this build', next]] as const) {
-      const missing = all.filter((n) => !rs.some((r) => r.name === n));
-      if (missing.length || rs.length !== all.length) throw new Error(`the replay of ${side} did not score the whole set (missing: ${missing.join(', ') || 'none'})`);
-    }
-    const problem = unhealthy(prev, next);
-    if (problem) {
-      out(summarize({ prev, next, changes: diff(prev, next), again: new Map(), failOn, problem }));
-      throw new CouldNotCompare(problem);
-    }
+    requireFixtures('merge base', prev, all);
+    requireFixtures('this build', next, all);
     // A fixture erroring on both builds is rerun on both, and one erroring only on the merge base is rerun there: the
     // rerun's verdicts stand in for the first ones, so one that indexes again is compared as usual (a merge base that
     // timed out once cannot hide a regression), and one erroring on both again is listed, uncompared.
     const both = bothErrors(prev, next);
     const nextErr = new Set(next.filter((r) => r.verdict === 'ERROR').map((r) => r.name));
     const baseOnly = prev.filter((r) => r.verdict === 'ERROR' && !nextErr.has(r.name)).map((r) => r.name).sort();
-    if (both.length || baseOnly.length) prev = replaced(prev, iss(replay(subject, setDir, path.resolve(base), path.join(work, 'eprev.json'), [...both, ...baseOnly].sort())));
+    const baseErr = [...both, ...baseOnly].sort();
+    if (baseErr.length) prev = replaced(prev, requireFixtures('merge base (error rerun)', iss(replay(subject, setDir, path.resolve(base), path.join(work, 'eprev.json'), baseErr)), baseErr));
     if (both.length) {
-      next = replaced(next, iss(replay(subject, setDir, path.resolve(build), path.join(work, 'enext.json'), both)));
+      next = replaced(next, requireFixtures('this build (error rerun)', iss(replay(subject, setDir, path.resolve(build), path.join(work, 'enext.json'), both)), both));
       out(`- reran ${both.length} fixture(s) erroring on both builds on both\n`);
     }
     if (baseOnly.length) out(`- reran ${baseOnly.length} fixture(s) erroring only on the merge base there\n`);
     const bothError = bothErrors(prev, next);
     // As the PR watch: a change of verdict or wrong edges counts only if a rerun on both builds says the same.
-    // A fixture the merge base scored that errors here is rerun here: a failure counts only if it repeats.
+    // A fixture the merge base scored that errors here is rerun here (unless already rerun in `both`): a failure counts
+    // only if it repeats, and checking health afterwards lets a small set recover from one timeout per fixture.
+    const bothSet = new Set(both);
     const picked = rerunNames(prev, next);
     const scored = new Set(prev.filter((r) => r.verdict !== 'ERROR').map((r) => r.name));
-    const errored = next.filter((r) => r.verdict === 'ERROR' && scored.has(r.name)).map((r) => r.name);
-    const confirmPrev = picked.length ? iss(replay(subject, setDir, path.resolve(base), path.join(work, 'cprev.json'), picked)) : [];
-    const confirmNext = picked.length || errored.length ? iss(replay(subject, setDir, path.resolve(build), path.join(work, 'cnext.json'), [...picked, ...errored].sort())) : [];
+    const errored = next.filter((r) => r.verdict === 'ERROR' && scored.has(r.name) && !bothSet.has(r.name)).map((r) => r.name);
+    const confirmList = [...picked, ...errored].sort();
+    const confirmPrev = picked.length ? requireFixtures('merge base (confirmation rerun)', iss(replay(subject, setDir, path.resolve(base), path.join(work, 'cprev.json'), picked)), picked) : [];
+    const confirmNext = confirmList.length ? requireFixtures('this build (confirmation rerun)', iss(replay(subject, setDir, path.resolve(build), path.join(work, 'cnext.json'), confirmList)), confirmList) : [];
     if (picked.length || errored.length) out(`- reran ${picked.length} changed fixture(s) on both builds and ${errored.length} erroring one(s) on this build\n`);
     // Only a fixture erroring on both builds after the reruns is quiet; one the merge base could not index twice that
     // this build scores is listed as having errored on the merge base.
     const changes = diff(prev, next, { erroring: new Set(bothError), ...(picked.length ? { confirmPrev, confirmNext } : {}) });
     const again = new Map(confirmNext.map((r) => [r.name, r]));
+    const problem = unhealthy(prev, next, again);
+    if (problem) {
+      out(summarize({ prev, next, changes, again, failOn, problem, bothError }));
+      throw new CouldNotCompare(problem);
+    }
     out(summarize({ prev, next, changes, again, failOn, bothError }) + '\n');
     const bad = changes.filter((c) => isRegression(c, again.get(c.name)));
     if (failOn === 'regressions' && bad.length) { console.error(`regressions (FIXED before and not now, or an index that fails twice): ${bad.map((c) => c.name).join(', ')}`); return 1; }

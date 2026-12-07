@@ -58,7 +58,7 @@ workflow already ran them to build them, so it adds no container; the replay its
 in a throwaway HOME with telemetry off, an environment with nothing of the runner's but `PATH`, `HOME`,
 locale, `TZ`, `TMPDIR`, `TERM`, `NODE_OPTIONS`, `NODE_NO_WARNINGS`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `DOCKER_*`
 and graph-assay's or the tool's own variables, less any name like a token, password, key or credential and any
-value with a password in a URL (`NODE_OPTIONS` reaches the build's Node), and, where the
+value with URL credentials (any userinfo on a non-`ssh` scheme, or a password on `ssh://`; `ssh://user@host` is kept; `NODE_OPTIONS` reaches the build's Node), and, where the
 runner allows `unshare -rn`, no network. Pin to a full commit sha, not a tag or branch, as for any action:
 
 ```yaml
@@ -105,10 +105,10 @@ request's build and fails again on the rerun, so a build that crashes cannot pas
 one timeout alone fails nothing. FIXED to CHANGED is a regression: FIXED means no wrong edge and every
 right edge, so CHANGED means a right edge was lost. The step exits 2, "could not compare", with the reason
 in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
-whole set, or either build fails to index every fixture (a broken build or a Node it cannot load in);
+whole set, or either build fails to index every fixture even after error reruns (a broken build or a Node it cannot load in);
 under `fail-on: none` too, since nothing was compared. A fixture that fails to index on both builds is
 rerun on both, and one that fails only on the merge base is rerun there, so a merge base that timed out
-once cannot hide a regression; one failing on both again is listed as not compared and fails nothing. The summary is written as the run goes, so
+once cannot hide a regression (and a small set where every fixture timed out once can still recover on rerun); one failing on both again is listed as not compared and fails nothing. The summary is written as the run goes, so
 a job that times out still shows the replays that finished.
 
 **Check that the tool's switches really don't matter.** The execution-mode comparison indexes the
