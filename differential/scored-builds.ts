@@ -30,12 +30,6 @@ export const lockOf = (name: string, root = qa) => path.join(root, 'docker', `${
 // Oracle switches never inherited from the caller: each could change the verdicts or select a stale snapshot (tools/repro.ts).
 // ORACLE_SUBJECT_FAILED is set by run.sh itself; one left in the caller's shell would mark every run failed.
 export const DROP = ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED'];
-/** One step's limit: a hung index is a failed repo, not a cancelled job with no report. Ten oracle runs (five dev repos,
- * two builds) at this limit plus setup fit in the scored job's 120 minutes; a normal run takes under a minute. */
-export const RUN_TIMEOUT_MS = 8 * 60 * 1000;
-let timeoutBin: boolean | undefined;
-/** Whether coreutils `timeout` is on PATH (it is on Linux; stock macOS lacks it). */
-export const hasTimeout = () => (timeoutBin ??= spawnSync('timeout', ['--version'], { stdio: 'ignore' }).status === 0);
 /** A clone's HEAD, or why git could not say (named in the refusal). */
 const gitHead = (dir: string) => {
   const r = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
@@ -67,24 +61,15 @@ export function sideManifest(rows, status: string, failures: string[], build: st
     files: Object.fromEntries([...oracleCode(root)].sort().map((f) => [f, sha256(path.join(root, f))])) };
 }
 
-/** Runs one step into its log; returns null on success, else why it failed (exit code, signal, spawn error or timeout),
- * also appended to the log. With a timeout the step runs under coreutils `timeout`, which signals its whole process
- * group (SIGTERM, then SIGKILL 30 s later), so the indexers a step started die with it. */
-export function run(cmd: string, argv: string[], log: string, opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}) {
+/** Runs one step into its log; returns null on success, else why it failed (exit code, signal or spawn error), also
+ * appended to the log. No step has a limit of its own: in CI the step's timeout-minutes ends a hang, and times.json
+ * (written after each repo) and the logs say which repo it was. */
+export function run(cmd: string, argv: string[], log: string, opts: { cwd?: string; env?: Record<string, string> } = {}) {
   const fd = fs.openSync(log, 'w');
   try {
-    // Without coreutils timeout (stock macOS) the limit falls back to spawnSync's, which ends the step's own process only.
-    const group = Boolean(opts.timeout) && hasTimeout();
-    const [c, a] = group ? ['timeout', ['-k', '30', `${opts.timeout / 1000}s`, cmd, ...argv]] : [cmd, argv];
-    const t0 = Date.now();
-    const r = spawnSync(c, a, { cwd: opts.cwd ?? qa, env: opts.env, stdio: ['ignore', fd, fd],
-      ...(opts.timeout && !group ? { timeout: opts.timeout, killSignal: 'SIGKILL' as const } : {}) });
-    const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
-    // timeout(1) exits 124 on a timeout (137 when the grace period ran out too); a step exiting 124 or 137 itself, before
-    // the limit, keeps its own code. 127: timeout could not find the command.
-    const timedOut = code === 'ETIMEDOUT' || (group && (r.status === 124 || r.status === 137) && Date.now() - t0 >= opts.timeout);
-    const why = timedOut ? `timed out after ${opts.timeout / 1000}s` : r.error ? `failed to run (${code ?? r.error.message})`
-      : r.signal ? `killed by ${r.signal}` : group && r.status === 127 ? 'failed to run (exit 127)' : r.status !== 0 ? `exited ${r.status}` : null;
+    const r = spawnSync(cmd, argv, { cwd: opts.cwd ?? qa, env: opts.env, stdio: ['ignore', fd, fd] });
+    const why = r.error ? `failed to run (${(r.error as NodeJS.ErrnoException).code ?? r.error.message})`
+      : r.signal ? `killed by ${r.signal}` : r.status !== 0 ? `exited ${r.status}` : null;
     if (why) fs.writeSync(fd, `\nscored-builds: ${path.basename(cmd)} ${why}\n`);
     return why;
   } finally { fs.closeSync(fd); }
@@ -106,11 +91,13 @@ export function runBoth(oldBuild: string, newBuild: string, rows, outArg: string
   try {
     for (const r of rows.filter((x) => x.setup === 'npm')) {
       for (const f of ['package-lock.json', 'node_modules']) {
-        if (spawnSync('git', ['ls-files', '--error-unmatch', f], { cwd: r.dir, stdio: 'ignore' }).status === 0) throw new Refused(`${r.name}: ${f} is tracked in the clone; setup npm would overwrite it`);
+        const tracked = spawnSync('git', ['ls-files', '--error-unmatch', f], { cwd: r.dir, stdio: 'ignore' }).status;
+        if (tracked === 0) throw new Refused(`${r.name}: ${f} is tracked in the clone; setup npm would overwrite it`);
+        if (tracked !== 1) throw new Refused(`${r.name}: git could not say whether ${f} is tracked in ${r.dir} (status ${tracked})`);
         added.push(path.join(r.dir, f));
       }
       fs.copyFileSync(lockOf(r.name), path.join(r.dir, 'package-lock.json'));
-      const why = run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], path.join(out, 'logs', `setup-${r.name}.log`), { cwd: r.dir, env, timeout: RUN_TIMEOUT_MS });
+      const why = run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], path.join(out, 'logs', `setup-${r.name}.log`), { cwd: r.dir, env });
       if (why) throw new Error(`${r.name}: npm ci ${why} (logs/setup-${r.name}.log)`);
     }
     return oracleBoth(oldBuild, newBuild, rows, out, script, env);
@@ -124,7 +111,7 @@ function oracleBoth(oldBuild: string, newBuild: string, rows, out: string, scrip
     for (const r of rows) {
       const t0 = Date.now();
       const why = run('bash', [path.resolve(qa, script), r.name, path.resolve(r.dir), r.lang], path.join(out, 'logs', `oracle-${side}-${r.name}.log`),
-        { env: { ...env, CODEGRAPH_BUILD: path.resolve(build), ORACLE_WORK: path.join(out, side, 'work'), ORACLE_EXCLUDE: r.exclude.join(',') }, timeout: RUN_TIMEOUT_MS });
+        { env: { ...env, CODEGRAPH_BUILD: path.resolve(build), ORACLE_WORK: path.join(out, side, 'work'), ORACLE_EXCLUDE: r.exclude.join(',') } });
       times[`${side}/${r.name}`] = Math.round((Date.now() - t0) / 1000);
       fs.writeFileSync(path.join(out, 'times.json'), JSON.stringify(times, null, 1));
       if (why) failures.push(`${r.name}: ${path.basename(script)} ${why} (logs/oracle-${side}-${r.name}.log)`);

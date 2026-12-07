@@ -225,6 +225,9 @@ jobs:
       # the codegraph index runs unsandboxed in the same job and could write there (review C1). The cold base side took
       # 57 s of oracle time for the five dev repos on GitHub (run 47818323532).
       - name: Scored diff
+        # A hang ends here, not at the job limit; the upload below still keeps the logs and times.json (one entry per repo
+        # done), which name the repo that hung. A normal run takes a few minutes.
+        timeout-minutes: 60
         run: |
           set +e
           node differential/scored-builds.ts "$OLD_JS" "$NEW_JS" ~/graph-assay-repos --out scored --md scored.md --json scored.json

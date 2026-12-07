@@ -88,28 +88,18 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     assert.ok(r.incomplete.some((x) => /status failed/.test(x)), r.incomplete.join('; '));
     assert.ok(r.incomplete.some((x) => /w-b/.test(x)), r.incomplete.join('; '));
   });
-  check('review C6-C9: run() names a spawn error, a signal and a timeout; npm leftovers are removed; no inherited failure switch', () => {
+  check('review C6-C8: run() names a spawn error and a signal; npm leftovers are removed; no inherited failure switch', () => {
     const log = path.join(tmp, 'run.log');
     assert.equal(run('true', [], log), null);
     assert.equal(run('bash', ['-c', 'exit 3'], log), 'exited 3');
     assert.match(fs.readFileSync(log, 'utf8'), /scored-builds: bash exited 3/);
     assert.equal(run('/nonexistent/npm', [], log), 'failed to run (ENOENT)');
     assert.equal(run('bash', ['-c', 'kill -TERM $$'], log), 'killed by SIGTERM');
-    assert.equal(run('sleep', ['5'], log, { timeout: 200 }), 'timed out after 0.2s');
-    assert.equal(run('/nonexistent/npm', [], log, { timeout: 5000 }), 'failed to run (exit 127)');
-    // a step's own 124 or 137, well before the limit, is its exit code, not a timeout
-    assert.equal(run('bash', ['-c', 'exit 137'], log, { timeout: 5000 }), 'exited 137');
-    assert.equal(run('bash', ['-c', 'exit 124'], log, { timeout: 5000 }), 'exited 124');
-    // verify round: a timeout ends what the step started too, not only the step's own process
-    const pidFile = path.join(tmp, 'child.pid');
-    assert.equal(run('bash', ['-c', `sleep 60 & echo $! > ${pidFile}; wait`], log, { timeout: 500 }), 'timed out after 0.5s');
-    const child = Number(fs.readFileSync(pidFile, 'utf8'));
-    let alive = true; for (let i = 0; i < 50 && alive; i++) { try { process.kill(child, 0); spawnSync('sleep', ['0.1']); } catch { alive = false; } }
-    assert.equal(alive, false, `child ${child} outlived the timeout`);
     assert.ok(DROP.includes('ORACLE_SUBJECT_FAILED'));
     // an npm row with a stand-in npm: the lock and node_modules it adds to the shared clone are gone afterwards,
     // a file the clone already had stays
-    const repos = path.join(tmp, 'npm-repos'); clone(repos, 'ky'); fs.writeFileSync(path.join(repos, 'ky', 'kept.txt'), 'x');
+    const repos = path.join(tmp, 'npm-repos'); fs.mkdirSync(path.join(repos, 'ky'), { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: path.join(repos, 'ky') }).status, 0); fs.writeFileSync(path.join(repos, 'ky', 'kept.txt'), 'x');
     // what an interrupted run left (an untracked lock, node_modules) is removed too
     fs.writeFileSync(path.join(repos, 'ky', 'package-lock.json'), 'stale'); fs.mkdirSync(path.join(repos, 'ky', 'node_modules', 'old'), { recursive: true });
     const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'npm'), '#!/usr/bin/env bash\nmkdir -p node_modules/x\n', { mode: 0o755 });
@@ -124,8 +114,14 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     const g = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: real }).status, 0, a.join(' '));
     g('init', '-q'); fs.writeFileSync(path.join(real, 'package-lock.json'), 'mine'); g('add', 'package-lock.json'); g('commit', '-qm', 'x');
     assert.throws(() => runBoth(js, js, plan([row('ky', 'typescript', 'npm')], path.dirname(real), undefined, atPin), path.join(tmp, 'npm-out2'), stub),
-      (e) => e instanceof Refused && /package-lock.json is tracked/.test(e.message));
+      (e) => e instanceof Refused && /ky: package-lock.json is tracked in the clone/.test(e.message));
     assert.equal(fs.readFileSync(path.join(real, 'package-lock.json'), 'utf8'), 'mine');
+    // git that cannot answer is no answer: refused, nothing overwritten (a .git that is a file, not a repository)
+    const broken = path.join(tmp, 'broken', 'ky'); fs.mkdirSync(broken, { recursive: true }); fs.writeFileSync(path.join(broken, '.git'), 'gitdir: /nonexistent');
+    fs.writeFileSync(path.join(broken, 'package-lock.json'), 'theirs');
+    assert.throws(() => runBoth(js, js, [{ ...row('ky', 'typescript', 'npm'), dir: broken, lang: 'ts' }], path.join(tmp, 'npm-out3'), stub),
+      (e) => e instanceof Refused && /git could not say whether package-lock.json is tracked/.test(e.message));
+    assert.equal(fs.readFileSync(path.join(broken, 'package-lock.json'), 'utf8'), 'theirs');
     assert.deepEqual(fs.readdirSync(path.join(repos, 'ky')).sort(), ['.git', 'kept.txt']);
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
