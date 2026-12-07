@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isRegression } from './maintainer-action.ts';
+import { hasUrlCredentials, isRegression } from './maintainer-action.ts';
 
 const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0;
@@ -67,8 +67,10 @@ db.close();`);
     const r = go(baseB, headB, 'none');
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.md, /fixture set tiny \(4 fixtures\)/);
-    assert.match(r.md, /- merge base: BROKEN 2, FIXED 2/);
-    assert.match(r.md, /- this build: BROKEN 2, FIXED 2/);
+    assert.match(r.md, /- replayed the merge base \(first replay\): BROKEN 2, FIXED 2\n/);
+    assert.match(r.md, /- replayed this build \(first replay\): BROKEN 2, FIXED 2\n/);
+    assert.match(r.md, /- merge base \(table\): BROKEN 2, FIXED 2/);
+    assert.match(r.md, /- this build \(table\): BROKEN 2, FIXED 2/);
     assert.match(r.md, /- changed: 2 \(1 regression\(s\), 1 fixed\)/);
     assert.match(r.md, /\| reg \| #7001 \| FIXED \| BROKEN \| REGRESSION: `caller -calls-> a\.ts:target` \|/);
     assert.match(r.md, /\| fix \| #7002 \| BROKEN \| FIXED \| fixed \|/);
@@ -119,7 +121,7 @@ db.close();`);
   check('no token or runner variable reaches the build', () => {
     const r = go(baseB, headB, 'none', [], { GITHUB_TOKEN: 'x', GH_TOKEN: 'x', ACTIONS_RUNTIME_TOKEN: 'x' });
     assert.equal(r.status, 0, r.stderr + r.md); // a leaking build exits 9 and every fixture would be ERROR
-    assert.match(r.md, /- this build: BROKEN 2, FIXED 2/);
+    assert.match(r.md, /- this build \(table\): BROKEN 2, FIXED 2/);
   });
   check('bad inputs exit 2 with a message: same build twice, a missing build, an unknown set, a bad fail-on', () => {
     for (const [args, re] of [
@@ -204,7 +206,8 @@ const dir = path.dirname(build);
 const plan = JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'));
 if (process.env.GRAPH_ASSAY_TEST_ENVOUT) fs.writeFileSync(process.env.GRAPH_ASSAY_TEST_ENVOUT, JSON.stringify(Object.keys(process.env)));
 if (plan.exit) { console.error(plan.stderr ?? 'stub replay failed'); process.exit(plan.exit); }
-const names = (only.length ? only : fs.readdirSync(root).filter((n) => fs.existsSync(path.join(root, n, 'expect.json')))).sort().filter((n) => n !== plan.drop);
+const dropForOut = new Set((plan.dropOn && plan.dropOn[path.basename(out)]) || []);
+const names = (only.length ? only : fs.readdirSync(root).filter((n) => fs.existsSync(path.join(root, n, 'expect.json')))).sort().filter((n) => n !== plan.drop && !dropForOut.has(n));
 const countFile = path.join(dir, 'count.json');
 const count = fs.existsSync(countFile) ? JSON.parse(fs.readFileSync(countFile, 'utf8')) : {};
 const V = { F: 'FIXED', B: 'BROKEN', G: 'GUESSED', C: 'CHANGED', E: 'ERROR' };
@@ -222,24 +225,83 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
 `);
   let plans = 0;
   const planned = (plan: Record<string, unknown>) => { const d = path.join(tmp, `plan-${plans++}`); write(path.join(d, 'plan.json'), JSON.stringify(plan)); write(path.join(d, 'build.js'), ''); return path.join(d, 'build.js'); };
-  const sgo = (base: Record<string, unknown>, head: Record<string, unknown>, failOn: string, env: Record<string, string> = {}) => go(planned(base), planned(head), failOn, [], env, stubbed);
+  const sgo = (base: Record<string, unknown>, head: Record<string, unknown>, failOn: string, env: Record<string, string> = {}) => {
+    const bp = planned(base), hp = planned(head);
+    const r = go(bp, hp, failOn, [], env, stubbed);
+    const counts = (p: string): Record<string, number> => { const f = path.join(path.dirname(p), 'count.json'); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {}; };
+    return { ...r, baseCounts: counts(bp), headCounts: counts(hp) };
+  };
   const ALL_E = { reg: 'E', fix: 'E', same: 'E', ok: 'E' };
+  const ALL_EF = { reg: 'EF', fix: 'EF', same: 'EF', ok: 'EF' };
 
-  check('F11/F2: a merge base that errors on every fixture is exit 2 (could not compare), not "recovered"', () => {
+  check('F11/F2: a merge base that errors on every fixture twice is exit 2 (could not compare), reason printed once', () => {
     for (const failOn of ['none', 'regressions']) {
       const r = sgo(ALL_E, {}, failOn);
       assert.equal(r.status, 2, failOn + r.stderr + r.md);
-      assert.match(r.md, /could not compare: the merge base failed to index every fixture/);
+      assert.match(r.md, new RegExp(`- fail-on: ${failOn} \\(not compared\\)\\n`));
+      assert.equal((r.md.match(/could not compare/g) ?? []).length, 1, 'phrase once in summary (#174)');
+      assert.equal((r.md.match(/the merge base failed to index every fixture/g) ?? []).length, 1, 'reason once in summary (#174)');
       assert.match(r.stderr, /could not compare/);
+      assert.deepEqual(r.baseCounts, { fix: 1, ok: 1, reg: 1, same: 1 });
     }
   });
-  check('F11/F1: this build erroring on every fixture is exit 2, under fail-on none too', () => {
+  check('F11/F1: this build erroring on every fixture twice is exit 2, reason printed once, table still written', () => {
     for (const failOn of ['none', 'regressions']) {
       const r = sgo({ reg: 'B' }, ALL_E, failOn);
       assert.equal(r.status, 2, failOn + r.stderr + r.md);
-      assert.match(r.md, /could not compare: this build failed to index every fixture/);
+      assert.match(r.md, new RegExp(`- fail-on: ${failOn} \\(not compared\\)\\n`));
+      assert.equal((r.md.match(/could not compare/g) ?? []).length, 1, 'phrase once in summary (#174)');
+      assert.equal((r.md.match(/this build failed to index every fixture/g) ?? []).length, 1, 'reason once in summary (#174)');
       assert.match(r.md, /\| reg \| #7001 \| BROKEN \| ERROR \|/, 'the table is still written');
+      assert.deepEqual(r.headCounts, { fix: 1, ok: 1, reg: 1, same: 1 });
     }
+  });
+  check('#174: all-ERROR first pass recovers after error reruns (merge base, both builds, this build, partial, mixed)', () => {
+    // Merge base times out once on every fixture, then recovers on rerun: regression on reg is caught.
+    const baseRec = sgo(ALL_EF, { reg: 'B' }, 'regressions');
+    assert.equal(baseRec.status, 1, baseRec.stderr + baseRec.md);
+    assert.doesNotMatch(baseRec.md, /could not compare/);
+    assert.match(baseRec.md, /- replayed the merge base \(first replay\): ERROR 4\n/);
+    assert.match(baseRec.md, /- merge base \(table\): FIXED 4\n/);
+    assert.match(baseRec.md, /\| reg \| #7001 \| FIXED \| BROKEN \| REGRESSION/);
+    assert.deepEqual(baseRec.baseCounts, { fix: 1, ok: 1, reg: 2, same: 1 }); // 0-indexed: 2 runs for unchanged, 3 for confirmed reg
+    // Both builds time out once on every fixture, then recover on rerun.
+    const bothRec = sgo(ALL_EF, ALL_EF, 'regressions');
+    assert.equal(bothRec.status, 0, bothRec.stderr + bothRec.md);
+    assert.doesNotMatch(bothRec.md, /could not compare/);
+    assert.deepEqual(bothRec.baseCounts, { fix: 1, ok: 1, reg: 1, same: 1 });
+    assert.deepEqual(bothRec.headCounts, { fix: 1, ok: 1, reg: 1, same: 1 });
+    // Both builds error on pass 1; base recovers while head stays ERROR: exits 2 without a 3rd head replay or REGRESSION rows.
+    const bothHeadDead = sgo(ALL_EF, ALL_E, 'regressions');
+    assert.equal(bothHeadDead.status, 2, bothHeadDead.stderr + bothHeadDead.md);
+    assert.doesNotMatch(bothHeadDead.md, /REGRESSION/);
+    assert.equal((bothHeadDead.md.match(/this build failed to index every fixture/g) ?? []).length, 1);
+    assert.deepEqual(bothHeadDead.headCounts, { fix: 1, ok: 1, reg: 1, same: 1 }); // 2 runs, not 3
+    // This build times out once on every fixture, then all recover to FIXED: exit 0 with F4 table notes.
+    const headRec = sgo({}, ALL_EF, 'regressions');
+    assert.equal(headRec.status, 0, headRec.stderr + headRec.md);
+    assert.doesNotMatch(headRec.md, /could not compare/);
+    assert.match(headRec.md, /\| ok \| #7004 \| FIXED \| ERROR \| ERROR; rerun on this build: FIXED: `index failed` \|/);
+    assert.deepEqual(headRec.headCounts, { fix: 1, ok: 1, reg: 1, same: 1 });
+    // This build partially recovers (3 FIXED, 1 repeated ERROR): compared, F12 fails on the repeated ERROR.
+    const headPartial = sgo({}, { reg: 'EF', fix: 'EF', same: 'EF', ok: 'EE' }, 'regressions');
+    assert.equal(headPartial.status, 1, headPartial.stderr + headPartial.md);
+    assert.doesNotMatch(headPartial.md, /could not compare/);
+    assert.match(headPartial.md, /\| ok \| #7004 \| FIXED \| ERROR \| REGRESSION \(ERROR\): `index failed` \|/);
+    // This build recovers to BROKEN on a baseline FIXED fixture: compared, regression caught.
+    const headBroken = sgo({}, { reg: 'EB', fix: 'EF', same: 'EF', ok: 'EF' }, 'regressions');
+    assert.equal(headBroken.status, 1, headBroken.stderr + headBroken.md);
+    assert.doesNotMatch(headBroken.md, /could not compare/);
+    assert.match(headBroken.md, /\| reg \| #7001 \| FIXED \| ERROR \| REGRESSION \(ERROR; rerun on this build: BROKEN\): `index failed` \|/);
+    // Mixed: one fixture errors twice on both builds while the rest recover on this build -> compared, exit 0.
+    const mixedOk = sgo({ same: 'E' }, { reg: 'EF', fix: 'EF', same: 'E', ok: 'EF' }, 'regressions');
+    assert.equal(mixedOk.status, 0, mixedOk.stderr + mixedOk.md);
+    assert.doesNotMatch(mixedOk.md, /could not compare/);
+    assert.match(mixedOk.md, /\| same \| #7003 \| ERROR \| ERROR \| errors on both builds \(not compared\) \|/);
+    // Mixed: one fixture errors twice on both builds and the rest error twice on this build -> exit 2.
+    const mixedDead = sgo({ same: 'E' }, ALL_E, 'regressions');
+    assert.equal(mixedDead.status, 2, mixedDead.stderr + mixedDead.md);
+    assert.equal((mixedDead.md.match(/this build failed to index every fixture/g) ?? []).length, 1);
   });
   check('R2: a fixture that errors on both builds is rerun on both; erroring again, it is listed and not failed on', () => {
     for (const failOn of ['none', 'regressions']) {
@@ -252,10 +314,11 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     }
     assert.equal(sgo({ same: 'E' }, { same: 'E' }, 'regressions').status, 0, 'only both-error: passing');
   });
-  check('R2: a both-error fixture whose rerun scores on the merge base is compared on the rerun', () => {
-    const r = sgo({ same: 'EF' }, { same: 'E' }, 'regressions');
+  check('R2: a both-error fixture whose rerun scores on the merge base is compared on the rerun without a 3rd head replay', () => {
+    const r = sgo({ same: 'EF' }, { same: 'EEF' }, 'regressions');
     assert.equal(r.status, 1, r.stderr + r.md);
     assert.match(r.md, /\| same \| #7003 \| FIXED \| ERROR \| REGRESSION \(ERROR\)/);
+    assert.equal(r.headCounts.same, 1, '2 runs on head, not a 3rd chance (#174)');
     const s = sgo({ same: 'EF' }, { same: 'EF' }, 'regressions');
     assert.equal(s.status, 0, s.stderr + s.md);
     assert.match(s.md, /\| same \| #7003 \| FIXED \| FIXED \|  \|/);
@@ -277,7 +340,9 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
   check('S1: a fixture erroring only on the merge base is rerun there: a FIXED rerun makes BROKEN here a regression', () => {
     const r = sgo({ ok: 'EF' }, { ok: 'B' }, 'regressions');
     assert.equal(r.status, 1, r.stderr + r.md);
+    assert.match(r.md, /- replayed the merge base \(first replay\): ERROR 1, FIXED 3\n/);
     assert.match(r.md, /- reran 1 fixture\(s\) erroring only on the merge base there\n/);
+    assert.match(r.md, /- merge base \(table\): FIXED 4\n/);
     assert.match(r.md, /\| ok \| #7004 \| FIXED \| BROKEN \| REGRESSION/);
     const s = sgo({ ok: 'E' }, { ok: 'B' }, 'regressions');
     assert.equal(s.status, 0, 'erroring on the merge base twice: nothing to compare against');
@@ -338,25 +403,80 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     const r = sgo({ reg: 'B' }, { exit: 2 }, 'regressions');
     assert.equal(r.status, 2, r.stderr + r.md);
     assert.match(r.md, /### graph-assay: codegraph, fixture set tiny \(4 fixtures\)/);
-    assert.match(r.md, /- replayed the merge base: BROKEN 1, FIXED 3\n/);
+    assert.match(r.md, /- replayed the merge base \(first replay\): BROKEN 1, FIXED 3\n/);
     assert.match(r.md, /could not compare: replay of .* failed \(exit 2\)/);
   });
-  check('F16: a replay that dropped a fixture is refused (exit 2) and says which', () => {
+  check('F16: a replay (initial or rerun) that dropped a fixture is refused (exit 2) and says which', () => {
     const r = sgo({}, { drop: 'same' }, 'none');
     assert.equal(r.status, 2, r.stderr + r.md);
     assert.match(r.stderr, /the replay of this build did not score the whole set \(missing: same\)/);
     assert.equal(sgo({ drop: 'ok' }, {}, 'none').status, 2);
+    // Rerun completeness: eprev, enext, cprev, cnext (picked, errored, and all-ERROR head) all refuse dropped fixtures.
+    for (const [label, base, head, want] of [
+      ['eprev', { ok: 'EF', dropOn: { 'eprev.json': ['ok'] } }, { ok: 'B' }, /merge base \(error rerun\).*missing: ok/],
+      ['enext', { same: 'EF' }, { same: 'EF', dropOn: { 'enext.json': ['same'] } }, /this build \(error rerun\).*missing: same/],
+      ['cprev', { fix: 'B', dropOn: { 'cprev.json': ['fix'] } }, { fix: 'F' }, /merge base \(confirmation rerun\).*missing: fix/],
+      ['cnext-picked', { fix: 'B' }, { fix: 'F', dropOn: { 'cnext.json': ['fix'] } }, /this build \(confirmation rerun\).*missing: fix/],
+      ['cnext-errored', {}, { ok: 'EF', dropOn: { 'cnext.json': ['ok'] } }, /this build \(confirmation rerun\).*missing: ok/],
+      ['cnext-all-error', {}, { ...ALL_EF, dropOn: { 'cnext.json': ['reg', 'fix', 'same', 'ok'] } }, /this build \(confirmation rerun\).*missing: fix, ok, reg, same/],
+    ] as [string, Record<string, unknown>, Record<string, unknown>, RegExp][]) {
+      const rr = sgo(base, head, 'regressions');
+      assert.equal(rr.status, 2, `${label}: ${rr.stderr}${rr.md}`);
+      assert.match(rr.stderr, want, label);
+    }
+  });
+  check('F7/F15/#174: URL credential filter drops non-ssh userinfo (incl. WHATWG variants) and ssh passwords in linear time, keeps ssh user and path/query @', () => {
+    for (const bad of [
+      'https://TOKEN@host', 'HTTPS://TOKEN@host/path', 'tcp://user:pass@docker.example:2376',
+      "https://user:pa'ss@host", 'https://user:pa"ss@host', 'https://tok\nen@host', 'https://tok\ten@host',
+      'https://tok\ren@host', 'ht\ntps://TOKEN@host', 'file://u@h/x.mjs',
+      'https:/TOKEN@host', 'https:///TOKEN@host', 'https:\\\\TOKEN@host', 'https:/\\TOKEN@host', 'https:TOKEN@host',
+      'ws:///user:pass@host', 'tcp://DOMAIN\\user:pass@host:2376', 'ssh://user:pa\\ss@host',
+      '--flag=tcp://DOMAIN\\user:pass@host', '--flag=ssh://user:pa\\ss@host',
+      'https://user\x0b:pass@host', 'https://user\x0c:pass@host', 'https://user\u00a0:pass@host',
+      'https://user name:pass@host', 'ssh://user:pa ss@host',
+      'ssh://ci:pass@build-host', 'ssh://:pass@build-host', 'ssh://a@b:pass@build-host',
+      'ssh://ci@build-host https://TOKEN@other',
+      '--foo\nhttps://TOKEN@host', '--foo\thttps://TOKEN@host', '--flag=4096\thttps://TOKEN@evil',
+      '--flag=1\ntcp://user:pass@host', '--flag=1\nssh://user:pass@host', '1\nhttps://TOKEN@host',
+      'foo\nhttps:/TOKEN@evil', 'foo\nhttps:\\\\TOKEN@evil', 'foo\nhttps:TOKEN@evil',
+      '-https://TOKEN@host', '--https://TOKEN@host', '-xhttp://user:pass@proxy', '-uhttps://TOKEN@host',
+      '-ssh://user:pass@host', '-tcp://user:pass@host', '.https://TOKEN@host', '0https://TOKEN@host',
+      'ssh://ci@host:2222,https://TOKEN@other', 'https://example.com/redirect?url=https://TOKEN@evil',
+      'https://tok\nen@host/p\nhttps://other', 'https://user name:pass@host/p\nhttps://other', 'ssh://ci:pa\nss@host\nssh://ci@host',
+    ]) assert.equal(hasUrlCredentials(bad), true, `should drop: ${JSON.stringify(bad)}`);
+    for (const ok of [
+      'ssh://ci@build-host', 'SSH://ci@build-host:2222', 'ssh://ci@host/path/with:colon/@foo',
+      'https://example.com/@scope/pkg', 'https://host\\@scope/pkg', 'https://example.com?email=a@b.com',
+      'https://example.com#a@b', '--import=https://example.com/a.mjs --other=foo@bar',
+      'file:///path/with\\@foo', 'file:///home@work/a.mjs', '--import=file:///node@22/a.mjs', 'file://\\a@b/c',
+      'file://host\\@scope', 'file:u@h/x', 'file:/u@h/x',
+      'ssh://ci@build-host https://host\\@scope/pkg', 'foo\nssh://ci@host', 'foo\nhttps://host\\@scope/pkg',
+      'ssh://ci@host:2222,ssh://ci@host2', 'aws:user@domain',
+      '/home/inth3shadows:/node@22/bin', '/usr/local/bin:/opt/aws:/node@22/bin', '/usr/local/bin:/opt/http:/node@22/bin',
+    ]) assert.equal(hasUrlCredentials(ok), false, `should keep: ${JSON.stringify(ok)}`);
+    const t0 = performance.now();
+    assert.equal(hasUrlCredentials('a'.repeat(50000)), false);
+    assert.equal(hasUrlCredentials('a'.repeat(50000) + '@'), false);
+    assert.equal(hasUrlCredentials('\t'.repeat(50000) + '@'), false);
+    assert.equal(hasUrlCredentials('\n'.repeat(50000) + 'a@b'), false);
+    assert.equal(hasUrlCredentials('--flag=https://' + 'a'.repeat(50000) + ' x@y'), false);
+    assert.equal(hasUrlCredentials('https://' + 'a'.repeat(50000) + '/p x@y'), false);
+    assert.equal(hasUrlCredentials('http:' + '/'.repeat(50000) + 'a@b'), true);
+    assert.equal(hasUrlCredentials('ws:'.repeat(16000) + '/@'), false);
+    assert.equal(hasUrlCredentials('http:'.repeat(15000) + ' @'), false);
+    assert.ok(performance.now() - t0 < 500, 'linear time on 50k inputs (no quadratic backtracking)');
   });
   check('F7/F15: the replay process gets an allow-listed environment: no token, key or URL with credentials', () => {
     const envOut = path.join(tmp, 'replay-env.json');
     const leak = { DOCKER_PASS: 'x', DOCKER_PW: 'x', DOCKER_REGISTRY_PASS: 'x', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'x', ACTIONS_ID_TOKEN_REQUEST_URL: 'x', SSH_PRIVATE_KEY: 'x', DATABASE_URL: 'x', GITHUB_TOKEN: 'x', NPM_AUTH: 'x', MY_PAT: 'x', AWS_SECRET_ACCESS_KEY: 'x', CODEGRAPH_API_TOKEN: 'x' };
-    const r = sgo({}, {}, 'none', { ...leak, DOCKER_HOST: 'tcp://user:pass@docker.example:2376', DOCKER_CONTEXT: 'ssh://ci@build-host', DOCKER_TLS_VERIFY: '1', DOCKER_CERT_PATH: '/certs', CODEGRAPH_TEST_URL: 'file://u@h/x.mjs', GRAPH_ASSAY_TEST_ENVOUT: envOut, CODEGRAPH_KERNEL: '0', LC_ALL: 'C' });
-    assert.match(r.stderr, /not passed to the replay \(a URL with a password in its value\): DOCKER_HOST\n/, 'named (S3)');
-    assert.doesNotMatch(r.stderr + r.md, /user:pass/, 'never the value');
+    const r = sgo({}, {}, 'none', { ...leak, DOCKER_HOST: 'tcp://user:pass@docker.example:2376', DOCKER_CONTEXT: 'ssh://ci@build-host', DOCKER_TLS_VERIFY: '1', DOCKER_CERT_PATH: '/certs', GRAPH_ASSAY_PROXY: 'https://TOKEN@proxy.example', CODEGRAPH_TEST_URL: 'file://u@h/x.mjs', CODEGRAPH_SCOPED_URL: 'https://example.com/@scope/pkg', GRAPH_ASSAY_TEST_ENVOUT: envOut, CODEGRAPH_KERNEL: '0', LC_ALL: 'C' });
+    assert.match(r.stderr, /not passed to the replay \(a URL with credentials in its value\): CODEGRAPH_TEST_URL, DOCKER_HOST, GRAPH_ASSAY_PROXY\n/, 'named (S3, #174)');
+    assert.doesNotMatch(r.stderr + r.md, /user:pass|TOKEN/, 'never the value');
     assert.equal(r.status, 0, r.stderr + r.md);
     const keys: string[] = JSON.parse(fs.readFileSync(envOut, 'utf8'));
-    for (const k of [...Object.keys(leak), 'DOCKER_HOST']) assert.ok(!keys.includes(k), `${k} reached the replay`);
-    for (const k of ['PATH', 'HOME', 'GRAPH_ASSAY_TEST_ENVOUT', 'GRAPH_ASSAY_ISOLATION', 'CODEGRAPH_KERNEL', 'LC_ALL', 'DOCKER_CONTEXT', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'CODEGRAPH_TEST_URL']) assert.ok(keys.includes(k), `${k} kept (S3, S5)`);
+    for (const k of [...Object.keys(leak), 'DOCKER_HOST', 'GRAPH_ASSAY_PROXY', 'CODEGRAPH_TEST_URL']) assert.ok(!keys.includes(k), `${k} reached the replay`);
+    for (const k of ['PATH', 'HOME', 'GRAPH_ASSAY_TEST_ENVOUT', 'GRAPH_ASSAY_ISOLATION', 'CODEGRAPH_KERNEL', 'LC_ALL', 'DOCKER_CONTEXT', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'CODEGRAPH_SCOPED_URL']) assert.ok(keys.includes(k), `${k} kept (S3, S5, #174)`);
   });
   check('F8: a detail from the PR build is rendered as inline code (no link, image or table break)', () => {
     const r = sgo({}, { ok: { seq: 'B', detail: '[x](https://e.example) ![i](https://e.example/i.png) a|b <img src=x>' } }, 'none');
