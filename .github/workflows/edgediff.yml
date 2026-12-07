@@ -3,7 +3,8 @@
 # (differential/builds.ts). The result goes to the job summary and an artifact; nothing is posted.
 # Run it by hand with a PR number of that repo (its merge base vs its head) or two commits. On a PR that
 # touches this pipeline it runs once on the known pair 60b0d7a9 -> f72c9d2e as a self-test.
-# The `scored` job runs the compiler oracle on the same repos with each build (one SCIP index per repo pin, cached)
+# The `scored` job runs the compiler oracle on the same repos with each build (one SCIP index per repo pin, shared by
+# both builds within the run)
 # and says which changed call sites the oracle calls fixed, regressed, still wrong or unverified
 # (differential/scored-builds.ts, #191). A regression is the answer, not a failure; an incomplete comparison fails it.
 # Nothing is saved to a cache after upstream code has run.
@@ -221,8 +222,8 @@ jobs:
       - name: Fetch pinned public repos
         run: node differential/builds.ts --fetch ~/graph-assay-repos
       # One SCIP index per repo pin, shared by the two builds within this run (scored/scip). It is not kept across runs:
-      # the codegraph index runs unsandboxed in the same job and could write there (review C1); a cold index costs
-      # about a minute for the five dev repos.
+      # the codegraph index runs unsandboxed in the same job and could write there (review C1). The cold base side took
+      # 57 s of oracle time for the five dev repos on GitHub (run 47818323532).
       - name: Scored diff
         run: |
           set +e

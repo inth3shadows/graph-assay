@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { DROP, plan, run, runBoth, sideManifest } from './scored-builds.ts';
 import { checkManifests, compareRuns, Refused } from './scored.ts';
 
@@ -26,7 +27,8 @@ try {
     assert.throws(() => plan([row('a', 'constructor')], repos, undefined, atPin), (e) => e instanceof Refused && /no oracle runner/.test(e.message));
     // review C3: the manifest records the pin, so a clone elsewhere is refused, not indexed
     assert.throws(() => plan([row('a')], repos, undefined, () => 'b'.repeat(40)), (e) => e instanceof Refused && new RegExp(`at ${'b'.repeat(40)}, not its pin`).test(e.message));
-    assert.throws(() => plan([row('a')], repos, undefined, () => ''), (e) => e instanceof Refused && /at no commit/.test(e.message));
+    // without the stub: a fake .git is no repository, and the refusal says what git said
+    assert.throws(() => plan([row('a')], repos), (e) => e instanceof Refused && /is at no commit \(git: fatal: /.test(e.message));
     assert.throws(() => plan([row('a', 'python', 'pip')], repos, undefined, atPin), (e) => e instanceof Refused && /unknown setup/.test(e.message));
     const root = path.join(tmp, 'root'); fs.mkdirSync(path.join(root, 'docker'), { recursive: true });
     assert.throws(() => plan([row('d', 'typescript', 'npm')], repos, root, atPin), (e) => e instanceof Refused && /docker\/d-package-lock.json/.test(e.message));
@@ -94,10 +96,22 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     assert.equal(run('/nonexistent/npm', [], log), 'failed to run (ENOENT)');
     assert.equal(run('bash', ['-c', 'kill -TERM $$'], log), 'killed by SIGTERM');
     assert.equal(run('sleep', ['5'], log, { timeout: 200 }), 'timed out after 0.2s');
+    assert.equal(run('/nonexistent/npm', [], log, { timeout: 5000 }), 'failed to run (exit 127)');
+    // a step's own 124 or 137, well before the limit, is its exit code, not a timeout
+    assert.equal(run('bash', ['-c', 'exit 137'], log, { timeout: 5000 }), 'exited 137');
+    assert.equal(run('bash', ['-c', 'exit 124'], log, { timeout: 5000 }), 'exited 124');
+    // verify round: a timeout ends what the step started too, not only the step's own process
+    const pidFile = path.join(tmp, 'child.pid');
+    assert.equal(run('bash', ['-c', `sleep 60 & echo $! > ${pidFile}; wait`], log, { timeout: 500 }), 'timed out after 0.5s');
+    const child = Number(fs.readFileSync(pidFile, 'utf8'));
+    let alive = true; for (let i = 0; i < 50 && alive; i++) { try { process.kill(child, 0); spawnSync('sleep', ['0.1']); } catch { alive = false; } }
+    assert.equal(alive, false, `child ${child} outlived the timeout`);
     assert.ok(DROP.includes('ORACLE_SUBJECT_FAILED'));
     // an npm row with a stand-in npm: the lock and node_modules it adds to the shared clone are gone afterwards,
     // a file the clone already had stays
     const repos = path.join(tmp, 'npm-repos'); clone(repos, 'ky'); fs.writeFileSync(path.join(repos, 'ky', 'kept.txt'), 'x');
+    // what an interrupted run left (an untracked lock, node_modules) is removed too
+    fs.writeFileSync(path.join(repos, 'ky', 'package-lock.json'), 'stale'); fs.mkdirSync(path.join(repos, 'ky', 'node_modules', 'old'), { recursive: true });
     const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'npm'), '#!/usr/bin/env bash\nmkdir -p node_modules/x\n', { mode: 0o755 });
     const stub = path.join(tmp, 'ok.sh'); fs.writeFileSync(stub, '#!/usr/bin/env bash\n[ -z "${ORACLE_SUBJECT_FAILED:-}" ] || exit 8\n[ -d "$2/node_modules/x" ] || exit 9\nmkdir -p "$ORACLE_WORK/w-$1"\n');
     const js = path.join(tmp, 'b.js'); fs.writeFileSync(js, '');
@@ -105,6 +119,13 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     process.env.ORACLE_SUBJECT_FAILED = '1';
     try { runBoth(js, js, plan([row('ky', 'typescript', 'npm')], repos, undefined, atPin), path.join(tmp, 'npm-out'), stub); } finally { process.env.PATH = prev; delete process.env.ORACLE_SUBJECT_FAILED; }
     assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, 'npm-out', 'base', 'manifest.json'), 'utf8')).status, 'complete');
+    // a lock the clone tracks is refused, never overwritten or removed
+    const real = path.join(tmp, 'tracked', 'ky'); fs.mkdirSync(real, { recursive: true });
+    const g = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: real }).status, 0, a.join(' '));
+    g('init', '-q'); fs.writeFileSync(path.join(real, 'package-lock.json'), 'mine'); g('add', 'package-lock.json'); g('commit', '-qm', 'x');
+    assert.throws(() => runBoth(js, js, plan([row('ky', 'typescript', 'npm')], path.dirname(real), undefined, atPin), path.join(tmp, 'npm-out2'), stub),
+      (e) => e instanceof Refused && /package-lock.json is tracked/.test(e.message));
+    assert.equal(fs.readFileSync(path.join(real, 'package-lock.json'), 'utf8'), 'mine');
     assert.deepEqual(fs.readdirSync(path.join(repos, 'ky')).sort(), ['.git', 'kept.txt']);
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

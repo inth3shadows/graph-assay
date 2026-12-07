@@ -30,9 +30,17 @@ export const lockOf = (name: string, root = qa) => path.join(root, 'docker', `${
 // Oracle switches never inherited from the caller: each could change the verdicts or select a stale snapshot (tools/repro.ts).
 // ORACLE_SUBJECT_FAILED is set by run.sh itself; one left in the caller's shell would mark every run failed.
 export const DROP = ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED'];
-/** One oracle run's limit: a hung index is a failed repo, not a cancelled job with no report. */
-export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
-const gitHead = (dir: string) => spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout?.trim() ?? '';
+/** One step's limit: a hung index is a failed repo, not a cancelled job with no report. Ten oracle runs (five dev repos,
+ * two builds) at this limit plus setup fit in the scored job's 120 minutes; a normal run takes under a minute. */
+export const RUN_TIMEOUT_MS = 8 * 60 * 1000;
+let timeoutBin: boolean | undefined;
+/** Whether coreutils `timeout` is on PATH (it is on Linux; stock macOS lacks it). */
+export const hasTimeout = () => (timeoutBin ??= spawnSync('timeout', ['--version'], { stdio: 'ignore' }).status === 0);
+/** A clone's HEAD, or why git could not say (named in the refusal). */
+const gitHead = (dir: string) => {
+  const r = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : `no commit (git: ${(r.error?.message ?? r.stderr.trim().split('\n')[0]) || `exit ${r.status}`})`;
+};
 
 /** The rows to run, with their clone dirs; refuses a missing clone, a clone not at its pin (the manifest records the
  * pin, so it must be what is indexed), a language the oracle has no runner for here, and an npm row without its lock,
@@ -42,7 +50,7 @@ export function plan(repos, reposDir: string, root = qa, headOf = gitHead) {
     const dir = path.join(reposDir, r.name);
     if (!fs.existsSync(path.join(dir, '.git'))) throw new Refused(`${r.name}: no clone at ${dir} (node differential/builds.ts --fetch ${reposDir})`);
     const head = headOf(dir);
-    if (head !== r.sha) throw new Refused(`${r.name}: clone at ${dir} is at ${head || 'no commit'}, not its pin ${r.sha} (node differential/builds.ts --fetch ${reposDir})`);
+    if (head !== r.sha) throw new Refused(`${r.name}: clone at ${dir} is at ${head}, not its pin ${r.sha} (node differential/builds.ts --fetch ${reposDir})`);
     const lang = Object.hasOwn(LANG, r.language) ? LANG[r.language] : undefined;
     if (!lang) throw new Refused(`${r.name}: language ${r.language} has no oracle runner here`);
     if (r.setup === 'npm' && !fs.existsSync(lockOf(r.name, root))) throw new Refused(`${r.name}: setup npm needs ${path.relative(root, lockOf(r.name, root))}`);
@@ -59,15 +67,24 @@ export function sideManifest(rows, status: string, failures: string[], build: st
     files: Object.fromEntries([...oracleCode(root)].sort().map((f) => [f, sha256(path.join(root, f))])) };
 }
 
-/** Runs one step into its log; returns null on success, else why it failed (exit code, signal or spawn error), also
- * appended to the log. */
+/** Runs one step into its log; returns null on success, else why it failed (exit code, signal, spawn error or timeout),
+ * also appended to the log. With a timeout the step runs under coreutils `timeout`, which signals its whole process
+ * group (SIGTERM, then SIGKILL 30 s later), so the indexers a step started die with it. */
 export function run(cmd: string, argv: string[], log: string, opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}) {
   const fd = fs.openSync(log, 'w');
   try {
-    const r = spawnSync(cmd, argv, { cwd: opts.cwd ?? qa, env: opts.env, stdio: ['ignore', fd, fd], timeout: opts.timeout, killSignal: 'SIGKILL' });
+    // Without coreutils timeout (stock macOS) the limit falls back to spawnSync's, which ends the step's own process only.
+    const group = Boolean(opts.timeout) && hasTimeout();
+    const [c, a] = group ? ['timeout', ['-k', '30', `${opts.timeout / 1000}s`, cmd, ...argv]] : [cmd, argv];
+    const t0 = Date.now();
+    const r = spawnSync(c, a, { cwd: opts.cwd ?? qa, env: opts.env, stdio: ['ignore', fd, fd],
+      ...(opts.timeout && !group ? { timeout: opts.timeout, killSignal: 'SIGKILL' as const } : {}) });
     const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
-    const why = code === 'ETIMEDOUT' ? `timed out after ${opts.timeout / 1000}s` : r.error ? `failed to run (${code ?? r.error.message})`
-      : r.signal ? `killed by ${r.signal}` : r.status !== 0 ? `exited ${r.status}` : null;
+    // timeout(1) exits 124 on a timeout (137 when the grace period ran out too); a step exiting 124 or 137 itself, before
+    // the limit, keeps its own code. 127: timeout could not find the command.
+    const timedOut = code === 'ETIMEDOUT' || (group && (r.status === 124 || r.status === 137) && Date.now() - t0 >= opts.timeout);
+    const why = timedOut ? `timed out after ${opts.timeout / 1000}s` : r.error ? `failed to run (${code ?? r.error.message})`
+      : r.signal ? `killed by ${r.signal}` : group && r.status === 127 ? 'failed to run (exit 127)' : r.status !== 0 ? `exited ${r.status}` : null;
     if (why) fs.writeSync(fd, `\nscored-builds: ${path.basename(cmd)} ${why}\n`);
     return why;
   } finally { fs.closeSync(fd); }
@@ -83,10 +100,15 @@ export function runBoth(oldBuild: string, newBuild: string, rows, outArg: string
   for (const k of DROP) delete env[k];
   // npm rows: run.sh borrows the clone's node_modules. What this adds to the clone (the lock, node_modules) is removed
   // at the end, so the shared --fetch clone is left as it was for builds.ts.
+  // Only paths git does not track are touched, and both are removed at the end even when they were there before (an
+  // interrupted run's); a tracked lock is refused rather than overwritten.
   const added: string[] = [];
   try {
     for (const r of rows.filter((x) => x.setup === 'npm')) {
-      for (const f of ['package-lock.json', 'node_modules']) if (!fs.existsSync(path.join(r.dir, f))) added.push(path.join(r.dir, f));
+      for (const f of ['package-lock.json', 'node_modules']) {
+        if (spawnSync('git', ['ls-files', '--error-unmatch', f], { cwd: r.dir, stdio: 'ignore' }).status === 0) throw new Refused(`${r.name}: ${f} is tracked in the clone; setup npm would overwrite it`);
+        added.push(path.join(r.dir, f));
+      }
       fs.copyFileSync(lockOf(r.name), path.join(r.dir, 'package-lock.json'));
       const why = run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], path.join(out, 'logs', `setup-${r.name}.log`), { cwd: r.dir, env, timeout: RUN_TIMEOUT_MS });
       if (why) throw new Error(`${r.name}: npm ci ${why} (logs/setup-${r.name}.log)`);
