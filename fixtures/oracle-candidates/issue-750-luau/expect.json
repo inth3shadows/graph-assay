@@ -1,0 +1,3 @@
+{"issue": 750, "note": "Luau row of #750: an annotated factory chain (Foo.create(): Bar then :doIt()) gets no edge. The issue has no source block: written minimally from its text, with a same-named Decoy.doIt so a wrong inference would show (on main neither doIt gets an edge, so no wrong edge is listed).", "wrong": [], "right": [
+ {"from": "run", "kind": "calls", "to": "main.luau:Bar::doIt"}
+]}

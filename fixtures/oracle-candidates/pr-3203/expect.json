@@ -1,0 +1,18 @@
+{
+ "issue": 3203,
+ "note": "PR #3203 (no issue; __tests__/rust-path-call-edge-cases.test.ts, inline and local cases): `crate::inline::a::Cache::open()` takes b::Cache::open (a's Cache has only a trait's provided open), and `crate::local::Cache::open()` takes the fn-local Cache's inherent open. On main the refimpl, shadow and order cases are already right; split, callback, near, constarg and traits cases left out.",
+ "wrong": [
+  {
+   "from": "through_a",
+   "kind": "calls",
+   "to": "src/inline.rs:Cache::open",
+   "toLine": 14
+  },
+  {
+   "from": "through_root",
+   "kind": "calls",
+   "to": "src/local.rs:Cache::open"
+  }
+ ],
+ "right": []
+}
