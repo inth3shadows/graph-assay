@@ -43,7 +43,8 @@ default; another repository can be named).
 To see which changed edges are right, run the compiler comparison on the same pinned projects with
 each build, then `graph-assay scored <before> <after>`: it marks each changed call site fixed,
 regressed, still wrong or unverified (the compiler has no answer there), counts the ones that only moved,
-gained or lost a correct edge, and lists the regressions first.
+gained or lost a correct edge, and groups the regressions by shape, each with two examples and the command that
+explains one.
 
 **Gate your own pull requests on the known bugs (for a tool's maintainers).** The repository's
 `action.yml` replays the whole fixture set on a pull request's build and on its merge base, and writes

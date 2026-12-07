@@ -9,7 +9,7 @@
 //   manifest.json). With both manifests, the pair is refused unless the SCIP tool versions, every shared repo's
 //   pinned commit and the oracle's own code (manifest `files` under oracle/, lib/scores.ts, lib/spec.ts) agree;
 //   adapter files that differ are listed. Without manifests that check is not made, and the report says so.
-//   --show N: list at most N items per class in the markdown (default 20); --json lists every item.
+//   --show N: list at most N shapes per class in the markdown (default 20); --json lists every site and group.
 // Exit 0 = no regression, 1 = some regression, 2 = usage, a pair that cannot be compared, a work dir where the subject
 // failed on either side (left out of every count, and listed), or any other error.
 //
@@ -25,10 +25,15 @@
 // (`found-other-line` is a strict miss): regressed, fixed and still-wrong as above. Decorator sites
 // (`decorator|...` keys) are out of the headline (SPEC §4) and only counted. A site in one run only is counted.
 // The report marks the diff unscored when unverified changes outnumber fixed and regressed ones together.
+// Changed sites are grouped by class, direction, subject and shape (the triage bucket key, bench/triage.ts, of the edge
+// that made the change: an added wrong edge for regressed, a removed one for fixed), largest first, two examples each
+// with the oracle/site.ts command that explains them (#191 step 2).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { forwardClass, missingCause } from '../lib/scores.ts';
 import { isMain } from '../lib/main.ts';
+import { describe } from '../bench/triage.ts';
+import { baseWorkDir } from '../lib/subjects/names.ts';
 
 export const FORWARD_CLASSES = ['regressed', 'fixed', 'still-wrong', 'moved', 'gained', 'lost', 'unverified'] as const;
 export const MISSING_CLASSES = ['regressed', 'fixed', 'still-wrong'] as const;
@@ -47,6 +52,21 @@ function group(sites, id: (s) => string, entry: (s) => string) {
   return m;
 }
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+/** Multiset difference a - b. */
+const minus = (a: string[], b: string[]) => { const left = [...b]; return a.filter((x) => { const i = left.indexOf(x); if (i < 0) return true; left.splice(i, 1); return false; }); };
+// A changed site's shape (step 2, #191): the triage bucket key (bench/triage.ts, SPEC §5) of the edge that made the
+// change, on the side and of the family its class names; the first such key in sorted order when there are several.
+const SHAPE_SIDE = { regressed: ['head', 'wrong'], 'still-wrong': ['head', 'wrong'], fixed: ['base', 'wrong'], gained: ['head', 'right'],
+  lost: ['base', 'right'], moved: ['head', 'right'], unverified: ['either', 'unverified'] };
+function forwardShape(cls: string, kb: string[], kh: string[]) {
+  const [sideOf, fam] = SHAPE_SIDE[cls];
+  const added = minus(kh, kb); const removed = minus(kb, kh);
+  const pool = sideOf === 'head' ? added : sideOf === 'base' ? removed : [...added, ...removed];
+  // A changed edge of the class's family first, then any edge of that family on the class's side (still-wrong keeps its
+  // wrong edge when only a right one changed), then any changed edge.
+  const own = sideOf === 'base' ? kb : sideOf === 'head' ? kh : [...kh, ...kb];
+  return pool.filter((k) => family(k) === fam).sort()[0] ?? own.filter((k) => family(k) === fam).sort()[0] ?? pool.sort()[0] ?? null;
+}
 
 /** Forward: per (site, name), the subject's edges as `key\ttarget`. Returns changed sites with their class. Every
  * record's verdict is checked, changed or not: one the spec does not list throws (SPEC §5). */
@@ -63,8 +83,9 @@ export function classifyForward(baseSites, headSites) {
     const cls = byCount(count(fb, 'wrong'), count(fh, 'wrong'))
       ?? (same([...fb].sort(), [...fh].sort()) ? 'moved' : rh > rb ? 'gained' : rh < rb ? 'lost' : 'unverified');
     const [site, name] = k.split('\t');
-    const edges = (es: string[]) => es.map((e) => { const [key, target] = e.split('\t'); return { verdict: verdict(key), target: target || null }; });
-    out.push({ site, name, class: cls, base: edges(eb), head: edges(eh) });
+    const edges = (es: string[]) => es.map((e) => { const [key, target] = e.split('\t'); return { verdict: verdict(key), key, target: target || null }; });
+    const keys = (es: string[]) => es.map((e) => e.split('\t')[0]);
+    out.push({ site, name, class: cls, shape: forwardShape(cls, keys(eb), keys(eh)), base: edges(eb), head: edges(eh) });
   }
   return out;
 }
@@ -86,7 +107,10 @@ export function classifyMissing(baseSites, headSites) {
     if (same(eb, eh)) continue;
     const cls = byCount(count(eb.map(missFamily), 'wrong'), count(eh.map(missFamily), 'wrong')) ?? 'still-wrong';
     const [site, name, scip] = k.split('\t');
-    out.push({ site, name, scip: scip || null, class: cls, base: eb.map(missingCause), head: eh.map(missingCause) });
+    // the wrong cause that changed (removed for fixed, added otherwise), else the side's wrong cause (still-wrong)
+    const wrong = (ks: string[]) => ks.filter((k) => missFamily(k) === 'wrong').sort()[0];
+    const shape = (cls === 'fixed' ? wrong(minus(eb, eh)) ?? wrong(eb) : wrong(minus(eh, eb)) ?? wrong(eh)) ?? null;
+    out.push({ site, name, scip: scip || null, class: cls, shape, base: eb.map(missingCause), head: eh.map(missingCause) });
   }
   const db = group(baseSites.filter((s) => !head(s)), id, entry); const dh = group(headSites.filter((s) => !head(s)), id, entry);
   const decorators = [...new Set([...db.keys(), ...dh.keys()])].filter((k) => !same(db.get(k) ?? [], dh.get(k) ?? [])).length;
@@ -145,6 +169,37 @@ const sameMeta = (d, what, b, h) => {
   }
 };
 
+export const GROUPED = ['regressed', 'fixed', 'still-wrong', 'unverified'] as const;
+/** A word as a POSIX shell reads it: bare when safe, else single-quoted. */
+export const shellWord = (w: string) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
+/** triage's plain words for a shape, when the key has all four parts (`verdict|kind|by|node>scip`, `missing|cause|lang|kinds`);
+ * a key a subject records without kinds is shown as it is. */
+export const describeShape = (k: string | null) => (!k ? 'no shape' : k.split('|').length >= 4 ? describe(k) : `\`${k}\` (no kinds recorded)`);
+/** Changed sites grouped by class, direction, subject and shape across work dirs, largest first; each group keeps two
+ * examples with the oracle/site.ts command that explains one (run where the head's work dirs are). */
+export function groupShapes(dirs, headWork: string) {
+  const groups = new Map<string, any>();
+  for (const [d, x] of Object.entries<any>(dirs)) {
+    for (const [direction, items] of [['forward', x.forward], ['missing', x.missing ?? []]] as const) {
+      for (const s of items) {
+        if (!GROUPED.includes(s.class)) continue;
+        const id = [s.class, direction, x.subject, s.shape].join('\n');
+        const g = groups.get(id) ?? { class: s.class, direction, subject: x.subject, shape: s.shape, description: describeShape(s.shape), sites: 0, dirs: {}, examples: [] };
+        g.sites++; g.dirs[d] = (g.dirs[d] ?? 0) + 1;
+        if (g.examples.length < 2) {
+          // by full key, so a change of resolution tier alone shows (it can be what makes the shape)
+          const str = (es) => es.map((e) => (typeof e === 'string' ? e : `${e.key} ${e.target ?? '-'}`));
+          const [b, hh] = [str(s.base), str(s.head)];
+          g.examples.push({ dir: d, site: s.site, name: s.name, removed: minus(b, hh), added: minus(hh, b), unchanged: b.length - minus(b, hh).length,
+            inspect: ['node', 'oracle/site.ts', path.join(headWork, baseWorkDir(d)), s.site, s.name, ...(x.subject ? ['--subject', x.subject] : [])].map(shellWord).join(' ') });
+        }
+        groups.set(id, g);
+      }
+    }
+  }
+  return [...groups.values()].sort((a, b) => GROUPED.indexOf(a.class) - GROUPED.indexOf(b.class) || b.sites - a.sites || String(a.shape).localeCompare(String(b.shape)));
+}
+
 export function compareRuns(baseDir: string, headDir: string) {
   const b = side(baseDir); const h = side(headDir);
   const manifests = checkManifests(b.manifest, h.manifest);
@@ -153,7 +208,7 @@ export function compareRuns(baseDir: string, headDir: string) {
   const common = bd.filter((x) => hd.includes(x));
   if (!common.length) throw new Refused(`no work dir with an out.json on both sides (base ${bd.length}, head ${hd.length}): nothing to compare`);
   const result = { base: b.dir, head: h.dir, manifests, notCompared: [...bd.filter((d) => !hd.includes(d)).map((d) => `${d} (base only)`),
-    ...hd.filter((d) => !bd.includes(d)).map((d) => `${d} (head only)`)], failed: [], dirs: {}, total: null, unscored: false };
+    ...hd.filter((d) => !bd.includes(d)).map((d) => `${d} (head only)`)], failed: [], dirs: {}, total: null, groups: [], unscored: false };
   const zero = (): { forward: Record<string, number>; missing: Record<string, number> } => ({ forward: Object.fromEntries(FORWARD_CLASSES.map((c) => [c, 0])),
     missing: { ...Object.fromEntries(MISSING_CLASSES.map((c) => [c, 0])), onlyBase: 0, onlyHead: 0, decorators: 0 } });
   const total = zero();
@@ -180,6 +235,7 @@ export function compareRuns(baseDir: string, headDir: string) {
     result.dirs[d] = { subject: fb.subject ?? null, spec: fb.spec ?? null, counts, forward, missing: missing?.sites ?? null };
   }
   result.total = total;
+  result.groups = groupShapes(result.dirs, h.work);
   const decided = total.forward.fixed + total.forward.regressed + total.missing.fixed + total.missing.regressed;
   result.unscored = total.forward.unverified > decided;
   return result;
@@ -203,15 +259,19 @@ export function markdown(r, show = 20) {
   }
   if (r.failed.length) L.push('', `**Incomplete:** the subject failed, so these work dirs are left out of every count: ${r.failed.join('; ')}.`);
   if (r.notCompared.length) L.push('', `Not compared: ${r.notCompared.join('; ')}.`);
-  for (const cls of ['regressed', 'fixed', 'still-wrong', 'unverified']) {
-    const fw = Object.entries<any>(r.dirs).flatMap(([d, x]) => x.forward.filter((s) => s.class === cls).map((s) => ({ d, ...s })));
-    const ms = Object.entries<any>(r.dirs).flatMap(([d, x]) => (x.missing ?? []).filter((s) => s.class === cls).map((s) => ({ d, ...s })));
-    if (!fw.length && !ms.length) continue;
-    L.push('', `## ${cls}`, '');
-    for (const s of fw.slice(0, show)) L.push(`- forward ${s.d} \`${s.site}\` ${s.name}: ${edgeList(s.base)} -> ${edgeList(s.head)}`);
-    if (fw.length > show) L.push(`- ... ${fw.length - show} more forward sites (--json lists every one)`);
-    for (const s of ms.slice(0, show)) L.push(`- missing ${s.d} \`${s.site}\` ${s.name}: ${s.base.join(', ')} -> ${s.head.join(', ')}`);
-    if (ms.length > show) L.push(`- ... ${ms.length - show} more oracle sites (--json lists every one)`);
+  for (const cls of GROUPED) {
+    const gs = r.groups.filter((g) => g.class === cls);
+    if (!gs.length) continue;
+    L.push('', `## ${cls}: ${gs.reduce((a, g) => a + g.sites, 0)} sites in ${gs.length} shape${gs.length === 1 ? '' : 's'}`, '');
+    for (const g of gs.slice(0, show)) {
+      L.push(`- **${g.sites}** ${g.direction}, ${g.subject ?? 'subject unrecorded'}: ${g.description}  `,
+        `  \`${g.shape ?? '-'}\` in ${Object.entries(g.dirs).map(([d, n]) => `${d} ${n}`).join(', ')}`);
+      for (const e of g.examples) {
+        const change = [...e.removed.map((x) => `-${x}`), ...e.added.map((x) => `+${x}`)].join(', ');
+        L.push(`  - \`${e.site}\` ${e.name}: ${change}${e.unchanged ? ` (${e.unchanged} unchanged)` : ''}`, `    - inspect: \`${e.inspect}\``);
+      }
+    }
+    if (gs.length > show) L.push(`- ... ${gs.length - show} more shapes (--json lists every site)`);
   }
   return L.join('\n') + '\n';
 }

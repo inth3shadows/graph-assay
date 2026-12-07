@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkManifests, classifyForward, classifyMissing, compareRuns, markdown, regressions } from './scored.ts';
+import { checkManifests, classifyForward, classifyMissing, compareRuns, describeShape, markdown, regressions, shellWord } from './scored.ts';
 import { forwardClass, missingCause } from '../lib/scores.ts';
 
 let n = 0;
@@ -16,6 +16,7 @@ const check = (name, fn) => { fn(); n++; console.log(`ok    ${name}`); };
 const here = path.dirname(fileURLToPath(import.meta.url));
 const f = (site, name, key, target) => ({ site, name, key, target });
 const m = (site, name, cause, scip = `sym ${name}.`) => ({ site, name, key: `missing|${cause}|py|method`, target: null, scip });
+const m0 = (site, name, cause) => m(site, name, cause);
 const classes = (xs) => Object.fromEntries(xs.map((x) => [`${x.site} ${x.name}`, x.class]));
 
 check('forward: each change gets its class; unchanged sites are left out', () => {
@@ -127,8 +128,53 @@ check('compareRuns: counts per work dir and in total; a dir on one side only is 
   assert.equal(r.total.forward.regressed, 1); assert.equal(r.total.missing.regressed, 1); assert.equal(regressions(r), 2);
   assert.deepEqual(r.notCompared, ['w-gone (base only)']);
   assert.match(r.manifests, /^not checked: no manifest.json on either side/);
-  assert.match(markdown(r), /## regressed[\s\S]*forward w-r `a.py:1` x: ok a.py:x:1 -> wrong-target b.py:x:1/);
+  assert.match(markdown(r), /## regressed: 2 sites in 2 shapes[\s\S]*`a.py:1` x: -ok\|calls a.py:x:1, \+wrong-target\|calls b.py:x:1\n    - inspect: `node oracle\/site.ts \S+\/h1\/w-r a.py:1 x --subject codegraph`/);
   assert.equal(r.unscored, false);
+});
+
+check('groups: sites group by class, direction, subject and the shape of the edge that changed, across work dirs', () => {
+  const W = 'wrong-target|calls|exact|method>method'; const E = 'external|calls|import|function>function'; const OK = 'ok|calls|exact|method>method';
+  const side = (name, edges) => run(name, Object.fromEntries(Object.entries(edges).map(([d, es]) => [d, { 'out.json': out(es as any[], d.endsWith('-code-graph-rag') ? { subject: 'code-graph-rag' } : {}) }])));
+  const base = side('gb', { 'w-a': [f('a.py:1', 'x', OK, 'a'), f('a.py:2', 'y', OK, 'a'), f('a.py:3', 'z', E, 'e')], 'w-b': [f('b.py:1', 'x', OK, 'a')],
+    'w-b-code-graph-rag': [f('b.py:1', 'x', OK, 'a')] });
+  const head = side('gh', { 'w-a': [f('a.py:1', 'x', OK, 'a'), f('a.py:1', 'x', W, 'w'), f('a.py:2', 'y', W, 'w'), f('a.py:3', 'z', E, 'e'), f('a.py:3', 'z', E, 'e2')],
+    'w-b': [f('b.py:1', 'x', OK, 'a'), f('b.py:1', 'x', W, 'w')], 'w-b-code-graph-rag': [f('b.py:1', 'x', OK, 'a'), f('b.py:1', 'x', W, 'w')] });
+  const r = compareRuns(base, head);
+  const shapes = r.groups.map((g) => [g.class, g.subject ?? null, g.shape, g.sites, Object.keys(g.dirs).join()]);
+  // three codegraph sites in two work dirs are one group (the added wrong edge's key, not the site's other edges);
+  // a.py:3 is regressed by the external edge it added; code-graph-rag's is another subject. Ties sort by shape.
+  assert.deepEqual(shapes, [['regressed', 'codegraph', W, 3, 'w-a,w-b'], ['regressed', 'codegraph', E, 1, 'w-a'], ['regressed', 'code-graph-rag', W, 1, 'w-b-code-graph-rag']]);
+  assert.equal(r.groups[0].examples.length, 2);
+  assert.deepEqual(r.groups[0].examples[0].added, [`${W} w`]); assert.equal(r.groups[0].examples[0].unchanged, 1);
+  assert.match(r.groups[2].examples[0].inspect, /site.ts \S+\/gh\/w-b b.py:1 x --subject code-graph-rag$/);
+  assert.match(markdown(r, 1), /## regressed: 5 sites in 3 shapes[\s\S]*\.\.\. 2 more shapes/);
+  const m = classifyMissing([m0('a.py:1', 'x', 'found'), m0('a.py:2', 'y', 'unresolved-ref')], [m0('a.py:1', 'x', 'no-ref'), m0('a.py:2', 'y', 'found')]);
+  assert.deepEqual(m.sites.map((s) => [s.class, s.shape]), [['regressed', 'missing|no-ref|py|method'], ['fixed', 'missing|unresolved-ref|py|method']]);
+});
+
+check('shapes: each class takes the changed edge of its own family and side', () => {
+  const W = 'wrong-target|calls|exact|method>method'; const W2 = 'wrong-target|calls|import|method>method'; const OK = 'ok|calls|exact|method>method';
+  const U = 'no-scip-ref|calls|exact|method>method';
+  const shape = (b, h) => classifyForward(b, h).map((x) => [x.class, x.shape])[0];
+  // fixed: the removed wrong edge (base side), even when a right edge was added
+  assert.deepEqual(shape([f('a', 'x', W, 't')], [f('a', 'x', OK, 'u')]), ['fixed', W]);
+  // still-wrong where only a right edge changed: the wrong edge that stays, not the right one
+  assert.deepEqual(shape([f('a', 'x', W, 't')], [f('a', 'x', W, 't'), f('a', 'x', OK, 'u')]), ['still-wrong', W]);
+  // still-wrong by a tier change: the head's new key
+  assert.deepEqual(shape([f('a', 'x', W, 't')], [f('a', 'x', W2, 't')]), ['still-wrong', W2]);
+  assert.deepEqual(shape([f('a', 'x', U, 't')], []), ['unverified', U]);
+  assert.deepEqual(shape([f('a', 'x', OK, 't')], []), ['lost', OK]);
+  // missing: the wrong cause that changed, never a found record, and the side's wrong cause when none changed
+  const mm = (b, h) => classifyMissing(b.map((c) => m0('a.py:1', 'x', c)), h.map((c) => m0('a.py:1', 'x', c))).sites.map((x) => [x.class, x.shape])[0];
+  assert.deepEqual(mm(['found', 'found', 'no-ref'], ['found']), ['fixed', 'missing|no-ref|py|method']);
+  assert.deepEqual(mm(['found', 'no-ref'], ['no-ref']), ['still-wrong', 'missing|no-ref|py|method']);
+  // a tier change alone shows in the example (by full key), and the inspect command is shell-safe
+  const base = run('tb', { 'w-r': { 'out.json': out([f('a.py:1', '$el', W, 't')]) } }); const head = run('th', { 'w-r': { 'out.json': out([f('a.py:1', '$el', W2, 't')]) } });
+  const e = compareRuns(base, head).groups[0].examples[0];
+  assert.deepEqual([e.removed, e.added, e.unchanged], [[`${W} t`], [`${W2} t`], 0]);
+  assert.match(e.inspect, / a.py:1 '\$el' --subject codegraph$/);
+  assert.equal(shellWord("it's"), `'it'\\''s'`); assert.equal(shellWord('src/a.py:12'), 'src/a.py:12');
+  assert.equal(describeShape('ok|calls|exact'), '`ok|calls|exact` (no kinds recorded)'); assert.match(describeShape(W), /the subject links a method, the compiler says method/);
 });
 
 check('compareRuns: unverified changes outnumbering decided ones mark the diff unscored', () => {
@@ -172,8 +218,8 @@ check('CLI: exit 0 without a regression, 1 with one, 2 on a refused pair or bad 
   p = cli(same, run('hf', { 'w-r': { 'out.json': out([], { subjectFailed: 'timeout' }) } })); assert.equal(p.status, 2, p.stderr); assert.match(p.stdout, /\*\*Incomplete:\*\*/);
   // an error after the comparison (an unwritable --json) is 2, never 1, so it cannot pass for a regression
   p = cli(same, regressed, '--json', path.join(tmp, 'no-such-dir', 'r.json')); assert.equal(p.status, 2); assert.match(p.stderr, /scored: error: ENOENT/);
-  const many = run('many', { 'w-r': { 'out.json': out([1, 2, 3].map((i) => f(`a.py:${i}`, 'x', 'external|calls', 'u'))) } });
-  p = cli(same, many, '--show', '1'); assert.equal(p.status, 1); assert.match(p.stdout, /\.\.\. 2 more forward sites/);
+  const many = run('many', { 'w-r': { 'out.json': out([1, 2, 3].map((i) => f(`a.py:${i}`, 'x', `external|calls|tier${i}|function>function`, 'u'))) } });
+  p = cli(same, many, '--show', '1'); assert.equal(p.status, 1); assert.match(p.stdout, /## regressed: 3 sites in 3 shapes[\s\S]*\.\.\. 2 more shapes/);
   p = cli(same, run('bad', { 'w-r': { 'out.json': out([f('a.py:1', 'x', 'maybe|calls', 't')]) } })); assert.equal(p.status, 2); assert.match(p.stderr, /unknown forward verdict/);
 });
 
