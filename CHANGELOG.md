@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Fixture interestingness check: two more false accepts closed** (`tools/shrink.ts --check`, #208): a type error in
+  a nested Go module (`./...` stops at its `go.mod`; each module is now built and test-compiled, and a module with no
+  buildable package passes), and an error in the candidate's own declaration files (`.d.ts`, or `.d.<ext>.ts`) hidden by
+  an inherited `skipLibCheck: true` (forced off when the candidate has such files).
 - **Fixture watch workflow: codegraph builds are no longer cached** (`fixture-watch.yml`, #202): the `replay` job saved
   both builds at its end with plain `actions/cache`, after both commits' build scripts and unsandboxed replays had run.
   The job now builds both commits without caching (about 40 s each), and `lib/manifest-test.ts` pins zero caches in

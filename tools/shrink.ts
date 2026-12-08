@@ -135,6 +135,11 @@ export function executable(name: string, search = process.env.PATH ?? ''): strin
 }
 
 /** The `go test -exec` program, which runs where the compiler runs: inside the image under docker. */
+/** Whether a failed `go test` only found no packages to test, which is valid (#209 G1). */
+export function goNoPackages(out: string): boolean {
+  return /^no packages to test$/m.test(out) && !/^(FAIL\b|# )/m.test(out);
+}
+
 export function goTestExec(backend: sandbox.Backend, search = process.env.PATH ?? ''): string {
   return backend === 'docker' ? '/usr/bin/true' : executable('true', search);
 }
@@ -175,34 +180,50 @@ export const runners: Runners = {
   compile(dir, lang, work) {
     const files = fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.split(path.sep).some((p) => ['node_modules', 'node_modules.fixture', '.git', '.codegraph'].includes(p))
       && fs.statSync(path.join(dir, f)).isFile());
-    let cmd: string; let args: string[]; const after: string[][] = [];
+    // Each step is an argv and the directory it runs in; the first failing step rejects.
+    // `pass` marks a nonzero exit that is still a pass (go test with no packages to test).
+    let cmd: string; const steps: { argv: string[]; cwd: string; pass?: (out: string) => boolean }[] = [];
     if (lang === 'ts') {
-      cmd = process.execPath; args = [path.join(qa, 'node_modules/typescript/bin/tsc'), '--noEmit', '--noCheck', 'false'];
-      if (!fs.existsSync(args[0])) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
+      cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
+      if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
       const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
       const project = path.join(dir, 'tsconfig.json');
       if (fs.existsSync(project)) {
         // Preserve project options (including extends), but never let files/include/exclude
-        // hide invalid candidate TS. JS includes still obey the project's allowJs/checkJs.
+        // hide invalid candidate TS, nor skipLibCheck the candidate's own declaration files
+        // (#208 A8). JS includes still obey the project's allowJs/checkJs.
         const cover = path.join(work, 'tsconfig.check.json');
-        fs.writeFileSync(cover, JSON.stringify({ extends: project,
+        // skipLibCheck also covers installed packages' declarations, which a project may skip for
+        // good reason, so it is forced off only when the candidate has its own .d.ts or .d.<ext>.ts.
+        const ownDts = sources.some((f) => /\.d\.([^/\\]+\.)?[cm]?ts$/.test(f));
+        fs.writeFileSync(cover, JSON.stringify({ extends: project, ...(ownDts ? { compilerOptions: { skipLibCheck: false } } : {}),
           ...(sources.length ? { files: sources.map((f) => path.join(dir, f)) } : {}),
           include: files.filter((f) => /\.[cm]?jsx?$/.test(f)).map((f) => path.join(dir, f)), exclude: [] }), { flag: 'wx' });
-        args.push('--project', cover);
+        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--project', cover], cwd: dir });
       } else {
         if (!sources.length) throw new Error('candidate has no TypeScript sources or tsconfig.json');
-        args.push('--ignoreConfig', ...sources.map((f) => `./${f}`));
+        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--ignoreConfig', ...sources.map((f) => `./${f}`)], cwd: dir });
       }
     } else if (lang === 'go') {
       // `go build` skips _test.go files and files a build constraint excludes, but both are fixture
       // sources the indexers read. Compile test packages without running them (-exec true), then
       // syntax-check every .go file (gofmt -e), which also covers tag-excluded files.
-      cmd = executable('go'); args = ['build', './...'];
+      cmd = executable('go');
+      // ./... stops at a nested module (#208 R3), so build and test-compile every module on its own.
+      const nested = files.filter((f) => path.basename(f) === 'go.mod' && path.dirname(f) !== '.').map((f) => path.dirname(f));
+      // The root is always built: with no root go.mod, go rejects it rather than leave root files unchecked.
+      const modules = ['.', ...nested];
+      for (const m of modules) {
+        const cwd = path.join(dir, m);
+        // A module with no buildable package (a fenced-off directory) is valid: go build only warns.
+        steps.push({ argv: [cmd, 'build', './...'], cwd },
+          { argv: [cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', goTestExec(sandbox.backend()), './...'], cwd,
+            pass: goNoPackages });
+      }
       // Every .go file, including ones the go tool ignores (testdata/, _x/): an indexer may still read
       // them, and a gate errs toward rejecting. A skip list let broken Go through (#207 review, R1).
       const goFiles = files.filter((f) => f.endsWith('.go')).map((f) => `./${f}`);
-      after.push([cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', goTestExec(sandbox.backend()), './...']);
-      if (goFiles.length) after.push([path.join(path.dirname(fs.realpathSync(cmd)), 'gofmt'), '-e', '-l', ...goFiles]);
+      if (goFiles.length) steps.push({ argv: [path.join(path.dirname(fs.realpathSync(cmd)), 'gofmt'), '-e', '-l', ...goFiles], cwd: dir });
     }
     else {
       // Docker's interpreter is part of the sandbox image; a host Homebrew Python needs a
@@ -210,7 +231,7 @@ export const runners: Runners = {
       cmd = sandbox.backend() === 'docker' ? sandbox.IMAGE_PYTHON : executable('python3');
       const sources = files.filter((f) => f.endsWith('.py'));
       if (!sources.length) throw new Error('candidate has no Python sources');
-      args = ['-m', 'py_compile', ...sources.map((f) => `./${f}`)];
+      steps.push({ argv: [cmd, '-m', 'py_compile', ...sources.map((f) => `./${f}`)], cwd: dir });
     }
     const home = path.join(work, 'compile-home'); fs.mkdirSync(home);
     // Compilation can load config/plugins (Go/cgo in particular), so use the existing subject
@@ -221,11 +242,13 @@ export const runners: Runners = {
     const toolchain = path.dirname(path.dirname(fs.realpathSync(cmd)));
     // System runtimes come from the image itself: never mount /usr over its own toolchain.
     const ro = [qa, ...(['/usr', '/usr/local', '/'].includes(toolchain) ? [] : [toolchain])];
-    for (const argv of [[cmd, ...args], ...after]) {
-      const r = sandbox.run(argv, { cwd: dir, env, timeoutMs: 600_000, rw: [work], ro });
+    for (const [i, { argv, cwd }] of steps.entries()) {
+      const r = sandbox.run(argv, { cwd, env, timeoutMs: 600_000, rw: [work], ro });
       if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
         throw new Error(`compiler: ${r.error?.message ?? r.signal ?? ((r.stdout + r.stderr).trim() || 'no exit status')}`);
-      const step = after.includes(argv) ? ` (${path.basename(argv[0])} ${argv[1]})` : '';
+      const where = path.relative(dir, cwd);
+      const step = i ? ` (${path.basename(argv[0])} ${argv[1]}${where ? ` in ${where}` : ''})` : '';
+      if (r.status && steps[i].pass?.(r.stdout + r.stderr)) continue;
       if (r.status) return { ok: false, detail: `compiler exited ${r.status}${step}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
     }
     return { ok: true, detail: `${lang} compiles` };

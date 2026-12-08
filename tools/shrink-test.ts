@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { checkCandidate, confirmRight, executable, goTestExec, main, oracleEnv, parseArgs, runners as realRunners, symbolChain } from './shrink.ts';
+import { checkCandidate, confirmRight, executable, goNoPackages, goTestExec, main, oracleEnv, parseArgs, runners as realRunners, symbolChain } from './shrink.ts';
 import type { Oracle, Runners } from './shrink.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
 
@@ -140,10 +140,29 @@ try {
       failures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
   }
   assert.deepEqual(failures, [], 'candidate configuration cannot suppress TypeScript validity checking');
+  // #208 A8: a candidate's own declaration files are checked even when its config sets skipLibCheck.
+  const jsCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
+    // skipLibCheck stays as configured when the candidate has no .d.ts of its own (#209 L1).
+    { name: 'skiplibcheck-dependency', files: { 'caller.ts': 'import { y } from "lib";\nexport const caller = y;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"types":[]}}',
+      'node_modules.fixture/lib/package.json': '{"name":"lib","types":"index.d.ts"}', 'node_modules.fixture/lib/index.d.ts': 'export declare const y: number;\ndeclare const x: Missing;\n' }, code: 0 },
+    { name: 'dts-skiplibcheck', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"types":[]}}', 'bad.d.ts': 'declare const x: DoesNotExist;\n' }, code: 1, detail: /DoesNotExist/ },
+    // An arbitrary-extension declaration file is the candidate's own too (#209 D3).
+    { name: 'dts-arbitrary-extension', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"allowArbitraryExtensions":true,"types":[]}}',
+      'x.d.css.ts': 'declare const a: DoesNotExist;\nexport default a;\n' }, code: 1, detail: /DoesNotExist/ },
+  ];
+  const jsFailures: string[] = [];
+  for (const c of jsCases) {
+    const input = path.join(root, c.name); fs.mkdirSync(input);
+    for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
+    const checked = checkCandidate(input, expect, 'ts', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
+    if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail)))
+      jsFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
+  }
+  assert.deepEqual(jsFailures, [], 'own declaration files are checked');
   // A3: Go test files and build-tag-excluded files are part of the fixture, so they must be valid too.
   let goOk = true; try { executable('go'); } catch { goOk = false; }
   if (goOk) {
-    const goCases = [
+    const goCases: { name: string; files: Record<string, string>; code: number; noRoot?: boolean; detail?: RegExp }[] = [
       { name: 'go-valid', files: { 'p_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { _ = F() }\n' }, code: 0 },
       { name: 'go-test-file', files: { 'zz_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { var x int = "s"; _ = x }\n' }, code: 1 },
       { name: 'go-xtest-file', files: { 'zz_test.go': 'package p_test\n\nimport "testing"\n\nfunc TestX(t *testing.T) { undefinedFn() }\n' }, code: 1 },
@@ -151,21 +170,37 @@ try {
       // Broken Go the go tool never compiles (an _x/ directory imported only from a tag-excluded file) still rejects.
       { name: 'go-ignored-dir-import', files: { 'other.go': '//go:build ignore_me\n\npackage p\n\nimport _ "example.com/p/_x"\n', '_x/x.go': 'package x\n\nfunc G( {\n' }, code: 1 },
       { name: 'go-nested-package', files: { 'sub/s.go': 'package sub\n\nfunc S( {\n' }, code: 1 },
+      // #208 R3: ./... stops at a nested module, so each module is built on its own.
+      { name: 'go-nested-module-type-error', files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nvar x int = "s"\n' }, code: 1 },
+      { name: 'go-nested-module-test-error', files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n', 'sub/s_test.go': 'package sub\n\nimport "testing"\n\nfunc TestS(t *testing.T) { undefinedFn() }\n' }, code: 1 },
+      // #209 G1: a module with no buildable package is valid.
+      { name: 'go-nested-module-no-packages', files: { 'docs/go.mod': 'module example.com/docs\n\ngo 1.21\n', 'tagged/go.mod': 'module example.com/tagged\n\ngo 1.21\n', 'tagged/t.go': '//go:build ignore\n\npackage tagged\n' }, code: 0 },
+      // #209 D1: root files outside any module are never left to gofmt alone. The root is built and
+      // fails as no module: skipping it let this type error through, so the detail pins the root build.
+      { name: 'go-no-root-module-root-error', detail: /^compiler exited 1: .*does not contain main module/s, noRoot: true, files: { 'root.go': 'package main\n\nfunc main2() { var x int = "s"; _ = x }\n', 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nfunc S() int { return 2 }\n' }, code: 1 },
+      { name: 'go-nested-module-valid', files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nfunc S() int { return 2 }\n' }, code: 0 },
     ];
     const goFailures: string[] = [];
     for (const c of goCases) {
       const input = path.join(root, c.name); fs.mkdirSync(input);
-      fs.writeFileSync(path.join(input, 'go.mod'), 'module example.com/p\n\ngo 1.21\n');
-      fs.writeFileSync(path.join(input, 'p.go'), 'package p\n\nfunc F() int { return 1 }\n');
+      if (!c.noRoot) {
+        fs.writeFileSync(path.join(input, 'go.mod'), 'module example.com/p\n\ngo 1.21\n');
+        fs.writeFileSync(path.join(input, 'p.go'), 'package p\n\nfunc F() int { return 1 }\n');
+      }
       for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
       const checked = checkCandidate(input, expect, 'go', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
-      if (checked.exitCode !== c.code) goFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
+      if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) goFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
     }
     assert.deepEqual(goFailures, [], 'Go test and tag-excluded files are checked');
   } else console.log('shrink: go not on PATH, Go compile cases skipped');
   // V1: under docker, go test -exec runs inside the image, so the host's `true` path is irrelevant.
   const fakeBin = path.join(root, 'fakebin'); fs.mkdirSync(fakeBin); fs.writeFileSync(path.join(fakeBin, 'true'), ''); fs.chmodSync(path.join(fakeBin, 'true'), 0o755);
   assert.equal(goTestExec('docker', fakeBin), '/usr/bin/true');
+  // go test prints FAIL and the package separated by a tab: any failure line voids "no packages to test".
+  assert.equal(goNoPackages('go: warning: "./..." matched no packages\nno packages to test\n'), true);
+  assert.equal(goNoPackages('no packages to test\nFAIL\t./... [setup failed]\n'), false);
+  assert.equal(goNoPackages('no packages to test\nFAIL\n'), false);
+  assert.equal(goNoPackages('no packages to test\n# example.com/sub\n./s.go:3:13: cannot use\n'), false);
   assert.equal(goTestExec('none', fakeBin), path.join(fakeBin, 'true'));
   console.log('shrink: verdict, oracle target and caller span, compilation, skip, errors and CLI passed');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
