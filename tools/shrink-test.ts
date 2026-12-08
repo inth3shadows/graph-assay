@@ -78,8 +78,9 @@ try {
   assert.ok(right(oracle, expect, container), 'non-callable enclosing nodes do not compete');
   // A2: the oracle sees call sites only; other kinds cannot be confirmed, so the check errors.
   for (const kind of ['imports', 'references']) {
-    const other = clone(expect); other.right[0].kind = kind; const r = check({}, other);
-    assert.equal(r.exitCode, 2, `${kind} right edge is not checkable`); assert.match(r.conditions.oracle.detail, /calls\/instantiates/);
+    const other = clone(expect); other.right[0].kind = kind;
+    const r = check({ oracle: () => { throw new Error('oracle must not run for an uncheckable kind'); } }, other);
+    assert.equal(r.exitCode, 2, `${kind} right edge is not checkable`); assert.match(r.conditions.oracle.detail, /calls\/instantiates/, 'refused before the oracle runs');
   }
   const instantiates = clone(expect); instantiates.right[0].kind = 'instantiates'; assert.ok(right(oracle, instantiates));
   const noRight = { ...expect, right: [] }; const before = runs;

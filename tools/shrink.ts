@@ -77,6 +77,10 @@ export function symbolChain(symbol: string): string | null {
 const CALLABLE = new Set(['function', 'method', 'constructor', 'test', 'component']);
 /** The oracle records call sites only (oracle/oracle.ts), so only these right edges are checkable. */
 const CHECKABLE = new Set(['calls', 'instantiates']);
+function requireCheckable(expect: Expectation) {
+  const unsupported = expect.right.filter((e) => !CHECKABLE.has(e.kind));
+  if (unsupported.length) throw new Error(`the oracle confirms only calls/instantiates right edges, not ${unsupported.map((e) => `${e.kind} ${e.from} -> ${e.to}`).join('; ')}`);
+}
 
 /** Confirm compiler symbols at call sites, regardless of the subject's inverse verdict (found,
  * wrong-edge, unresolved-ref, ...). Use subject node spans for callers: SCIP occurrence ranges
@@ -84,8 +88,7 @@ const CHECKABLE = new Set(['calls', 'instantiates']);
  * Sites and spans are line-granular, so a site confirms a caller only when the caller is the one
  * innermost callable on that line: a nested function or a second function on the line rejects. */
 export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Oracle): Condition {
-  const unsupported = expect.right.filter((e) => !CHECKABLE.has(e.kind));
-  if (unsupported.length) throw new Error(`the oracle confirms only calls/instantiates right edges, not ${unsupported.map((e) => `${e.kind} ${e.from} -> ${e.to}`).join('; ')}`);
+  requireCheckable(expect);
   const defined = definedNames(snapshot);
   const defs = new Map<string, { file: string; line: number; chain: string }[]>();
   for (const doc of oracle.index.documents ?? []) for (const o of doc.occurrences ?? []) {
@@ -239,6 +242,7 @@ export function checkCandidate(dir: string, expect: Expectation, lang: Language,
     });
     attempt('oracle', () => {
       if (!expect.right.length) return { ok: true, detail: 'skipped (right: [])' };
+      requireCheckable(expect); // before the costly oracle run, and even when the subject failed
       if (!snapshot) return { ok: false, error: true, detail: 'caller spans unavailable: subject failed' };
       const copy = path.join(work, 'source'); copyFixture(dir, copy);
       return confirmRight(snapshot, expect, runWith.oracle(copy, lang, build, work));
