@@ -145,22 +145,42 @@ export function goTestExec(backend: sandbox.Backend, search = process.env.PATH ?
   return backend === 'docker' ? '/usr/bin/true' : executable('true', search);
 }
 
+const CJS_WRAPPER = new Set(['exports', 'require', 'module', '__filename', '__dirname']);
+const boundNames = (p: any): string[] => p?.type === 'Identifier' ? [p.name]
+  : p?.type === 'ObjectPattern' ? p.properties.flatMap((q: any) => boundNames(q.type === 'RestElement' ? q.argument : q.value))
+  : p?.type === 'ArrayPattern' ? p.elements.flatMap(boundNames)
+  : p?.type === 'AssignmentPattern' ? boundNames(p.left) : p?.type === 'RestElement' ? boundNames(p.argument) : [];
+let parserCache: any;
+/** acorn with acorn-jsx, loaded on first use (dev dependencies, like the pinned TypeScript). */
+const jsParser = () => {
+  if (!parserCache) {
+    const require = createRequire(import.meta.url);
+    const acorn: typeof import('acorn') = require('acorn');
+    const jsx: typeof import('acorn-jsx') = require('acorn-jsx');
+    parserCache = acorn.Parser.extend(jsx());
+  }
+  return parserCache;
+};
+
 /** Why a JS file is not valid JavaScript, or null. One pinned parser (acorn with its JSX plugin)
  * judges every JS file, so the verdict does not depend on the host Node or on a second parser
  * (#208 A8 (b)). .mjs is a module, .cjs is CommonJS (a script inside a function wrapper), and
  * .js/.jsx may be either. Only text is parsed, in-process: nothing from the candidate runs. */
 export function jsSyntaxError(file: string, text: string): string | null {
-  // Loaded on use: dev dependencies, like the pinned TypeScript the TS step runs.
-  const require = createRequire(import.meta.url);
-  const acorn: typeof import('acorn') = require('acorn');
-  const jsx: typeof import('acorn-jsx') = require('acorn-jsx');
-  const parser = acorn.Parser.extend(jsx());
-  const modes = file.endsWith('.mjs') ? ['module'] : file.endsWith('.cjs') ? ['commonjs'] : ['module', 'commonjs'];
+  const parser = jsParser();
+  const ext = path.extname(file).toLowerCase();
+  const modes = ext === '.mjs' ? ['module'] : ext === '.cjs' ? ['commonjs'] : ['module', 'commonjs'];
   const errors: string[] = [];
   for (const mode of modes) {
     try {
-      parser.parse(text, { ecmaVersion: 'latest', sourceType: mode === 'module' ? 'module' : 'script',
+      const program: any = parser.parse(text, { ecmaVersion: 'latest', sourceType: mode === 'module' ? 'module' : 'script',
         allowReturnOutsideFunction: mode === 'commonjs', allowHashBang: true });
+      // CommonJS code runs inside function(exports, require, module, __filename, __dirname): a
+      // top-level lexical declaration of one of those names is a redeclaration Node rejects.
+      const clash = mode === 'commonjs' && program.body.flatMap((s: any) => s.type === 'VariableDeclaration' && s.kind !== 'var'
+        ? s.declarations.flatMap((d: any) => boundNames(d.id)) : s.type === 'ClassDeclaration' && s.id ? [s.id.name] : [])
+        .find((n: string) => CJS_WRAPPER.has(n));
+      if (clash) { errors.push(`commonjs: Identifier '${clash}' has already been declared (CommonJS wrapper)`); continue; }
       return null;
     } catch (e) {
       // A stack overflow on deep nesting is not a verdict on the code, but rejecting is the safe side.
@@ -212,8 +232,12 @@ export const runners: Runners = {
     if (lang === 'ts') {
       cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
       if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
-      const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
-      const scripts = files.filter((f) => /\.(?:[cm]?js|jsx)$/.test(f));
+      const sources = files.filter((f) => /\.[cm]?tsx?$/i.test(f));
+      // Every extension codegraph indexes as JavaScript, in any case, including JS in a nested install
+      // seed: copyFixture places only the root node_modules.fixture, and codegraph indexes the rest.
+      const scripts = fs.readdirSync(dir, { recursive: true }).map(String)
+        .filter((f) => !f.split(path.sep).some((p) => ['node_modules', '.git', '.codegraph'].includes(p))
+          && /\.(?:[cm]?js|jsx|xsjs|xsjslib)$/i.test(f) && fs.statSync(path.join(dir, f)).isFile());
       if (!sources.length && !scripts.length) throw new Error('candidate has no TypeScript or JavaScript sources');
       const project = path.join(dir, 'tsconfig.json');
       if (fs.existsSync(project)) {
@@ -225,14 +249,16 @@ export const runners: Runners = {
         // good reason, so it is forced off only when the candidate has its own .d.ts or .d.<ext>.ts.
         const ownDts = sources.some((f) => /\.d\.([^/\\]+\.)?[cm]?ts$/.test(f));
         fs.writeFileSync(cover, JSON.stringify({ extends: project, ...(ownDts ? { compilerOptions: { skipLibCheck: false } } : {}),
-          ...(sources.length ? { files: sources.map((f) => path.join(dir, f)) } : {}),
+          // Always set, so a project's own files list is never inherited (it can name JS: TS6504).
+          files: sources.map((f) => path.join(dir, f)),
           include: scripts.map((f) => path.join(dir, f)), exclude: [] }), { flag: 'wx' });
         // With no TS sources and a config without allowJs there is nothing for tsc to read: JS syntax
         // is checked below whatever the config says.
-        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--project', cover], cwd: dir,
+        // --pretty false: a config's pretty option colours diagnostics even on a pipe.
+        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--project', cover], cwd: dir,
           pass: sources.length ? undefined : (out) => /^error TS18003:/m.test(out) && (out.match(/error TS\d+/g) ?? []).length === 1 });
       } else if (sources.length) {
-        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--ignoreConfig', ...sources.map((f) => `./${f}`)], cwd: dir });
+        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--ignoreConfig', ...sources.map((f) => `./${f}`)], cwd: dir });
       }
       scriptFiles = scripts;
     } else if (lang === 'go') {
@@ -284,7 +310,7 @@ export const runners: Runners = {
     }
     // The oracle indexes JS too, so every JS file must parse as JavaScript (#208 A8 (b)).
     const jsErrors = scriptFiles.flatMap((f) => { const e = jsSyntaxError(f, fs.readFileSync(path.join(dir, f), 'utf8')); return e ? [`${f}: ${e}`] : []; });
-    if (jsErrors.length) return { ok: false, detail: `JavaScript syntax: ${jsErrors.join('\n').slice(-1800)}` };
+    if (jsErrors.length) return { ok: false, detail: `JavaScript syntax (${jsErrors.length} file${jsErrors.length > 1 ? 's' : ''}): ${jsErrors.join('\n').slice(0, 1800)}` };
     return { ok: true, detail: `${lang} compiles` };
   },
 };

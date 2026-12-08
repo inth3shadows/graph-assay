@@ -159,8 +159,8 @@ try {
       dtsFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
   }
   assert.deepEqual(dtsFailures, [], 'own declaration files are checked');
-  // #208 A8 (b): every JS file must parse, whatever the config says. One parser per file:
-  // node --check for plain JS (either module format for .js), TypeScript's parser for JSX.
+  // #208 A8 (b): every JS file must parse, whatever the config says. One pinned parser (acorn with
+  // acorn-jsx) for all of them: .mjs as a module, .cjs as CommonJS, .js/.jsx as either.
   const badJs = 'function (( {{{\n';
   const scriptCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
     { name: 'js-syntax-no-config', files: { 'caller.ts': 'export const caller = 1;\n', 'bad.js': badJs }, code: 1, detail: /bad\.js/ },
@@ -178,7 +178,7 @@ try {
     { name: 'js-legacy-octal', files: { 'caller.ts': 'export const caller = 1;\n', 'legacy.js': 'var a = 010;\nvar s = "\\08";\n', 'html.js': '<!-- legacy\nvar b = 1;\n' }, code: 0 },
     { name: 'js-esm-under-commonjs', files: { 'caller.ts': 'export const caller = 1;\n', 'package.json': '{"type":"commonjs"}', 'src/e.js': 'import { x } from "./m.js";\nexport const y = x;\n', 'src/m.js': 'export const x = 1;\n' }, code: 0 },
     { name: 'js-cjs-return', files: { 'a.js': 'if (!module) return;\nmodule.exports = 1;\n' }, code: 0 },
-    // JSX: TypeScript's parser. Valid JSX in .js and .jsx passes; a JSX syntax error rejects.
+    // JSX in .js and .jsx: valid JSX passes; a JSX syntax error rejects.
     { name: 'jsx-in-js-valid', files: { 'App.js': 'export const App = () => <div className="a">{1}</div>;\n' }, code: 0 },
     { name: 'jsx-syntax-error', files: { 'App.jsx': 'export const App = () => <div>;\n' }, code: 1, detail: /App\.jsx/ },
     // Plan review P1, P2, P5: ESM .js with no package type, early errors beside JSX, a JS-only allowJs project.
@@ -188,6 +188,18 @@ try {
     { name: 'jsx-grammar-error', files: { 'App.js': 'export const App = () => <div/>;\nconst o = { get x(a) { return a; } };\n' }, code: 1, detail: /App\.js/ },
     { name: 'jsx-legacy-octal', files: { 'App.jsx': 'var a = 010;\nvar C = <div/>;\n' }, code: 0 },
     { name: 'js-only-checkjs-project', files: { 'tsconfig.json': '{"compilerOptions":{"allowJs":true,"checkJs":true,"types":[]}}', 'a.js': "/** @type {number} */ const x = 'a';\nexport { x };\n" }, code: 1, detail: /TS2322/ },
+    // PR #212 review: CommonJS wrapper names, extensions codegraph indexes, nested install seeds, tsc options.
+    { name: 'cjs-wrapper-redeclare', files: { 'a.cjs': 'let exports = 1;\nmodule.exports = exports;\n' }, code: 1, detail: /a\.cjs.*exports/ },
+    { name: 'cjs-wrapper-class', files: { 'a.cjs': 'class module {}\n' }, code: 1, detail: /a\.cjs/ },
+    { name: 'js-cjs-only-wrapper-redeclare', files: { 'a.js': 'const { require } = globalThis;\nreturn;\n' }, code: 1, detail: /a\.js/ },
+    { name: 'cjs-wrapper-var-ok', files: { 'a.cjs': 'var exports = module.exports;\nfunction require2() {}\nexports.x = 1;\n' }, code: 0 },
+    { name: 'esm-wrapper-names-ok', files: { 'a.mjs': 'const require = 1;\nexport { require };\n' }, code: 0 },
+    { name: 'js-uppercase-extension', files: { 'caller.ts': 'export const caller = 1;\n', 'b.JS': 'const y;\n' }, code: 1, detail: /b\.JS/ },
+    { name: 'js-xsjs-extension', files: { 'caller.ts': 'export const caller = 1;\n', 'lib.xsjslib': 'const y;\n' }, code: 1, detail: /lib\.xsjslib/ },
+    { name: 'js-nested-install-seed', files: { 'a.js': 'export const a = 1;\n', 'sub/node_modules.fixture/bad.js': 'const x;\n' }, code: 1, detail: /bad\.js/ },
+    { name: 'js-only-config-pretty', files: { 'tsconfig.json': '{"compilerOptions":{"pretty":true,"types":[]}}', 'a.js': 'export const a = 1;\n' }, code: 0 },
+    { name: 'js-only-config-files', files: { 'tsconfig.json': '{"compilerOptions":{"types":[]},"files":["a.js"]}', 'a.js': 'export const f = 1;\n' }, code: 0 },
+    { name: 'js-only-config-error', files: { 'tsconfig.json': '{"compilerOptions":{"bogus":1}}', 'a.js': 'export const a = 1;\n' }, code: 1, detail: /bogus/ },
     { name: 'jsx-in-js-syntax-error', files: { 'caller.ts': 'export const caller = 1;\n', 'App.js': 'export const App = () => <div>{1}</div>;\nfunction (( {{{\n' }, code: 1, detail: /App\.js/ },
   ];
   const scriptFailures: string[] = [];

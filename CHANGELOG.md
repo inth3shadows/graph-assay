@@ -11,7 +11,11 @@ All notable changes to this project are recorded here. The format follows
   error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
   project type-checked JS. Every `.js`/`.jsx`/`.mjs`/`.cjs` file is now parsed by one pinned parser, acorn 8.19.0 with
   acorn-jsx 5.3.2 (new exact-pinned dev dependencies, both MIT): `.mjs` as a module, `.cjs` as CommonJS, `.js`/`.jsx`
-  as either. JavaScript-only candidates are checked rather than refused with exit 2.
+  as either, and CommonJS code may not redeclare its wrapper's names (`let exports`). Every extension codegraph indexes
+  as JavaScript is parsed, in any case (`.JS`, `.xsjs`, `.xsjslib`), including files in a nested `node_modules.fixture/`.
+  A JavaScript-only candidate with no tsconfig is now checked (it was refused with exit 2); with a tsconfig that does not
+  read JS, tsc's "No inputs were found" now passes (it was exit 1). The tsc steps run with `--pretty false`, and the
+  check config always sets `files`, so a project's own list is never inherited.
 - **Fixture interestingness check: two more false accepts closed** (`tools/shrink.ts --check`, #208): a type error in
   a nested Go module (`./...` stops at its `go.mod`; each module is now built and test-compiled, and a module with no
   buildable package passes), and an error in the candidate's own declaration files (`.d.ts`, or `.d.<ext>.ts`) hidden by
