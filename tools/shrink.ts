@@ -134,6 +134,11 @@ export function executable(name: string, search = process.env.PATH ?? ''): strin
   throw new Error(`compiler executable not found on PATH: ${name}`);
 }
 
+/** The `go test -exec` program, which runs where the compiler runs: inside the image under docker. */
+export function goTestExec(backend: sandbox.Backend, search = process.env.PATH ?? ''): string {
+  return backend === 'docker' ? '/usr/bin/true' : executable('true', search);
+}
+
 export function oracleEnv(work: string, build: string) {
   const env = { ...process.env };
   // tools/repro.ts's switches, plus subject selection/failure and corpus exclusions: the caller
@@ -193,8 +198,10 @@ export const runners: Runners = {
       // sources the indexers read. Compile test packages without running them (-exec true), then
       // syntax-check every .go file (gofmt -e), which also covers tag-excluded files.
       cmd = executable('go'); args = ['build', './...'];
-      const goFiles = files.filter((f) => f.endsWith('.go')).map((f) => `./${f}`);
-      after.push([cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', executable('true'), './...']);
+      // The go tool skips testdata/, vendor/ and directories starting with _ or ., so this does too.
+      const goFiles = files.filter((f) => f.endsWith('.go') && !path.dirname(f).split(path.sep)
+        .some((d) => d === 'testdata' || d === 'vendor' || d.startsWith('_') || (d.startsWith('.') && d !== '.'))).map((f) => `./${f}`);
+      after.push([cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', goTestExec(sandbox.backend()), './...']);
       if (goFiles.length) after.push([path.join(path.dirname(fs.realpathSync(cmd)), 'gofmt'), '-e', '-l', ...goFiles]);
     }
     else {

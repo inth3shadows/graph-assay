@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { checkCandidate, confirmRight, executable, main, oracleEnv, parseArgs, runners as realRunners, symbolChain } from './shrink.ts';
+import { checkCandidate, confirmRight, executable, goTestExec, main, oracleEnv, parseArgs, runners as realRunners, symbolChain } from './shrink.ts';
 import type { Oracle, Runners } from './shrink.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
 
@@ -148,17 +148,24 @@ try {
       { name: 'go-test-file', files: { 'zz_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { var x int = "s"; _ = x }\n' }, code: 1 },
       { name: 'go-xtest-file', files: { 'zz_test.go': 'package p_test\n\nimport "testing"\n\nfunc TestX(t *testing.T) { undefinedFn() }\n' }, code: 1 },
       { name: 'go-tag-excluded', files: { 'other.go': '//go:build ignore_me\n\npackage p\n\nfunc G( {\n' }, code: 1 },
+      // V2: the go tool ignores testdata/, vendor/ and _/. directories, and so does the syntax check.
+      { name: 'go-ignored-dirs', files: { 'testdata/x.go': 'this is not go\n', 'vendor/v/x.go': 'nor this\n', '_skip/x.go': 'nor this\n' }, code: 0 },
+      { name: 'go-nested-package', files: { 'sub/s.go': 'package sub\n\nfunc S( {\n' }, code: 1 },
     ];
     const goFailures: string[] = [];
     for (const c of goCases) {
       const input = path.join(root, c.name); fs.mkdirSync(input);
       fs.writeFileSync(path.join(input, 'go.mod'), 'module example.com/p\n\ngo 1.21\n');
       fs.writeFileSync(path.join(input, 'p.go'), 'package p\n\nfunc F() int { return 1 }\n');
-      for (const [f, text] of Object.entries(c.files)) fs.writeFileSync(path.join(input, f), text);
+      for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
       const checked = checkCandidate(input, expect, 'go', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
       if (checked.exitCode !== c.code) goFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
     }
     assert.deepEqual(goFailures, [], 'Go test and tag-excluded files are checked');
   } else console.log('shrink: go not on PATH, Go compile cases skipped');
+  // V1: under docker, go test -exec runs inside the image, so the host's `true` path is irrelevant.
+  const fakeBin = path.join(root, 'fakebin'); fs.mkdirSync(fakeBin); fs.writeFileSync(path.join(fakeBin, 'true'), ''); fs.chmodSync(path.join(fakeBin, 'true'), 0o755);
+  assert.equal(goTestExec('docker', fakeBin), '/usr/bin/true');
+  assert.equal(goTestExec('none', fakeBin), path.join(fakeBin, 'true'));
   console.log('shrink: verdict, oracle target and caller span, compilation, skip, errors and CLI passed');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
