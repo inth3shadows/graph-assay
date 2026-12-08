@@ -135,6 +135,11 @@ export function executable(name: string, search = process.env.PATH ?? ''): strin
 }
 
 /** The `go test -exec` program, which runs where the compiler runs: inside the image under docker. */
+/** Whether a failed `go test` only found no packages to test, which is valid (#209 G1). */
+export function goNoPackages(out: string): boolean {
+  return /^no packages to test$/m.test(out) && !/^(FAIL\b|# )/m.test(out);
+}
+
 export function goTestExec(backend: sandbox.Backend, search = process.env.PATH ?? ''): string {
   return backend === 'docker' ? '/usr/bin/true' : executable('true', search);
 }
@@ -213,7 +218,7 @@ export const runners: Runners = {
         // A module with no buildable package (a fenced-off directory) is valid: go build only warns.
         steps.push({ argv: [cmd, 'build', './...'], cwd },
           { argv: [cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', goTestExec(sandbox.backend()), './...'], cwd,
-            pass: (out) => /^no packages to test$/m.test(out) && !/^(FAIL|#) /m.test(out) });
+            pass: goNoPackages });
       }
       // Every .go file, including ones the go tool ignores (testdata/, _x/): an indexer may still read
       // them, and a gate errs toward rejecting. A skip list let broken Go through (#207 review, R1).
