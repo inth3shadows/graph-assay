@@ -63,7 +63,7 @@ All notable changes to this project are recorded here. The format follows
   event subscriber's handler), and PRs #3199-#3203 (Swift and Rust). Each reads BROKEN on codegraph `main` (2571b3d1);
   the eight with a PR read FIXED on its head. `issue-3614-regression` is the reverse: FIXED on `main` and BROKEN on #3620's
   head, the cases its review found. Left out: #3585, #2076 and #3555 (the fix is a guessed edge, which replay never scores
-  FIXED; #186), and items already right on `main`, about a call's line, explore output or sync only.
+  FIXED; #186; #3555 later got a decoy fixture, below), and items already right on `main`, about a call's line, explore output or sync only.
 - **Second round of open-item fixtures**, from an independent audit of the 135 items the first round excluded or
   dropped: #3490 (a Drupal hook implementation that references itself; fixed by #3583), #3088 (Symfony route to
   controller), #3135 (Vue component to its handlers) and #3420 (a Flow function type that hides `Handler`). Each reads
@@ -100,6 +100,11 @@ All notable changes to this project are recorded here. The format follows
   locally; an import of the same name wins the instantiation, and a sibling function's local class of the same name
   wins the method call) and #3724 (Go: a call through an embedded field written by its type name gets no edge). Both
   read BROKEN on codegraph `main`.
+- A decoy fixture for colbymchenry/codegraph#3555 (`pr-3555-decoy`, #186). It has one `wrong` edge, a guess the PR's
+  heuristic should not make, and no `right` edge. The Inertia prop heuristic links a page function that declares its
+  own local `title` to the server prop `title`. Reads FIXED on codegraph `main` (726b2b4, no Inertia support) and
+  GUESSED on the PR head (391e240). Decoys tried for #3585 (PHP interfaces in two namespaces) and #2076 (Python bases
+  with the same name in two modules) found no wrong guess on their heads, so neither has one.
 - Fixtures for colbymchenry/codegraph#3719 (Java and PHP: a call on a variable named `parent`, `self` or `cls` loses
   its receiver; two fixtures, one per language), #3720 (Java: a `(` inside a string or char argument makes a call link
   the wrong overload), #3721 (Java: a call that only an inherited overload fits links the subclass's method) and #3722
