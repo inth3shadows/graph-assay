@@ -141,7 +141,7 @@ try {
   }
   assert.deepEqual(failures, [], 'candidate configuration cannot suppress TypeScript validity checking');
   // #208 A8: a candidate's own declaration files are checked even when its config sets skipLibCheck.
-  const jsCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
+  const dtsCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
     // skipLibCheck stays as configured when the candidate has no .d.ts of its own (#209 L1).
     { name: 'skiplibcheck-dependency', files: { 'caller.ts': 'import { y } from "lib";\nexport const caller = y;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"types":[]}}',
       'node_modules.fixture/lib/package.json': '{"name":"lib","types":"index.d.ts"}', 'node_modules.fixture/lib/index.d.ts': 'export declare const y: number;\ndeclare const x: Missing;\n' }, code: 0 },
@@ -150,15 +150,67 @@ try {
     { name: 'dts-arbitrary-extension', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"allowArbitraryExtensions":true,"types":[]}}',
       'x.d.css.ts': 'declare const a: DoesNotExist;\nexport default a;\n' }, code: 1, detail: /DoesNotExist/ },
   ];
-  const jsFailures: string[] = [];
-  for (const c of jsCases) {
+  const dtsFailures: string[] = [];
+  for (const c of dtsCases) {
     const input = path.join(root, c.name); fs.mkdirSync(input);
     for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
     const checked = checkCandidate(input, expect, 'ts', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
     if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail)))
-      jsFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
+      dtsFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
   }
-  assert.deepEqual(jsFailures, [], 'own declaration files are checked');
+  assert.deepEqual(dtsFailures, [], 'own declaration files are checked');
+  // #208 A8 (b): every JS file must parse, whatever the config says. One pinned parser (acorn with
+  // acorn-jsx) for all of them: .mjs as a module, .cjs as CommonJS, .js/.jsx as either.
+  const badJs = 'function (( {{{\n';
+  const scriptCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
+    { name: 'js-syntax-no-config', files: { 'caller.ts': 'export const caller = 1;\n', 'bad.js': badJs }, code: 1, detail: /bad\.js/ },
+    { name: 'js-syntax-config-without-allowjs', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"types":[]}}', 'lib/bad.mjs': badJs }, code: 1, detail: /bad\.mjs/ },
+    { name: 'js-early-error', files: { 'caller.ts': 'export const caller = 1;\n', 'a.js': 'const x;\n' }, code: 1, detail: /a\.js/ },
+    { name: 'js-redeclare', files: { 'a.mjs': 'let a = 1; let a = 2;\n' }, code: 1, detail: /a\.mjs/ },
+    { name: 'cjs-esm-syntax', files: { 'a.cjs': 'import x from "y";\nmodule.exports = x;\n' }, code: 1, detail: /a\.cjs/ },
+    { name: 'js-only-valid', files: { 'a.js': 'export function f() { return 1; }\n', 'b.jsx': 'export const C = () => <div>{1}</div>;\n', 'c.cjs': 'module.exports = { g: () => 2 };\n' }, code: 0 },
+    { name: 'js-only-invalid', files: { 'a.js': badJs }, code: 1, detail: /a\.js/ },
+    { name: 'js-only-config-without-allowjs', files: { 'tsconfig.json': '{"compilerOptions":{"types":[]}}', 'a.js': 'export const f = 1;\n' }, code: 0 },
+    { name: 'js-only-config-invalid', files: { 'tsconfig.json': '{"compilerOptions":{"types":[]}}', 'a.js': 'const x;\n' }, code: 1, detail: /a\.js/ },
+    { name: 'js-types-unchecked', files: { 'caller.ts': 'export const caller = 1;\n', 'ok.js': "/** @type {number} */ const x = 'a';\nimport { y } from './missing.js';\n" }, code: 0 },
+    // Valid code a TypeScript syntax pass or a single module format rejected (#209 review S1-S3).
+    { name: 'js-ts-check-import', files: { 'caller.ts': 'export const caller = 1;\n', 'c.js': '// @ts-check\nimport { z } from "pkg";\nexport const w = z;\n' }, code: 0 },
+    { name: 'js-legacy-octal', files: { 'caller.ts': 'export const caller = 1;\n', 'legacy.js': 'var a = 010;\nvar s = "\\08";\n', 'html.js': '<!-- legacy\nvar b = 1;\n' }, code: 0 },
+    { name: 'js-esm-under-commonjs', files: { 'caller.ts': 'export const caller = 1;\n', 'package.json': '{"type":"commonjs"}', 'src/e.js': 'import { x } from "./m.js";\nexport const y = x;\n', 'src/m.js': 'export const x = 1;\n' }, code: 0 },
+    { name: 'js-cjs-return', files: { 'a.js': 'if (!module) return;\nmodule.exports = 1;\n' }, code: 0 },
+    // JSX in .js and .jsx: valid JSX passes; a JSX syntax error rejects.
+    { name: 'jsx-in-js-valid', files: { 'App.js': 'export const App = () => <div className="a">{1}</div>;\n' }, code: 0 },
+    { name: 'jsx-syntax-error', files: { 'App.jsx': 'export const App = () => <div>;\n' }, code: 1, detail: /App\.jsx/ },
+    // Plan review P1, P2, P5: ESM .js with no package type, early errors beside JSX, a JS-only allowJs project.
+    { name: 'esm-no-type-garbage', files: { 'caller.ts': 'export const caller = 1;\n', 'a.js': 'export const a = 1;\nfunction (( {{{\n' }, code: 1, detail: /a\.js/ },
+    { name: 'esm-no-type-early-error', files: { 'a.js': 'import { y } from "./b.js";\nconst x;\n', 'b.js': 'export const y = 1;\n' }, code: 1, detail: /a\.js/ },
+    { name: 'jsx-early-error', files: { 'App.jsx': 'export const App = () => <div/>;\nconst x;\n' }, code: 1, detail: /App\.jsx/ },
+    { name: 'jsx-grammar-error', files: { 'App.js': 'export const App = () => <div/>;\nconst o = { get x(a) { return a; } };\n' }, code: 1, detail: /App\.js/ },
+    { name: 'jsx-legacy-octal', files: { 'App.jsx': 'var a = 010;\nvar C = <div/>;\n' }, code: 0 },
+    { name: 'js-only-checkjs-project', files: { 'tsconfig.json': '{"compilerOptions":{"allowJs":true,"checkJs":true,"types":[]}}', 'a.js': "/** @type {number} */ const x = 'a';\nexport { x };\n" }, code: 1, detail: /TS2322/ },
+    // PR #212 review: CommonJS wrapper names, extensions codegraph indexes, nested install seeds, tsc options.
+    { name: 'cjs-wrapper-redeclare', files: { 'a.cjs': 'let exports = 1;\nmodule.exports = exports;\n' }, code: 1, detail: /a\.cjs.*exports/ },
+    { name: 'cjs-wrapper-class', files: { 'a.cjs': 'class module {}\n' }, code: 1, detail: /a\.cjs/ },
+    { name: 'js-cjs-only-wrapper-redeclare', files: { 'a.js': 'const { require } = globalThis;\nreturn;\n' }, code: 1, detail: /a\.js/ },
+    { name: 'cjs-wrapper-var-ok', files: { 'a.cjs': 'var exports = module.exports;\nfunction require2() {}\nexports.x = 1;\n' }, code: 0 },
+    { name: 'esm-wrapper-names-ok', files: { 'a.mjs': 'const require = 1;\nexport { require };\n' }, code: 0 },
+    { name: 'js-uppercase-extension', files: { 'caller.ts': 'export const caller = 1;\n', 'b.JS': 'const y;\n' }, code: 1, detail: /b\.JS/ },
+    { name: 'js-xsjs-extension', files: { 'caller.ts': 'export const caller = 1;\n', 'lib.xsjslib': 'const y;\n' }, code: 1, detail: /lib\.xsjslib/ },
+    { name: 'js-nested-install-seed', files: { 'a.js': 'export const a = 1;\n', 'sub/node_modules.fixture/bad.js': 'const x;\n' }, code: 1, detail: /bad\.js/ },
+    { name: 'js-only-config-pretty', files: { 'tsconfig.json': '{"compilerOptions":{"pretty":true,"types":[]}}', 'a.js': 'export const a = 1;\n' }, code: 0 },
+    { name: 'js-only-config-files', files: { 'tsconfig.json': '{"compilerOptions":{"types":[]},"files":["a.js"]}', 'a.js': 'export const f = 1;\n' }, code: 0 },
+    { name: 'js-only-config-error', files: { 'tsconfig.json': '{"compilerOptions":{"bogus":1}}', 'a.js': 'export const a = 1;\n' }, code: 1, detail: /bogus/ },
+    { name: 'jsx-in-js-syntax-error', files: { 'caller.ts': 'export const caller = 1;\n', 'App.js': 'export const App = () => <div>{1}</div>;\nfunction (( {{{\n' }, code: 1, detail: /App\.js/ },
+  ];
+  const scriptFailures: string[] = [];
+  for (const c of scriptCases) {
+    const input = path.join(root, c.name); fs.mkdirSync(input);
+    for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
+    const checked = checkCandidate(input, expect, 'ts', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
+    if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail)))
+      scriptFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail.slice(0, 160)}`);
+  }
+  assert.deepEqual(scriptFailures, [], 'every JS file parses');
   // A3: Go test files and build-tag-excluded files are part of the fixture, so they must be valid too.
   let goOk = true; try { executable('go'); } catch { goOk = false; }
   if (goOk) {
