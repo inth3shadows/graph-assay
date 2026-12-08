@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Fixture watch workflow: codegraph builds are no longer cached** (`fixture-watch.yml`, #202): the `replay` job saved
+  both builds at its end with plain `actions/cache`, after both commits' build scripts and unsandboxed replays had run.
+  The job now builds both commits without caching (about 40 s each), and `lib/manifest-test.ts` pins zero caches in
+  both `fixture-watch.yml` and `pr-watch.yml`.
 - **Build diff workflow: codegraph builds are no longer cached** (`edgediff.yml`, #200): the `edgediff` job saved both
   builds at its end, after the other commit's build scripts and the unsandboxed index had run, and later runs trusted
   them. Each diff job now builds both commits itself (about 40 s each); the oracle tools' cache, saved before any build,

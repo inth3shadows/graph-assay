@@ -72,6 +72,41 @@ check('the edgediff workflow caches nothing upstream code could have written (#2
   }
   assert.equal(saves, 1, 'expected exactly the oracle tools save');
 });
+for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow caches nothing (#202)`, () => {
+  // Neither watch workflow caches builds or tools: upstream code runs in the replay job, so any cache save could
+  // persist what upstream code wrote (#199, #202). Allow-list every `uses:` action (preventing unreviewed setup/build
+  // actions with built-in caching) and forbid `cache` inputs on setup-node regardless of YAML formatting.
+  const raw = fs.readFileSync(path.join(qa, `.github/workflows/${name}.yml`), 'utf8');
+  // Strip YAML comments (full-line and inline after whitespace) outside run blocks so comments neither hide nor fake `uses:`.
+  const wf = raw.replace(/(^|\s)#[^\n]*/g, '$1');
+  const allowedAction = /^actions\/(checkout|setup-node|upload-artifact|download-artifact)@[0-9a-f]{40}$/;
+  const jobsIdx = wf.search(/\njobs:\s*\n/);
+  assert.ok(jobsIdx >= 0, `${name}.yml has no jobs block`);
+  const jobs = wf.slice(jobsIdx).split(/\n(?= {2}[A-Za-z_][\w-]*:\s*\n)/).slice(1);
+  assert.ok(jobs.length > 0, `${name}.yml has no jobs`);
+  let totalUses = 0;
+  for (const job of jobs) {
+    const jname = job.trim().split(':')[0];
+    const stepsIdx = job.search(/\n {4}steps:\s*\n/);
+    assert.ok(stepsIdx >= 0, `${name}/${jname}: no steps block`);
+    const stepsText = job.slice(stepsIdx);
+    const indentMatch = /\n( +- )/.exec(stepsText);
+    assert.ok(indentMatch, `${name}/${jname}: no steps found`);
+    const steps = stepsText.split(new RegExp(`\\n(?=${indentMatch[1]})`)).slice(1);
+    assert.ok(steps.length > 0, `${name}/${jname}: empty steps`);
+    for (const step of steps) {
+      for (const m of step.matchAll(/(?:^|\n)\s*(?:-\s*)?["']?uses["']?\s*:\s*\n?\s*["']?([^\s"']+)["']?/gi)) {
+        totalUses++;
+        assert.match(m[1], allowedAction, `${name}/${jname}: unexpected action ${m[1]}`);
+        if (/^actions\/setup-node@/i.test(m[1])) {
+          // Reject cache / cache-dependency-path under any indentation, quoting or YAML flow mapping.
+          assert.doesNotMatch(step, /(?:^|[\n{,\s])["']?cache(?:-dependency-path)?["']?\s*:/i, `${name}/${jname}: setup-node with a cache`);
+        }
+      }
+    }
+  }
+  assert.ok(totalUses > 0, `${name}.yml: expected at least one uses: step`);
+});
 for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow runs on a change to any file the replay or the watch tool loads`, () => {
   // Same hand list as edgediff's: a PR touching an unlisted import would skip the watch's dry run.
   const wf = fs.readFileSync(path.join(qa, `.github/workflows/${name}.yml`), 'utf8');
