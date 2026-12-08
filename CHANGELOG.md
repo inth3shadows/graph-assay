@@ -87,6 +87,10 @@ All notable changes to this project are recorded here. The format follows
 - Fixtures for colbymchenry/codegraph#3685 (Go: a method call on a value whose type is a type parameter gets no edge)
   and #3686 (Python: a call in a parameter's default value or `Annotated[...]` gets no edge). Both read BROKEN on
   codegraph `main`.
+- Fixtures for colbymchenry/codegraph#3723 (Python: calls inside a function miss the class that function defines
+  locally; an import of the same name wins the instantiation, and a sibling function's local class of the same name
+  wins the method call) and #3724 (Go: a call through an embedded field written by its type name gets no edge). Both
+  read BROKEN on codegraph `main`.
 - Fixtures for colbymchenry/codegraph#3719 (Java and PHP: a call on a variable named `parent`, `self` or `cls` loses
   its receiver; two fixtures, one per language), #3720 (Java: a `(` inside a string or char argument makes a call link
   the wrong overload), #3721 (Java: a call that only an inherited overload fits links the subclass's method) and #3722
