@@ -148,8 +148,8 @@ try {
       { name: 'go-test-file', files: { 'zz_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { var x int = "s"; _ = x }\n' }, code: 1 },
       { name: 'go-xtest-file', files: { 'zz_test.go': 'package p_test\n\nimport "testing"\n\nfunc TestX(t *testing.T) { undefinedFn() }\n' }, code: 1 },
       { name: 'go-tag-excluded', files: { 'other.go': '//go:build ignore_me\n\npackage p\n\nfunc G( {\n' }, code: 1 },
-      // V2: the go tool ignores testdata/, vendor/ and _/. directories, and so does the syntax check.
-      { name: 'go-ignored-dirs', files: { 'testdata/x.go': 'this is not go\n', 'vendor/v/x.go': 'nor this\n', '_skip/x.go': 'nor this\n' }, code: 0 },
+      // Broken Go the go tool never compiles (an _x/ directory imported only from a tag-excluded file) still rejects.
+      { name: 'go-ignored-dir-import', files: { 'other.go': '//go:build ignore_me\n\npackage p\n\nimport _ "example.com/p/_x"\n', '_x/x.go': 'package x\n\nfunc G( {\n' }, code: 1 },
       { name: 'go-nested-package', files: { 'sub/s.go': 'package sub\n\nfunc S( {\n' }, code: 1 },
     ];
     const goFailures: string[] = [];
