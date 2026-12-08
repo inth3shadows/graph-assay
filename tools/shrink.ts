@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { config } from '../lib/config.ts';
 import { copyFixture, scoreFixture } from '../lib/fixture.ts';
 import { chainMatch, definedNames, validateExpect } from '../lib/expect.ts';
@@ -144,6 +145,31 @@ export function goTestExec(backend: sandbox.Backend, search = process.env.PATH ?
   return backend === 'docker' ? '/usr/bin/true' : executable('true', search);
 }
 
+/** Why a JS file is not valid JavaScript, or null. One pinned parser (acorn with its JSX plugin)
+ * judges every JS file, so the verdict does not depend on the host Node or on a second parser
+ * (#208 A8 (b)). .mjs is a module, .cjs is CommonJS (a script inside a function wrapper), and
+ * .js/.jsx may be either. Only text is parsed, in-process: nothing from the candidate runs. */
+export function jsSyntaxError(file: string, text: string): string | null {
+  // Loaded on use: dev dependencies, like the pinned TypeScript the TS step runs.
+  const require = createRequire(import.meta.url);
+  const acorn: typeof import('acorn') = require('acorn');
+  const jsx: typeof import('acorn-jsx') = require('acorn-jsx');
+  const parser = acorn.Parser.extend(jsx());
+  const modes = file.endsWith('.mjs') ? ['module'] : file.endsWith('.cjs') ? ['commonjs'] : ['module', 'commonjs'];
+  const errors: string[] = [];
+  for (const mode of modes) {
+    try {
+      parser.parse(text, { ecmaVersion: 'latest', sourceType: mode === 'module' ? 'module' : 'script',
+        allowReturnOutsideFunction: mode === 'commonjs', allowHashBang: true });
+      return null;
+    } catch (e) {
+      // A stack overflow on deep nesting is not a verdict on the code, but rejecting is the safe side.
+      errors.push(`${mode}: ${e instanceof RangeError ? 'too deeply nested to parse' : (e as Error).message}`);
+    }
+  }
+  return errors.join('; ');
+}
+
 export function oracleEnv(work: string, build: string) {
   const env = { ...process.env };
   // tools/repro.ts's switches, plus subject selection/failure and corpus exclusions: the caller
@@ -182,11 +208,13 @@ export const runners: Runners = {
       && fs.statSync(path.join(dir, f)).isFile());
     // Each step is an argv and the directory it runs in; the first failing step rejects.
     // `pass` marks a nonzero exit that is still a pass (go test with no packages to test).
-    let cmd: string; const steps: { argv: string[]; cwd: string; pass?: (out: string) => boolean }[] = [];
+    let cmd: string; let scriptFiles: string[] = []; const steps: { argv: string[]; cwd: string; pass?: (out: string) => boolean }[] = [];
     if (lang === 'ts') {
       cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
       if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
       const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
+      const scripts = files.filter((f) => /\.(?:[cm]?js|jsx)$/.test(f));
+      if (!sources.length && !scripts.length) throw new Error('candidate has no TypeScript or JavaScript sources');
       const project = path.join(dir, 'tsconfig.json');
       if (fs.existsSync(project)) {
         // Preserve project options (including extends), but never let files/include/exclude
@@ -198,12 +226,15 @@ export const runners: Runners = {
         const ownDts = sources.some((f) => /\.d\.([^/\\]+\.)?[cm]?ts$/.test(f));
         fs.writeFileSync(cover, JSON.stringify({ extends: project, ...(ownDts ? { compilerOptions: { skipLibCheck: false } } : {}),
           ...(sources.length ? { files: sources.map((f) => path.join(dir, f)) } : {}),
-          include: files.filter((f) => /\.[cm]?jsx?$/.test(f)).map((f) => path.join(dir, f)), exclude: [] }), { flag: 'wx' });
-        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--project', cover], cwd: dir });
-      } else {
-        if (!sources.length) throw new Error('candidate has no TypeScript sources or tsconfig.json');
+          include: scripts.map((f) => path.join(dir, f)), exclude: [] }), { flag: 'wx' });
+        // With no TS sources and a config without allowJs there is nothing for tsc to read: JS syntax
+        // is checked below whatever the config says.
+        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--project', cover], cwd: dir,
+          pass: sources.length ? undefined : (out) => /^error TS18003:/m.test(out) && (out.match(/error TS\d+/g) ?? []).length === 1 });
+      } else if (sources.length) {
         steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--ignoreConfig', ...sources.map((f) => `./${f}`)], cwd: dir });
       }
+      scriptFiles = scripts;
     } else if (lang === 'go') {
       // `go build` skips _test.go files and files a build constraint excludes, but both are fixture
       // sources the indexers read. Compile test packages without running them (-exec true), then
@@ -251,6 +282,9 @@ export const runners: Runners = {
       if (r.status && steps[i].pass?.(r.stdout + r.stderr)) continue;
       if (r.status) return { ok: false, detail: `compiler exited ${r.status}${step}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
     }
+    // The oracle indexes JS too, so every JS file must parse as JavaScript (#208 A8 (b)).
+    const jsErrors = scriptFiles.flatMap((f) => { const e = jsSyntaxError(f, fs.readFileSync(path.join(dir, f), 'utf8')); return e ? [`${f}: ${e}`] : []; });
+    if (jsErrors.length) return { ok: false, detail: `JavaScript syntax: ${jsErrors.join('\n').slice(-1800)}` };
     return { ok: true, detail: `${lang} compiles` };
   },
 };

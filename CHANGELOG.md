@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Fixture interestingness check: JavaScript must parse** (`tools/shrink.ts --check`, #208 A8 (b)): a syntax or early
+  error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
+  project type-checked JS. Every `.js`/`.jsx`/`.mjs`/`.cjs` file is now parsed by one pinned parser, acorn 8.19.0 with
+  acorn-jsx 5.3.2 (new exact-pinned dev dependencies, both MIT): `.mjs` as a module, `.cjs` as CommonJS, `.js`/`.jsx`
+  as either. JavaScript-only candidates are checked rather than refused with exit 2.
 - **Fixture interestingness check: two more false accepts closed** (`tools/shrink.ts --check`, #208): a type error in
   a nested Go module (`./...` stops at its `go.mod`; each module is now built and test-compiled, and a module with no
   buildable package passes), and an error in the candidate's own declaration files (`.d.ts`, or `.d.<ext>.ts`) hidden by
