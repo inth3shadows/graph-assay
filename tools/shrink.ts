@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { config } from '../lib/config.ts';
 import { copyFixture, scoreFixture } from '../lib/fixture.ts';
 import { chainMatch, definedNames, validateExpect } from '../lib/expect.ts';
@@ -139,6 +140,18 @@ export function goTestExec(backend: sandbox.Backend, search = process.env.PATH ?
   return backend === 'docker' ? '/usr/bin/true' : executable('true', search);
 }
 
+/** Whether a JS file holds JSX, which `node --check` cannot parse (TypeScript's parser decides). */
+export function hasJsx(text: string): boolean {
+  // Loaded on use: the pinned TypeScript is a dev dependency, like the tsc the TS steps run.
+  const ts: typeof import('typescript') = createRequire(import.meta.url)('typescript');
+  const visit = (n: import('typescript').Node): boolean => ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n) || !!ts.forEachChild(n, visit);
+  return visit(ts.createSourceFile('x.jsx', text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JSX));
+}
+
+/** Runs `node --check` on each file in one process, so docker starts once (#209 J1). */
+const NODE_CHECK = "const {spawnSync}=require('node:child_process');let bad=0;for(const f of process.argv.slice(1)){"
+  + "const r=spawnSync(process.execPath,['--check',f],{encoding:'utf8'});if(r.status!==0){bad=1;process.stderr.write(r.stderr||r.error?.message||f)}}process.exit(bad)";
+
 export function oracleEnv(work: string, build: string) {
   const env = { ...process.env };
   // tools/repro.ts's switches, plus subject selection/failure and corpus exclusions: the caller
@@ -176,7 +189,8 @@ export const runners: Runners = {
     const files = fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.split(path.sep).some((p) => ['node_modules', 'node_modules.fixture', '.git', '.codegraph'].includes(p))
       && fs.statSync(path.join(dir, f)).isFile());
     // Each step is an argv and the directory it runs in; the first failing step rejects.
-    let cmd: string; const steps: { argv: string[]; cwd: string }[] = [];
+    // `pass` marks a nonzero exit that is still a pass (go test with no packages to test).
+    let cmd: string; const steps: { argv: string[]; cwd: string; pass?: (out: string) => boolean }[] = [];
     if (lang === 'ts') {
       cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
       if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
@@ -188,7 +202,12 @@ export const runners: Runners = {
         // hide invalid candidate TS, nor skipLibCheck the candidate's own declaration files
         // (#208 A8). JS includes still obey the project's allowJs/checkJs.
         const cover = path.join(work, 'tsconfig.check.json');
-        fs.writeFileSync(cover, JSON.stringify({ extends: project, compilerOptions: { skipLibCheck: false },
+        // skipLibCheck is forced off only for the candidate's own .d.ts: it also checks installed
+        // packages' declarations, which a project may skip for good reason (#209 L1). With no TS
+        // sources, allowJs makes the JS files inputs instead of "No inputs were found" (#209 T1).
+        const ownDts = sources.some((f) => /\.d\.[cm]?ts$/.test(f));
+        const options = { ...(ownDts ? { skipLibCheck: false } : {}), ...(sources.length ? {} : { allowJs: true }) };
+        fs.writeFileSync(cover, JSON.stringify({ extends: project, compilerOptions: options,
           ...(sources.length ? { files: sources.map((f) => path.join(dir, f)) } : {}),
           include: scripts.map((f) => path.join(dir, f)), exclude: [] }), { flag: 'wx' });
         steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--project', cover], cwd: dir });
@@ -199,6 +218,10 @@ export const runners: Runners = {
       // checkJs off: syntax and grammar only, so JS types and imports stay the project's business.
       if (scripts.length) steps.push({ argv: [cmd, tsc, '--noEmit', '--ignoreConfig', '--allowJs', '--checkJs', 'false', '--noResolve',
         '--jsx', 'preserve', '--skipLibCheck', ...scripts.map((f) => `./${f}`)], cwd: dir });
+      // The parse pass misses early errors (`const x;`, redeclarations, import in .cjs): Node's own
+      // parser reports them. It cannot parse JSX, so JSX files stay parse-only (a known limit).
+      const plain = scripts.filter((f) => !/\.jsx$/.test(f) && !hasJsx(fs.readFileSync(path.join(dir, f), 'utf8')));
+      if (plain.length) steps.push({ argv: [cmd, '-e', NODE_CHECK, ...plain.map((f) => `./${f}`)], cwd: dir });
       if (!steps.length) throw new Error('candidate has no TypeScript or JavaScript sources');
     } else if (lang === 'go') {
       // `go build` skips _test.go files and files a build constraint excludes, but both are fixture
@@ -206,11 +229,15 @@ export const runners: Runners = {
       // syntax-check every .go file (gofmt -e), which also covers tag-excluded files.
       cmd = executable('go');
       // ./... stops at a nested module (#208 R3), so build and test-compile every module on its own.
-      const modules = ['.', ...files.filter((f) => path.basename(f) === 'go.mod' && path.dirname(f) !== '.').map((f) => path.dirname(f))];
+      const nested = files.filter((f) => path.basename(f) === 'go.mod' && path.dirname(f) !== '.').map((f) => path.dirname(f));
+      // The root is built when it is a module, or when no module exists (go then reports the missing go.mod).
+      const modules = [...(files.includes('go.mod') || !nested.length ? ['.'] : []), ...nested];
       for (const m of modules) {
         const cwd = path.join(dir, m);
+        // A module with no buildable package (a fenced-off directory) is valid: go build only warns.
         steps.push({ argv: [cmd, 'build', './...'], cwd },
-          { argv: [cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', goTestExec(sandbox.backend()), './...'], cwd });
+          { argv: [cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', goTestExec(sandbox.backend()), './...'], cwd,
+            pass: (out) => /^no packages to test$/m.test(out) && !/^(FAIL|#) /m.test(out) });
       }
       // Every .go file, including ones the go tool ignores (testdata/, _x/): an indexer may still read
       // them, and a gate errs toward rejecting. A skip list let broken Go through (#207 review, R1).
@@ -229,7 +256,9 @@ export const runners: Runners = {
     // Compilation can load config/plugins (Go/cgo in particular), so use the existing subject
     // sandbox runner, with no host credentials in the environment and writes only in temp dirs.
     const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TMPDIR: work,
-      GOCACHE: path.join(work, 'gocache'), GOMODCACHE: path.join(work, 'gomod'), GOWORK: 'off', GOFLAGS: '',
+      GOCACHE: path.join(work, 'gocache'), GOMODCACHE: path.join(work, 'gomod'),
+      // A candidate's go.work joins its modules, as in oracle/run.sh (#209 G2).
+      GOWORK: fs.existsSync(path.join(dir, 'go.work')) ? path.join(dir, 'go.work') : 'off', GOFLAGS: '',
       GOTOOLCHAIN: 'local', GOPROXY: 'off', GOSUMDB: 'off', PYTHONPYCACHEPREFIX: path.join(work, 'pycache') };
     const toolchain = path.dirname(path.dirname(fs.realpathSync(cmd)));
     // System runtimes come from the image itself: never mount /usr over its own toolchain.
@@ -238,9 +267,11 @@ export const runners: Runners = {
       const r = sandbox.run(argv, { cwd, env, timeoutMs: 600_000, rw: [work], ro });
       if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
         throw new Error(`compiler: ${r.error?.message ?? r.signal ?? ((r.stdout + r.stderr).trim() || 'no exit status')}`);
-      const name = argv[0] === process.execPath ? (argv.includes('--allowJs') ? 'tsc JavaScript syntax' : 'tsc') : `${path.basename(argv[0])} ${argv[1]}`;
+      const name = argv[0] !== process.execPath ? `${path.basename(argv[0])} ${argv[1]}`
+        : argv[1] === '-e' ? 'node --check' : argv.includes('--allowJs') && argv.includes('--ignoreConfig') ? 'tsc JavaScript syntax' : 'tsc';
       const where = path.relative(dir, cwd);
-      const step = i ? ` (${name}${where ? ` in ${where}` : ''})` : '';
+      const step = i || name !== 'tsc' && lang === 'ts' ? ` (${name}${where ? ` in ${where}` : ''})` : '';
+      if (r.status && steps[i].pass?.(r.stdout + r.stderr)) continue;
       if (r.status) return { ok: false, detail: `compiler exited ${r.status}${step}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
     }
     return { ok: true, detail: `${lang} compiles` };
