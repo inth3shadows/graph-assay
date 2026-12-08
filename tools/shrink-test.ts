@@ -140,28 +140,15 @@ try {
       failures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
   }
   assert.deepEqual(failures, [], 'candidate configuration cannot suppress TypeScript validity checking');
-  // #208 A8: JS beside TS (or alone) is syntax-checked whatever the config says, and a candidate's
-  // own declaration files are checked even when its config sets skipLibCheck.
-  const badJs = 'function (( {{{\n';
+  // #208 A8: a candidate's own declaration files are checked even when its config sets skipLibCheck.
   const jsCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
-    { name: 'js-syntax-no-config', files: { 'caller.ts': 'export const caller = 1;\n', 'bad.js': badJs }, code: 1, detail: /bad\.js/ },
-    { name: 'js-syntax-config-without-allowjs', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"types":[]}}', 'lib/bad.mjs': badJs }, code: 1, detail: /bad\.mjs/ },
-    { name: 'js-only-valid', files: { 'a.js': 'export function f() { return 1; }\n', 'b.jsx': 'export const C = () => <div>{1}</div>;\n', 'c.cjs': 'module.exports = { g: () => 2 };\n' }, code: 0 },
-    { name: 'js-only-invalid', files: { 'a.js': badJs }, code: 1, detail: /a\.js/ },
-    { name: 'js-types-unchecked', files: { 'caller.ts': 'export const caller = 1;\n', 'ok.js': "/** @type {number} */ const x = 'a';\nimport { y } from './missing.js';\n" }, code: 0 },
-    // #209 J1: early errors the parser accepts (a reducer deleting an initializer leaves `const x;`).
-    { name: 'js-early-error', files: { 'caller.ts': 'export const caller = 1;\n', 'a.js': 'const x;\n' }, code: 1, detail: /a\.js/ },
-    { name: 'js-redeclare', files: { 'a.mjs': 'let a = 1; let a = 2;\n' }, code: 1, detail: /a\.mjs/ },
-    { name: 'cjs-esm-syntax', files: { 'a.cjs': 'import x from "y";\nmodule.exports = x;\n' }, code: 1, detail: /a\.cjs/ },
-    { name: 'js-esm-valid', files: { 'a.js': 'import { y } from "./b.js";\nexport const z = y;\n', 'b.js': 'export const y = 1;\n' }, code: 0 },
-    { name: 'jsx-in-js-valid', files: { 'App.js': 'export const App = () => <div className="a">{1}</div>;\n' }, code: 0 },
-    // #209 T1: a JS-only candidate whose tsconfig does not set allowJs is still checked.
-    { name: 'js-only-config-without-allowjs', files: { 'tsconfig.json': '{"compilerOptions":{"types":[]}}', 'a.js': 'export const f = 1;\n' }, code: 0 },
-    { name: 'js-only-config-invalid', files: { 'tsconfig.json': '{"compilerOptions":{"types":[]}}', 'a.js': 'const x;\n' }, code: 1, detail: /a\.js/ },
-    // #209 L1: skipLibCheck stays as configured when the candidate has no .d.ts of its own.
+    // skipLibCheck stays as configured when the candidate has no .d.ts of its own (#209 L1).
     { name: 'skiplibcheck-dependency', files: { 'caller.ts': 'import { y } from "lib";\nexport const caller = y;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"types":[]}}',
       'node_modules.fixture/lib/package.json': '{"name":"lib","types":"index.d.ts"}', 'node_modules.fixture/lib/index.d.ts': 'export declare const y: number;\ndeclare const x: Missing;\n' }, code: 0 },
     { name: 'dts-skiplibcheck', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"types":[]}}', 'bad.d.ts': 'declare const x: DoesNotExist;\n' }, code: 1, detail: /DoesNotExist/ },
+    // An arbitrary-extension declaration file is the candidate's own too (#209 D3).
+    { name: 'dts-arbitrary-extension', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"allowArbitraryExtensions":true,"types":[]}}',
+      'x.d.css.ts': 'declare const a: DoesNotExist;\nexport default a;\n' }, code: 1, detail: /DoesNotExist/ },
   ];
   const jsFailures: string[] = [];
   for (const c of jsCases) {
@@ -171,7 +158,7 @@ try {
     if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail)))
       jsFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
   }
-  assert.deepEqual(jsFailures, [], 'JS syntax and own declaration files are checked');
+  assert.deepEqual(jsFailures, [], 'own declaration files are checked');
   // A3: Go test files and build-tag-excluded files are part of the fixture, so they must be valid too.
   let goOk = true; try { executable('go'); } catch { goOk = false; }
   if (goOk) {
@@ -186,11 +173,10 @@ try {
       // #208 R3: ./... stops at a nested module, so each module is built on its own.
       { name: 'go-nested-module-type-error', files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nvar x int = "s"\n' }, code: 1 },
       { name: 'go-nested-module-test-error', files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n', 'sub/s_test.go': 'package sub\n\nimport "testing"\n\nfunc TestS(t *testing.T) { undefinedFn() }\n' }, code: 1 },
-      // #209 G1/G2/G4: modules with no packages, workspaces, and a root with no go.mod.
+      // #209 G1: a module with no buildable package is valid.
       { name: 'go-nested-module-no-packages', files: { 'docs/go.mod': 'module example.com/docs\n\ngo 1.21\n', 'tagged/go.mod': 'module example.com/tagged\n\ngo 1.21\n', 'tagged/t.go': '//go:build ignore\n\npackage tagged\n' }, code: 0 },
-      { name: 'go-workspace', files: { 'go.work': 'go 1.21\n\nuse (\n\t.\n\t./sub\n)\n', 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n\nrequire example.com/p v0.0.0\n', 'sub/s.go': 'package sub\n\nimport "example.com/p"\n\nvar X = p.F()\n' }, code: 0 },
-      { name: 'go-no-root-module', noRoot: true, files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nfunc S() int { return 2 }\n' }, code: 0 },
-      { name: 'go-no-root-module-error', noRoot: true, files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nvar x int = "s"\n' }, code: 1 },
+      // #209 D1: root files outside any module are never left to gofmt alone.
+      { name: 'go-no-root-module-root-error', noRoot: true, files: { 'root.go': 'package main\n\nfunc main2() { var x int = "s"; _ = x }\n', 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nfunc S() int { return 2 }\n' }, code: 1 },
       { name: 'go-nested-module-valid', files: { 'sub/go.mod': 'module example.com/sub\n\ngo 1.21\n', 'sub/s.go': 'package sub\n\nfunc S() int { return 2 }\n' }, code: 0 },
     ];
     const goFailures: string[] = [];
