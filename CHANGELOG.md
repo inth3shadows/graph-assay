@@ -87,6 +87,10 @@ All notable changes to this project are recorded here. The format follows
 - Fixtures for colbymchenry/codegraph#3685 (Go: a method call on a value whose type is a type parameter gets no edge)
   and #3686 (Python: a call in a parameter's default value or `Annotated[...]` gets no edge). Both read BROKEN on
   codegraph `main`.
+- Fixtures for colbymchenry/codegraph#3719 (Java and PHP: a call on a variable named `parent`, `self` or `cls` loses
+  its receiver; two fixtures, one per language), #3720 (Java: a `(` inside a string or char argument makes a call link
+  the wrong overload), #3721 (Java: a call that only an inherited overload fits links the subclass's method) and #3722
+  (Java: `new Outer.Inner(...)` links another class named `Inner`). All five read BROKEN on codegraph `main`.
 - Fixtures for colbymchenry/codegraph#3687 (Python: after any star import, a builtin like `TimeoutError` links an
   unrelated project class) and #3688 (JavaScript: an old-style constructor imported under another name, or called
   without `new`, types nothing; two fixtures, one in the defining file). All three read BROKEN on codegraph `main`.
