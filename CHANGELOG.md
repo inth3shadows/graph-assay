@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
+  still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
+  expectation names and project files are never removed whole; repeated candidates come from a cache; a step cap
+  (default 200) bounds the run, and every step is logged to `steps.jsonl`.
+
 ### Fixed
 - **Fixture interestingness check: JavaScript must parse** (`tools/shrink.ts --check`, #208 A8 (b)): a syntax or early
   error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
