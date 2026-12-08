@@ -73,10 +73,19 @@ export function symbolChain(symbol: string): string | null {
   return names.length ? names.join('::') : null;
 }
 
+/** Kinds whose body can hold a call site, so that compete with the caller for a site's line. */
+const CALLABLE = new Set(['function', 'method', 'constructor', 'test', 'component']);
+/** The oracle records call sites only (oracle/oracle.ts), so only these right edges are checkable. */
+const CHECKABLE = new Set(['calls', 'instantiates']);
+
 /** Confirm compiler symbols at call sites, regardless of the subject's inverse verdict (found,
  * wrong-edge, unresolved-ref, ...). Use subject node spans for callers: SCIP occurrence ranges
- * name only the definition token, and enclosing_range is not written by all three indexers. */
+ * name only the definition token, and enclosing_range is not written by all three indexers.
+ * Sites and spans are line-granular, so a site confirms a caller only when the caller is the one
+ * innermost callable on that line: a nested function or a second function on the line rejects. */
 export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Oracle): Condition {
+  const unsupported = expect.right.filter((e) => !CHECKABLE.has(e.kind));
+  if (unsupported.length) throw new Error(`the oracle confirms only calls/instantiates right edges, not ${unsupported.map((e) => `${e.kind} ${e.from} -> ${e.to}`).join('; ')}`);
   const defined = definedNames(snapshot);
   const defs = new Map<string, { file: string; line: number; chain: string }[]>();
   for (const doc of oracle.index.documents ?? []) for (const o of doc.occurrences ?? []) {
@@ -91,9 +100,16 @@ export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Or
     const cut = edge.to.indexOf(':'); const file = edge.to.slice(0, cut); const chain = edge.to.slice(cut + 1);
     const callers = snapshot.nodes.filter((n) => (!edge.fromFile || n.file === edge.fromFile)
       && chainMatch(n.qname ?? n.name, edge.from, defined(n.file), { file: n.file }));
+    const innermost = (file: string, line: number) => {
+      const around = snapshot.nodes.filter((n) => n.file === file && n.start <= line && line <= n.end
+        && (CALLABLE.has(n.kind) || callers.includes(n)));
+      const size = Math.min(...around.map((n) => n.end - n.start));
+      return around.filter((n) => n.end - n.start === size);
+    };
     return !records.some((r) => {
       const site = /^(.*):(\d+)$/.exec(r.site); if (!site) return false;
-      return callers.some((n) => n.file === site[1] && n.start <= Number(site[2]) && Number(site[2]) <= n.end)
+      const inner = innermost(site[1], Number(site[2]));
+      return inner.length === 1 && callers.includes(inner[0])
         && (defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && (!edge.toLine || edge.toLine === d.line));
     });
   });
@@ -151,7 +167,7 @@ export const runners: Runners = {
   compile(dir, lang, work) {
     const files = fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.split(path.sep).some((p) => ['node_modules', 'node_modules.fixture', '.git', '.codegraph'].includes(p))
       && fs.statSync(path.join(dir, f)).isFile());
-    let cmd: string; let args: string[];
+    let cmd: string; let args: string[]; const after: string[][] = [];
     if (lang === 'ts') {
       cmd = process.execPath; args = [path.join(qa, 'node_modules/typescript/bin/tsc'), '--noEmit', '--noCheck', 'false'];
       if (!fs.existsSync(args[0])) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
@@ -169,7 +185,15 @@ export const runners: Runners = {
         if (!sources.length) throw new Error('candidate has no TypeScript sources or tsconfig.json');
         args.push('--ignoreConfig', ...sources.map((f) => `./${f}`));
       }
-    } else if (lang === 'go') { cmd = executable('go'); args = ['build', './...']; }
+    } else if (lang === 'go') {
+      // `go build` skips _test.go files and files a build constraint excludes, but both are fixture
+      // sources the indexers read. Compile test packages without running them (-exec true), then
+      // syntax-check every .go file (gofmt -e), which also covers tag-excluded files.
+      cmd = executable('go'); args = ['build', './...'];
+      const goFiles = files.filter((f) => f.endsWith('.go')).map((f) => `./${f}`);
+      after.push([cmd, 'test', '-vet=off', '-count=1', '-run', '^$', '-exec', executable('true'), './...']);
+      if (goFiles.length) after.push([path.join(path.dirname(fs.realpathSync(cmd)), 'gofmt'), '-e', '-l', ...goFiles]);
+    }
     else {
       // Docker's interpreter is part of the sandbox image; a host Homebrew Python needs a
       // different dynamic loader and cannot simply be mounted into that image.
@@ -187,10 +211,14 @@ export const runners: Runners = {
     const toolchain = path.dirname(path.dirname(fs.realpathSync(cmd)));
     // System runtimes come from the image itself: never mount /usr over its own toolchain.
     const ro = [qa, ...(['/usr', '/usr/local', '/'].includes(toolchain) ? [] : [toolchain])];
-    const r = sandbox.run([cmd, ...args], { cwd: dir, env, timeoutMs: 600_000, rw: [work], ro });
-    if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
-      throw new Error(`compiler: ${r.error?.message ?? r.signal ?? ((r.stdout + r.stderr).trim() || 'no exit status')}`);
-    return { ok: r.status === 0, detail: r.status === 0 ? `${lang} compiles` : `compiler exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
+    for (const argv of [[cmd, ...args], ...after]) {
+      const r = sandbox.run(argv, { cwd: dir, env, timeoutMs: 600_000, rw: [work], ro });
+      if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
+        throw new Error(`compiler: ${r.error?.message ?? r.signal ?? ((r.stdout + r.stderr).trim() || 'no exit status')}`);
+      const step = after.includes(argv) ? ` (${path.basename(argv[0])} ${argv[1]})` : '';
+      if (r.status) return { ok: false, detail: `compiler exited ${r.status}${step}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
+    }
+    return { ok: true, detail: `${lang} compiles` };
   },
 };
 

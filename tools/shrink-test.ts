@@ -66,6 +66,22 @@ try {
   const forward = changedOracle((o) => { o.forward.sites = [{ ...o.missing.sites[0], key: 'ok-overload-set|calls' }]; o.missing.sites = []; });
   assert.ok(right(forward)); forward.forward.sites[0].key = 'wrong-target|calls'; assert.ok(!right(forward));
   const several = clone(expect); several.right.push({ ...expect.right[0], to: 'target.ts:Other::find' }); assert.ok(!right(oracle, several), 'every right edge');
+  // A1: sites are lines, so the innermost callable on the line must be exactly the caller.
+  const sameLine = clone(snapshot); sameLine.nodes.push({ id: 'c', kind: 'function', file: 'caller.ts', name: 'c', start: 5, end: 5 });
+  const sameLineCaller = clone(snapshot); sameLineCaller.nodes[0].start = sameLineCaller.nodes[0].end = 5; sameLineCaller.nodes.push(sameLine.nodes[3]);
+  assert.ok(!right(oracle, expect, sameLineCaller), 'another function on the call line must not confirm the caller');
+  assert.ok(!right(oracle, expect, sameLine), 'a call inside a nested function must not confirm the outer caller');
+  const nestedElsewhere = clone(snapshot); nestedElsewhere.nodes.push({ ...sameLine.nodes[3], start: 6, end: 6 });
+  assert.ok(right(oracle, expect, nestedElsewhere), 'a nested function on another line does not matter');
+  const container = clone(snapshot); container.nodes.push({ id: 'cls', kind: 'class', file: 'caller.ts', name: 'Handler', start: 1, end: 9 },
+    { id: 'v', kind: 'variable', file: 'caller.ts', name: 'x', start: 5, end: 5 });
+  assert.ok(right(oracle, expect, container), 'non-callable enclosing nodes do not compete');
+  // A2: the oracle sees call sites only; other kinds cannot be confirmed, so the check errors.
+  for (const kind of ['imports', 'references']) {
+    const other = clone(expect); other.right[0].kind = kind; const r = check({}, other);
+    assert.equal(r.exitCode, 2, `${kind} right edge is not checkable`); assert.match(r.conditions.oracle.detail, /calls\/instantiates/);
+  }
+  const instantiates = clone(expect); instantiates.right[0].kind = 'instantiates'; assert.ok(right(oracle, instantiates));
   const noRight = { ...expect, right: [] }; const before = runs;
   assert.equal(check({ oracle: () => { throw new Error('must skip'); } }, noRight).exitCode, 0);
   assert.equal(runs, before);
@@ -123,5 +139,25 @@ try {
       failures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
   }
   assert.deepEqual(failures, [], 'candidate configuration cannot suppress TypeScript validity checking');
+  // A3: Go test files and build-tag-excluded files are part of the fixture, so they must be valid too.
+  let goOk = true; try { executable('go'); } catch { goOk = false; }
+  if (goOk) {
+    const goCases = [
+      { name: 'go-valid', files: { 'p_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { _ = F() }\n' }, code: 0 },
+      { name: 'go-test-file', files: { 'zz_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { var x int = "s"; _ = x }\n' }, code: 1 },
+      { name: 'go-xtest-file', files: { 'zz_test.go': 'package p_test\n\nimport "testing"\n\nfunc TestX(t *testing.T) { undefinedFn() }\n' }, code: 1 },
+      { name: 'go-tag-excluded', files: { 'other.go': '//go:build ignore_me\n\npackage p\n\nfunc G( {\n' }, code: 1 },
+    ];
+    const goFailures: string[] = [];
+    for (const c of goCases) {
+      const input = path.join(root, c.name); fs.mkdirSync(input);
+      fs.writeFileSync(path.join(input, 'go.mod'), 'module example.com/p\n\ngo 1.21\n');
+      fs.writeFileSync(path.join(input, 'p.go'), 'package p\n\nfunc F() int { return 1 }\n');
+      for (const [f, text] of Object.entries(c.files)) fs.writeFileSync(path.join(input, f), text);
+      const checked = checkCandidate(input, expect, 'go', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
+      if (checked.exitCode !== c.code) goFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
+    }
+    assert.deepEqual(goFailures, [], 'Go test and tag-excluded files are checked');
+  } else console.log('shrink: go not on PATH, Go compile cases skipped');
   console.log('shrink: verdict, oracle target and caller span, compilation, skip, errors and CLI passed');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
