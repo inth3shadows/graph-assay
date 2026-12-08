@@ -5,12 +5,44 @@
 # mounted, no capabilities, no new privileges, bounded processes and memory
 # (ORACLE_INDEX_MEMORY, default 16g). It keeps the network: Maven and Gradle
 # download the project's dependencies (SECURITY.md).
-# Usage: scip-java.sh <repo dir>   (writes <repo>/index.scip)
+# The build tool is scip-java's own pick, unless ORACLE_JVM_BUILD_TOOL names one
+# (maven, gradle, ...); a repo with both a pom.xml and a Gradle build gets maven,
+# because scip-java refuses to pick between them.
+# Usage: scip-java.sh <repo dir>                  (writes <repo>/index.scip)
+#        scip-java.sh --build-tool-of <repo dir>  (prints the --build-tool it passes, or nothing)
+#        scip-java.sh --maven-args-of <repo dir>  (prints the Maven arguments it adds, one a line)
 set -euo pipefail
+build_tool_of() {
+  if [ -n "${ORACLE_JVM_BUILD_TOOL:-}" ]; then
+    [[ $ORACLE_JVM_BUILD_TOOL =~ ^[a-z]+$ ]] || { echo "scip-java.sh: ORACLE_JVM_BUILD_TOOL must be a build tool name (maven, gradle, ...)" >&2; exit 2; }
+    echo "$ORACLE_JVM_BUILD_TOOL"
+  elif [ -f "$1/pom.xml" ] && { [ -f "$1/build.gradle" ] || [ -f "$1/build.gradle.kts" ] || [ -f "$1/settings.gradle" ] || [ -f "$1/settings.gradle.kts" ]; }; then
+    echo maven
+  fi
+}
+# Maven's arguments after scip-java's own. scip-java swaps in its javac with -Dmaven.compiler.fork/executable;
+# Apache commons-parent sets the compiler's <fork> and <executable> from commons.compiler.fork/javac instead,
+# which win, so the build compiles unforked and writes no SemanticDB: point those at scip-java's javac too.
+maven_args_of() {
+  [ "$(build_tool_of "$1")" != gradle ] && [ -f "$1/pom.xml" ] && grep -q '<artifactId>commons-parent</artifactId>' "$1/pom.xml" \
+    && printf '%s\n' -Dcommons.compiler.fork=true '-Dcommons.compiler.javac=${maven.compiler.executable}'
+  return 0
+}
+case "${1:-}" in
+  --build-tool-of) build_tool_of "$(cd "$2" && pwd)"; exit 0;;
+  --maven-args-of) maven_args_of "$(cd "$2" && pwd)"; exit 0;;
+esac
 repo=$(cd "$1" && pwd)
 # the 0.12.3 tag, pinned by digest (oracle/run.sh reads the version from this line)
 image=sourcegraph/scip-java:0.12.3@sha256:2ad40207c69b0758fc0be783314fbb802232358acd648b5ecc2f870e372ee618
 mem=${ORACLE_INDEX_MEMORY:-16g}
+tool=$(build_tool_of "$repo")
+mapfile -t extra < <(maven_args_of "$repo")
 nice -n 10 docker run --rm -v "$repo":/sources -w /sources --user "$(id -u):$(id -g)" -e HOME=/tmp \
   --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096 --memory "$mem" --memory-swap "$mem" \
-  "$image" scip-java index --output /sources/index.scip
+  "$image" scip-java index --output /sources/index.scip ${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"}
+if [ ! -s "$repo/index.scip" ]; then
+  # A POM that sets the compiler's fork, executable or compilerId itself (an errorprone compilerId, say) beats
+  # scip-java's -D properties the same way commons-parent does: the build succeeds and writes no SemanticDB.
+  echo "scip-java.sh: no index written. If Maven's compile lines above lack 'forked', the POM sets the compiler's fork, executable or compilerId itself (TECHNICAL.md, scip-java)." >&2
+fi

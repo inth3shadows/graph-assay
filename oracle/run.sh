@@ -21,6 +21,7 @@
 #   ORACLE_TOOLS       scip-typescript/python/go install (default: lib/config.ts tools)
 #   ORACLE_GOMODCACHE  Go modules scip-go reads offline (default: lib/config.ts goModCache)
 #   ORACLE_INDEX_MEMORY  each SCIP indexer's memory limit (systemd user scope; default 16g)
+#   ORACLE_JVM_BUILD_TOOL  scip-java's --build-tool (maven, gradle, ...; default: its own pick, maven when both)
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
@@ -188,7 +189,9 @@ if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
 fi
 # a clone oracle/mask.ts removed files from is another tree than its commit: never reuse an index of the commit as it was (#169)
 mask_tag=; [ -s "$w/masked.txt" ] && mask_tag=masked-$(sha256 < "$w/masked.txt" | cut -c1-16)
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state $mask_tag | sha256 | cut -c1-16)
+# the build tool scip-java is told to use (ORACLE_JVM_BUILD_TOOL, or maven for a repo with both builds); none: no tag
+jvm_tag=; [ "$lang" = jvm ] && jvm_tool=$(bash "$qa/oracle/scip-java.sh" --build-tool-of "$w/repo") && [ -n "$jvm_tool" ] && jvm_tag=build-tool-$jvm_tool
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state $mask_tag $jvm_tag | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"

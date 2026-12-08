@@ -244,4 +244,37 @@ check('scip-java runs without capabilities or new privileges, with bounded proce
   assert.match(s, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
 });
 
+check('scip-java gets --build-tool from ORACLE_JVM_BUILD_TOOL, maven for a repo with both builds, none otherwise; commons-parent POMs get its javac', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-jvm-')));
+  try {
+    const repo = (name: string, files: Record<string, string>) => {
+      const d = path.join(tmp, name); fs.mkdirSync(d);
+      for (const [f, body] of Object.entries(files)) fs.writeFileSync(path.join(d, f), body);
+      return d;
+    };
+    const run = (flag: string, d: string, env: Record<string, string> = {}) =>
+      spawnSync('bash', [path.join(here, 'scip-java.sh'), flag, d], { encoding: 'utf8', env: { ...process.env, ORACLE_JVM_BUILD_TOOL: '', ...env } });
+    const pom = '<project><artifactId>x</artifactId></project>';
+    const mavenOnly = repo('maven', { 'pom.xml': pom });
+    const both = repo('both', { 'pom.xml': pom, 'build.gradle': '' });
+    const kts = repo('kts', { 'pom.xml': pom, 'settings.gradle.kts': '' });
+    const gradleOnly = repo('gradle', { 'build.gradle': '' });
+    const commons = repo('commons', { 'pom.xml': '<project><parent><artifactId>commons-parent</artifactId></parent></project>' });
+    assert.equal(run('--build-tool-of', mavenOnly).stdout, '');
+    assert.equal(run('--build-tool-of', gradleOnly).stdout, '');
+    assert.equal(run('--build-tool-of', both).stdout, 'maven\n');
+    assert.equal(run('--build-tool-of', kts).stdout, 'maven\n');
+    assert.equal(run('--build-tool-of', both, { ORACLE_JVM_BUILD_TOOL: 'gradle' }).stdout, 'gradle\n');
+    const bad = run('--build-tool-of', both, { ORACLE_JVM_BUILD_TOOL: 'maven --evil' });
+    assert.equal(bad.status, 2); assert.equal(bad.stdout, '');
+    assert.equal(run('--maven-args-of', mavenOnly).stdout, '');
+    assert.equal(run('--maven-args-of', commons).stdout, '-Dcommons.compiler.fork=true\n-Dcommons.compiler.javac=${maven.compiler.executable}\n');
+    assert.equal(run('--maven-args-of', commons, { ORACLE_JVM_BUILD_TOOL: 'gradle' }).stdout, '');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  const s = commands('scip-java.sh').join('\n');
+  assert.ok(s.includes('${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"}'), 'the docker run passes the build tool and the Maven arguments');
+  const run = commands('run.sh').join('\n');
+  assert.match(run, /--build-tool-of "\$w\/repo"/); assert.match(run, /\$mask_tag \$jvm_tag \|/);
+});
+
 console.log(`${n}/${n} sandboxed checks`);
