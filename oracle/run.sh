@@ -191,7 +191,7 @@ fi
 mask_tag=; [ -s "$w/masked.txt" ] && mask_tag=masked-$(sha256 < "$w/masked.txt" | cut -c1-16)
 # the build tool scip-java is told to use (ORACLE_JVM_BUILD_TOOL, or maven for a repo with both builds); none: no tag
 jvm_tag=; [ "$lang" = jvm ] && jvm_tool=$(bash "$qa/oracle/scip-java.sh" --build-tool-of "$w/repo") && [ -n "$jvm_tool" ] && jvm_tag=build-tool-$jvm_tool
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $venv_state $mask_tag $jvm_tag | sha256 | cut -c1-16)
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $cover $infer_tag $jvm_tag $venv_state $mask_tag | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
