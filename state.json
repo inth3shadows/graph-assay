@@ -1,7 +1,7 @@
 {
- "codegraph": "2571b3d11a82e945527ae2138d3f8ffa0cd89267",
- "recordedAt": "2026-12-05",
- "graphAssay": "e4ab38dffb8a5956d84588e2b70532929d506447",
+ "codegraph": "726b2b4ae6bda8695c58338733388505045a9809",
+ "recordedAt": "2026-12-08",
+ "graphAssay": "944364163dd487ab66a28766860abb4597613f9f",
  "erroring": [],
  "results": [
   {
@@ -29,8 +29,164 @@
    "detail": ""
   },
   {
+   "name": "issue-1124",
+   "issue": 1124,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-1125",
+   "issue": 1125,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-1258",
+   "issue": 1258,
+   "verdict": "BROKEN",
+   "detail": "missing infixCaller -calls-> optest.cpp:V::operator+; subscriptCaller -calls-> optest.cpp:V::operator[]"
+  },
+  {
+   "name": "issue-1355",
+   "issue": 1355,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-1681",
+   "issue": 1681,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-1683",
+   "issue": 1683,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-1683-js",
+   "issue": 1683,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-1684",
+   "issue": 1684,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-1961",
+   "issue": 1961,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2577",
+   "issue": 2577,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2580",
+   "issue": 2580,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2580-param",
+   "issue": 2580,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2581-buildtags",
+   "issue": 2581,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2581-conversion",
+   "issue": 2581,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2581-xtest",
+   "issue": 2581,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2582",
+   "issue": 2582,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2583",
+   "issue": 2583,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2584",
+   "issue": 2584,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2585",
+   "issue": 2585,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2586",
+   "issue": 2586,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2588",
+   "issue": 2588,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2589",
+   "issue": 2589,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2594",
+   "issue": 2594,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2596",
+   "issue": 2596,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2761",
+   "issue": 2761,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
    "name": "issue-2944",
    "issue": 2944,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-2945",
+   "issue": 2945,
    "verdict": "FIXED",
    "detail": ""
   },
@@ -125,6 +281,12 @@
    "detail": ""
   },
   {
+   "name": "issue-2968",
+   "issue": 2968,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
    "name": "issue-2973",
    "issue": 2973,
    "verdict": "CHANGED",
@@ -151,6 +313,18 @@
   {
    "name": "issue-3271",
    "issue": 3271,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-3272",
+   "issue": 3272,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-3293",
+   "issue": 3293,
    "verdict": "FIXED",
    "detail": ""
   },
@@ -221,6 +395,18 @@
    "detail": ""
   },
   {
+   "name": "issue-3490",
+   "issue": 3490,
+   "verdict": "BROKEN",
+   "detail": "mymodule_node_insert -references-> web/modules/custom/mymodule/mymodule.module:mymodule_node_insert"
+  },
+  {
+   "name": "issue-3492",
+   "issue": 3492,
+   "verdict": "BROKEN",
+   "detail": "missing RequestSubscriber::getSubscribedEvents -references-> RequestSubscriber.php:RequestSubscriber::onRequest"
+  },
+  {
    "name": "issue-3572",
    "issue": 3572,
    "verdict": "BROKEN",
@@ -261,6 +447,168 @@
    "issue": 3608,
    "verdict": "BROKEN",
    "detail": "run -calls-> viewport.ts:Viewport::translate"
+  },
+  {
+   "name": "issue-3612",
+   "issue": 3612,
+   "verdict": "BROKEN",
+   "detail": "importedSend -calls-> src/client.ts:client; importedGet -calls-> src/client.ts:client"
+  },
+  {
+   "name": "issue-3613",
+   "issue": 3613,
+   "verdict": "BROKEN",
+   "detail": "missing via_attr -calls-> pkg/urls.py:URL::join; via_package -calls-> pkg/urls.py:URL::join; factory_via_package -calls-> pkg/sessions.py:Session::fetch"
+  },
+  {
+   "name": "issue-3614-regression",
+   "issue": 3614,
+   "verdict": "FIXED",
+   "detail": ""
+  },
+  {
+   "name": "issue-3615",
+   "issue": 3615,
+   "verdict": "BROKEN",
+   "detail": "missing Box::open -calls-> src/box.ts:Box::#secret"
+  },
+  {
+   "name": "issue-3642",
+   "issue": 3642,
+   "verdict": "BROKEN",
+   "detail": "imported_module_value -calls-> src/server.py:Server::reset; module_value -calls-> src/server.py:Server::wait; match_from_module_pattern -calls-> src/server.py:Server::start; match_from_stdlib_function -calls-> src/server.py:Server::start"
+  },
+  {
+   "name": "issue-3643",
+   "issue": 3643,
+   "verdict": "BROKEN",
+   "detail": "returns_local -calls-> src/clients.py:Client::fetch; imported_returns_local -calls-> src/clients.py:Client::fetch"
+  },
+  {
+   "name": "issue-3649",
+   "issue": 3649,
+   "verdict": "BROKEN",
+   "detail": "by_param -calls-> pkg/util.py:helper; by_default -calls-> pkg/util.py:helper; by_local -calls-> pkg/util.py:helper; by_loop -calls-> pkg/util.py:helper"
+  },
+  {
+   "name": "issue-3665",
+   "issue": 3665,
+   "verdict": "BROKEN",
+   "detail": "missing via_private -calls-> src/base.py:Base::restore; via_private_local -calls-> src/base.py:Base::restore"
+  },
+  {
+   "name": "issue-3666",
+   "issue": 3666,
+   "verdict": "BROKEN",
+   "detail": "missing module_get -calls-> src/store.py:Store::get; same_file_get -calls-> src/store.py:Store::get"
+  },
+  {
+   "name": "issue-3667",
+   "issue": 3667,
+   "verdict": "BROKEN",
+   "detail": "missing test_module_attribute -calls-> scripts/report.py:load; test_module_attribute -instantiates-> scripts/report.py:Row"
+  },
+  {
+   "name": "issue-3668",
+   "issue": 3668,
+   "verdict": "BROKEN",
+   "detail": "Service::run -calls-> src/fakes.py:Pool::acquire"
+  },
+  {
+   "name": "issue-3669",
+   "issue": 3669,
+   "verdict": "BROKEN",
+   "detail": "missing test_function_through_package -calls-> src/pkg/utils.py:echo; test_class_through_package -instantiates-> src/pkg/types.py:Path"
+  },
+  {
+   "name": "issue-3670",
+   "issue": 3670,
+   "verdict": "BROKEN",
+   "detail": "local -calls-> alpha/client.py:Client::fetch; annotated -calls-> alpha/client.py:Client::fetch"
+  },
+  {
+   "name": "issue-3670-subclass",
+   "issue": 3670,
+   "verdict": "BROKEN",
+   "detail": "test_local -calls-> web/app.py:App::add_route; test_annotated -calls-> web/app.py:App::add_route"
+  },
+  {
+   "name": "issue-3671",
+   "issue": 3671,
+   "verdict": "BROKEN",
+   "detail": "missing factory -calls-> src/pool.py:Pool::request; wrapped_header -calls-> src/pool.py:Pool::request; nested_function::go -calls-> src/pool.py:Pool::request; builtin_named -calls-> src/pool.py:Pool::close"
+  },
+  {
+   "name": "issue-3681",
+   "issue": 3681,
+   "verdict": "BROKEN",
+   "detail": "missing Holder::rangeField -calls-> item.go:Item::Label; Holder::localFromField -calls-> item.go:Item::Label; rangeParam -calls-> item.go:Item::Label; rangeMap -calls-> item.go:Item::Label; rangeLocal -calls-> item.go:Item::Label; Holder::rangeCall -calls-> item.go:Item::Label"
+  },
+  {
+   "name": "issue-3682",
+   "issue": 3682,
+   "verdict": "BROKEN",
+   "detail": "genericVar -calls-> command.go:Command::Value; funcVar -calls-> command.go:Command::Value"
+  },
+  {
+   "name": "issue-3684",
+   "issue": 3684,
+   "verdict": "BROKEN",
+   "detail": "entry -calls-> src/decoy.ts:useForm"
+  },
+  {
+   "name": "issue-3684-no-package-json",
+   "issue": 3684,
+   "verdict": "BROKEN",
+   "detail": "entry -calls-> src/decoy.ts:useForm"
+  },
+  {
+   "name": "issue-3685",
+   "issue": 3685,
+   "verdict": "BROKEN",
+   "detail": "missing viaTypeParam -calls-> creator.go:Creator::Create; viaTypeParamVar -calls-> creator.go:Creator::Create; Holder::viaReceiverTypeParam -calls-> creator.go:Maker::Make"
+  },
+  {
+   "name": "issue-3686",
+   "issue": 3686,
+   "verdict": "BROKEN",
+   "detail": "missing default_value -calls-> lib.py:Option; annotated -calls-> lib.py:Option"
+  },
+  {
+   "name": "issue-3687",
+   "issue": 3687,
+   "verdict": "BROKEN",
+   "detail": "run -instantiates-> other/far.py:TimeoutError; run -instantiates-> other/far.py:TimeoutError"
+  },
+  {
+   "name": "issue-3688",
+   "issue": 3688,
+   "verdict": "BROKEN",
+   "detail": "missing aliasNew -calls-> router.js:Router::on; aliasCall -calls-> router.js:Router::on"
+  },
+  {
+   "name": "issue-3688-same-file",
+   "issue": 3688,
+   "verdict": "BROKEN",
+   "detail": "missing withoutNew -calls-> router.js:Router::on"
+  },
+  {
+   "name": "issue-750-java",
+   "issue": 750,
+   "verdict": "BROKEN",
+   "detail": "missing Handler::handle -calls-> NewDetailsDirector.java:NewDetailsDirector::schedule"
+  },
+  {
+   "name": "issue-750-luau",
+   "issue": 750,
+   "verdict": "BROKEN",
+   "detail": "missing run -calls-> main.luau:Bar::doIt"
+  },
+  {
+   "name": "issue-750-ts",
+   "issue": 750,
+   "verdict": "BROKEN",
+   "detail": "missing run -calls-> foo.ts:Bar::doIt"
   },
   {
    "name": "j1-java-overload",
@@ -383,10 +731,52 @@
    "detail": "make -instantiates-> lib/utils.ts:resolveTestEnvironment; keep -references-> lib/utils.ts:resolveTestEnvironment"
   },
   {
+   "name": "pr-3088",
+   "issue": 3088,
+   "verdict": "BROKEN",
+   "detail": "missing src/Controller/BlogController.php::blog_index -references-> src/Controller/BlogController.php:BlogController::index; src/Controller/BlogController.php::blog_show -references-> src/Controller/BlogController.php:BlogController::show"
+  },
+  {
    "name": "pr-3132",
    "issue": 3132,
    "verdict": "BROKEN",
    "detail": "app::KLoader::run -calls-> src/main/kotlin/app/KUtil.kt:app::KUtil::load@4"
+  },
+  {
+   "name": "pr-3135",
+   "issue": 3135,
+   "verdict": "BROKEN",
+   "detail": "missing App.vue::App -references-> App.vue:onChange; App.vue::App -references-> App.vue:onClose"
+  },
+  {
+   "name": "pr-3199",
+   "issue": 3199,
+   "verdict": "BROKEN",
+   "detail": "Holder::localTyped -calls-> Sources/Kit/Defs.swift:TopKHeap::sorted; Holder::localInferred -calls-> Sources/Kit/Defs.swift:TopKHeap::sorted; Holder::param -calls-> Sources/Kit/Defs.swift:TopKHeap::sorted; Holder::property -calls-> Sources/Kit/Defs.swift:TopKHeap::sorted; Holder::untypedLet -calls-> Sources/Kit/Defs.swift:TopKHeap::sorted; Holder::mapChain -calls-> Sources/Kit/Defs.swift:TopKHeap::sorted; Holder::projectTypeNoSorted -calls-> Sources/Kit/Defs.swift:TopKHeap::sorted; Holder::arrayMap -calls-> Sources/Kit/Defs.swift:Bag::map; Holder::arrayFilter -calls-> Sources/Kit/Defs.swift:Bag::filter; Holder::arrayContains -calls-> Sources/Kit/Defs.swift:Bag::contains"
+  },
+  {
+   "name": "pr-3200",
+   "issue": 3200,
+   "verdict": "BROKEN",
+   "detail": "missing CompleteJSON::Value -contains-> Sources/App/JSON.swift:CompleteJSON::Value::array; CompleteJSON::Value -contains-> Sources/App/JSON.swift:CompleteJSON::Value::boolean; CompleteJSON::Value -contains-> Sources/App/JSON.swift:CompleteJSON::Value::null; Method -contains-> Sources/App/JSON.swift:Method::delete"
+  },
+  {
+   "name": "pr-3201",
+   "issue": 3201,
+   "verdict": "BROKEN",
+   "detail": "QC -extends-> Sources/App/Kit.swift:Kit; QG -extends-> Sources/App/Kit.swift:Kit; QD -extends-> Sources/App/Kit.swift:Kit"
+  },
+  {
+   "name": "pr-3202",
+   "issue": 3202,
+   "verdict": "BROKEN",
+   "detail": "missing host::ByName -implements-> src/lib.rs:Plain; host::ByCratePath -implements-> src/m.rs:Deep; host::BySuper -implements-> src/inner/mod.rs:Sup"
+  },
+  {
+   "name": "pr-3203",
+   "issue": 3203,
+   "verdict": "BROKEN",
+   "detail": "through_a -calls-> src/inline.rs:Cache::open@14; through_root -calls-> src/local.rs:Cache::open"
   },
   {
    "name": "pr-3206",
@@ -399,6 +789,12 @@
    "issue": 3262,
    "verdict": "BROKEN",
    "detail": "missing Demo::Consumer::Split -calls-> Values.cs:Demo::Extensions::InstallEntries; Demo::Wrapped::ReadWrapped -calls-> Reader.cs:Tools::Reader::Parse"
+  },
+  {
+   "name": "pr-3420",
+   "issue": 3420,
+   "verdict": "BROKEN",
+   "detail": "missing js/Handler.js -contains-> js/Handler.js:Handler"
   },
   {
    "name": "t1-ts-global-builtin",
