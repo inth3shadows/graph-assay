@@ -232,7 +232,7 @@ export const runners: Runners = {
     if (lang === 'ts') {
       cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
       if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
-      const sources = files.filter((f) => /\.[cm]?tsx?$/i.test(f));
+      const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
       // Every extension codegraph indexes as JavaScript, in any case, including JS in a nested install
       // seed: copyFixture places only the root node_modules.fixture, and codegraph indexes the rest.
       const scripts = fs.readdirSync(dir, { recursive: true }).map(String)
@@ -252,11 +252,10 @@ export const runners: Runners = {
           // Always set, so a project's own files list is never inherited (it can name JS: TS6504).
           files: sources.map((f) => path.join(dir, f)),
           include: scripts.map((f) => path.join(dir, f)), exclude: [] }), { flag: 'wx' });
-        // With no TS sources and a config without allowJs there is nothing for tsc to read: JS syntax
-        // is checked below whatever the config says.
+        // With no TS sources `files` is empty and tsc reads only the JS the config includes, or nothing
+        // (an explicit `files` means no "No inputs were found"); JS syntax is checked below either way.
         // --pretty false: a config's pretty option colours diagnostics even on a pipe.
-        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--project', cover], cwd: dir,
-          pass: sources.length ? undefined : (out) => /^error TS18003:/m.test(out) && (out.match(/error TS\d+/g) ?? []).length === 1 });
+        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--project', cover], cwd: dir });
       } else if (sources.length) {
         steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--ignoreConfig', ...sources.map((f) => `./${f}`)], cwd: dir });
       }

@@ -14,7 +14,7 @@ All notable changes to this project are recorded here. The format follows
   as either, and CommonJS code may not redeclare its wrapper's names (`let exports`). Every extension codegraph indexes
   as JavaScript is parsed, in any case (`.JS`, `.xsjs`, `.xsjslib`), including files in a nested `node_modules.fixture/`.
   A JavaScript-only candidate with no tsconfig is now checked (it was refused with exit 2); with a tsconfig that does not
-  read JS, tsc's "No inputs were found" now passes (it was exit 1). The tsc steps run with `--pretty false`, and the
+  read JS, the config step now passes (it failed with "No inputs were found"). The tsc steps run with `--pretty false`, and the
   check config always sets `files`, so a project's own list is never inherited.
 - **Fixture interestingness check: two more false accepts closed** (`tools/shrink.ts --check`, #208): a type error in
   a nested Go module (`./...` stops at its `go.mod`; each module is now built and test-compiled, and a module with no
