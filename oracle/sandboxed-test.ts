@@ -274,7 +274,7 @@ check('scip-java gets --build-tool from ORACLE_JVM_BUILD_TOOL, maven for a repo 
   const s = commands('scip-java.sh').join('\n');
   assert.ok(s.includes('${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"}'), 'the docker run passes the build tool and the Maven arguments');
   const run = commands('run.sh').join('\n');
-  assert.match(run, /--build-tool-of "\$w\/repo"/); assert.match(run, /\$infer_tag \$jvm_tag \$venv_state /);
+  assert.match(run, /--build-tool-of "\$w\/repo"/); assert.match(run, /cut -c1-12\)" \$jvm_tag \$cover /);
 });
 
 console.log(`${n}/${n} sandboxed checks`);
