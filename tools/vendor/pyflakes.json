@@ -1,0 +1,11 @@
+{
+  "note": "Unmodified copies of three modules of the pyflakes 4.1.0 wheel (MIT, LICENSE beside them), used by tools/py-names.py. To update: install the wheel with --require-hashes, copy the same files, and record the new hashes here; tools/shrink-test.ts checks them.",
+  "version": "4.1.0",
+  "wheel": "pyflakes-4.1.0-py2.py3-none-any.whl",
+  "wheel_sha256": "b2e05e6bac8e49b67be2a6ffa63422c60f7193fc72e8180255907b41ec997dc1",
+  "files": {
+    "pyflakes/__init__.py": "fdfa2c41be7d1534100ad42a6da2e69de03fc57e92ad06da29a1286c230ccc69",
+    "pyflakes/checker.py": "bcced4d0aeeae7aac1b286467307e55fd127877240f5c1cd116f7458d3b7a691",
+    "pyflakes/messages.py": "9ac1b4c316326f321c7094d6ebf52d1149edb9bd249acc0b0aa73584cba409d5"
+  }
+}

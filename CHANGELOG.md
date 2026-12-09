@@ -16,11 +16,14 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 - **Fixture interestingness check: Python must bind the names it reads** (`tools/shrink.ts --check`, #221): the compile
   condition was `py_compile`, which checks syntax only, so the reducer could delete an import the remaining code still
-  read (the #189 metric run dropped `from typing import Annotated` from issue-3686). A second step,
-  `tools/py-names.py` (stdlib only), now rejects a name read as a module global but never bound. It reports nothing on
-  the 177 tracked Python files here or on the requests and click sources at their corpus pins. Both Python steps also
-  run with `PYTHONSAFEPATH=1`: `python -m py_compile` put the candidate dir first on `sys.path`, so a candidate's own
-  `py_compile.py` could replace the stdlib module and pass broken code.
+  read (the #189 metric run dropped `from typing import Annotated` from issue-3686). The condition is now
+  `tools/py-names.py`: `compile()` as before, then pyflakes' undefined-name reports (pyflakes 4.1.0, MIT, vendored
+  unmodified under `tools/vendor/` with pinned hashes; new dependency), a check of `global` names nothing binds, and a
+  check that a name imported from one of the candidate's own modules is defined there. It needs Python 3.11 or later
+  (the docker image has 3.12); an older host Python is an execution error. It reports nothing on the tracked Python
+  candidates here or on the requests and click sources at their corpus pins. The script runs by path with `-I`, so a
+  candidate's own `py_compile.py` can no longer replace the stdlib module (`python -m py_compile` searched the
+  candidate dir first). Names in string annotations and under `from __future__ import annotations` are now checked too.
 - **Fixture interestingness check: JavaScript must parse** (`tools/shrink.ts --check`, #208 A8 (b)): a syntax or early
   error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
   project type-checked JS. Every `.js`/`.jsx`/`.mjs`/`.cjs` file is now parsed by one pinned parser, acorn 8.19.0 with

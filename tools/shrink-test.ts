@@ -5,9 +5,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import * as sandbox from '../lib/sandbox.ts';
 import { checkCandidate, confirmRight, executable, goNoPackages, goTestExec, main, oracleEnv, parseArgs, runners as realRunners, symbolChain } from './shrink.ts';
 import type { Oracle, Runners } from './shrink.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
+
+const qa = path.resolve(import.meta.dirname, '..');
 
 const snapshot: Snapshot = {
   schema: 'graph-assay/snapshot@1', subject: { name: 'codegraph' },
@@ -245,35 +249,79 @@ try {
     }
     assert.deepEqual(goFailures, [], 'Go test and tag-excluded files are checked');
   } else console.log('shrink: go not on PATH, Go compile cases skipped');
-  // #221: py_compile checks syntax only, so names the code reads must also be bound.
-  let pyOk = true; try { executable('python3'); } catch { pyOk = false; }
-  if (pyOk) {
-    const lib = { 'lib.py': 'def Option(default=None):\n    return default\n' };
-    const pyCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
-      { name: 'py-valid', files: { ...lib, 'cli.py': 'from typing import Annotated\nfrom lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 0 },
-      // the reducer's issue-3686 output: the import is gone and the annotation still reads it
-      { name: 'py-undefined-annotation', files: { ...lib, 'cli.py': 'from lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 1, detail: /cli\.py:2: undefined name 'Annotated'/ },
-      { name: 'py-undefined-in-body', files: { 'a.py': 'def f():\n    return missing()\n' }, code: 1, detail: /a\.py:2: undefined name 'missing'/ },
-      { name: 'py-class-name-in-method', files: { 'a.py': 'class C:\n    y = 1\n    def m(self):\n        return y\n' }, code: 1, detail: /undefined name 'y'/ },
-      { name: 'py-global-never-assigned', files: { 'a.py': 'def f():\n    global X\n    return X\n' }, code: 1, detail: /undefined name 'X'/ },
-      { name: 'py-global-assigned', files: { 'a.py': 'def f():\n    global X\n    X = 1\ndef g():\n    return X\n' }, code: 0 },
-      { name: 'py-walrus-in-module-comprehension', files: { 'a.py': 'ys = [y for x in range(3) if (y := x)]\nprint(y)\n' }, code: 0 },
-      { name: 'py-star-import', files: { 'a.py': 'from os.path import *\nprint(join)\n' }, code: 0 },
-      { name: 'py-implicit-names', files: { 'a.py': 'class C:\n    m = __module__\n    def f(self):\n        return __class__, __name__, __file__, len\n' }, code: 0 },
-      { name: 'py-string-annotation', files: { 'a.py': 'def f(x: "Missing") -> "Missing":\n    return x\n' }, code: 0 },
-      // A candidate's own py_compile.py once replaced the stdlib's (`-m` searched the candidate dir
-      // first), and `return` outside a function is an error only the compiler raises.
-      { name: 'py-shadowed-py-compile', files: { 'py_compile.py': 'import sys\nsys.exit(0)\n', 'a.py': 'return 1\n' }, code: 1, detail: /'return' outside function/ },
-    ];
-    const pyFailures: string[] = [];
-    for (const c of pyCases) {
-      const input = path.join(root, c.name); fs.mkdirSync(input);
-      for (const [f, text] of Object.entries(c.files)) fs.writeFileSync(path.join(input, f), text);
-      const checked = checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
-      if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) pyFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
+  // #221: Python candidates must compile and read only names they bind (tools/py-names.py).
+  const vendor = JSON.parse(fs.readFileSync(path.join(qa, 'tools/vendor/pyflakes.json'), 'utf8'));
+  for (const [f, sha] of Object.entries(vendor.files))
+    assert.equal(createHash('sha256').update(fs.readFileSync(path.join(qa, 'tools/vendor', f))).digest('hex'), sha, `vendored ${f} is the pinned file`);
+  let hostPy = false; try { hostPy = spawnSync(executable('python3'), ['-c', 'import sys; sys.exit(sys.version_info < (3, 11))']).status === 0; } catch { /* no python3 */ }
+  const lib = { 'lib.py': 'def Option(default=None):\n    return default\n' };
+  const pyCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
+    { name: 'py-valid', files: { ...lib, 'cli.py': 'from typing import Annotated\nfrom lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 0 },
+    // the reducer's issue-3686 output: the import is gone and the annotation still reads it
+    { name: 'py-undefined-annotation', files: { ...lib, 'cli.py': 'from lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 1, detail: /cli\.py:2: undefined name 'Annotated'/ },
+    { name: 'py-undefined-in-body', files: { 'a.py': 'def f():\n    return missing()\n' }, code: 1, detail: /a\.py:2: undefined name 'missing'/ },
+    { name: 'py-class-name-in-method', files: { 'a.py': 'class C:\n    y = 1\n    def m(self):\n        return y\n' }, code: 1, detail: /undefined name 'y'/ },
+    { name: 'py-string-annotation-undefined', files: { 'a.py': 'def f(x: "Missing") -> int:\n    return 1\n' }, code: 1, detail: /undefined name 'Missing'/ },
+    // #222 P1: CPython's symtable takes a scope named `top` for the module; pyflakes does not use it.
+    { name: 'py-top-function-leak', files: { 'a.py': 'def top():\n    leaked = 1\nprint(leaked)\n' }, code: 1, detail: /a\.py:3: undefined name 'leaked'/ },
+    { name: 'py-top-method', files: { 'a.py': 'class Stack:\n    def __init__(self):\n        self.items = []\n    def top(self, default):\n        return self.items[-1] if self.items else default\n' }, code: 0 },
+    // P2: an augmented assignment or del reads the name first, so it is not a binding.
+    { name: 'py-augassign-module', files: { 'a.py': 'hits += 1\n' }, code: 1, detail: /undefined name 'hits'/ },
+    { name: 'py-augassign-local', files: { 'a.py': 'def f(xs):\n    for x in xs:\n        total += x\n    return total\n' }, code: 1, detail: /'total'/ },
+    { name: 'py-augassign-global', files: { 'a.py': 'def f():\n    global n\n    n += 1\n' }, code: 1, detail: /undefined name 'n' \(declared global, never bound\)/ },
+    { name: 'py-global-never-assigned', files: { 'a.py': 'def f():\n    global X\n    return X\n' }, code: 1, detail: /undefined name 'X'/ },
+    { name: 'py-del-unbound', files: { 'a.py': 'del zz\n' }, code: 1, detail: /undefined name 'zz'/ },
+    { name: 'py-bindings', files: { 'a.py': 'count = 0\ncount += 1\ndef f(xs):\n    total = 0\n    for x in xs:\n        total += x\n    return total\ndef g():\n    global X\n    X = 1\ndef h():\n    global J\n    import json as J\ndef k():\n    return X, J\nys = [y for x in range(3) if (y := x)]\nprint(y)\n' }, code: 0 },
+    // P3: statement order counts in module and class scope.
+    { name: 'py-setter-without-getter', files: { 'a.py': 'class C:\n    @x.setter\n    def x(self, v):\n        pass\n' }, code: 1, detail: /undefined name 'x'/ },
+    // P6, P7: annotation and type-parameter scopes see class-level names (3.14 and 3.12 alike).
+    { name: 'py-class-scope-annotations', files: { 'a.py': 'class Config:\n    class Mode:\n        pass\n    mode: Mode\n    Alias = int\n    def f(self, a: Alias) -> Alias:\n        return a\nclass C:\n    x = int\n    type A = x\n    def g[T](self, a: x) -> x:\n        return a\n' }, code: 0 },
+    // P8: names guarded by a version check or `except NameError`.
+    { name: 'py-version-guards', files: { 'a.py': 'import sys\nif sys.version_info[0] < 3:\n    text_type = unicode\nif sys.version_info >= (3, 13):\n    E = PythonFinalizationError\ntry:\n    get_ipython\nexcept NameError:\n    pass\n' }, code: 0 },
+    // P4: a deep but valid expression is checked, not an error.
+    { name: 'py-deep-expression', files: { 'a.py': `x = ${Array(1500).fill('"a"').join(' + ')}\n` }, code: 0 },
+    { name: 'py-implicit-names', files: { 'a.py': 'from os.path import *\nclass C:\n    m = __module__\n    def f(self):\n        return __class__, __name__, __file__, len, join\n' }, code: 0 },
+    // P10: a name imported from a candidate module must be defined there.
+    { name: 'py-cross-file-deleted-def', files: { 'lib.py': 'X = 1\n', 'cli.py': 'from lib import Option\nprint(Option)\n' }, code: 1, detail: /cli\.py:1: cannot import 'Option' from 'lib'/ },
+    { name: 'py-cross-file-relative', files: { 'pkg/__init__.py': '', 'pkg/a.py': 'from .b import gone\n', 'pkg/b.py': 'Y = 1\n' }, code: 1, detail: /cannot import 'gone' from '\.b'/ },
+    { name: 'py-cross-file-submodule', files: { 'pkg/__init__.py': '', 'main.py': 'import pkg.missing\n' }, code: 1, detail: /cannot import 'missing' from 'pkg'/ },
+    { name: 'py-cross-file-valid', files: { 'pkg/__init__.py': 'from .core import run\nfrom . import util\n', 'pkg/core.py': 'def run():\n    return 1\n', 'pkg/util.py': 'from .core import run as r\n', 'pkg/sub/__init__.py': '', 'pkg/sub/leaf.py': 'from ..core import run\n', 'src/app/__init__.py': 'V = 1\n', 'types.py': 'X = 1\n', 'lazy.py': 'def __getattr__(name):\n    return name\n', 'compat.py': 'Y = 1\n', 'main.py': 'import pkg.sub.leaf\nfrom pkg import run, util, core\nfrom app import V\nfrom types import SimpleNamespace\nfrom lazy import anything\ntry:\n    from compat import fast\nexcept ImportError:\n    fast = None\nprint(pkg, run, util, core, V, SimpleNamespace, anything, fast)\n' }, code: 0 },
+    // A candidate's own py_compile.py once replaced the stdlib's (`-m` searched the candidate dir
+    // first), and `return` outside a function is an error only the compiler raises.
+    { name: 'py-shadowed-py-compile', files: { 'py_compile.py': 'import sys\nsys.exit(0)\n', 'a.py': 'return 1\n' }, code: 1, detail: /'return' outside function/ },
+  ];
+  const isolation = process.env.GRAPH_ASSAY_ISOLATION;
+  const withBackend = <T>(b: string | undefined, fn: () => T): T => {
+    if (b === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = b;
+    sandbox.resetBackend();
+    try { return fn(); } finally {
+      if (isolation === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = isolation;
+      sandbox.resetBackend();
     }
-    assert.deepEqual(pyFailures, [], 'Python candidates read only names they bind');
-  } else console.log('shrink: python3 not on PATH, Python compile cases skipped');
+  };
+  // P13: the image's interpreter under docker, and the host's with no isolation.
+  const backends = [...(sandbox.backend() === 'docker' || hostPy ? [isolation] : []), ...(sandbox.backend() !== 'none' && hostPy ? ['none'] : [])];
+  const pyFailures: string[] = [];
+  for (const b of backends) {
+    for (const c of pyCases) {
+      const input = path.join(root, `${c.name}-${b ?? 'default'}`);
+      for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
+      const checked = withBackend(b, () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }));
+      if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) pyFailures.push(`${c.name} (${b ?? sandbox.backend()}): expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail.slice(0, 300)}`);
+    }
+  }
+  assert.deepEqual(pyFailures, [], 'Python candidates compile and read only names they bind');
+  if (!backends.length) console.log('shrink: no Python 3.11+ to run, Python compile cases skipped');
+  // An interpreter py-names.py cannot run on (exit 125) is an execution error, not a rejected candidate.
+  const fakePy = path.join(root, 'fakepy'); fs.mkdirSync(fakePy);
+  fs.writeFileSync(path.join(fakePy, 'python3'), '#!/bin/sh\necho "tools/py-names.py needs Python 3.11 or later"\nexit 125\n'); fs.chmodSync(path.join(fakePy, 'python3'), 0o755);
+  const oldPath = process.env.PATH; process.env.PATH = `${fakePy}${path.delimiter}${oldPath}`;
+  try {
+    const input = path.join(root, 'py-old-interpreter'); fs.mkdirSync(input); fs.writeFileSync(path.join(input, 'a.py'), 'x = 1\n');
+    const checked = withBackend('none', () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }));
+    assert.equal(checked.exitCode, 2, 'an interpreter that cannot run the check is an error');
+    assert.match(checked.conditions.compile.detail, /needs Python 3\.11/);
+  } finally { process.env.PATH = oldPath; }
   // V1: under docker, go test -exec runs inside the image, so the host's `true` path is irrelevant.
   const fakeBin = path.join(root, 'fakebin'); fs.mkdirSync(fakeBin); fs.writeFileSync(path.join(fakeBin, 'true'), ''); fs.chmodSync(path.join(fakeBin, 'true'), 0o755);
   assert.equal(goTestExec('docker', fakeBin), '/usr/bin/true');
