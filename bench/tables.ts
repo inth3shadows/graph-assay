@@ -281,6 +281,54 @@ result.perLanguage = Object.fromEntries(Object.entries(LANGUAGE_TRACKS).map(([tr
   return [l, { status, repos: scored, notRun: notRunHere, ...(status === 'diagnostic' ? { reason: diagnostic.get(l).reason } : {}), subjects }];
 }))]));
 
+// SPEC §9 (v8.4, #223): the paired difference between two subjects for each T2 headline metric. Per-tool intervals draw
+// different repos for each subject, so their overlap says little about a gap; here one resample of repos serves both.
+// The rows are the ones each subject's own average uses. Each pair and metric draws from a stream of its own, seeded
+// from --seed, the metric and the pair, so no existing number moves and adding a subject moves no other pair. Reported
+// only: never a rank, and nothing else is computed from it.
+const PAIRED = { 'precision strict': (x) => x.fwd.strict, 'recall strict': (x) => x.miss.strict, 'pair precision': (x) => x.pairs?.precision, 'pair recall': (x) => x.pairs?.recall };
+const PAIRED_MIN_INTERVAL = 5; const PAIRED_MIN_DROP = 3;
+const pairDraw = (metric, a, b) => prng(createHash('sha256').update(`${seed}\0paired\0${metric}\0${a}\0${b}`).digest().readUInt32LE(0));
+const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+const scoredRows = (v, metric) => v.rows.filter((x) => !diagnostic.has(x.language) && !notRun.has(x.repo) && !(!metric.startsWith('pair') && x.siteLines === false));
+const pairedDifference = (a, b, metric) => {
+  const pick = PAIRED[metric]; const va = result.subjects[a]; const vb = result.subjects[b];
+  if (!metric.startsWith('pair')) {
+    const without = [a, b].find((s) => !result.subjects[s].callSite);
+    if (without) return { a, b, n: 0, repos: [], diff: NaN, ci: [NaN, NaN], dropOne: [NaN, NaN], crossesZero: false, notApplicable: `${without} ${NO_SITES}` };
+  }
+  const rateB = new Map(scoredRows(vb, metric).map((x) => [x.repo, ratio(pick(x) ?? [0, 0])]));
+  const both = scoredRows(va, metric).map((x) => [x.repo, ratio(pick(x) ?? [0, 0]), rateB.get(x.repo)] as [string, number, number])
+    .filter(([, ra, rb]) => !Number.isNaN(ra) && rb !== undefined && !Number.isNaN(rb));
+  const d = both.map(([, ra, rb]) => ra - rb); const n = d.length;
+  const diff = n ? mean(d) : NaN;
+  const ci = n >= PAIRED_MIN_INTERVAL ? bootstrap(d, mean, 2000, pairDraw(metric, a, b)) : [NaN, NaN];
+  const drops = n >= PAIRED_MIN_DROP ? d.map((_, i) => mean(d.filter((__, j) => j !== i))) : [];
+  const dropOne = drops.length ? [Math.min(...drops), Math.max(...drops)] : [NaN, NaN];
+  return { a, b, n, repos: both.map(([r]) => r), diff, ci, dropOne, crossesZero: drops.length > 0 && diff !== 0 && dropOne[0] <= 0 && dropOne[1] >= 0,
+    ...(n && n < PAIRED_MIN_INTERVAL ? { noInterval: `under ${PAIRED_MIN_INTERVAL} repositories` } : {}) };
+};
+const pairOrder = Object.keys(result.subjects).sort((x, y) => SUBJECT_NAMES.indexOf(x) - SUBJECT_NAMES.indexOf(y));
+result.pairedDifferences = Object.fromEntries(Object.keys(PAIRED).map((metric) => [metric,
+  pairOrder.flatMap((a, i) => pairOrder.slice(i + 1).map((b) => pairedDifference(a, b, metric)))]));
+const pairedMd = (() => {
+  const pts = (x) => `${x < 0 ? '−' : '+'}${Math.abs(100 * x).toFixed(1)}`;
+  const cell = (d) => {
+    if (d.notApplicable) return `n/a: ${d.notApplicable}`;
+    if (!d.n) return '- (no repo where both have a rate)';
+    const interval = Number.isNaN(d.ci[0]) ? ` (n=${d.n}: no interval ${d.noInterval ?? 'under half the resamples have a rate'})` : ` [${pts(d.ci[0])}, ${pts(d.ci[1])}] n=${d.n}`;
+    const drop = Number.isNaN(d.dropOne[0]) ? '' : `; drop-one ${pts(d.dropOne[0])} to ${pts(d.dropOne[1])}${d.crossesZero ? ' (reaches or crosses zero)' : ''}`;
+    return `${pts(d.diff)} pts${interval}${drop}`;
+  };
+  const table = (title, [p, r]) => ['', `### ${title}`, '', `| subjects (A − B) | ${p} | ${r} |`, '|---|---|---|',
+    ...result.pairedDifferences[p].map((d, i) => `| ${d.a} − ${d.b} | ${cell(d)} | ${cell(result.pairedDifferences[r][i])} |`)];
+  if (pairOrder.length < 2) return [];
+  return ['', '## T2 differences between subjects (paired)',
+    '', `Reported only, never a ranking (SPEC §9): for each pair of subjects, the mean over the averaged repos where both have a rate of the per-repo difference A − B, in percentage points. It can differ from the gap between the two macro averages above where one subject has a zero denominator. Interval: 95%, resampling the same repos for both subjects (2000 resamples, seed ${seed}), from ${PAIRED_MIN_INTERVAL} repos; drop-one: the smallest and largest difference with any one repo left out, from ${PAIRED_MIN_DROP} repos. Over few repos both are optimistic.`,
+    ...table('Call-site track', ['precision strict', 'recall strict']),
+    ...table('Function-pair track', ['pair precision', 'pair recall'])];
+})();
+
 const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}\``, '',
   'Edge tiers lead (decision 2026-11-05); T0 question accuracy is experimental and not shown here. Both T2 tracks (SPEC §3), side by side, never combined.',
   `Scored under ${SPEC_VERSION} ([SPEC.md](SPEC.md)); inputs of another spec major are marked or refused, never mixed in silently, and an earlier minor's are scored as this one's (SPEC §12).`,
@@ -366,6 +414,7 @@ md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs th
   '', '| subject | repo | oracle pairs | subject pairs | matched | oracle disagrees | oracle silent (unaligned) | skipped | precision | recall | guess-only pairs | decorator pairs found | edges left out: unmapped / skipped | caller ranges (enclosing / braces) | oracle sites at file level |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
   ...Object.entries<any>(result.subjects).flatMap(([s, { rows }]) => rows.filter((x) => x.pairs).map((x) => { const p = x.pairs; return `| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${p.oracle} | ${p.subject} | ${p.precision[0]} | ${p.disagrees} | ${p.silent} | ${p.skipped} | ${pct(ratio(p.precision))} | ${pct(ratio(p.recall))} | ${p.guessOnly} | ${p.decorators[1] ? `${p.decorators[0]}/${p.decorators[1]}` : '-'} | ${p.unmapped} / ${p.skippedEdges ?? 'unknown (legacy)'} | ${p.callerRanges.enclosing} / ${p.callerRanges.braces} | ${p.atFile} |`; })),
   ...perLanguageMd,
+  ...pairedMd,
   '', '## Per repo, with the coverage waterfall', '',
   '| subject | repo | lang | call edges | skipped (guessed / other) | unaligned | scored | precision strict | missing: SCIP sites | recall strict | guess-only sites | @decl found | decorators found | index s | peak MB |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
