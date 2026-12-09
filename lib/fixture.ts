@@ -14,12 +14,17 @@ const PHP = /\.(?:php|module|install|theme|inc)$/;
 const comment = (file) => /\.pyi?$/.test(file) ? '#' : /\.luau?$/.test(file) ? '--' : /\.vue$/.test(file) ? '<!--'
   : PHP.test(file) || /\.(?:[cm]?[jt]sx?|go|java|rs|c|h|cpp|hpp|cs|kts?|swift)$/.test(file) ? '//' : null;
 
+/** Whether copyFixture leaves `file` (a path under `source`) out of a subject's copy. */
+export function fixtureHides(source: string, file: string): boolean {
+  const name = path.basename(file);
+  return HIDDEN.has(name) || name.startsWith('.codegraph') || /^\.env(?:\.|$)/.test(name)
+    || file === path.join(source, 'node_modules'); // stray: the install is node_modules.fixture/
+}
+
 /** Copies source only. Canary comments append after the original source, preserving its coordinates. */
 export function copyFixture(source, target, { canary = false } = {}) {
   fs.cpSync(source, target, { recursive: true, filter: (file) => {
-    const name = path.basename(file);
-    if (HIDDEN.has(name) || name.startsWith('.codegraph') || /^\.env(?:\.|$)/.test(name)) return false;
-    if (file === path.join(source, 'node_modules')) return false; // stray: the install is node_modules.fixture/
+    if (fixtureHides(source, file)) return false;
     if (fs.lstatSync(file).isSymbolicLink()) throw new Error('fixture input contains a symlink');
     return true;
   } });

@@ -45,8 +45,11 @@ the tool changed recently, and run the compiler comparison on it.
    against and a log of every step (`steps.jsonl`) to an empty `--out` outside the input. Each step
    re-runs the check (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here),
    so it stops after `--max-steps` (default 200) with the smallest result so far (exit 1). A check
-   error also stops it, with that result written (exit 2). A candidate with symbolic links is
-   refused, as `--check` refuses it. Read the result before committing it as a fixture.
+   error on a candidate counts as "not interesting" when the last accepted result still passes;
+   when that fails too, the environment broke, and the reducer stops with that result written
+   (exit 2). A candidate with symbolic links is refused where `--check` would copy them, and what the
+   check never sees (`.git`, `.env*`, `AGENTS.md`, ...) is left out of the result. Read the
+   result before committing it as a fixture.
 5. Search the tool's existing issues, open and closed, before filing anything new.
 
 **Review a change to the tool.** Index the same pinned projects with the build before the change

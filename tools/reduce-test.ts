@@ -25,6 +25,8 @@ try {
   assert.deepEqual(blocks(['  indented first', 'x']), [[0], [1]]);
   // PR #219 R8: an indented JSDoc body belongs to the declaration after it.
   assert.deepEqual(blocks(['function a() {}', '/**', ' * Doc.', ' */', 'export function b() {}']), [[0], [1, 2, 3, 4]]);
+  // round 2: code after a one-line comment on the same line is code
+  assert.deepEqual(blocks(['/* eslint-disable */ export function helper() {}', 'export function b() {}']), [[0], [1]]);
 
   // Pinned files come from the expectation's targets and fromFile.
   const expect: Expectation = { issue: null, wrong: [{ from: 'run', kind: 'calls', to: 'wrong.ts:find' }],
@@ -81,21 +83,44 @@ try {
   // R7: the log that explains the refusal stays, and nothing else is written
   assert.deepEqual(fs.readdirSync(path.join(root, 'never')), ['steps.jsonl']);
   assert.throws(() => reduce(input, expect, 'ts', out, check), /not empty/);
-  // A check error mid-reduction stops it rather than counting as "not interesting" (exit 2), and (R7)
-  // the best result so far, which the check accepted, is still written.
+  // A check error the environment causes (the last accepted state fails too) stops the run (exit 2),
+  // and (R7) the best result so far, which the check accepted, is still written.
   let n = 0;
-  const flaky: Check = (dir) => (++n === 9 ? { exitCode: 2, ms: 1, conditions: { oracle: { ok: false, error: true, detail: 'scip crashed' } } } : check(dir));
-  const errored = reduce(input, expect, 'ts', path.join(root, 'flaky'), flaky);
+  const broken: Check = (dir) => (++n >= 9 ? { exitCode: 2, ms: 1, conditions: { oracle: { ok: false, error: true, detail: 'scip crashed' } } } : check(dir));
+  const errored = reduce(input, expect, 'ts', path.join(root, 'flaky'), broken);
   assert.equal(errored.exitCode, 2); assert.match(errored.detail, /check error: scip crashed/);
   assert.equal(check(path.join(root, 'flaky')).exitCode, 0, 'the best result so far is written');
+  // Round 2, V1: a check error the candidate causes (the last accepted state still passes) is "not interesting".
+  const candidateCrash: Check = (dir) => (read(dir, 'caller.ts') && !/import \{ helper \}/.test(read(dir, 'caller.ts'))
+    ? { exitCode: 2, ms: 1, conditions: { subject: { ok: false, error: true, detail: 'indexer crashed on this candidate' } } } : check(dir));
+  const crashOut = path.join(root, 'crash-out'); const crashed = reduce(input, expect, 'ts', crashOut, candidateCrash, 500);
+  assert.equal(crashed.exitCode, 0, crashed.detail); assert.ok(crashed.after < crashed.before / 4, `${crashed.before} -> ${crashed.after}`);
+  assert.ok(read(crashOut, 'steps.jsonl').includes('"phase":"recheck"'), 'the recheck is logged');
+  // V2: a check error on the input itself writes only the log.
+  const preErr = reduce(input, expect, 'ts', path.join(root, 'pre-err'), () => ({ exitCode: 2, ms: 1, conditions: { oracle: { ok: false, error: true, detail: 'down' } } }));
+  assert.equal(preErr.exitCode, 2); assert.deepEqual(fs.readdirSync(path.join(root, 'pre-err')), ['steps.jsonl']);
+  // V4: any other failure after the precheck still writes the best result.
+  let m = 0;
+  const throwing: Check = (dir) => { if (++m === 9) throw new Error('ENOSPC: no space left on device'); return check(dir); };
+  const thrown = reduce(input, expect, 'ts', path.join(root, 'thrown'), throwing);
+  assert.equal(thrown.exitCode, 2); assert.match(thrown.detail, /ENOSPC/); assert.equal(check(path.join(root, 'thrown')).exitCode, 0);
 
   // PR #219 R1/R5/R6: what copyFixture refuses, and an --out the reduction would write into, are refused.
   const linked = path.join(root, 'linked'); fs.cpSync(input, linked, { recursive: true });
   fs.mkdirSync(path.join(linked, 'node_modules.fixture/.bin')); fs.symlinkSync('../lib/index.d.ts', path.join(linked, 'node_modules.fixture/.bin/tool'));
   assert.throws(() => reduce(linked, expect, 'ts', path.join(root, 'linked-out'), check), /symbolic link/);
+  // F3: a link where copyFixture never looks (a root node_modules, .git) is not refused
+  const npmLinked = path.join(root, 'npm-linked'); fs.cpSync(input, npmLinked, { recursive: true });
+  fs.mkdirSync(path.join(npmLinked, 'node_modules/.bin'), { recursive: true }); fs.symlinkSync('../typescript/bin/tsc', path.join(npmLinked, 'node_modules/.bin/tsc'));
+  fs.mkdirSync(path.join(npmLinked, '.git')); fs.symlinkSync('missing', path.join(npmLinked, '.git/dangling'));
+  assert.equal(reduce(npmLinked, expect, 'ts', path.join(root, 'npm-linked-out'), check, 500).exitCode, 0);
   fs.symlinkSync(input, path.join(root, 'input-link'));
   assert.throws(() => reduce(path.join(root, 'input-link'), expect, 'ts', path.join(root, 'link-out'), check), /symbolic link/);
   assert.throws(() => reduce(input, expect, 'ts', path.join(input, 'reduced'), check), /inside the input/);
+  // V3: a child whose name starts with `..`, and an --out reached through a link into the input
+  assert.throws(() => reduce(input, expect, 'ts', path.join(input, '..reduced'), check), /inside the input/);
+  fs.symlinkSync(input, path.join(root, 'into-input'));
+  assert.throws(() => reduce(input, expect, 'ts', path.join(root, 'into-input', 'reduced'), check), /inside the input/);
   assert.ok(!fs.existsSync(path.join(input, 'reduced')), 'the input is untouched');
 
   // R2/R3: the output is the tree the check accepted: nested installs kept, the input's own log not copied over the new one.
@@ -110,6 +135,18 @@ try {
   assert.equal(rn.exitCode, 0, rn.detail); assert.equal(needsNested(nestedOut).exitCode, 0, 'the written output passes the same check');
   const newLog = read(nestedOut, 'steps.jsonl').trim().split('\n');
   assert.equal(newLog.length, rn.steps); assert.ok(!/"old"/.test(newLog.join('')), "the input's steps.jsonl does not replace this run's log");
+
+  // Round 2: what copyFixture hides from the check is not in the candidates or the output either.
+  const hidden = path.join(root, 'hidden'); fs.cpSync(input, hidden, { recursive: true });
+  for (const f of ['.git/HEAD', '.env', '.env.local', 'AGENTS.md', '.codegraph/x', 'node_modules/stray/index.js']) {
+    fs.mkdirSync(path.dirname(path.join(hidden, f)), { recursive: true }); fs.writeFileSync(path.join(hidden, f), 'x\n');
+  }
+  const sawHidden: string[] = [];
+  const noHidden: Check = (dir) => { for (const f of ['.git', '.env', '.env.local', 'AGENTS.md', '.codegraph', 'node_modules']) if (fs.existsSync(path.join(dir, f))) sawHidden.push(f); return check(dir); };
+  const hiddenOut = path.join(root, 'hidden-out');
+  assert.equal(reduce(hidden, expect, 'ts', hiddenOut, noHidden, 500).exitCode, 0);
+  assert.deepEqual([...new Set(sawHidden)], [], 'candidates hold nothing copyFixture hides');
+  for (const f of ['.git', '.env', '.env.local', 'AGENTS.md', '.codegraph', 'node_modules']) assert.ok(!fs.existsSync(path.join(hiddenOut, f)), `${f} not in --out`);
 
   // R4: a file that becomes unused only after a block pass is removed whole, not left empty.
   const later = path.join(root, 'later'); fs.cpSync(input, later, { recursive: true });

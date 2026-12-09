@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
 import { validateExpect } from '../lib/expect.ts';
+import { fixtureHides } from '../lib/fixture.ts';
 import { isMain } from '../lib/main.ts';
 import { checkCandidate } from './shrink.ts';
 import type { Condition, Language } from './shrink.ts';
@@ -66,7 +67,8 @@ export function blocks(lines: string[]): number[][] {
     // a block comment opened in column 0 runs to its `*/`, indented body lines included
     if (inComment) { pending.push(i); inComment = !t.includes('*/'); return; }
     if (line === t && t.startsWith('/*') && !t.includes('*/', 2)) { pending.push(i); inComment = true; return; }
-    if (!t || (line === t && /^(?:\/\/|\/\*|\*|#|@)/.test(t))) { pending.push(i); return; }
+    // a comment line, but not one with code after a closing `*/`
+    if (!t || (line === t && /^(?:\/\/|\/\*|\*|#|@)/.test(t) && !/\*\/\s*\S/.test(t))) { pending.push(i); return; }
     if (line === t && !/^[)\]}]/.test(t)) { out.push([...pending, i]); pending = []; return; }
     if (!out.length) out.push([]);
     out[out.length - 1].push(...pending, i); pending = [];
@@ -104,20 +106,24 @@ function listFiles(dir: string, rel = ''): string[] {
 const size = (state: State) => [...state.values()].reduce((n, l) => n + l.length, 0);
 
 /** The first symbolic link at or under `p`, or null. copyFixture refuses any, so the reducer does too. */
-function firstLink(p: string): string | null {
+function firstLink(p: string, root = p): string | null {
   if (fs.lstatSync(p).isSymbolicLink()) return p;
   if (!fs.statSync(p).isDirectory()) return null;
-  for (const e of fs.readdirSync(p)) { const l = firstLink(path.join(p, e)); if (l) return l; }
+  for (const e of fs.readdirSync(p)) {
+    const child = path.join(p, e);
+    if (fixtureHides(root, child)) continue; // copyFixture never looks there, so neither does the check
+    const l = firstLink(child, root); if (l) return l;
+  }
   return null;
 }
 
 /** Writes a candidate, and at the end the result, the same way: every file of the input except its
- * reducible sources and a previous run's root `steps.jsonl`, then the state's sources. So the output is
- * exactly the tree the check accepted. */
+ * reducible sources, a previous run's root `steps.jsonl` and what copyFixture hides from the check (`.git`,
+ * `.env*`, `AGENTS.md`, ...), then the state's sources. So the output is exactly the tree the check accepted. */
 function materialize(input: string, sources: Set<string>, state: State, dir: string) {
   fs.cpSync(input, dir, { recursive: true, filter: (src) => {
     const rel = path.relative(input, src).split(path.sep).join('/');
-    return !sources.has(rel) && rel !== 'steps.jsonl';
+    return src === input || (!sources.has(rel) && rel !== 'steps.jsonl' && !fixtureHides(input, src));
   } });
   for (const [f, lines] of state) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), lines.join('\n')); }
 }
@@ -130,8 +136,10 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
   input = path.resolve(input); out = path.resolve(out);
   const link = firstLink(input);
   if (link) throw new Error(`${link} is a symbolic link: --check refuses a fixture with links (copyFixture); pass the directory itself, without links`);
-  const rel = path.relative(input, out);
-  if (!rel || (!rel.startsWith('..') && !path.isAbsolute(rel))) throw new Error(`--out ${out} is inside the input ${input}`);
+  // compared as real paths, so a link to inside the input is inside; `..x` is a child, not a parent
+  let probe = out; while (!fs.existsSync(probe)) probe = path.dirname(probe);
+  const rel = path.relative(fs.realpathSync(input), path.join(fs.realpathSync(probe), path.relative(probe, out)));
+  if (!(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) throw new Error(`--out ${out} is inside the input ${input}`);
   if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`--out ${out} exists and is not empty`);
   const files = listFiles(input);
   const sources = new Set(files.filter((f) => SOURCES[lang].test(f) && !PINNED.test(f)));
@@ -144,6 +152,17 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
   const seen = new Map<string, boolean>(); let steps = 0; let cached = 0; let lastFailure = ''; let logOpen = true;
   const closeLog = () => { if (logOpen) { fs.closeSync(log); logOpen = false; } };
   const key = (s: State) => crypto.createHash('sha256').update(JSON.stringify([...s].sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
+  const recheck = (): boolean => {
+    if (steps >= maxSteps) throw new StepCap();
+    steps++;
+    const dir = path.join(tmp, `step-${steps}`);
+    try {
+      materialize(input, sources, state, dir);
+      const r = check(dir);
+      fs.writeSync(log, `${JSON.stringify({ step: steps, phase: 'recheck', what: 'last accepted state', lines: size(state), files: state.size, exitCode: r.exitCode, failed: Object.entries(r.conditions).find(([, c]) => !c.ok)?.[0] ?? null, ms: r.ms })}\n`);
+      return r.exitCode === 0;
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
   const test = (candidate: State, phase: string, what: string): boolean => {
     const k = key(candidate);
     if (seen.has(k)) { cached++; if (seen.get(k)) state = candidate; return seen.get(k); }
@@ -156,7 +175,15 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
       const failed = Object.entries(r.conditions).find(([, c]) => !c.ok)?.[0] ?? null;
       if (failed) lastFailure = `${failed}: ${r.conditions[failed].detail.replace(/\s+/g, ' ').slice(0, 300)}`;
       fs.writeSync(log, `${JSON.stringify({ step: steps, phase, what, lines: size(candidate), files: candidate.size, exitCode: r.exitCode, failed, ms: r.ms })}\n`);
-      if (r.exitCode === 2) throw new CheckError(`step ${steps} (${phase} ${what}): check error: ${Object.values(r.conditions).find((c) => c.error)?.detail ?? 'exit 2'}`);
+      if (r.exitCode === 2) {
+        const error = `step ${steps} (${phase} ${what}): check error: ${Object.values(r.conditions).find((c) => c.error)?.detail ?? 'exit 2'}`;
+        if (phase === 'precheck') throw new CheckError(error);
+        // The candidate, or the environment? Check the last accepted state again: if it still passes, this
+        // candidate broke the subject or the oracle (code an indexer cannot take), so it is not interesting.
+        if (!recheck()) throw new CheckError(`${error}; the last accepted state fails too`);
+        seen.set(k, false);
+        return false;
+      }
       seen.set(k, r.exitCode === 0);
       if (r.exitCode === 0) state = candidate;
       return r.exitCode === 0;
@@ -169,7 +196,12 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
     return { exitCode, steps, cached, before, after: size(state), detail };
   };
   try {
-    if (!test(state, 'precheck', 'input')) {
+    let accepted: boolean;
+    try { accepted = test(state, 'precheck', 'input'); } catch (e) {
+      if (e instanceof CheckError) return { exitCode: 2, steps, cached, before, after: before, detail: e.message }; // only the log
+      throw e;
+    }
+    if (!accepted) {
       // only the log, which says why
       return { exitCode: 2, steps, cached, before, after: before, detail: `the input does not pass --check (${lastFailure})` };
     }
@@ -197,9 +229,10 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
   } catch (e) {
     closeLog();
     if (e instanceof StepCap) return finish(1, `step cap ${maxSteps} hit: ${before} to ${size(state)} source lines so far`);
-    // the best result so far was accepted by the check; keep it, and report the error
-    if (e instanceof CheckError) return finish(2, `${e.message}; the best result so far (${size(state)} source lines) is written`);
-    throw e;
+    // The best result so far was accepted by the check: keep it, and report the error (a check error, or
+    // anything else after the precheck: a full disk, a failed copy).
+    try { return finish(2, `${e instanceof CheckError ? '' : 'error: '}${(e as Error).message}; the best result so far (${size(state)} source lines) is written`); }
+    catch { throw e; }
   } finally {
     closeLog();
     fs.rmSync(tmp, { recursive: true, force: true });
