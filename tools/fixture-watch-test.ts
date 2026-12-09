@@ -830,4 +830,59 @@ check('#101 V4: the PR watch takes the date once, in select, and hands it to pr-
     assert.match(j, /pr-report /); assert.match(j, /--date "\$DAY"/);
   }
 });
+check('#216: a decoy that reads FIXED before and BROKEN, GUESSED or CHANGED now is a decoy hit, not a regression', () => {
+  const d = (name: string, verdict: string, detail = '') => ({ ...r(name, verdict, detail, 3555), decoy: true, note: 'decoy: a local named like the prop' });
+  const prev = [d('g', 'FIXED'), d('b', 'FIXED'), d('c', 'FIXED'), d('e', 'FIXED'), d('f', 'GUESSED', 'x'), r('plain', 'FIXED')];
+  const next = [d('g', 'GUESSED', 'x'), d('b', 'BROKEN', 'x'), d('c', 'CHANGED', 'decoy relinked: y'), d('e', 'ERROR', 'boom'), d('f', 'FIXED'), r('plain', 'GUESSED', 'x')];
+  assert.deepEqual(kinds(diff(prev, next)), { g: 'decoy', b: 'decoy', c: 'decoy', e: 'error', f: 'fixed', plain: 'regression' });
+  // confirmed like a regression: a rerun that disagrees makes it unstable
+  assert.deepEqual(kinds(diff([d('g', 'FIXED')], [d('g', 'GUESSED', 'x')], { confirmPrev: [d('g', 'FIXED')], confirmNext: [d('g', 'FIXED')] })), { g: 'unstable' });
+  assert.match(signature(diff([d('g', 'FIXED')], [d('g', 'GUESSED', 'x')])), /^g:decoy:GUESSED:x$/);
+});
+check('#216: the decoy flag and note come from the checkout, never from the replay, and are not stored', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fw-decoy-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'dec')); fs.writeFileSync(path.join(tmp, 'dec', 'expect.json'), JSON.stringify({ issue: 3555, decoy: true, note: 'decoy: n', wrong: [], right: [] }));
+    fs.mkdirSync(path.join(tmp, 'plain')); fs.writeFileSync(path.join(tmp, 'plain', 'expect.json'), JSON.stringify({ issue: 3447, note: 'n' }));
+    const [dec, plain] = withIssues([r('dec', 'GUESSED', 'x', null), { ...r('plain', 'GUESSED', 'x', null), decoy: true, note: 'from the replay' }], tmp);
+    assert.deepEqual([dec.decoy, dec.note, dec.issue], [true, 'decoy: n', 3555]);
+    assert.deepEqual([plain.decoy, plain.note, plain.issue], [undefined, undefined, 3447]); // a replay row cannot make itself a decoy
+    assert.deepEqual(nextState([dec], { codegraph: B, recordedAt: 'd', graphAssay: G }).results, [{ name: 'dec', issue: 3555, verdict: 'GUESSED', detail: 'x' }]);
+    // fixture-links leaves decoys out; the PR watch's selection keeps them (it watches the PR a decoy guards)
+    assert.deepEqual([...fixtureIssues(tmp)].sort(), [3447, 3555]);
+    assert.deepEqual([...fixtureIssues(tmp, { decoys: false })], [3447]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+check('#216: a decoy hit is drafted on the PR as the guess the decoy guards against, with its note, never as a broken fix', () => {
+  const d = (verdict: string, detail = '') => ({ ...r('pr-3555-decoy', verdict, detail, 3555), decoy: true, note: 'decoy: pageLabel declares its own local `title`' });
+  const g = reviewDraft(3555, diff([d('FIXED')], [d('GUESSED', 'pageLabel -references-> a.php:Dashboard.title')]), pctx);
+  assert.match(g, /this PR makes the wrong guess that the pr-3555-decoy fixture guards against\./);
+  assert.match(g, /\*\*This PR makes the guess the pr-3555-decoy fixture guards against\.\*\* Verified on head `bbbbbbbb` vs base `aaaaaaaa`: it reads FIXED on base and GUESSED on head: `pageLabel -references-> a\.php:Dashboard\.title` \(\[fixture\]\([^)]+pr-3555-decoy\)\)\. The decoy: `pageLabel declares its own local title`$/m);
+  assert.doesNotMatch(g, /breaks|#3555/);
+  assert.match(reviewDraft(3555, diff([d('FIXED')], [d('BROKEN', 'e')]), pctx), /BROKEN on head, the edge asserted, not marked as a guess:/);
+  assert.match(reviewDraft(3555, diff([d('FIXED')], [d('CHANGED', 'decoy relinked: e')]), pctx), /CHANGED on head, onto a renamed or moved copy of its target:/);
+  // the issue draft (main watch) leaves a decoy hit to a person: its issue is the PR it guards
+  assert.equal(draft(diff([d('FIXED')], [d('GUESSED', 'e')])[0], { ...ctx, states: { 3555: 'open' } }), null);
+});
+check('#216 review F1: a decoy CHANGED because its caller left the graph is not a decoy hit; only a relink is', () => {
+  const d = (verdict: string, detail = '') => ({ ...r('pr-3555-decoy', verdict, detail, 3555), decoy: true, note: 'n' });
+  assert.deepEqual(kinds(diff([d('FIXED')], [d('CHANGED', 'caller not in graph: pageLabel')])), { 'pr-3555-decoy': 'changed' });
+  assert.deepEqual(kinds(diff([d('FIXED')], [d('CHANGED', 'decoy relinked: no edge to a.php:T.t, but the caller guesses a node named like it: x')])), { 'pr-3555-decoy': 'decoy' });
+  assert.equal(reviewDraft(3555, diff([d('FIXED')], [d('CHANGED', 'caller not in graph: pageLabel')]), pctx), null);
+});
+check('#216 review F2: the decoy note reaches a draft as inline code: no line break, fence or live cross-reference', () => {
+  const note = 'decoy: local `title`\n# heading @octocat colbymchenry/codegraph#1 ```` end';
+  const d = (verdict: string, detail = '') => ({ ...r('pr-3555-decoy', verdict, detail, 3555), decoy: true, note });
+  const g = reviewDraft(3555, diff([d('FIXED')], [d('GUESSED', 'e')]), pctx);
+  const line = g.split('\n').find((l) => l.startsWith('**This PR makes the guess'));
+  assert.match(line, /The decoy: `local title # heading @octocat colbymchenry\/codegraph#1 end`$/);
+  assert.doesNotMatch(g, /````|\n# heading/);
+});
+check('#216 review F3: the fixture watch neither promises a decoy draft nor reports one as lost', () => {
+  const d = (verdict: string, detail = '') => ({ ...r('pr-3555-decoy', verdict, detail, 3555), decoy: true, note: 'n' });
+  const ch = diff([d('FIXED')], [d('GUESSED', 'e')]);
+  const out = report(ch, { ...ctx, states: { 3555: 'unknown' } });
+  assert.doesNotMatch(out, /No draft for pr-3555-decoy/);
+  assert.match(out, /decoy hit: the build makes the guess the decoy guards against \(no issue draft: check by hand\)/);
+});
 console.log(`fixture-watch: ${n}/${n} checks`);

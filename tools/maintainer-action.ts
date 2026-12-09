@@ -4,10 +4,12 @@
 // confirm the changes with a rerun, and write a verdict per fixture and the totals as markdown.
 //
 // Usage: node tools/maintainer-action.ts --build <entry> --base-build <entry> [--subject codegraph]
-//          [--fixture-set <name under fixtures/>] [--fail-on none|regressions] [--summary file]
+//          [--fixture-set <name under fixtures/>] [--fail-on none|<classes>] [--summary file]
+//   --fail-on: none (the default: report only), or a comma list of the classes that fail the run: regressions
+//   (isRegression) and decoys (isDecoyHit, #216), e.g. regressions,decoys.
 //   --summary: the markdown is appended to this file (the job summary) as the run goes, so a run cut short
 //   (a job timeout) still shows how far it got; without it, printed.
-// Exit: 0 fine; 1 `--fail-on regressions` and a regression (isRegression);
+// Exit: 0 fine; 1 a change of a class `--fail-on` names (a regression, a decoy hit);
 //       2 the comparison could not be made: a bad input, a fixture set with no fixture, a replay that did not score
 //         the whole set, or either build erroring on every fixture. The reason goes to the summary too.
 //       A fixture erroring on both builds is rerun on both; one that errors on both again is listed, not compared.
@@ -17,14 +19,22 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { code, diff, rerunNames, rows, withIssues, type Change, type Row } from './fixture-watch.ts';
+import { code, decoyHit, diff, rerunNames, rows, withIssues, type Change, type Row } from './fixture-watch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const qa = path.join(here, '..');
 /** The default fixture set of each subject that has one (fixtures/<set>). */
 export const DEFAULT_SETS: Record<string, string> = { codegraph: 'oracle-candidates', 'code-graph-rag': 'cgr-candidates', 'codebase-memory-mcp': 'cbm-candidates' };
 const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-export const FAIL_ON = ['none', 'regressions'];
+/** The classes of change `--fail-on` can name; `none` names none. */
+export const FAIL_ON = ['regressions', 'decoys'];
+/** The classes a `--fail-on` value names: `none`, or a comma list of FAIL_ON, each once; spaces around each are allowed (#229 review, F4). */
+export function failOnClasses(v: string): Set<string> {
+  if (v.trim() === 'none') return new Set();
+  const cs = v.split(',').map((c) => c.trim());
+  if (cs.some((c) => !FAIL_ON.includes(c)) || new Set(cs).size !== cs.length) throw new Error(`--fail-on must be none or a comma list of ${FAIL_ON.join(', ')}; got ${v}`);
+  return new Set(cs);
+}
 // The replay's environment is an allow-list: what Node, the sandbox and the adapters read (each adapter then
 // passes on less). Nothing else of the runner's reaches the build: no GITHUB_*/ACTIONS_* token, key or URL, and no
 // value carrying credentials in a URL (any userinfo on a non-ssh scheme, or a password on ssh://; ssh://user@host is kept).
@@ -104,19 +114,28 @@ export const droppedForUrlCredentials = (env: Record<string, string | undefined>
 /**
  * Whether a change fails `fail-on regressions`, given the fixture's rerun on this build (`again`):
  * - FIXED on the merge base and anything else on this build (BROKEN, GUESSED, CHANGED: FIXED means every right
- *   edge is there, the caller is in the graph and a decoy's caller guesses no renamed copy of its target; or ERROR), unless the rerun on this build is FIXED. An unstable change counts too.
+ *   edge is there and the caller is in the graph; or ERROR), unless the rerun on this build is FIXED. An unstable
+ *   change counts too. A decoy hit is not a regression of a fix: it is its own class (isDecoyHit).
  * - any verdict on the merge base and ERROR on this build, when the rerun errors again (a crash cannot pass).
  */
 export function isRegression(c: Change, again: Row | undefined): boolean {
-  if (!c.from) return false;
+  if (!c.from || decoyHit(c.from, c.to)) return false;
   if (c.from.verdict === 'FIXED' && c.to.verdict !== 'FIXED') return again?.verdict !== 'FIXED';
   return c.to.verdict === 'ERROR' && (!again || again.verdict === 'ERROR');
+}
+/**
+ * Whether a change fails `fail-on decoys` (#216): a decoy that read FIXED on the merge base reads BROKEN, GUESSED or
+ * CHANGED by a relink on this build (it makes the guess the decoy guards against; decoyHit), unless the rerun on this
+ * build is FIXED. An unstable change counts too.
+ */
+export function isDecoyHit(c: Change, again: Row | undefined): boolean {
+  return !!c.from && decoyHit(c.from, c.to) && again?.verdict !== 'FIXED';
 }
 
 // Detail text is the PR build's output: inline code only (no link, image or HTML), and a pipe escaped for the table.
 const cell = (s: string) => code(s.slice(0, 160)).replace(/\|/g, '\\|');
 const tally = (rs: Row[]) => Object.entries(rs.reduce((t, r) => ({ ...t, [r.verdict]: (t[r.verdict] ?? 0) + 1 }), {} as Record<string, number>)).sort().map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
-const LABEL: Record<string, string> = { regression: 'REGRESSION', fixed: 'fixed', edges: 'wrong edges changed', changed: 'changed', error: 'ERROR', recovered: 'indexes again', 'prev-error': 'errored on the merge base', unstable: 'unstable (reruns disagree)', new: 'new' };
+const LABEL: Record<string, string> = { regression: 'REGRESSION', decoy: 'decoy hit', fixed: 'fixed', edges: 'wrong edges changed', changed: 'changed', error: 'ERROR', recovered: 'indexes again', 'prev-error': 'errored on the merge base', unstable: 'unstable (reruns disagree)', new: 'new' };
 
 /** Why the two replays cannot be compared, or null: either side all ERROR after error reruns. */
 export function unhealthy(prev: Row[], next: Row[], again?: Map<string, Row>): string | null {
@@ -138,16 +157,20 @@ export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; agai
   const bothError = new Set(o.bothError ?? []);
   const byName = new Map(o.changes.map((c) => [c.name, c]));
   const before = new Map(o.prev.map((r) => [r.name, r]));
-  // Nothing was compared when there is a problem: no row is called a regression.
-  const failing = (c: Change) => !o.problem && isRegression(c, o.again.get(c.name));
-  const regressions = o.changes.filter(failing);
+  // Nothing was compared when there is a problem: no row is called a regression or a decoy hit.
+  const classes = failOnClasses(o.failOn);
+  const regression = (c: Change) => !o.problem && isRegression(c, o.again.get(c.name));
+  const hit = (c: Change) => !o.problem && isDecoyHit(c, o.again.get(c.name));
+  const failing = (c: Change) => (classes.has('regressions') && regression(c)) || (classes.has('decoys') && hit(c));
+  const regressions = o.changes.filter(regression); const hits = o.changes.filter(hit);
+  const fails = [classes.has('regressions') && regressions.length ? 'a regression' : '', classes.has('decoys') && hits.length ? 'a decoy hit' : ''].filter(Boolean);
   const order = [...o.next].sort((a, b) => Number(byName.has(b.name)) - Number(byName.has(a.name)) || a.name.localeCompare(b.name));
-  const verdict = o.problem ? 'not compared' : o.failOn === 'regressions' ? (regressions.length ? 'failing: a regression' : 'passing') : '';
+  const verdict = o.problem ? 'not compared' : classes.size ? (fails.length ? `failing: ${fails.join(' and ')}` : 'passing') : '';
   const lines = ['', `- merge base (table): ${tally(o.prev)}`, `- this build (table): ${tally(o.next)}`,
-    `- changed: ${o.changes.length} (${regressions.length} regression(s), ${o.changes.filter((c) => c.kind === 'fixed').length} fixed)`,
+    `- changed: ${o.changes.length} (${regressions.length} regression(s), ${hits.length ? `${hits.length} decoy hit(s), ` : ''}${o.changes.filter((c) => c.kind === 'fixed').length} fixed)`,
     ...(bothError.size ? [`- erroring on both builds, rerun on both and erroring again (not compared): ${bothError.size} (${[...bothError].join(', ')})`] : []),
     `- fail-on: ${o.failOn}${verdict ? ` (${verdict})` : ''}`, '',
-    'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, but a right edge is missing, the caller left the graph, or the caller of a decoy guesses a renamed copy of its target) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice.', '',
+    'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, but a right edge is missing, the caller left the graph, or the caller of a decoy guesses a renamed copy of its target) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice. A decoy hit: a decoy fixture, which marks a guess a change should not make, read FIXED on the merge base and reads BROKEN, GUESSED, or CHANGED by a relink, here (unless a rerun here is FIXED); it is not a regression of a fix.', '',
     '| fixture | upstream issue | merge base | this build | change |', '|---|---|---|---|---|'];
   for (const r of order) {
     const c = byName.get(r.name);
@@ -155,7 +178,8 @@ export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; agai
     if (c) {
       const again = o.again.get(c.name);
       const note = again && again.verdict !== c.to.verdict ? `; rerun on this build: ${again.verdict}` : '';
-      text = failing(c) ? `REGRESSION${c.kind === 'regression' ? '' : ` (${LABEL[c.kind] ?? c.kind}${note})`}` : `${LABEL[c.kind] ?? c.kind}${note}`;
+      const head = hit(c) ? ['DECOY HIT', 'decoy'] : ['REGRESSION', 'regression'];
+      text = failing(c) ? `${head[0]}${c.kind === head[1] ? '' : ` (${LABEL[c.kind] ?? c.kind}${note})`}` : `${LABEL[c.kind] ?? c.kind}${note}`;
       if (c.kind !== 'fixed' && c.to.detail) text += `: ${cell(c.to.detail)}`;
     } else if (bothError.has(r.name)) text = 'errors on both builds (not compared)';
     lines.push(`| ${r.name} | ${r.issue ? `#${r.issue}` : '-'} | ${before.get(r.name)?.verdict ?? '-'} | ${r.verdict} | ${text} |`);
@@ -211,7 +235,7 @@ function run(args: string[], out: (s: string) => void): number {
   if (!set) throw new Error(`${subject} has no default fixture set: pass --fixture-set`);
   if (!SET_NAME.test(set)) throw new Error(`bad --fixture-set: ${set}`);
   const failOn = opt(args, '--fail-on') ?? 'none';
-  if (!FAIL_ON.includes(failOn)) throw new Error(`--fail-on must be one of ${FAIL_ON.join(', ')}; got ${failOn}`);
+  const classes = failOnClasses(failOn);
   const setDir = path.join(qa, 'fixtures', set);
   if (!fs.existsSync(setDir) || !fs.statSync(setDir).isDirectory()) throw new Error(`no fixture set ${set} under fixtures/`);
   for (const b of [build, base]) if (!fs.existsSync(b)) throw new Error(`no such build: ${b}`);
@@ -267,9 +291,11 @@ function run(args: string[], out: (s: string) => void): number {
       throw new CouldNotCompare(problem);
     }
     out(summarize({ prev, next, changes, again, failOn, bothError }) + '\n');
-    const bad = changes.filter((c) => isRegression(c, again.get(c.name)));
-    if (failOn === 'regressions' && bad.length) { console.error(`regressions (FIXED before and not now, or an index that fails twice): ${bad.map((c) => c.name).join(', ')}`); return 1; }
-    return 0;
+    const bad = classes.has('regressions') ? changes.filter((c) => isRegression(c, again.get(c.name))) : [];
+    const hits = classes.has('decoys') ? changes.filter((c) => isDecoyHit(c, again.get(c.name))) : [];
+    if (bad.length) console.error(`regressions (FIXED before and not now, or an index that fails twice): ${bad.map((c) => c.name).join(', ')}`);
+    if (hits.length) console.error(`decoy hits (a decoy FIXED before reads BROKEN, GUESSED or CHANGED now): ${hits.map((c) => c.name).join(', ')}`);
+    return bad.length || hits.length ? 1 : 0;
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 
