@@ -26,7 +26,10 @@ Read [README.md](README.md) for what graph-assay is and [TECHNICAL.md](TECHNICAL
 - Scorers read snapshots only. Tool-specific code lives in one adapter per tool (`lib/subjects/`);
   adding a tool never changes a scorer.
 - A fixture is a directory with sources and an `expect.json` (`schema/expect.v1.json`):
-  `wrong` edges the bug produces, `right` edges a fix should produce. Validate with
+  `wrong` edges the bug produces, `right` edges a fix should produce. A decoy fixture (#186; unrelated to the
+  metamorphic `decoy` relation) guards a heuristic-edge PR instead: one `wrong` edge, the guess the PR's
+  heuristic should not make, and `right: []`. It reads FIXED until a build links the decoy: GUESSED when the
+  build marks that edge as a guess, BROKEN when it asserts it. Validate with
   `node bin/graph-assay expect`. codegraph fixtures go in `fixtures/oracle-candidates/`; other tools'
   in their own set (`fixtures/cgr-candidates/`).
 - Linking fixtures upstream: after a codegraph fixture PR merges, run `node tools/fixture-links.ts`
