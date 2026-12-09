@@ -110,7 +110,7 @@ jobs:
 Inputs: `build` and `base-build` (the built entry point of each side), `subject` (codegraph by default;
 code-graph-rag and codebase-memory-mcp have their own sets), `fixture-set` (a set under graph-assay's
 `fixtures/`; the subject's own by default; the whole set is always replayed, there is no way to pick
-fixtures), `fail-on` (`none`, or a comma list of `regressions` and `decoys`). The action installs no Node and leaves `PATH` alone: it runs on the `node` your
+fixtures), `fail-on` (`none`, or a comma list of `regressions` and `decoys`, spaces allowed). The action installs no Node and leaves `PATH` alone: it runs on the `node` your
 workflow set up and built with (so a native addon built for it loads), which must be in graph-assay's
 `engines` range, `>=22.18.0 <23 || >=23.6.0 <25`; any other exits 2 before replaying anything.
 
@@ -122,8 +122,8 @@ request's build and fails again on the rerun, so a build that crashes cannot pas
 one timeout alone fails nothing. FIXED to CHANGED is a regression: FIXED means no wrong edge and every
 right edge, so CHANGED means a right edge was lost or the caller left the graph. A **decoy hit** (what
 `fail-on: decoys` fails on) is a decoy fixture, which marks a guess a change should not make, FIXED on the merge
-base and BROKEN, GUESSED or CHANGED on the pull request's build (CHANGED: its caller guesses a renamed copy of its
-target), unless its rerun there is FIXED. It is labelled as a decoy hit, not as a regression: the change makes a
+base and BROKEN, GUESSED or CHANGED on the pull request's build (CHANGED only when its caller guesses a renamed copy
+of its target; a decoy whose caller left the graph is a regression), unless its rerun there is FIXED. It is labelled as a decoy hit, not as a regression: the change makes a
 wrong guess, it does not undo a fix. The step exits 2, "could not compare", with the reason
 in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
 whole set, or either build fails to index every fixture even after error reruns (a broken build or a Node it cannot load in);

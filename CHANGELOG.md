@@ -15,8 +15,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 - **A decoy hit is no longer reported as a broken fix** (#216): a decoy fixture (`"decoy": true`) that reads FIXED on
-  the base and BROKEN, GUESSED or CHANGED on the head means the change makes the wrong guess the decoy guards against.
-  The PR watch drafts it as "This PR makes the guess the X fixture guards against", with the decoy's note, instead of
+  the base and BROKEN, GUESSED, or CHANGED by a relink (not by a lost caller, which stays a regression) on the head
+  means the change makes the wrong guess the decoy guards against.
+  The PR watch drafts it as "This PR makes the guess the X fixture guards against", with the decoy's note as inline code, instead of
   "The X fixture breaks"; the maintainer Action labels it `decoy hit` and counts it on its own; `tools/fixture-links.ts`
   no longer lists the PR a decoy guards as a thread missing a fixture link. Whether a fixture is a decoy is read from
   the checkout's expect.json, never from a replay. The stored watch state keeps only the replay's own fields.

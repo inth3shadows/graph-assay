@@ -28,10 +28,10 @@ export const DEFAULT_SETS: Record<string, string> = { codegraph: 'oracle-candida
 const SET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The classes of change `--fail-on` can name; `none` names none. */
 export const FAIL_ON = ['regressions', 'decoys'];
-/** The classes a `--fail-on` value names: `none`, or a comma list of FAIL_ON, each once. */
+/** The classes a `--fail-on` value names: `none`, or a comma list of FAIL_ON, each once; spaces around each are allowed (#229 review, F4). */
 export function failOnClasses(v: string): Set<string> {
-  if (v === 'none') return new Set();
-  const cs = v.split(',');
+  if (v.trim() === 'none') return new Set();
+  const cs = v.split(',').map((c) => c.trim());
   if (cs.some((c) => !FAIL_ON.includes(c)) || new Set(cs).size !== cs.length) throw new Error(`--fail-on must be none or a comma list of ${FAIL_ON.join(', ')}; got ${v}`);
   return new Set(cs);
 }
@@ -125,8 +125,8 @@ export function isRegression(c: Change, again: Row | undefined): boolean {
 }
 /**
  * Whether a change fails `fail-on decoys` (#216): a decoy that read FIXED on the merge base reads BROKEN, GUESSED or
- * CHANGED on this build (it makes the guess the decoy guards against), unless the rerun on this build is FIXED. An
- * unstable change counts too.
+ * CHANGED by a relink on this build (it makes the guess the decoy guards against; decoyHit), unless the rerun on this
+ * build is FIXED. An unstable change counts too.
  */
 export function isDecoyHit(c: Change, again: Row | undefined): boolean {
   return !!c.from && decoyHit(c.from, c.to) && again?.verdict !== 'FIXED';
@@ -170,7 +170,7 @@ export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; agai
     `- changed: ${o.changes.length} (${regressions.length} regression(s), ${hits.length ? `${hits.length} decoy hit(s), ` : ''}${o.changes.filter((c) => c.kind === 'fixed').length} fixed)`,
     ...(bothError.size ? [`- erroring on both builds, rerun on both and erroring again (not compared): ${bothError.size} (${[...bothError].join(', ')})`] : []),
     `- fail-on: ${o.failOn}${verdict ? ` (${verdict})` : ''}`, '',
-    'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, but a right edge is missing, the caller left the graph, or the caller of a decoy guesses a renamed copy of its target) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice. A decoy hit: a decoy fixture, which marks a guess a change should not make, read FIXED on the merge base and reads BROKEN, GUESSED or CHANGED here (unless a rerun here is FIXED); it is not a regression of a fix.', '',
+    'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, but a right edge is missing, the caller left the graph, or the caller of a decoy guesses a renamed copy of its target) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice. A decoy hit: a decoy fixture, which marks a guess a change should not make, read FIXED on the merge base and reads BROKEN, GUESSED, or CHANGED by a relink, here (unless a rerun here is FIXED); it is not a regression of a fix.', '',
     '| fixture | upstream issue | merge base | this build | change |', '|---|---|---|---|---|'];
   for (const r of order) {
     const c = byName.get(r.name);

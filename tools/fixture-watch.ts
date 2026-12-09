@@ -107,11 +107,14 @@ export function erroringOf(state: any): Set<string> {
 
 const broken = (v: string) => v === 'BROKEN' || v === 'GUESSED';
 /**
- * A decoy hit (#216): a decoy fixture (#186) that read FIXED before reads BROKEN, GUESSED or CHANGED now, so the build
- * makes the wrong guess the decoy guards against (CHANGED: onto a renamed or moved copy of its target, #217). It is
- * reported as that, not as a regression of a fix. `decoy` comes from the checkout's expect.json (withIssues).
+ * A decoy hit (#216): a decoy fixture (#186) that read FIXED before reads BROKEN, GUESSED or CHANGED by a relink now,
+ * so the build makes the wrong guess the decoy guards against (a relink: onto a renamed or moved copy of its target,
+ * #217, whose detail the scorer starts with `decoy relinked:`). It is reported as that, not as a regression of a fix.
+ * A decoy CHANGED because its caller left the graph (`caller not in graph:`) is no hit: it stays a regression, as for
+ * any fixture (#229 review, F1). `decoy` comes from the checkout's expect.json (withIssues).
  */
-export const decoyHit = (from: Row | null | undefined, to: Row) => !!to.decoy && from?.verdict === 'FIXED' && (broken(to.verdict) || to.verdict === 'CHANGED');
+export const decoyHit = (from: Row | null | undefined, to: Row) => !!to.decoy && from?.verdict === 'FIXED'
+  && (broken(to.verdict) || (to.verdict === 'CHANGED' && to.detail.startsWith('decoy relinked:')));
 const same = (a: Row | undefined, b: Row) => !!a && a.verdict === b.verdict && a.detail === b.detail;
 
 /**
@@ -231,7 +234,7 @@ export function draft(c: Change, ctx: Ctx): string | null {
 }
 
 const what = (c: Change): string => ({
-  fixed: 'fixed', regression: 'REGRESSION', decoy: 'decoy hit: the build makes the guess the decoy guards against (drafted only as a review on the PR it guards)',
+  fixed: 'fixed', regression: 'REGRESSION', decoy: 'decoy hit: the build makes the guess the decoy guards against (no issue draft: check by hand)',
   edges: 'wrong edges changed', changed: 'changed (look by hand)',
   new: 'first verdict (no draft)', error: 'errors on the new commit: check by hand', recovered: 'has a verdict again after erroring: check by hand (no draft)',
   'prev-error': 'the previous commit errored when re-scored: check by hand (no draft)',
@@ -273,7 +276,8 @@ export function report(changes: Change[], ctx: Ctx, opts: { baseline?: Record<st
   const foot = '\nDrafts are candidates: re-check on current upstream `main`, then post by hand after approval.\n';
   // A change that would be drafted but for a failed issue lookup: the baseline moves on, so no later run drafts
   // it, and the row alone does not say why it has none (#101, V1).
-  const lost = changes.filter((c) => drafted(c) && ctx.states[String(c.issue)] === 'unknown').map((c) => c.name);
+  // A decoy hit never gets an issue draft here (its issue is the PR it guards), so it has none to lose (#229 review, F3).
+  const lost = changes.filter((c) => drafted(c) && c.kind !== 'decoy' && ctx.states[String(c.issue)] === 'unknown').map((c) => c.name);
   const lostLine = lost.length ? [`No draft for ${lost.join(', ')}: the state of the upstream issue could not be read (it may be a PR). Check by hand: a later run will not draft ${lost.length > 1 ? 'these changes' : 'this change'}.`] : [];
   const build = (rowsShown: number, draftsShown: number) => {
     const lines = [title, '', '| fixture | upstream issue | was | now | change |', '|---|---|---|---|---|', ...changes.slice(0, rowsShown).map(row)];
@@ -348,8 +352,10 @@ export function reviewDraft(pr: number, changes: Change[], ctx: Ctx, allScored =
     else if (c.kind === 'regression') lines.push(`**The ${c.name} fixture breaks.** Failing case (verified on ${on}): it reads FIXED on base and ${c.to.verdict} on head: ${code(c.to.detail)} ${link}.`, '');
     else if (c.kind === 'decoy') {
       const how = c.to.verdict === 'BROKEN' ? ', the edge asserted, not marked as a guess' : c.to.verdict === 'CHANGED' ? ', onto a renamed or moved copy of its target' : '';
-      const note = (c.to.note ?? '').replace(/^decoy:\s*/i, '').trim();
-      lines.push(`**This PR makes the guess the ${c.name} fixture guards against.** Verified on ${on}: it reads FIXED on base and ${c.to.verdict} on head${how}: ${code(c.to.detail)} ${link}.${note ? ` The decoy: ${note.replace(/\.?$/, '.')}` : ''}`, '');
+      // The note is inline code, like the detail: no line break, fence, mention or live owner/repo#N reaches a draft
+      // posted upstream (#229 review, F2). Its own backticks are dropped rather than spaced.
+      const note = (c.to.note ?? '').replace(/^decoy:\s*/i, '').replace(/`+/g, '').replace(/\s+/g, ' ').trim();
+      lines.push(`**This PR makes the guess the ${c.name} fixture guards against.** Verified on ${on}: it reads FIXED on base and ${c.to.verdict} on head${how}: ${code(c.to.detail)} ${link}.${note ? ` The decoy: ${code(note)}` : ''}`, '');
     }
     else lines.push(`**The ${c.name} fixture's wrong edges change.** Verified on ${on}: it reads ${c.to.verdict} on both. Base: ${code(c.from.detail)}. Head: ${code(c.to.detail)} ${link}.`, '');
   }

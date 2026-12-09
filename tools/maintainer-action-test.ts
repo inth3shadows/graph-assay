@@ -148,6 +148,11 @@ db.close();`);
     const c = { kind: 'decoy' as const, name: 'd', issue: 1, from: row('FIXED'), to: row('GUESSED') };
     assert.equal(isRegression(c, undefined), false); assert.equal(isDecoyHit(c, undefined), true);
     assert.equal(isDecoyHit(c, row('FIXED')), false); // a rerun here reading FIXED clears it, as for a regression
+    // review F1: a decoy whose caller left the graph is a regression, as on main, not a decoy hit
+    const lost = { ...c, kind: 'changed' as const, to: { ...row('CHANGED'), detail: 'caller not in graph: caller' } };
+    assert.equal(isDecoyHit(lost, undefined), false); assert.equal(isRegression(lost, undefined), true);
+    // review F4: spaces around the classes are allowed, as YAML users write them
+    assert.deepEqual([...failOnClasses('regressions, decoys')], ['regressions', 'decoys']); assert.deepEqual([...failOnClasses(' none ')], []);
   });
   check('bad inputs exit 2 with a message: same build twice, a missing build, an unknown set, a bad fail-on', () => {
     for (const [args, re] of [
