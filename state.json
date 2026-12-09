@@ -1,7 +1,7 @@
 {
- "codegraph": "726b2b4ae6bda8695c58338733388505045a9809",
- "recordedAt": "2026-12-08",
- "graphAssay": "944364163dd487ab66a28766860abb4597613f9f",
+ "codegraph": "f82e155e0e8b4ab8f9a33c9fc27a6eaf1f2b3c1c",
+ "recordedAt": "2026-12-09",
+ "graphAssay": "aba8470268c7ad649816a284e3685300c351fb62",
  "erroring": [],
  "results": [
   {
@@ -593,6 +593,66 @@
    "detail": "missing withoutNew -calls-> router.js:Router::on"
   },
   {
+   "name": "issue-3700",
+   "issue": 3700,
+   "verdict": "BROKEN",
+   "detail": "missing alias_same_module -calls-> pkg/routers.py:CompiledRouter::add_route; alias_via_package -calls-> pkg/routers.py:CompiledRouter::add_route; alias_same_file -calls-> pkg/routers.py:CompiledRouter::add_route"
+  },
+  {
+   "name": "issue-3719",
+   "issue": 3719,
+   "verdict": "BROKEN",
+   "detail": "a::Walker::a -calls-> src/a/Attr.java:a::Attr::tag; a::Walker::b -calls-> src/a/Attr.java:a::Attr::tag; a::Walker::c -calls-> src/a/Attr.java:a::Attr::tag"
+  },
+  {
+   "name": "issue-3719-php",
+   "issue": 3719,
+   "verdict": "BROKEN",
+   "detail": "Walker::a -calls-> Attr.php:Attr::tag; Walker::b -calls-> Attr.php:Attr::tag"
+  },
+  {
+   "name": "issue-3720",
+   "issue": 3720,
+   "verdict": "BROKEN",
+   "detail": "a::Use::paren -calls-> src/a/Check.java:a::Check::isTrue@5; a::Use::open -calls-> src/a/Check.java:a::Check::isTrue@5; a::Use::charLiteral -calls-> src/a/Check.java:a::Check::isTrue@5"
+  },
+  {
+   "name": "issue-3721",
+   "issue": 3721,
+   "verdict": "BROKEN",
+   "detail": "a::Use::noArgument -calls-> src/a/Doc.java:a::Doc::text"
+  },
+  {
+   "name": "issue-3722",
+   "issue": 3722,
+   "verdict": "BROKEN",
+   "detail": "a::Element::byEval -instantiates-> src/a/Attribute.java:a::Attribute"
+  },
+  {
+   "name": "issue-3723",
+   "issue": 3723,
+   "verdict": "BROKEN",
+   "detail": "test_local_class -instantiates-> models.py:UserSchema; test_two -calls-> test_siblings.py:test_one::MySchema::dump"
+  },
+  {
+   "name": "issue-3724",
+   "issue": 3724,
+   "verdict": "BROKEN",
+   "detail": "missing ThroughEmbedded -calls-> w.go:Writer::Flush"
+  },
+  {
+   "name": "issue-3729",
+   "issue": 3729,
+   "verdict": "BROKEN",
+   "detail": "a::Use::direct -calls-> src/a/CommandLine.java:a::CommandLine::Builder::get"
+  },
+  {
+   "name": "issue-3730",
+   "issue": 3730,
+   "verdict": "BROKEN",
+   "detail": "a.help::Use::inherited -calls-> src/a/HelpFormatter.java:a::HelpFormatter::printHelp"
+  },
+  {
    "name": "issue-750-java",
    "issue": 750,
    "verdict": "BROKEN",
@@ -795,6 +855,12 @@
    "issue": 3420,
    "verdict": "BROKEN",
    "detail": "missing js/Handler.js -contains-> js/Handler.js:Handler"
+  },
+  {
+   "name": "pr-3555-decoy",
+   "issue": 3555,
+   "verdict": "FIXED",
+   "detail": ""
   },
   {
    "name": "t1-ts-global-builtin",
