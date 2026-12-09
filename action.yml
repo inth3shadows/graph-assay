@@ -20,7 +20,7 @@ inputs:
     required: false
     default: ''
   fail-on:
-    description: none (report only) or regressions (fail when a fixture FIXED on the merge base is not FIXED on the pull request's build, or a fixture fails to index on it twice).
+    description: none (report only), or a comma list of regressions (fail when a fixture FIXED on the merge base is not FIXED on the pull request's build, other than a decoy hit, or a fixture fails to index on it twice) and decoys (fail when a decoy fixture FIXED on the merge base reads BROKEN, GUESSED or CHANGED on the pull request's build), e.g. regressions,decoys.
     required: false
     default: none
 # Node: the one on PATH, which your workflow set up and built with (so a native addon matches it); this action

@@ -14,6 +14,15 @@ All notable changes to this project are recorded here. The format follows
   repeated candidates come from a cache; a step cap (default 200) bounds the run, and every step is logged to `steps.jsonl`.
 
 ### Fixed
+- **A decoy hit is no longer reported as a broken fix** (#216): a decoy fixture (`"decoy": true`) that reads FIXED on
+  the base and BROKEN, GUESSED or CHANGED on the head means the change makes the wrong guess the decoy guards against.
+  The PR watch drafts it as "This PR makes the guess the X fixture guards against", with the decoy's note, instead of
+  "The X fixture breaks"; the maintainer Action labels it `decoy hit` and counts it on its own; `tools/fixture-links.ts`
+  no longer lists the PR a decoy guards as a thread missing a fixture link. Whether a fixture is a decoy is read from
+  the checkout's expect.json, never from a replay. The stored watch state keeps only the replay's own fields.
+- **The maintainer Action's `fail-on` takes a list of classes** (#216): `none`, or a comma list of `regressions` and
+  `decoys` (`fail-on: regressions,decoys`). `regressions` no longer fails on a decoy hit. The baseline gate
+  (`oracle/baseline.ts`) is unchanged: on our own build-vs-build runs a new wrong guess is a regression of the graph.
 - **A decoy fixture whose target was renamed no longer reads FIXED** (#217, SPEC v8.3, a minor step that moves no
   number): `pr-3555-decoy` names its target as colbymchenry/codegraph#3555 names the prop node today, so a later push
   that renamed the node and still linked `pageLabel` to it matched no `wrong` edge and read FIXED, hiding the guess the

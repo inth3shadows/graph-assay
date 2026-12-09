@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Which open upstream codegraph issues and PRs a fixture in fixtures/oracle-candidates covers, but whose thread
 // (body or any comment) never links a graph-assay fixture. Run after a fixture PR merges, and link each one it
-// lists by hand (AGENTS.md: "Linking fixtures upstream"). Reads with `gh api`; posts nothing.
+// lists by hand (AGENTS.md: "Linking fixtures upstream"). Reads with `gh api`; posts nothing. A decoy fixture is left
+// out (#216): its issue is a PR it guards, not a bug it reproduces, and it reaches that PR only through a PR-watch
+// draft when the PR's head makes the guess it guards against.
 //   node tools/fixture-links.ts [--json]
 // Exit 0 when nothing is unlinked, 1 when something is, 2 on an error.
 import * as path from 'node:path';
@@ -56,7 +58,7 @@ function threads(issues: Set<number>): Thread[] {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'oracle-candidates');
-    const issues = fixtureIssues(dir);
+    const issues = fixtureIssues(dir, { decoys: false });
     const found = gaps(issues, threads(issues));
     if (process.argv.includes('--json')) console.log(JSON.stringify(found, null, 1));
     else {

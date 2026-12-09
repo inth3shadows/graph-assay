@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasUrlCredentials, isRegression } from './maintainer-action.ts';
+import { failOnClasses, hasUrlCredentials, isDecoyHit, isRegression } from './maintainer-action.ts';
 
 const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0;
@@ -53,9 +53,9 @@ db.close();`);
     return f;
   };
   let runs = 0;
-  const go = (base: string, head: string, failOn: string, extra: string[] = [], env: Record<string, string> = {}, root = fake) => {
+  const go = (base: string, head: string, failOn: string, extra: string[] = [], env: Record<string, string> = {}, root = fake, set = 'tiny') => {
     const summary = path.join(tmp, `summary-${runs++}-${failOn}.md`);
-    const r = spawnSync(process.execPath, [path.join(root, 'tools/maintainer-action.ts'), '--build', head, '--base-build', base, '--fixture-set', 'tiny', '--fail-on', failOn, '--summary', summary, ...extra],
+    const r = spawnSync(process.execPath, [path.join(root, 'tools/maintainer-action.ts'), '--build', head, '--base-build', base, '--fixture-set', set, '--fail-on', failOn, '--summary', summary, ...extra],
       { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_ISOLATION: 'none', ...env } });
     return { ...r, md: fs.existsSync(summary) ? fs.readFileSync(summary, 'utf8') : '' };
   };
@@ -122,6 +122,32 @@ db.close();`);
     const r = go(baseB, headB, 'none', [], { GITHUB_TOKEN: 'x', GH_TOKEN: 'x', ACTIONS_RUNTIME_TOKEN: 'x' });
     assert.equal(r.status, 0, r.stderr + r.md); // a leaking build exits 9 and every fixture would be ERROR
     assert.match(r.md, /- this build \(table\): BROKEN 2, FIXED 2/);
+  });
+  check('#216: a decoy hit is its own class: labelled, counted, and failing only under fail-on decoys', () => {
+    // fixtures/decoys: a decoy (dec) and a plain fixture (reg), both FIXED on the base; the head links both.
+    for (const [name, x] of [['dec', { issue: 7005, decoy: true, note: 'decoy: n' }], ['reg', { issue: 7006 }], ['ok', { issue: 7007 }]] as const) {
+      write(path.join(fake, 'fixtures/decoys', name, 'expect.json'), JSON.stringify({ ...x, wrong: [edge], right: [] }));
+      write(path.join(fake, 'fixtures/decoys', name, 'a.ts'), 'export function target() {}\nexport function caller() { target(); }\n');
+    }
+    const clean = stub(path.join(tmp, 'dbase'), []); const both = stub(path.join(tmp, 'dhead'), ['dec', 'reg']); const decOnly = stub(path.join(tmp, 'ddec'), ['dec']);
+    const reg = go(clean, decOnly, 'regressions', [], {}, fake, 'decoys');
+    assert.equal(reg.status, 0, reg.stderr);
+    assert.match(reg.md, /- changed: 1 \(0 regression\(s\), 1 decoy hit\(s\), 0 fixed\)/);
+    assert.match(reg.md, /\| dec \| #7005 \| FIXED \| BROKEN \| decoy hit: `caller -calls-> a\.ts:target` \|/);
+    assert.match(reg.md, /fail-on: regressions \(passing\)/);
+    const dec = go(clean, decOnly, 'decoys', [], {}, fake, 'decoys');
+    assert.equal(dec.status, 1); assert.match(dec.stderr, /decoy hits .*: dec/); assert.doesNotMatch(dec.stderr, /regressions \(/);
+    assert.match(dec.md, /\| dec \| #7005 \| FIXED \| BROKEN \| DECOY HIT: /); assert.match(dec.md, /fail-on: decoys \(failing: a decoy hit\)/);
+    const all = go(clean, both, 'regressions,decoys', [], {}, fake, 'decoys');
+    assert.equal(all.status, 1); assert.match(all.md, /fail-on: regressions,decoys \(failing: a regression and a decoy hit\)/);
+    assert.match(all.md, /\| reg \| #7006 \| FIXED \| BROKEN \| REGRESSION: /);
+    assert.equal(go(clean, both, 'none', [], {}, fake, 'decoys').status, 0);
+    assert.deepEqual([...failOnClasses('regressions,decoys')], ['regressions', 'decoys']);
+    for (const bad of ['none,decoys', 'decoys,decoys', 'regression', '']) assert.throws(() => failOnClasses(bad), /--fail-on must be none or a comma list/);
+    const row = (verdict: string) => ({ name: 'd', issue: 1, verdict, detail: '', decoy: true });
+    const c = { kind: 'decoy' as const, name: 'd', issue: 1, from: row('FIXED'), to: row('GUESSED') };
+    assert.equal(isRegression(c, undefined), false); assert.equal(isDecoyHit(c, undefined), true);
+    assert.equal(isDecoyHit(c, row('FIXED')), false); // a rerun here reading FIXED clears it, as for a regression
   });
   check('bad inputs exit 2 with a message: same build twice, a missing build, an unknown set, a bad fail-on', () => {
     for (const [args, re] of [

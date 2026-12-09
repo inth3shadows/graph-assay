@@ -59,9 +59,9 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ISSUE_STATES = new Set(['open', 'closed', 'unknown', 'pr-open', 'pr-merged', 'pr-closed']);
 export const LIMIT = 60000; // GitHub refuses a comment over 65,536 characters
 
-export interface Row { name: string; issue: number | null; verdict: string; detail: string }
+export interface Row { name: string; issue: number | null; verdict: string; detail: string; decoy?: boolean; note?: string }
 export interface State { codegraph: string; recordedAt: string; graphAssay: string | null; erroring: string[]; results: Row[] }
-export type Kind = 'fixed' | 'regression' | 'edges' | 'changed' | 'new' | 'error' | 'recovered' | 'prev-error' | 'unstable';
+export type Kind = 'fixed' | 'regression' | 'decoy' | 'edges' | 'changed' | 'new' | 'error' | 'recovered' | 'prev-error' | 'unstable';
 export interface Change { kind: Kind; name: string; issue: number | null; from: Row | null; to: Row }
 
 /** The rows of a replay, checked: an unexpected shape is refused, never rendered. Other fields are dropped. */
@@ -82,13 +82,19 @@ export function rows(doc: any, opts: { fixtures?: Set<string> } = {}): Row[] {
 
 /**
  * The rows with each fixture's upstream issue taken from this checkout's expect.json, never from the replay:
- * the PR watch's head replay is written by the PR's own code (#87).
+ * the PR watch's head replay is written by the PR's own code (#87). So is whether the fixture is a decoy, and its
+ * note (#216).
  */
 export function withIssues(rs: Row[], fixturesDir: string): Row[] {
   return rs.map((r) => {
-    let issue: number | null = null;
-    try { const e = JSON.parse(fs.readFileSync(path.join(fixturesDir, r.name, 'expect.json'), 'utf8')); if (Number.isSafeInteger(e?.issue) && e.issue > 0) issue = e.issue; } catch { /* unreadable: unfiled */ }
-    return { ...r, issue };
+    let issue: number | null = null; let decoy = false; let note = '';
+    try {
+      const e = JSON.parse(fs.readFileSync(path.join(fixturesDir, r.name, 'expect.json'), 'utf8'));
+      if (Number.isSafeInteger(e?.issue) && e.issue > 0) issue = e.issue;
+      decoy = e?.decoy === true; if (typeof e?.note === 'string') note = e.note;
+    } catch { /* unreadable: unfiled */ }
+    const { decoy: _d, note: _n, ...row } = r;
+    return { ...row, issue, ...(decoy ? { decoy: true, note } : {}) };
   });
 }
 
@@ -100,6 +106,12 @@ export function erroringOf(state: any): Set<string> {
 }
 
 const broken = (v: string) => v === 'BROKEN' || v === 'GUESSED';
+/**
+ * A decoy hit (#216): a decoy fixture (#186) that read FIXED before reads BROKEN, GUESSED or CHANGED now, so the build
+ * makes the wrong guess the decoy guards against (CHANGED: onto a renamed or moved copy of its target, #217). It is
+ * reported as that, not as a regression of a fix. `decoy` comes from the checkout's expect.json (withIssues).
+ */
+export const decoyHit = (from: Row | null | undefined, to: Row) => !!to.decoy && from?.verdict === 'FIXED' && (broken(to.verdict) || to.verdict === 'CHANGED');
 const same = (a: Row | undefined, b: Row) => !!a && a.verdict === b.verdict && a.detail === b.detail;
 
 /**
@@ -147,6 +159,7 @@ export function diff(prev: Row[], next: Row[], opts: { erroring?: Set<string>; c
     const from = p;
     if (from.verdict === to.verdict) kind = broken(to.verdict) && from.detail !== to.detail ? 'edges' : listed ? 'recovered' : null;
     else if (to.verdict === 'FIXED') kind = 'fixed';
+    else if (decoyHit(from, to)) kind = 'decoy';
     else if (from.verdict === 'FIXED' && broken(to.verdict)) kind = 'regression';
     else kind = 'changed';
     if (!kind) continue;
@@ -173,11 +186,13 @@ export function listableIssues(prev: Row[], next: Row[]): number[] {
 }
 
 /** Whether a change is one whose reruns must agree (the others need none, or were settled by one). */
-export const needsConfirm = (c: Pick<Change, 'kind'>) => ['fixed', 'regression', 'edges', 'changed'].includes(c.kind);
+export const needsConfirm = (c: Pick<Change, 'kind'>) => ['fixed', 'regression', 'decoy', 'edges', 'changed'].includes(c.kind);
 
 /** The state to store for the new commit: the commit, the fixtures erroring on it, and its verdicts (a record). */
 export function nextState(next: Row[], meta: Omit<State, 'results' | 'erroring'>): State {
-  return { ...meta, erroring: next.filter((r) => r.verdict === 'ERROR').map((r) => r.name).sort(), results: next };
+  // Only the replay's own fields are stored: issue, decoy and note are read from the checkout on every run.
+  const results = next.map(({ name, issue, verdict, detail }) => ({ name, issue, verdict, detail }));
+  return { ...meta, erroring: next.filter((r) => r.verdict === 'ERROR').map((r) => r.name).sort(), results };
 }
 
 const short = (s: string) => s.slice(0, 8);
@@ -190,7 +205,7 @@ const fixtureLink = (c: Change, ctx: Ctx) =>
 const rerun = (c: Change) => `Rerun: \`node bin/graph-assay replay <codegraph build>/dist/bin/codegraph.js ${c.name}\``;
 const intro = (c: Change, ctx: Ctx) => `The ${fixtureLink(c, ctx)} in [graph-assay](https://github.com/${REPO}), which I maintain,`;
 
-const DRAFTABLE = new Set<Kind>(['fixed', 'regression', 'edges']);
+const DRAFTABLE = new Set<Kind>(['fixed', 'regression', 'decoy', 'edges']);
 /** A change of a kind that is drafted, with an issue and a previous verdict (the PR watch drafts all of these). */
 const drafted = (c: Change) => DRAFTABLE.has(c.kind) && !!c.issue && !!c.from;
 
@@ -216,7 +231,8 @@ export function draft(c: Change, ctx: Ctx): string | null {
 }
 
 const what = (c: Change): string => ({
-  fixed: 'fixed', regression: 'REGRESSION', edges: 'wrong edges changed', changed: 'changed (look by hand)',
+  fixed: 'fixed', regression: 'REGRESSION', decoy: 'decoy hit: the build makes the guess the decoy guards against (drafted only as a review on the PR it guards)',
+  edges: 'wrong edges changed', changed: 'changed (look by hand)',
   new: 'first verdict (no draft)', error: 'errors on the new commit: check by hand', recovered: 'has a verdict again after erroring: check by hand (no draft)',
   'prev-error': 'the previous commit errored when re-scored: check by hand (no draft)',
   unstable: 'unstable (a rerun disagreed; not re-checked later: check by hand)',
@@ -310,7 +326,7 @@ export function prStateOf(st: any): PrState {
 
 /** A stable summary of a PR's confirmed result, so a PR is re-reported only when its result changes. */
 // Detail text only where it is the result (wrong or missing edges; `changed` too, #89); error text can hold temp paths and would churn (#87).
-export const signature = (changes: Change[]) => changes.map((c) => `${c.name}:${c.kind}:${c.to.verdict}${c.kind === 'edges' || c.kind === 'regression' || c.kind === 'changed' ? `:${c.to.detail}` : ''}`).sort().join('\n');
+export const signature = (changes: Change[]) => changes.map((c) => `${c.name}:${c.kind}:${c.to.verdict}${c.kind === 'edges' || c.kind === 'regression' || c.kind === 'decoy' || c.kind === 'changed' ? `:${c.to.detail}` : ''}`).sort().join('\n');
 
 /** A review comment for the PR, in the posting skill's shape, or null when no change can be drafted. */
 export function reviewDraft(pr: number, changes: Change[], ctx: Ctx, allScored = true): string | null {
@@ -318,8 +334,11 @@ export function reviewDraft(pr: number, changes: Change[], ctx: Ctx, allScored =
   if (!ds.length) return null;
   const ref = (c: Change) => `the ${c.name} fixture (#${c.issue})`;
   const fixes = ds.filter((c) => c.kind === 'fixed').map(ref); const breaks = ds.filter((c) => c.kind === 'regression').map(ref);
+  // A decoy's issue is the PR it guards, often this one: named without it (#216).
+  const decoys = ds.filter((c) => c.kind === 'decoy').map((c) => `the ${c.name} fixture`);
   const edges = ds.filter((c) => c.kind === 'edges').map(ref);
   const parts = [fixes.length ? `fixes ${fixes.join(', ')}` : '', breaks.length ? `breaks ${breaks.join(', ')}` : '',
+    decoys.length ? `makes the wrong guess that ${decoys.join(', ')} ${decoys.length > 1 ? 'guard' : 'guards'} against` : '',
     edges.length ? `changes the wrong edges of ${edges.join(', ')}` : ''].filter(Boolean);
   const on = `head \`${short(ctx.next)}\` vs base \`${short(ctx.prev)}\``;
   const lines = [`Checked against the fixtures in [graph-assay](https://github.com/${REPO}), which I maintain: this PR ${parts.join(' and ')}.`, ''];
@@ -327,6 +346,11 @@ export function reviewDraft(pr: number, changes: Change[], ctx: Ctx, allScored =
     const link = `([fixture](https://github.com/${REPO}/tree/${ctx.graphAssay}/fixtures/oracle-candidates/${c.name}))`;
     if (c.kind === 'fixed') lines.push(`**The ${c.name} fixture is fixed.** Verified on ${on}: on base it reads ${c.from.verdict}${c.from.detail ? ` (${code(c.from.detail)})` : ''}; on head none of its wrong edges remain and every right edge is there ${link}.`, '');
     else if (c.kind === 'regression') lines.push(`**The ${c.name} fixture breaks.** Failing case (verified on ${on}): it reads FIXED on base and ${c.to.verdict} on head: ${code(c.to.detail)} ${link}.`, '');
+    else if (c.kind === 'decoy') {
+      const how = c.to.verdict === 'BROKEN' ? ', the edge asserted, not marked as a guess' : c.to.verdict === 'CHANGED' ? ', onto a renamed or moved copy of its target' : '';
+      const note = (c.to.note ?? '').replace(/^decoy:\s*/i, '').trim();
+      lines.push(`**This PR makes the guess the ${c.name} fixture guards against.** Verified on ${on}: it reads FIXED on base and ${c.to.verdict} on head${how}: ${code(c.to.detail)} ${link}.${note ? ` The decoy: ${note.replace(/\.?$/, '.')}` : ''}`, '');
+    }
     else lines.push(`**The ${c.name} fixture's wrong edges change.** Verified on ${on}: it reads ${c.to.verdict} on both. Base: ${code(c.from.detail)}. Head: ${code(c.to.detail)} ${link}.`, '');
   }
   // Only claim the rest is unchanged when the draft covers every change (PR #85 review, P2).
@@ -391,14 +415,18 @@ export function prSelect(prs: Pr[], state: PrState, cap: number, today = new Dat
   return [...due.filter(ours), ...due.filter((p) => !ours(p))].slice(0, cap).map(({ number, head, base }) => ({ number, head, base }));
 }
 
-/** The upstream issue and PR numbers the fixtures in a directory pin (their expect.json `issue`). */
-export function fixtureIssues(dir: string): Set<number> {
+/**
+ * The upstream issue and PR numbers the fixtures in a directory pin (their expect.json `issue`). `decoys: false`
+ * leaves out decoys, whose issue is a PR they guard rather than a bug they reproduce (fixture-links, #216).
+ */
+export function fixtureIssues(dir: string, opts: { decoys?: boolean } = {}): Set<number> {
   const out = new Set<number>();
   for (const n of fs.readdirSync(dir)) {
     const f = path.join(dir, n, 'expect.json'); if (!fs.existsSync(f)) continue;
     let e: any;
     // One unreadable expect.json costs its fixture its priority, not the whole run (`check` validates them before merge).
     try { e = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (err) { console.error(`fixture-watch: skipping ${f}: ${(err as Error).message}`); continue; }
+    if (opts.decoys === false && e?.decoy === true) continue;
     if (Number.isSafeInteger(e?.issue) && e.issue > 0) out.add(e.issue);
   }
   return out;

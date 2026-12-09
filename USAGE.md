@@ -66,8 +66,8 @@ for the dev projects in one command, and the build-diff workflow runs it too, as
 
 **Gate your own pull requests on the known bugs (for a tool's maintainers).** The repository's
 `action.yml` replays the whole fixture set on a pull request's build and on its merge base, and writes
-each fixture's verdict on both, plus the totals, to the job summary. With `fail-on: regressions` the job
-also fails on a regression; the default only reports. It needs no token (give the job `contents: read`),
+each fixture's verdict on both, plus the totals, to the job summary. With `fail-on: regressions,decoys` the
+job also fails on a regression or a decoy hit; the default only reports. It needs no token (give the job `contents: read`),
 posts no comment and reads no corpus. Your workflow builds both sides first (the merge base into its own
 directory); use the `pull_request` event, never `pull_request_target`, so a fork's pull request runs with a
 read-only token. The action runs the builds you hand it with the runner's own permissions, the way your
@@ -104,24 +104,27 @@ jobs:
           subject: codegraph
           build: dist/bin/codegraph.js
           base-build: ../base/dist/bin/codegraph.js
-          fail-on: regressions   # none (default) only reports
+          fail-on: regressions,decoys   # none (default) only reports; or just one of the two
 ```
 
 Inputs: `build` and `base-build` (the built entry point of each side), `subject` (codegraph by default;
 code-graph-rag and codebase-memory-mcp have their own sets), `fixture-set` (a set under graph-assay's
 `fixtures/`; the subject's own by default; the whole set is always replayed, there is no way to pick
-fixtures), `fail-on`. The action installs no Node and leaves `PATH` alone: it runs on the `node` your
+fixtures), `fail-on` (`none`, or a comma list of `regressions` and `decoys`). The action installs no Node and leaves `PATH` alone: it runs on the `node` your
 workflow set up and built with (so a native addon built for it loads), which must be in graph-assay's
 `engines` range, `>=22.18.0 <23 || >=23.6.0 <25`; any other exits 2 before replaying anything.
 
 A change is confirmed by a rerun, as in the fixture watch. A **regression** (what `fail-on: regressions`
 fails on) is either a fixture FIXED on the merge base that is not FIXED on the pull request's build
-(BROKEN, GUESSED, CHANGED or ERROR), unless its rerun on that build is FIXED, so a change whose reruns
+(BROKEN, GUESSED, CHANGED or ERROR), other than a decoy hit, unless its rerun on that build is FIXED, so a change whose reruns
 disagree still counts; or a fixture the merge base scored (any verdict) that fails to index on the pull
 request's build and fails again on the rerun, so a build that crashes cannot pass by scoring nothing, and
 one timeout alone fails nothing. FIXED to CHANGED is a regression: FIXED means no wrong edge and every
-right edge, so CHANGED means a right edge was lost, the caller left the graph, or a decoy's caller now guesses a renamed
-copy of its target. The step exits 2, "could not compare", with the reason
+right edge, so CHANGED means a right edge was lost or the caller left the graph. A **decoy hit** (what
+`fail-on: decoys` fails on) is a decoy fixture, which marks a guess a change should not make, FIXED on the merge
+base and BROKEN, GUESSED or CHANGED on the pull request's build (CHANGED: its caller guesses a renamed copy of its
+target), unless its rerun there is FIXED. It is labelled as a decoy hit, not as a regression: the change makes a
+wrong guess, it does not undo a fix. The step exits 2, "could not compare", with the reason
 in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
 whole set, or either build fails to index every fixture even after error reruns (a broken build or a Node it cannot load in);
 under `fail-on: none` too, since nothing was compared. A fixture that fails to index on both builds is
