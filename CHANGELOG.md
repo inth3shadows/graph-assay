@@ -16,6 +16,11 @@ All notable changes to this project are recorded here. The format follows
   A JavaScript-only candidate with no tsconfig is now checked (it was refused with exit 2); with a tsconfig that does not
   read JS, the config step now passes (it failed with "No inputs were found"). The tsc steps run with `--pretty false`, and the
   check config always sets `files`, so a project's own list is never inherited.
+- **JVM oracle: repos with both Maven and Gradle builds, and Apache Commons projects, now index**: scip-java refuses
+  to choose between two build tools, so `oracle/scip-java.sh` passes `--build-tool=maven` there (or
+  `ORACLE_JVM_BUILD_TOOL`, any case); and a POM whose parent is `commons-parent` set the compiler's fork and executable
+  itself, so the build succeeded with no SCIP index (commons-cli and commons-lang now index). A build that still
+  writes none fails and says why.
 - **Fixture interestingness check: two more false accepts closed** (`tools/shrink.ts --check`, #208): a type error in
   a nested Go module (`./...` stops at its `go.mod`; each module is now built and test-compiled, and a module with no
   buildable package passes), and an error in the candidate's own declaration files (`.d.ts`, or `.d.<ext>.ts`) hidden by
