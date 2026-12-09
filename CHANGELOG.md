@@ -33,6 +33,20 @@ All notable changes to this project are recorded here. The format follows
   SPEC §12 now names the exception this step relies on: a new optional expectation field that no fixture of a
   recorded result uses is a minor step, recorded with a replay of every fixture set before and after it (review
   finding F3; #227's call-site line uses the same rule).
+- **Fixture interestingness check: Python must bind the names it reads** (`tools/shrink.ts --check`, #221): the compile
+  condition was `py_compile`, which checks syntax only, so the reducer could delete an import the remaining code still
+  read (the #189 metric run dropped `from typing import Annotated` from issue-3686). The condition now runs
+  `tools/py-check.py` (`compile()` as before, plus two import-time failures pyright accepts) and then pyright 1.1.414
+  (new exact-pinned dev dependency, MIT) for undefined, unbound and possibly unbound names, unresolved imports, names a
+  module does not define and `__all__` entries, with Python 3.12 and an empty environment. A candidate fails only on a
+  problem the fixture it was reduced from does not have: `tools/reduce.ts` computes that baseline from its input, and
+  `shrink --check` takes `--against <input dir>` (without it every problem fails). Given the input, py-check.py also
+  rejects a deleted binding the candidate still reads, imports or names, which covers what pyright does not check
+  (an unreachable `TYPE_CHECKING` or version branch, ignore comments, a stub beside its module, a `__getattr__`, an
+  import it cannot resolve). Python 3.12 or later is required. Of the 41 tracked Python fixtures
+  40 have no problem; issue-3470 imports through its own pyright `extraPaths`. py-check.py runs by path with `-I`, so a
+  candidate's own `py_compile.py` can no longer replace the stdlib module (`python -m py_compile` searched the
+  candidate dir first).
 - **Fixture interestingness check: JavaScript must parse** (`tools/shrink.ts --check`, #208 A8 (b)): a syntax or early
   error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
   project type-checked JS. Every `.js`/`.jsx`/`.mjs`/`.cjs` file is now parsed by one pinned parser, acorn 8.19.0 with

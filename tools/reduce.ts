@@ -10,8 +10,8 @@ import { config } from '../lib/config.ts';
 import { validateExpect } from '../lib/expect.ts';
 import { fixtureHides } from '../lib/fixture.ts';
 import { isMain } from '../lib/main.ts';
-import { checkCandidate } from './shrink.ts';
-import type { Condition, Language } from './shrink.ts';
+import { checkCandidate, pythonBaseline } from './shrink.ts';
+import type { CheckOptions, Condition, Language } from './shrink.ts';
 import type { Expectation } from '../lib/types.ts';
 
 const usage = 'usage: node tools/reduce.ts <input dir> <expect.json> <ts|python|go> --out <dir> [--build <codegraph.js>] [--max-steps <n>]';
@@ -241,14 +241,33 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
   }
 }
 
+/** The check options for a Python reduction (#221): the input's problems, so a candidate is rejected
+ * only for new ones, and the input itself for py-check.py's deleted-binding rule. Computed at the first
+ * check, after reduce()'s refusals and log; if the input has no baseline (it does not compile), the
+ * precheck reports why. */
+export function pythonOptions(input: string, runWith?: Parameters<typeof pythonBaseline>[1]): () => CheckOptions {
+  let base: string[] | undefined, done = false;
+  return () => {
+    if (!done) {
+      try { base = pythonBaseline(input, runWith); } catch (e) {
+        // Only an input that does not compile is left to the precheck; any other failure is the error.
+        if (!/the input does not compile/.test(e instanceof Error ? e.message : String(e))) throw e;
+      }
+      done = true;
+    }
+    return { pyInput: input, ...(base ? { pyBaseline: base } : {}) };
+  };
+}
+
 export function main(argv: string[], checkWith?: (expect: Expectation, lang: Language, build: string) => Check, print = console.log) {
   try {
     const o = parseArgs(argv);
     if (!fs.statSync(o.input).isDirectory()) throw new Error('input is not a directory');
     const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
     const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
-    const check = checkWith ? checkWith(expect, o.lang, o.build) : (dir: string) => checkCandidate(dir, expect, o.lang, o.build);
     if (!checkWith && !fs.statSync(o.build, { throwIfNoEntry: false })?.isFile()) throw new Error(`no build at ${o.build}`);
+    const opts = o.lang === 'python' ? pythonOptions(o.input) : () => ({});
+    const check = checkWith ? checkWith(expect, o.lang, o.build) : (dir: string) => checkCandidate(dir, expect, o.lang, o.build, undefined, opts());
     const r = reduce(o.input, expect, o.lang, o.out, check, o.maxSteps);
     print(`reduce: ${r.exitCode === 0 ? 'done' : r.exitCode === 1 ? 'step cap' : 'error'} - ${r.detail} (${r.cached} cached)`);
     return r.exitCode;

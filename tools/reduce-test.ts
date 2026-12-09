@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { blocks, ddmin, main, parseArgs, pinnedFiles, reduce } from './reduce.ts';
+import { blocks, ddmin, main, parseArgs, pinnedFiles, pythonOptions, reduce } from './reduce.ts';
 import type { Check } from './reduce.ts';
 import type { Expectation } from '../lib/types.ts';
 
@@ -179,5 +179,19 @@ try {
   const printed: string[] = [];
   assert.equal(main([input, ej, 'ts', '--out', path.join(root, 'cli')], () => check, (l) => printed.push(l)), 0);
   assert.match(printed[0], /^reduce: done - reduced \d+ to \d+ source lines in \d+ steps/);
-  console.log('reduce: ddmin, blocks, pinning, reduction, cap, refusal, errors and CLI passed');
+  // Python options: the baseline is computed at the first check (after reduce's refusals and log), once;
+  // an input with no baseline still gets its precheck, which then reports the input's own error.
+  let compiles = 0;
+  const stub = (r: { ok: boolean; detail: string; problems?: string[] }) => ({ subject: () => { throw new Error('unused'); }, oracle: () => { throw new Error('unused'); }, compile: () => { compiles++; return r; } });
+  const pyIn = path.join(root, 'py-in'); fs.mkdirSync(pyIn); fs.writeFileSync(path.join(pyIn, 'a.py'), 'import gone\n');
+  const withBase = pythonOptions(pyIn, stub({ ok: false, detail: '1 Python problem', problems: ['a.py: gone'] }) as any);
+  assert.equal(compiles, 0, 'nothing runs before the first check');
+  assert.deepEqual(withBase(), { pyInput: pyIn, pyBaseline: ['a.py: gone'] });
+  withBase(); assert.equal(compiles, 1, 'the baseline is computed once');
+  const noBase = pythonOptions(pyIn, stub({ ok: false, detail: 'compiler exited 1: SyntaxError' }) as any);
+  assert.deepEqual(noBase(), { pyInput: pyIn }, 'an input that does not compile has no baseline, and no error is thrown');
+  compiles = 0; noBase(); assert.equal(compiles, 0, 'a failed baseline is not retried');
+  const failing = pythonOptions(pyIn, { ...stub({ ok: true, detail: '' }), compile: () => { throw new Error('compiler: pyright exited 3: bad config'); } } as any);
+  assert.throws(() => failing(), /pyright exited 3/, 'any other baseline failure is the error, not swallowed');
+  console.log('reduce: ddmin, blocks, pinning, reduction, cap, refusal, errors, CLI and Python options passed');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -5,9 +5,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { checkCandidate, confirmRight, executable, goNoPackages, goTestExec, main, oracleEnv, parseArgs, runners as realRunners, symbolChain } from './shrink.ts';
+import * as sandbox from '../lib/sandbox.ts';
+import { checkCandidate, confirmRight, executable, goNoPackages, goTestExec, main, oracleEnv, parseArgs, pythonBaseline, runners as realRunners, symbolChain } from './shrink.ts';
 import type { Oracle, Runners } from './shrink.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
+
 
 const snapshot: Snapshot = {
   schema: 'graph-assay/snapshot@1', subject: { name: 'codegraph' },
@@ -245,6 +247,150 @@ try {
     }
     assert.deepEqual(goFailures, [], 'Go test and tag-excluded files are checked');
   } else console.log('shrink: go not on PATH, Go compile cases skipped');
+  // #221: a Python candidate must compile, and have no name or import problem its input does not
+  // have (tools/py-check.py, then pinned pyright). `base`: the input the baseline comes from ('self':
+  // the candidate's own files); without one every problem rejects, as `shrink --check` with no --against.
+  let hostPy = false; try { hostPy = spawnSync(executable('python3'), ['-c', 'import sys; sys.exit(sys.version_info < (3, 12))']).status === 0; } catch { /* no python3 */ }
+  const lib = { 'lib.py': 'def Option(default=None):\n    return default\n' };
+  const U = (n: string) => new RegExp(`"${n}" is not defined`);
+  const pyCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp; base?: Record<string, string> | 'self' }[] = [
+    { name: 'py-valid', files: { ...lib, 'cli.py': 'from typing import Annotated\nfrom lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 0 },
+    { name: 'py-undefined-annotation', files: { ...lib, 'cli.py': 'from lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 1, detail: /cli\.py: \[reportUndefinedVariable\] "Annotated" is not defined/ },
+    { name: 'py-undefined-in-body', files: { 'a.py': 'def f():\n    return missing()\n' }, code: 1, detail: U('missing') },
+    { name: 'py-class-name-in-method', files: { 'a.py': 'class C:\n    y = 1\n    def m(self):\n        return y\n' }, code: 1, detail: U('y') },
+    { name: 'py-string-annotation-undefined', files: { 'a.py': 'def f(x: "Missing") -> int:\n    return 1\n' }, code: 1, detail: U('Missing') },
+    { name: 'py-top-function-leak', files: { 'a.py': 'def top():\n    leaked = 1\nprint(leaked)\n' }, code: 1, detail: U('leaked') },
+    { name: 'py-top-method', files: { 'a.py': 'class Stack:\n    def __init__(self):\n        self.items = []\n    def top(self, default):\n        return self.items[-1] if self.items else default\n' }, code: 0 },
+    { name: 'py-augassign-module', files: { 'a.py': 'hits += 1\n' }, code: 1, detail: /"hits" is (unbound|not defined)/ },
+    { name: 'py-augassign-local', files: { 'a.py': 'def f(xs):\n    for x in xs:\n        total += x\n    return total\n' }, code: 1, detail: /"total" is/ },
+    { name: 'py-augassign-global', files: { 'a.py': 'def f():\n    global n\n    n += 1\n' }, code: 1, detail: /"n"/ },
+    { name: 'py-global-never-assigned', files: { 'a.py': 'def f():\n    global X\n    return X\n' }, code: 1, detail: /"X"/ },
+    { name: 'py-del-unbound', files: { 'a.py': 'del zz\n' }, code: 1, detail: /"zz"/ },
+    { name: 'py-bindings', files: { 'a.py': 'count = 0\ncount += 1\ndef f(xs):\n    total = 0\n    for x in xs:\n        total += x\n    return total\ndef g():\n    global X\n    X = 1\ndef h():\n    global J\n    import json as J\ndef k():\n    return X, J\nys = [y for x in range(3) if (y := x)]\nprint(y)\n' }, code: 0 },
+    { name: 'py-setter-without-getter', files: { 'a.py': 'class C:\n    @x.setter\n    def x(self, v):\n        pass\n' }, code: 1, detail: /"x" is/ },
+    { name: 'py-class-scope-annotations', files: { 'a.py': 'class Config:\n    class Mode:\n        pass\n    mode: Mode\n    Alias = int\n    def f(self, a: Alias) -> Alias:\n        return a\nclass C:\n    x = int\n    type A = x\n    def g[T](self, a: x) -> x:\n        return a\n' }, code: 0 },
+    { name: 'py-version-guards', files: { 'a.py': 'import sys\nif sys.version_info[0] < 3:\n    text_type = unicode\nif sys.version_info >= (3, 13):\n    E = PythonFinalizationError\ntry:\n    get_ipython\nexcept NameError:\n    pass\nPY2 = sys.version_info[0] == 2\nif PY2:\n    rng = xrange\nt = unicode if sys.version_info < (3,) else str\n' }, base: 'self', code: 0 },
+    { name: 'py-deep-expression', files: { 'a.py': `x = ${Array(1500).fill('"a"').join(' + ')}\n` }, base: 'self', code: 0 },
+    { name: 'py-deep-expression-strict', files: { 'a.py': `x = ${Array(1500).fill('"a"').join(' + ')}\n` }, code: 1 },
+    { name: 'py-implicit-names', files: { 'a.py': 'from os.path import *\nclass C:\n    m = __module__\n    def f(self):\n        return __class__, __name__, __file__, len, join\n' }, code: 0 },
+    { name: 'py-cross-file-deleted-def', files: { 'lib.py': 'X = 1\n', 'cli.py': 'from lib import Option\nprint(Option)\n' }, code: 1, detail: /"Option" is unknown import symbol/ },
+    { name: 'py-cross-file-relative', files: { 'pkg/__init__.py': '', 'pkg/a.py': 'from .b import gone\n', 'pkg/b.py': 'Y = 1\n' }, code: 1, detail: /"gone" is unknown import symbol/ },
+    { name: 'py-cross-file-submodule', files: { 'pkg/__init__.py': '', 'main.py': 'import pkg.missing\n' }, code: 1, detail: /Import "pkg\.missing" could not be resolved/ },
+    { name: 'py-cross-file-valid', files: { 'pkg/__init__.py': 'from .core import run\nfrom . import util\n', 'pkg/core.py': 'def run():\n    return 1\n', 'pkg/util.py': 'from .core import run as r\n', 'pkg/sub/__init__.py': '', 'pkg/sub/leaf.py': 'from ..core import run\n', 'src/app/__init__.py': 'V = 1\n', 'main.py': 'from app import V\nfrom pkg.sub.leaf import run\nimport pkg.util\n' }, code: 0 },
+    { name: 'py-relative-missing-module', files: { 'pkg/__init__.py': '', 'pkg/a.py': 'from .util import thing\nthing()\n' }, code: 1, detail: /Import "\.util" could not be resolved/ },
+    { name: 'py-dotted-missing-module', files: { 'a/__init__.py': '', 'm.py': 'import a.b.c\n' }, code: 1, detail: /Import "a\.b\.c" could not be resolved/ },
+    { name: 'py-input-module-deleted', files: { 'a.py': 'from util import thing\nimport helpers\nthing(helpers)\n' }, base: { 'a.py': 'from util import thing\nimport helpers\nthing(helpers)\n', 'util.py': 'def thing(x):\n    return x\n', 'helpers.py': '' }, code: 1, detail: /Import "util" could not be resolved/ },
+    { name: 'py-external-module', files: { 'a.py': 'from helpers import fmt\nimport pytest\nfmt(pytest)\n' }, base: 'self', code: 0 },
+    { name: 'py-external-module-strict', files: { 'a.py': 'from helpers import fmt\nimport pytest\nfmt(pytest)\n' }, code: 1, detail: /Import "helpers" could not be resolved/ },
+    { name: 'py-module-runtime-submodule', files: { 'pkg/__init__.py': '', 'pkg/packages.py': 'import sys\n', 'a.py': 'from pkg.packages.urllib3 import x\n' }, base: 'self', code: 0 },
+    { name: 'py-star-stdlib-miss', files: { 'a.py': 'from os.path import *\nprint(compute(), join)\n' }, code: 1, detail: U('compute') },
+    { name: 'py-star-candidate-miss', files: { 'pkg/__init__.py': '', 'pkg/models.py': 'X = 1\n_p = 2\n', 'pkg/a.py': 'from .models import *\nprint(X, _p)\n' }, code: 1, detail: U('_p') },
+    { name: 'py-star-valid', files: { 'm.py': '__all__ = ["pub"]\npub = 1\n', 'pkg/__init__.py': 'from .core import *\nprint(core.run)\n', 'pkg/core.py': 'def run():\n    pass\n', 'a.py': 'from m import *\ntry:\n    from _codecs import *\nexcept ImportError:\n    pass\nprint(pub, encode)\n' }, base: 'self', code: 0 },
+    { name: 'py-global-only-export', files: { 'lib.py': 'def set_n(v):\n    global n\n    n = v\n', 'a.py': 'from lib import n\n' }, code: 1, detail: /cannot import 'n': lib\.py binds it only inside a function/ },
+    { name: 'py-read-before-global-function', files: { 'a.py': 'print(X)\ndef f():\n    global X\n    X = 1\n' }, code: 1, detail: /a\.py: 'X' is bound only inside a function/ },
+    { name: 'py-setup-function', files: { 'lib.py': 'def _init():\n    global X\n    X = 1\n_init()\nprint(X)\n', 'a.py': 'from lib import X\n' }, base: 'self', code: 0 },
+    { name: 'py-nonlocal-leak', files: { 'a.py': 'def outer():\n    count = 0\n    def inc():\n        nonlocal count\n        count += 1\n    return inc\ndef other():\n    return count\n' }, code: 1, detail: U('count') },
+    { name: 'py-nonlocal-export', files: { 'lib.py': 'def outer():\n    leaked = 0\n    def inc():\n        nonlocal leaked\n        leaked = 1\n    return inc\n', 'a.py': 'from lib import leaked\n' }, code: 1, detail: /"leaked" is unknown import symbol/ },
+    { name: 'py-global-nonlocal-valid', files: { 'lib.py': 'n = None\ndef set_n(v):\n    global n\n    n = v\n', 'a.py': 'from lib import n\ndef get():\n    return _cache\ndef init():\n    global _cache\n    _cache = {}\ndef outer():\n    count = 0\n    def inc():\n        nonlocal count\n        count += 1\n        return count\n    return inc\n' }, code: 0 },
+    { name: 'py-python2-name', files: { 'a.py': 'def total(f, xs):\n    return reduce(f, xs)\n' }, code: 1, detail: U('reduce') },
+    { name: 'py-python2-name-py3-branch', files: { 'a.py': 'import sys\nif sys.version_info >= (3,):\n    total = reduce(lambda a, b: a + b, [1, 2])\n' }, code: 1, detail: U('reduce') },
+    { name: 'py-too-deep', files: { 'a.py': `x = ${'-'.repeat(200000)}1\n` }, code: 1 },
+    { name: 'py-class-comprehension', files: { 'a.py': 'class C:\n    n = 2\n    ys = [n for _ in range(2)]\n' }, code: 1, detail: U('n') },
+    { name: 'py-class-comprehension-valid', files: { 'a.py': 'm = 1\nclass C:\n    n = 2\n    m = 3\n    ys = [x for x in range(n)]\n    zs = [m + len(x) for x in "ab"]\n' }, code: 0 },
+    { name: 'py-guarded-read-outside', files: { 'lib.py': 'X = 1\n', 'a.py': 'try:\n    from lib import helper\nexcept ImportError:\n    pass\nhelper()\n' }, code: 1, detail: /"helper" is unknown import symbol/ },
+    { name: 'py-global-del', files: { 'a.py': 'def f():\n    global n\n    del n\n' }, code: 1, detail: /"n"/ },
+    { name: 'py-global-comprehension-target', files: { 'a.py': 'def f():\n    global n\n    [n for n in range(3)]\n    return n\n' }, code: 1, detail: /"n"/ },
+    { name: 'py-shadowed-py-compile', files: { 'py_compile.py': 'import sys\nsys.exit(0)\n', 'a.py': 'return 1\n' }, code: 1, detail: /'return' outside function/ },
+    // round 3
+    { name: 'py-own-submodule-deleted', files: { 'pkg/__init__.py': 'from . import models\n', 'main.py': 'import pkg\n' }, base: { 'pkg/__init__.py': 'from . import models\n', 'pkg/models.py': 'X = 1\n', 'main.py': 'import pkg\n' }, code: 1, detail: /cannot import 'models' from its own package/ },
+    { name: 'py-own-submodule-absolute', files: { 'pkg/__init__.py': 'from pkg import models\n', 'main.py': 'import pkg\n' }, code: 1, detail: /cannot import 'models' from its own package/ },
+    { name: 'py-own-submodule-valid', files: { 'pkg/__init__.py': 'from . import models\nx = 1\nfrom . import x\n', 'pkg/models.py': 'X = 1\n', 'main.py': 'import pkg\n' }, code: 0 },
+    { name: 'py-all-undefined', files: { 'a.py': '__all__ = ["gone", "kept"]\nkept = 1\n' }, code: 1, detail: /"gone" is specified in __all__/ },
+    { name: 'py-all-conditional', files: { 'a.py': '__all__ = ["a"]\na = 1\ntry:\n    from os import sep\n    __all__ += ["sep"]\nexcept ImportError:\n    pass\nimport sys\nif sys.platform == "linux":\n    __all__.append("b")\n    b = 2\n' }, code: 0 },
+    { name: 'py-guarded-import-deleted', files: { 'lib.py': 'try:\n    from fast import helper\nexcept ImportError:\n    helper = None\n', 'a.py': 'from lib import helper\n' }, base: { 'lib.py': 'try:\n    from fast import helper\nexcept ImportError:\n    helper = None\n', 'fast.py': 'def helper():\n    pass\n', 'a.py': 'from lib import helper\n' }, code: 1, detail: /Import "fast" could not be resolved/ },
+    { name: 'py-optional-import-flag', files: { 'a.py': 'try:\n    import ujson\n    HAS = True\nexcept ImportError:\n    HAS = False\n' }, base: 'self', code: 0 },
+    { name: 'py-version-branch-deleted', files: { 'a.py': 'import sys\nif sys.version_info[0] >= 3:\n    pass\nelse:\n    text_type = unicode\nprint(text_type)\n' }, base: { 'a.py': 'import sys\nif sys.version_info[0] >= 3:\n    text_type = str\nelse:\n    text_type = unicode\nprint(text_type)\n' }, code: 1, detail: /"text_type" is (unbound|not defined)/ },
+    { name: 'py-branch-binding-deleted', files: { 'a.py': 'import sys\nif sys.argv:\n    loads = 1\nprint(loads)\n' }, base: { 'a.py': 'import sys\nif sys.argv:\n    loads = 1\nelse:\n    loads = 2\nprint(loads)\n' }, code: 1, detail: /"loads" is possibly unbound/ },
+    { name: 'py-stub-and-native-modules', files: { 'pkg/__init__.py': '', 'pkg/_speedups.pyi': 'def f() -> int: ...\n', 'pkg/_c.cpython-312-x86_64-linux-gnu.so': '', 'pkg/a.py': 'from ._speedups import f\nfrom ._c import g\n' }, base: 'self', code: 0 },
+    // Round 4: deletions pyright cannot see, caught by py-check.py's deleted-binding rule (--input).
+    { name: 'py-type-checking-else', files: { 'a.py': 'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from functools import cached_property\n\nclass C:\n    @cached_property\n    def x(self):\n        return 1\n' },
+      base: { 'a.py': 'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from functools import cached_property\nelse:\n    cached_property = property\n\nclass C:\n    @cached_property\n    def x(self):\n        return 1\n' }, code: 1, detail: /'cached_property' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-module-getattr', files: { 'pkg/__init__.py': 'def __getattr__(name):\n    raise AttributeError(name)\n', 'pkg/core.py': 'def run():\n    return 1\n', 'main.py': 'from pkg import run\nprint(run())\n' },
+      base: { 'pkg/__init__.py': 'from .core import run\n\ndef __getattr__(name):\n    raise AttributeError(name)\n', 'pkg/core.py': 'def run():\n    return 1\n', 'main.py': 'from pkg import run\nprint(run())\n' }, code: 1, detail: /'run' is still imported from 'pkg'/ },
+    { name: 'py-class-getattr', files: { 'a.py': 'class C:\n    def __getattr__(self, n):\n        raise AttributeError(n)\nprint(C().y)\n' },
+      base: { 'a.py': 'class C:\n    y = 1\n    def __getattr__(self, n):\n        raise AttributeError(n)\nprint(C().y)\n' }, code: 1, detail: /'y' is still referenced as an attribute or string but a binding of it in C was deleted/ },
+    { name: 'py-stub-beside-module', files: { 'm.py': '', 'm.pyi': 'def foo() -> int: ...\n', 'main.py': 'from m import foo\nprint(foo())\n' },
+      base: { 'm.py': 'def foo():\n    return 1\n', 'm.pyi': 'def foo() -> int: ...\n', 'main.py': 'from m import foo\nprint(foo())\n' }, code: 1, detail: /'foo' is still imported from 'm'/ },
+    { name: 'py-type-ignore-comment', files: { 'lib.py': 'x = 1\n', 'main.py': 'from lib import helper  # type: ignore[attr-defined]\nprint(helper())\n' },
+      base: { 'lib.py': 'def helper():\n    return 1\n', 'main.py': 'from lib import helper  # type: ignore[attr-defined]\nprint(helper())\n' }, code: 1, detail: /'helper' is still imported from 'lib'/ },
+    { name: 'py-pyright-ignore-comment', files: { 'lib.py': 'x = 1\n', 'main.py': 'from lib import helper  # pyright: ignore[reportAttributeAccessIssue]\nprint(helper())\n' },
+      base: { 'lib.py': 'def helper():\n    return 1\n', 'main.py': 'from lib import helper  # pyright: ignore[reportAttributeAccessIssue]\nprint(helper())\n' }, code: 1, detail: /'helper' is still imported from 'lib'/ },
+    { name: 'py-pyright-basic-comment', files: { 'main.py': '# pyright: basic\nimport os\nif os.environ.get("A"):\n    x = 1\nprint(x)\n' },
+      base: { 'main.py': '# pyright: basic\nimport os\nif os.environ.get("A"):\n    x = 1\nelse:\n    x = 2\nprint(x)\n' }, code: 1, detail: /'x' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-version-branch', files: { 'a.py': 'import sys\nif sys.version_info >= (3, 13):\n    deprecated = warnings.deprecated\nelse:\n    deprecated = None\n' },
+      base: { 'a.py': 'import sys\nif sys.version_info >= (3, 13):\n    import warnings\n    deprecated = warnings.deprecated\nelse:\n    deprecated = None\n' }, code: 1, detail: /'warnings' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-unresolved-import-root', files: { 'pyproject.toml': '[tool.pyright]\nextraPaths = ["server"]\n', 'server/helpers.py': '', 'tests/test_attr.py': 'from helpers import check\nprint(check(1))\n' },
+      base: { 'pyproject.toml': '[tool.pyright]\nextraPaths = ["server"]\n', 'server/helpers.py': 'def check(x):\n    return x\n', 'tests/test_attr.py': 'from helpers import check\nprint(check(1))\n' }, code: 1, detail: /'check' is still imported from 'helpers'/ },
+    { name: 'py-deleted-module-still-imported', files: { 'a.py': 'try:\n    import fastlib\nexcept ImportError:\n    fastlib = None\n' },
+      base: { 'a.py': 'try:\n    import fastlib\nexcept ImportError:\n    fastlib = None\n', 'fastlib.py': 'X = 1\n' }, code: 1, detail: /deleted module 'fastlib' is still imported/ },
+    // The rule judges deletions only: an input accepts itself, and a deletion nothing references passes.
+    { name: 'py-unreferenced-deletion', files: { 'a.py': 'import os\nprint(os.sep)\n' }, base: { 'a.py': 'import os\nimport json\nprint(os.sep)\ndef unused():\n    return 1\n' }, code: 0 },
+    // Round 5: a star import in another file, a bare relative import, and a file the check leaves out.
+    { name: 'py-star-import-consumer', files: { 'lib.py': 'x = 1\n', 'main.py': '# type: ignore\nfrom lib import *\nprint(helper())\n' },
+      base: { 'lib.py': 'def helper():\n    return 1\n', 'main.py': '# type: ignore\nfrom lib import *\nprint(helper())\n' }, code: 1, detail: /'helper' is still read through a star import of 'lib'/ },
+    { name: 'py-relative-package-name', files: { 'pkg/__init__.py': 'X = 1\n', 'pkg/a.py': 'from . import VERSION  # type: ignore\nprint(VERSION)\n' },
+      base: { 'pkg/__init__.py': 'X = 1\nVERSION = "1"\n', 'pkg/a.py': 'from . import VERSION  # type: ignore\nprint(VERSION)\n' }, code: 1, detail: /'VERSION' is still imported from 'pkg'/ },
+    { name: 'py-unparsed-unchecked-file', files: { 'a.py': 'print(1)\n', 'node_modules.fixture/gyp/old.py': 'print "py2"\n' }, base: 'self', code: 0 },
+    { name: 'py-same-problem-twice', files: { 'a.py': 'import gone\nimport gone\n' }, base: { 'a.py': 'import gone\n' }, code: 1, detail: /Import "gone" could not be resolved/ },
+    { name: 'py-deleted-method', files: { 'a.py': 'class C:\n    pass\nC().m()\n' }, base: { 'a.py': 'class C:\n    def m(self):\n        pass\nC().m()\n' }, code: 1, detail: /Cannot access attribute "m" for class "C"/ },
+    { name: 'py-deleted-module-attribute', files: { 'lib.py': 'X = 1\n', 'a.py': 'import lib\nlib.func()\n' }, code: 1, detail: /"func" is not a known attribute of module "lib"/ },
+    { name: 'py-own-submodule-kinds', files: { 'pkg/__init__.py': 'from . import _speedups, _c, sub, ns\n', 'pkg/_speedups.pyi': 'def f() -> int: ...\n', 'pkg/_c.cpython-312-x86_64-linux-gnu.so': '', 'pkg/sub/__init__.py': '', 'pkg/ns/m.py': '', 'main.py': 'import pkg\n' }, base: 'self', code: 0 },
+    { name: 'py-own-submodule-kinds-strict', files: { 'pkg/__init__.py': 'from . import sub, ns\n', 'pkg/sub/__init__.py': '', 'pkg/ns/m.py': '', 'main.py': 'import pkg\n' }, code: 0 },
+  ];
+  const isolation = process.env.GRAPH_ASSAY_ISOLATION;
+  const withBackend = <T>(b: string | undefined, fn: () => T): T => {
+    if (b === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = b;
+    sandbox.resetBackend();
+    try { return fn(); } finally {
+      if (isolation === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = isolation;
+      sandbox.resetBackend();
+    }
+  };
+  const write = (dir: string, files: Record<string, string>) => { for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); } return dir; };
+  // P13: the image's interpreter under docker, and the host's with no isolation.
+  const backends = [...(sandbox.backend() === 'docker' || hostPy ? [isolation] : []), ...(sandbox.backend() !== 'none' && hostPy ? ['none'] : [])];
+  const pyFailures: string[] = [];
+  const real = { ...runners, subject: () => clone(snapshot), compile: realRunners.compile };
+  for (const b of backends) {
+    for (const c of pyCases) {
+      const input = write(path.join(root, `${c.name}-${b ?? 'default'}`), c.files);
+      const checked = withBackend(b, () => {
+        const baseDir = c.base && (c.base === 'self' ? input : write(path.join(root, `${c.name}-${b ?? 'default'}-base`), c.base));
+        return checkCandidate(input, expect, 'python', build, real, baseDir ? { pyBaseline: pythonBaseline(baseDir, real), pyInput: baseDir } : {});
+      });
+      if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) pyFailures.push(`${c.name} (${b ?? sandbox.backend()}): expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail.slice(0, 300)}`);
+    }
+  }
+  assert.deepEqual(pyFailures, [], 'Python candidates compile and add no name or import problem');
+  if (!backends.length) console.log('shrink: no Python 3.12+ to run, Python compile cases skipped');
+  else {
+    // An input that does not compile has no baseline; --against is Python only.
+    assert.throws(() => pythonBaseline(write(path.join(root, 'py-base-broken'), { 'a.py': 'return 1\n' }), real), /the input does not compile/);
+    const ej = path.join(root, 'py-expect.json'); fs.writeFileSync(ej, JSON.stringify(expect));
+    const printed: string[] = [];
+    assert.equal(main(['--check', root, ej, 'ts', '--build', build, '--against', root], real, (l) => printed.push(l)), 2);
+    assert.match(printed.join('\n'), /--against applies to Python only/);
+  }
+  // An interpreter py-check.py cannot run on (exit 125) is an execution error, not a rejected candidate.
+  const fakePy = path.join(root, 'fakepy'); fs.mkdirSync(fakePy);
+  fs.writeFileSync(path.join(fakePy, 'python3'), '#!/bin/sh\necho "tools/py-check.py needs Python 3.12 or later"\nexit 125\n'); fs.chmodSync(path.join(fakePy, 'python3'), 0o755);
+  const oldPath = process.env.PATH; process.env.PATH = `${fakePy}${path.delimiter}${oldPath}`;
+  try {
+    const input = path.join(root, 'py-old-interpreter'); fs.mkdirSync(input); fs.writeFileSync(path.join(input, 'a.py'), 'x = 1\n');
+    const checked = withBackend('none', () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }));
+    assert.equal(checked.exitCode, 2, 'an interpreter that cannot run the check is an error');
+    assert.match(checked.conditions.compile.detail, /needs Python 3\.12/);
+  } finally { process.env.PATH = oldPath; }
   // V1: under docker, go test -exec runs inside the image, so the host's `true` path is irrelevant.
   const fakeBin = path.join(root, 'fakebin'); fs.mkdirSync(fakeBin); fs.writeFileSync(path.join(fakeBin, 'true'), ''); fs.chmodSync(path.join(fakeBin, 'true'), 0o755);
   assert.equal(goTestExec('docker', fakeBin), '/usr/bin/true');
