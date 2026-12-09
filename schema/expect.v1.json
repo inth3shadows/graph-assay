@@ -9,9 +9,12 @@
   "properties": {
     "issue": { "type": ["integer", "null"], "description": "upstream issue or PR number" },
     "note": { "type": "string" },
+    "decoy": { "type": "boolean", "description": "a decoy (#186) guards a heuristic-edge PR: exactly one `wrong` edge (the guess it must not make) and no `right` edges. It reads CHANGED, not FIXED, when its target names no node while its caller links a node outside itself by an edge of the same kind (#217)." },
     "wrong": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
     "right": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
   },
+  "if": { "properties": { "decoy": { "const": true } }, "required": ["decoy"] },
+  "then": { "properties": { "wrong": { "minItems": 1, "maxItems": 1 }, "right": { "maxItems": 0 } } },
   "$defs": {
     "edge": {
       "type": "object",

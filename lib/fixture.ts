@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { joinedEdges } from './snapshot.ts';
 import { chainMatch, definedNames, present as hasEdge } from './expect.ts';
 import { placeFixtureInstall } from './fixture-install.ts';
+import type { ExpectEdge, Snapshot, SnapshotNode } from './types.ts';
 
 export { FIXTURE_INSTALL, placeFixtureInstall } from './fixture-install.ts';
 
@@ -65,6 +66,26 @@ export function markerLeaks(snapshot, marker) {
 }
 
 const show = (e) => `${e.from} -${e.kind}-> ${e.to}${e.toLine ? `@${e.toLine}` : ''}`;
+/**
+ * #217: a decoy (#186) names its target as the guarded PR's build names that node. A later build that renames the node
+ * and still links the caller to it matches no `wrong` edge, so the decoy would read FIXED and hide the guess. When no
+ * node matches the target, this returns the caller's edges of the decoy's kind (guessed or not) to nodes outside the
+ * caller's own span; any one makes the decoy CHANGED. A build without the PR's heuristic has neither the node nor such
+ * an edge (pr-3555-decoy on codegraph f72c9d2), so it stays FIXED.
+ */
+function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, defined: (file: string) => Set<string>): string[] {
+  const cut = x.to.indexOf(':'); const toFile = x.to.slice(0, cut); const toName = x.to.slice(cut + 1);
+  if (snapshot.nodes.some((n) => n.file === toFile && chainMatch(n.qname ?? n.name, toName, defined(n.file))
+    && (!x.toLine || n.start === x.toLine))) return [];
+  const byId = new Map<string, SnapshotNode>(snapshot.nodes.map((n) => [n.id, n]));
+  const inside = (t: SnapshotNode, s: SnapshotNode) => t.file === s.file && t.start >= s.start && t.end <= s.end;
+  return snapshot.edges.flatMap((e) => {
+    const s = byId.get(e.src); const t = byId.get(e.dst);
+    if (e.kind !== x.kind || !s || !t || inside(t, s)) return [];
+    if ((x.fromFile && s.file !== x.fromFile) || !chainMatch(s.qname ?? s.name, x.from, defined(s.file))) return [];
+    return [`${s.qname ?? s.name} -${e.kind}${e.provenance ? ' (guessed)' : ''}-> ${t.file}:${t.qname ?? t.name}`];
+  });
+}
 /** Same endpoint/provenance rules for ordinary replay and its canary, with no subject-specific names. */
 export function scoreFixture(snapshot, expect) {
   const have = joinedEdges(snapshot); const defined = definedNames(snapshot);
@@ -87,6 +108,9 @@ export function scoreFixture(snapshot, expect) {
   const absent = [...new Set([...expect.wrong, ...expect.right].filter((x) => !hasCaller(x)).map((x) => x.from))];
   let verdict = wrong.length || (!expect.wrong.length && missing.length) ? 'BROKEN' : guessed.length ? 'GUESSED' : missing.length ? 'CHANGED' : 'FIXED';
   if (verdict === 'FIXED' && absent.length) verdict = 'CHANGED';
-  const detail = verdict === 'CHANGED' && !missing.length ? `caller not in graph: ${absent.join(', ')}` : wrong.length ? wrong.map(show).join('; ') : guessed.length ? `guessed ${guessed.map(show).join('; ')}` : missing.length ? `missing ${missing.map(show).join('; ')}${guessOnly.length ? ` (only guessed: ${guessOnly.map(show).join('; ')})` : ''}` : '';
+  const relinked = verdict === 'FIXED' && expect.decoy ? decoyRelinked(snapshot, expect.wrong[0], defined) : [];
+  if (relinked.length) verdict = 'CHANGED';
+  const detail = relinked.length ? `decoy target not in graph: ${expect.wrong[0].to}; caller links ${relinked.join('; ')}`
+    : verdict === 'CHANGED' && !missing.length ? `caller not in graph: ${absent.join(', ')}` : wrong.length ? wrong.map(show).join('; ') : guessed.length ? `guessed ${guessed.map(show).join('; ')}` : missing.length ? `missing ${missing.map(show).join('; ')}${guessOnly.length ? ` (only guessed: ${guessOnly.map(show).join('; ')})` : ''}` : '';
   return { verdict, detail, guessOnly: guessOnly.map(show) };
 }

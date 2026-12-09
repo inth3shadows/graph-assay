@@ -14,6 +14,13 @@ All notable changes to this project are recorded here. The format follows
   repeated candidates come from a cache; a step cap (default 200) bounds the run, and every step is logged to `steps.jsonl`.
 
 ### Fixed
+- **A decoy fixture whose target was renamed no longer reads FIXED** (#217, SPEC v8.3, a minor step that moves no
+  number): `pr-3555-decoy` names its target as colbymchenry/codegraph#3555 names the prop node today, so a later push
+  that renamed the node and still linked `pageLabel` to it matched no `wrong` edge and read FIXED, hiding the guess the
+  decoy exists to catch. A decoy now reads CHANGED when no node matches its target while its caller links a node
+  outside itself by the decoy's edge kind; a build without the heuristic stays FIXED (measured on codegraph f72c9d2 and
+  60b0d7a9). Decoys are marked with `"decoy": true` in `expect.json` (new optional field in `schema/expect.v1.json`,
+  checked: one `wrong` edge, no `right` edges). Known limit: a relink by another edge kind is not caught.
 - **Fixture interestingness check: JavaScript must parse** (`tools/shrink.ts --check`, #208 A8 (b)): a syntax or early
   error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
   project type-checked JS. Every `.js`/`.jsx`/`.mjs`/`.cjs` file is now parsed by one pinned parser, acorn 8.19.0 with
