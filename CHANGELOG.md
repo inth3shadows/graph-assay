@@ -21,7 +21,10 @@ All notable changes to this project are recorded here. The format follows
   (new exact-pinned dev dependency, MIT) for undefined, unbound and possibly unbound names, unresolved imports, names a
   module does not define and `__all__` entries, with Python 3.12 and an empty environment. A candidate fails only on a
   problem the fixture it was reduced from does not have: `tools/reduce.ts` computes that baseline from its input, and
-  `shrink --check` takes `--against <input dir>` (without it every problem fails). Of the 41 tracked Python fixtures
+  `shrink --check` takes `--against <input dir>` (without it every problem fails). Given the input, py-check.py also
+  rejects a deleted binding the candidate still reads, imports or names, which covers what pyright does not check
+  (an unreachable `TYPE_CHECKING` or version branch, ignore comments, a stub beside its module, a `__getattr__`, an
+  import it cannot resolve). Python 3.12 or later is required. Of the 41 tracked Python fixtures
   40 have no problem; issue-3470 imports through its own pyright `extraPaths`. py-check.py runs by path with `-I`, so a
   candidate's own `py_compile.py` can no longer replace the stdlib module (`python -m py_compile` searched the
   candidate dir first).

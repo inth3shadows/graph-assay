@@ -21,9 +21,10 @@ export type Language = 'ts' | 'python' | 'go';
 /** problems: for Python, every diagnostic the check found, valid or not (the baseline a reduction compares against). */
 export type Condition = { ok: boolean; detail: string; error?: boolean; problems?: string[] };
 export type Oracle = { index: any; forward: { sites: any[] }; missing: { sites: any[] } };
-/** pyBaseline: the Python problems of the input a candidate was reduced from (pythonBaseline); a
- * candidate is rejected only for problems beyond these. Without it, every problem rejects. */
-export type CheckOptions = { pyBaseline?: string[] };
+/** For Python, the input a candidate was reduced from. pyBaseline: its problems (pythonBaseline); a
+ * candidate is rejected only for problems beyond these, and without it every problem rejects.
+ * pyInput: its directory, so py-check.py can reject a deleted binding the candidate still uses. */
+export type CheckOptions = { pyBaseline?: string[]; pyInput?: string };
 export type Runners = {
   subject: (dir: string, build: string) => Snapshot;
   oracle: (dir: string, lang: Language, build: string, work: string) => Oracle;
@@ -298,7 +299,10 @@ export const runners: Runners = {
       // name and import diagnostics. py_compile alone checked syntax only, so a deleted import whose
       // name was still read passed (#221). py-check.py runs by path with -I, so no candidate module can
       // shadow the stdlib. Problems are keyed without line numbers, so code moving up does not count.
-      steps.push({ argv: [cmd, '-I', path.join(qa, 'tools/py-check.py'), '.', ...sources.map((f) => `./${f}`)], cwd: dir,
+      // The input is copied as the candidate is, into the work dir the sandbox can read.
+      const input = opts.pyInput ? path.join(work, 'input') : undefined;
+      if (input) copyFixture(opts.pyInput!, input);
+      steps.push({ argv: [cmd, '-I', path.join(qa, 'tools/py-check.py'), ...(input ? ['--input', input] : []), '.', ...sources.map((f) => `./${f}`)], cwd: dir,
         problems: (out) => out.split('\n').filter(Boolean).map((l) => l.replace(/^\.\//, '').replace(/^(.*?):\d+: /, '$1: ')) });
       steps.push(pyright(dir, work, files.filter((f) => /\.pyi?$/.test(f)).length));
     }
@@ -421,7 +425,7 @@ export function main(argv: string[], runWith: Runners = runners, print = console
     const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
     const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
     if (o.against && o.lang !== 'python') throw new Error('--against applies to Python only');
-    const result = checkCandidate(o.dir, expect, o.lang, o.build, runWith, o.against ? { pyBaseline: pythonBaseline(o.against, runWith) } : {});
+    const result = checkCandidate(o.dir, expect, o.lang, o.build, runWith, o.against ? { pyBaseline: pythonBaseline(o.against, runWith), pyInput: o.against } : {});
     if (o.json) fs.writeFileSync(o.json, `${JSON.stringify(result, null, 2)}\n`);
     for (const [name, c] of Object.entries(result.conditions)) print(`${name}: ${c.ok ? 'ok' : c.error ? 'error' : 'not interesting'} - ${c.detail.replace(/\s+/g, ' ')}`);
     return result.exitCode;

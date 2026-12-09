@@ -40,7 +40,8 @@ the tool changed recently, and run the compiler comparison on it.
    candidate you have reduced by hand; `--build <codegraph.js>` selects a build and `--json <file>`
    records the conditions and wall time. For Python, `--against <input dir>` names the fixture the
    candidate came from: the candidate then fails only on a name or import problem the input does not
-   have (without it, every problem fails, including a third-party import that is not installed).
+   have, or on a name it still uses whose binding was deleted (without it, every problem fails,
+   including a third-party import that is not installed).
    `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the shrinking:
    it removes files, then top-level blocks, then lines, keeping each removal the check still accepts,
    and writes the result (exactly the tree the check last accepted), the expectation it was checked

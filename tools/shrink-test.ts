@@ -10,7 +10,6 @@ import { checkCandidate, confirmRight, executable, goNoPackages, goTestExec, mai
 import type { Oracle, Runners } from './shrink.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
 
-const qa = path.resolve(import.meta.dirname, '..');
 
 const snapshot: Snapshot = {
   schema: 'graph-assay/snapshot@1', subject: { name: 'codegraph' },
@@ -251,7 +250,7 @@ try {
   // #221: a Python candidate must compile, and have no name or import problem its input does not
   // have (tools/py-check.py, then pinned pyright). `base`: the input the baseline comes from ('self':
   // the candidate's own files); without one every problem rejects, as `shrink --check` with no --against.
-  let hostPy = false; try { hostPy = spawnSync(executable('python3'), ['-c', 'import sys; sys.exit(sys.version_info < (3, 10))']).status === 0; } catch { /* no python3 */ }
+  let hostPy = false; try { hostPy = spawnSync(executable('python3'), ['-c', 'import sys; sys.exit(sys.version_info < (3, 12))']).status === 0; } catch { /* no python3 */ }
   const lib = { 'lib.py': 'def Option(default=None):\n    return default\n' };
   const U = (n: string) => new RegExp(`"${n}" is not defined`);
   const pyCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp; base?: Record<string, string> | 'self' }[] = [
@@ -313,6 +312,29 @@ try {
     { name: 'py-version-branch-deleted', files: { 'a.py': 'import sys\nif sys.version_info[0] >= 3:\n    pass\nelse:\n    text_type = unicode\nprint(text_type)\n' }, base: { 'a.py': 'import sys\nif sys.version_info[0] >= 3:\n    text_type = str\nelse:\n    text_type = unicode\nprint(text_type)\n' }, code: 1, detail: /"text_type" is (unbound|not defined)/ },
     { name: 'py-branch-binding-deleted', files: { 'a.py': 'import sys\nif sys.argv:\n    loads = 1\nprint(loads)\n' }, base: { 'a.py': 'import sys\nif sys.argv:\n    loads = 1\nelse:\n    loads = 2\nprint(loads)\n' }, code: 1, detail: /"loads" is possibly unbound/ },
     { name: 'py-stub-and-native-modules', files: { 'pkg/__init__.py': '', 'pkg/_speedups.pyi': 'def f() -> int: ...\n', 'pkg/_c.cpython-312-x86_64-linux-gnu.so': '', 'pkg/a.py': 'from ._speedups import f\nfrom ._c import g\n' }, base: 'self', code: 0 },
+    // Round 4: deletions pyright cannot see, caught by py-check.py's deleted-binding rule (--input).
+    { name: 'py-type-checking-else', files: { 'a.py': 'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from functools import cached_property\n\nclass C:\n    @cached_property\n    def x(self):\n        return 1\n' },
+      base: { 'a.py': 'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from functools import cached_property\nelse:\n    cached_property = property\n\nclass C:\n    @cached_property\n    def x(self):\n        return 1\n' }, code: 1, detail: /'cached_property' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-module-getattr', files: { 'pkg/__init__.py': 'def __getattr__(name):\n    raise AttributeError(name)\n', 'pkg/core.py': 'def run():\n    return 1\n', 'main.py': 'from pkg import run\nprint(run())\n' },
+      base: { 'pkg/__init__.py': 'from .core import run\n\ndef __getattr__(name):\n    raise AttributeError(name)\n', 'pkg/core.py': 'def run():\n    return 1\n', 'main.py': 'from pkg import run\nprint(run())\n' }, code: 1, detail: /'run' is still imported from 'pkg'/ },
+    { name: 'py-class-getattr', files: { 'a.py': 'class C:\n    def __getattr__(self, n):\n        raise AttributeError(n)\nprint(C().y)\n' },
+      base: { 'a.py': 'class C:\n    y = 1\n    def __getattr__(self, n):\n        raise AttributeError(n)\nprint(C().y)\n' }, code: 1, detail: /'y' is still referenced as an attribute or string but a binding of it in C was deleted/ },
+    { name: 'py-stub-beside-module', files: { 'm.py': '', 'm.pyi': 'def foo() -> int: ...\n', 'main.py': 'from m import foo\nprint(foo())\n' },
+      base: { 'm.py': 'def foo():\n    return 1\n', 'm.pyi': 'def foo() -> int: ...\n', 'main.py': 'from m import foo\nprint(foo())\n' }, code: 1, detail: /'foo' is still imported from 'm'/ },
+    { name: 'py-type-ignore-comment', files: { 'lib.py': 'x = 1\n', 'main.py': 'from lib import helper  # type: ignore[attr-defined]\nprint(helper())\n' },
+      base: { 'lib.py': 'def helper():\n    return 1\n', 'main.py': 'from lib import helper  # type: ignore[attr-defined]\nprint(helper())\n' }, code: 1, detail: /'helper' is still imported from 'lib'/ },
+    { name: 'py-pyright-ignore-comment', files: { 'lib.py': 'x = 1\n', 'main.py': 'from lib import helper  # pyright: ignore[reportAttributeAccessIssue]\nprint(helper())\n' },
+      base: { 'lib.py': 'def helper():\n    return 1\n', 'main.py': 'from lib import helper  # pyright: ignore[reportAttributeAccessIssue]\nprint(helper())\n' }, code: 1, detail: /'helper' is still imported from 'lib'/ },
+    { name: 'py-pyright-basic-comment', files: { 'main.py': '# pyright: basic\nimport os\nif os.environ.get("A"):\n    x = 1\nprint(x)\n' },
+      base: { 'main.py': '# pyright: basic\nimport os\nif os.environ.get("A"):\n    x = 1\nelse:\n    x = 2\nprint(x)\n' }, code: 1, detail: /'x' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-version-branch', files: { 'a.py': 'import sys\nif sys.version_info >= (3, 13):\n    deprecated = warnings.deprecated\nelse:\n    deprecated = None\n' },
+      base: { 'a.py': 'import sys\nif sys.version_info >= (3, 13):\n    import warnings\n    deprecated = warnings.deprecated\nelse:\n    deprecated = None\n' }, code: 1, detail: /'warnings' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-unresolved-import-root', files: { 'pyproject.toml': '[tool.pyright]\nextraPaths = ["server"]\n', 'server/helpers.py': '', 'tests/test_attr.py': 'from helpers import check\nprint(check(1))\n' },
+      base: { 'pyproject.toml': '[tool.pyright]\nextraPaths = ["server"]\n', 'server/helpers.py': 'def check(x):\n    return x\n', 'tests/test_attr.py': 'from helpers import check\nprint(check(1))\n' }, code: 1, detail: /'check' is still imported from 'helpers'/ },
+    { name: 'py-deleted-module-still-imported', files: { 'a.py': 'try:\n    import fastlib\nexcept ImportError:\n    fastlib = None\n' },
+      base: { 'a.py': 'try:\n    import fastlib\nexcept ImportError:\n    fastlib = None\n', 'fastlib.py': 'X = 1\n' }, code: 1, detail: /deleted module 'fastlib' is still imported/ },
+    // The rule judges deletions only: an input accepts itself, and a deletion nothing references passes.
+    { name: 'py-unreferenced-deletion', files: { 'a.py': 'import os\nprint(os.sep)\n' }, base: { 'a.py': 'import os\nimport json\nprint(os.sep)\ndef unused():\n    return 1\n' }, code: 0 },
     { name: 'py-same-problem-twice', files: { 'a.py': 'import gone\nimport gone\n' }, base: { 'a.py': 'import gone\n' }, code: 1, detail: /Import "gone" could not be resolved/ },
     { name: 'py-deleted-method', files: { 'a.py': 'class C:\n    pass\nC().m()\n' }, base: { 'a.py': 'class C:\n    def m(self):\n        pass\nC().m()\n' }, code: 1, detail: /Cannot access attribute "m" for class "C"/ },
     { name: 'py-deleted-module-attribute', files: { 'lib.py': 'X = 1\n', 'a.py': 'import lib\nlib.func()\n' }, code: 1, detail: /"func" is not a known attribute of module "lib"/ },
@@ -337,14 +359,14 @@ try {
     for (const c of pyCases) {
       const input = write(path.join(root, `${c.name}-${b ?? 'default'}`), c.files);
       const checked = withBackend(b, () => {
-        const base = c.base && pythonBaseline(c.base === 'self' ? input : write(path.join(root, `${c.name}-${b ?? 'default'}-base`), c.base), real);
-        return checkCandidate(input, expect, 'python', build, real, base ? { pyBaseline: base } : {});
+        const baseDir = c.base && (c.base === 'self' ? input : write(path.join(root, `${c.name}-${b ?? 'default'}-base`), c.base));
+        return checkCandidate(input, expect, 'python', build, real, baseDir ? { pyBaseline: pythonBaseline(baseDir, real), pyInput: baseDir } : {});
       });
       if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) pyFailures.push(`${c.name} (${b ?? sandbox.backend()}): expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail.slice(0, 300)}`);
     }
   }
   assert.deepEqual(pyFailures, [], 'Python candidates compile and add no name or import problem');
-  if (!backends.length) console.log('shrink: no Python 3.10+ to run, Python compile cases skipped');
+  if (!backends.length) console.log('shrink: no Python 3.12+ to run, Python compile cases skipped');
   else {
     // An input that does not compile has no baseline; --against is Python only.
     assert.throws(() => pythonBaseline(write(path.join(root, 'py-base-broken'), { 'a.py': 'return 1\n' }), real), /the input does not compile/);
@@ -355,13 +377,13 @@ try {
   }
   // An interpreter py-check.py cannot run on (exit 125) is an execution error, not a rejected candidate.
   const fakePy = path.join(root, 'fakepy'); fs.mkdirSync(fakePy);
-  fs.writeFileSync(path.join(fakePy, 'python3'), '#!/bin/sh\necho "tools/py-check.py needs Python 3.10 or later"\nexit 125\n'); fs.chmodSync(path.join(fakePy, 'python3'), 0o755);
+  fs.writeFileSync(path.join(fakePy, 'python3'), '#!/bin/sh\necho "tools/py-check.py needs Python 3.12 or later"\nexit 125\n'); fs.chmodSync(path.join(fakePy, 'python3'), 0o755);
   const oldPath = process.env.PATH; process.env.PATH = `${fakePy}${path.delimiter}${oldPath}`;
   try {
     const input = path.join(root, 'py-old-interpreter'); fs.mkdirSync(input); fs.writeFileSync(path.join(input, 'a.py'), 'x = 1\n');
     const checked = withBackend('none', () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }));
     assert.equal(checked.exitCode, 2, 'an interpreter that cannot run the check is an error');
-    assert.match(checked.conditions.compile.detail, /needs Python 3\.10/);
+    assert.match(checked.conditions.compile.detail, /needs Python 3\.12/);
   } finally { process.env.PATH = oldPath; }
   // V1: under docker, go test -exec runs inside the image, so the host's `true` path is irrelevant.
   const fakeBin = path.join(root, 'fakebin'); fs.mkdirSync(fakeBin); fs.writeFileSync(path.join(fakeBin, 'true'), ''); fs.chmodSync(path.join(fakeBin, 'true'), 0o755);

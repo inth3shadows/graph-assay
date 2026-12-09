@@ -1,6 +1,6 @@
 """Compile Python candidate files and report what pyright does not (tools/shrink.ts --check, #221).
 
-usage: python -I tools/py-check.py <candidate dir> <file>...
+usage: python -I tools/py-check.py [--input <input dir>] <candidate dir> <file>...
 Exit 1 with `<file>:<line>: <error>` lines when a file does not compile: compile(), the call py_compile
 makes. It runs here, by path with -I, rather than as `python -m py_compile`: -m puts the current
 directory first on sys.path, where a candidate's own py_compile.py replaced the stdlib module.
@@ -12,14 +12,19 @@ pyright (the rest of the check) accepts although the import fails at run time:
 - `from . import x` in a package's __init__.py (or the same import by the package's absolute name)
   when x is neither a submodule (a .py, .pyi or native module, or a directory) nor bound otherwise:
   pyright takes the import itself as binding x.
+With --input (the fixture the candidate was reduced from), also one line per binding the reduction
+deleted that the candidate still references (deleted_bindings): the reducer only deletes, so a name
+whose binding went away but is still read, imported or named is broken whatever pyright can see
+(an unreachable `else:`, an ignore comment, a stub beside the module, a `__getattr__`).
 tools/shrink.ts rejects a candidate only for problems its input did not have, so a pattern that is
 valid in the input (a module that calls its own init function) does not block a reduction.
-Exit 125 on an internal error or a Python before 3.10, which tools/shrink.ts reports as an
+Exit 125 on an internal error or a Python before 3.12 (the version pyright checks), which tools/shrink.ts reports as an
 execution error.
 """
 import ast
 import os
 import sys
+from collections import Counter
 
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
@@ -165,7 +170,155 @@ def problems(root, files, trees):
     return out
 
 
+class Scan(ast.NodeVisitor):
+    """One file's bindings and references. binds: Counter of (scope, name), where scope is the tuple
+    of enclosing def/class names, () for the module and ('.attr',) for attribute stores; loads: (scope,
+    name) reads; attrs/strings: attribute names read and identifier strings; imported: (module, name)
+    of `from module import name`; stars: star imports; modrefs: module names imports mention."""
+
+    def __init__(self):
+        self.scope, self.kinds, self.glob = (), {(): 'module'}, {}
+        self.binds, self.stars = Counter(), Counter()
+        self.loads, self.imported = [], []
+        self.attrs, self.strings, self.modrefs = set(), set(), set()
+
+    def bind(self, name):
+        self.binds[((), name) if name in self.glob.get(self.scope, ()) else (self.scope, name)] += 1
+
+    def enter(self, node, kind):
+        self.bind(node.name)
+        for d in node.decorator_list:
+            self.visit(d)
+        outer = self.scope
+        self.scope = outer + (node.name,)
+        self.kinds[self.scope] = kind
+        for c in ast.iter_child_nodes(node):
+            if c not in node.decorator_list:
+                self.visit(c)
+        self.scope = outer
+
+    def visit_FunctionDef(self, n):
+        self.enter(n, 'function')
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, n):
+        self.enter(n, 'class')
+
+    def visit_Global(self, n):
+        self.glob.setdefault(self.scope, set()).update(n.names)
+
+    def visit_arg(self, n):
+        self.bind(n.arg)
+        self.generic_visit(n)
+
+    def visit_Name(self, n):
+        if isinstance(n.ctx, ast.Load):
+            self.loads.append((self.scope, n.id))
+        else:
+            self.bind(n.id)
+
+    def visit_Attribute(self, n):
+        if isinstance(n.ctx, ast.Store):
+            self.binds[(('.attr',), n.attr)] += 1
+        else:
+            self.attrs.add(n.attr)
+        self.generic_visit(n)
+
+    def visit_Import(self, n):
+        for a in n.names:
+            self.bind(a.asname or a.name.split('.')[0])
+            self.modrefs.update(a.name.split('.'))
+
+    def visit_ImportFrom(self, n):
+        self.modrefs.update((n.module or '').split('.'))
+        for a in n.names:
+            if a.name == '*':
+                self.stars[(n.module, n.level)] += 1
+            else:
+                self.bind(a.asname or a.name)
+                self.imported.append(((n.module or '').split('.')[-1], a.name))
+                self.modrefs.add(a.name)
+
+    def visit_ExceptHandler(self, n):
+        if n.name:
+            self.bind(n.name)
+        self.generic_visit(n)
+
+    def visit_MatchAs(self, n):
+        if n.name:
+            self.bind(n.name)
+        self.generic_visit(n)
+
+    visit_MatchStar = visit_MatchAs
+
+    def visit_Constant(self, n):
+        if isinstance(n.value, str) and n.value.isidentifier():
+            self.strings.add(n.value)
+
+
+def scan_dir(d):
+    """Scan of every .py file under d, by path relative to d (what copyFixture copied)."""
+    out = {}
+    for top, dirs, names in os.walk(d):
+        dirs[:] = [x for x in dirs if x != '__pycache__']
+        for name in names:
+            if name.endswith('.py'):
+                path = os.path.join(top, name)
+                with open(path, 'rb') as fh:
+                    scan = Scan()
+                    scan.visit(ast.parse(fh.read(), filename=path))
+                out[os.path.relpath(path, d)] = scan
+    return out
+
+
+def module_name(rel):
+    parts = rel[:-3].split(os.sep)
+    return parts[-2] if parts[-1] == '__init__' and len(parts) > 1 else parts[-1]
+
+
+def deleted_bindings(input_root, root):
+    """A binding the input has and the candidate lost, where the candidate still references the name:
+    a read in that scope or a nested one; for module and class names also an import of it, an
+    attribute of that name or an identical string (for class names only when nothing else binds it);
+    a module file still imported; and any deleted star import or special-name binding."""
+    a, b = scan_dir(input_root), scan_dir(root)
+    out = []
+    exported = lambda s, sc: sc == ('.attr',) or s.kinds.get(sc) in ('module', 'class')
+    still = {n for s in b.values() for (sc, n), c in s.binds.items() if c and exported(s, sc)}
+    attrs = set().union(*(s.attrs | s.strings for s in b.values()))
+    modrefs = set().union(*(s.modrefs for s in b.values()))
+    live = {module_name(f) for f in b}
+    for f, sa in sorted(a.items()):
+        sb = b.get(f)
+        if sb is None:
+            if module_name(f) in modrefs and module_name(f) not in live:
+                out.append(f'{f}: deleted module {module_name(f)!r} is still imported')
+            sb = Scan()
+        elif any(sb.stars[k] < c for k, c in sa.stars.items()):
+            out.append(f'{f}: a star import was deleted')
+        for (sc, n), c in sorted(sa.binds.items()):
+            if sb.binds[(sc, n)] >= c:
+                continue
+            where = '.'.join(sc) or 'the module'
+            if n.startswith('__') and n.endswith('__') and exported(sa, sc) and n not in ('__init__', '__repr__', '__str__'):
+                out.append(f'{f}: a binding of {n!r} in {where} was deleted')
+                continue
+            if any(m == n and ls[:len(sc)] == sc for ls, m in sb.loads):
+                out.append(f'{f}: {n!r} is still read but a binding of it in {where} was deleted')
+            if not exported(sa, sc):
+                continue
+            if sc == () and any(mod == module_name(f) and nm == n for s in b.values() for mod, nm in s.imported):
+                out.append(f'{f}: {n!r} is still imported from {module_name(f)!r} but a binding of it was deleted')
+            elif n in attrs and (sc == () or n not in still):
+                out.append(f'{f}: {n!r} is still referenced as an attribute or string but a binding of it in {where} was deleted')
+    return sorted(set(out))
+
+
 def main(argv):
+    input_root = None
+    if argv[:1] == ['--input']:
+        input_root, argv = os.path.abspath(argv[1]), argv[2:]
     root, files = os.path.abspath(argv[0]), argv[1:]
     errors, trees, kept = [], [], []
     for f in files:
@@ -183,15 +336,15 @@ def main(argv):
     if errors:
         print('\n'.join(errors))
         return 1
-    found = problems(root, kept, trees)
+    found = problems(root, kept, trees) + (deleted_bindings(input_root, root) if input_root else [])
     if found:
         print('\n'.join(found))
     return 0
 
 
 if __name__ == '__main__':
-    if sys.version_info < (3, 10):
-        print('tools/py-check.py needs Python 3.10 or later')
+    if sys.version_info < (3, 12):
+        print('tools/py-check.py needs Python 3.12 or later')
         sys.exit(125)
     sys.setrecursionlimit(100_000)  # ast walks are iterative; this covers ast.parse on deep but valid source
     try:
