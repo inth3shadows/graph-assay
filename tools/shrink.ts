@@ -16,12 +16,14 @@ import * as sandbox from '../lib/sandbox.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
 
 const qa = path.resolve(import.meta.dirname, '..');
-const usage = 'usage: node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go> [--build <codegraph.js>] [--json <file>]';
+const usage = 'usage: node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go> [--build <codegraph.js>] [--json <file>] [--against <input dir>]';
 export type Language = 'ts' | 'python' | 'go';
-export type Condition = { ok: boolean; detail: string; error?: boolean };
+/** problems: for Python, every diagnostic the check found, valid or not (the baseline a reduction compares against). */
+export type Condition = { ok: boolean; detail: string; error?: boolean; problems?: string[] };
 export type Oracle = { index: any; forward: { sites: any[] }; missing: { sites: any[] } };
-/** pyModules: the top-level Python modules of the input a candidate was reduced from (tools/reduce.ts). */
-export type CheckOptions = { pyModules?: string[] };
+/** pyBaseline: the Python problems of the input a candidate was reduced from (pythonBaseline); a
+ * candidate is rejected only for problems beyond these. Without it, every problem rejects. */
+export type CheckOptions = { pyBaseline?: string[] };
 export type Runners = {
   subject: (dir: string, build: string) => Snapshot;
   oracle: (dir: string, lang: Language, build: string, work: string) => Oracle;
@@ -36,10 +38,10 @@ export function parseArgs(argv: string[]) {
     if (!value || value.startsWith('--')) throw new Error(`${key} needs a value; ${usage}`);
     args.splice(i, 2); return path.resolve(value);
   };
-  const build = opt('--build') ?? config.codegraphBuild; const json = opt('--json');
+  const build = opt('--build') ?? config.codegraphBuild; const json = opt('--json'); const against = opt('--against');
   if (args.length !== 4 || args[0] !== '--check' || args.slice(1).some((a) => a.startsWith('--'))
     || !['ts', 'python', 'go'].includes(args[3])) throw new Error(usage);
-  return { dir: path.resolve(args[1]), expect: path.resolve(args[2]), lang: args[3] as Language, build: path.resolve(build), json };
+  return { dir: path.resolve(args[1]), expect: path.resolve(args[2]), lang: args[3] as Language, build: path.resolve(build), json, against };
 }
 
 /** The chain after the final namespace descriptor. TS uses a file namespace, Python a module,
@@ -230,7 +232,10 @@ export const runners: Runners = {
       && fs.statSync(path.join(dir, f)).isFile());
     // Each step is an argv and the directory it runs in; the first failing step rejects.
     // `pass` marks a nonzero exit that is still a pass (go test with no packages to test).
-    let cmd: string; let scriptFiles: string[] = []; const steps: { argv: string[]; cwd: string; pass?: (out: string) => boolean }[] = [];
+    // `problems` parses a step's stdout into problem keys when it exits with a status in `exits`
+    // (default [0]); with `exits` set, any other status is an execution error, not a rejection.
+    let cmd: string; let scriptFiles: string[] = [];
+    const steps: { argv: string[]; cwd: string; pass?: (out: string) => boolean; problems?: (out: string) => string[]; exits?: number[] }[] = [];
     if (lang === 'ts') {
       cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
       if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
@@ -289,12 +294,13 @@ export const runners: Runners = {
       cmd = sandbox.backend() === 'docker' ? sandbox.IMAGE_PYTHON : executable('python3');
       const sources = files.filter((f) => f.endsWith('.py'));
       if (!sources.length) throw new Error('candidate has no Python sources');
-      // compile() plus pyflakes' undefined names and a cross-file import check: py_compile alone checked
-      // syntax only, so a deleted import whose name was still read passed (#221). Run by script path
-      // with -I, the candidate dir is never on sys.path, so no candidate module can shadow the stdlib.
-      // --known: an import of one of the input's modules that the candidate no longer has is reported.
-      const known = opts.pyModules ? ['--known', opts.pyModules.join(',')] : [];
-      steps.push({ argv: [cmd, '-I', path.join(qa, 'tools/py-names.py'), ...known, '.', ...sources.map((f) => `./${f}`)], cwd: dir });
+      // compile() plus two import-time failures pyright accepts (tools/py-check.py), then pyright's
+      // name and import diagnostics. py_compile alone checked syntax only, so a deleted import whose
+      // name was still read passed (#221). py-check.py runs by path with -I, so no candidate module can
+      // shadow the stdlib. Problems are keyed without line numbers, so code moving up does not count.
+      steps.push({ argv: [cmd, '-I', path.join(qa, 'tools/py-check.py'), '.', ...sources.map((f) => `./${f}`)], cwd: dir,
+        problems: (out) => out.split('\n').filter(Boolean).map((l) => l.replace(/^\.\//, '').replace(/^(.*?):\d+: /, '$1: ')) });
+      steps.push(pyright(dir, work, files.filter((f) => /\.pyi?$/.test(f)).length));
     }
     const home = path.join(work, 'compile-home'); fs.mkdirSync(home);
     // Compilation can load config/plugins (Go/cgo in particular), so use the existing subject
@@ -302,9 +308,12 @@ export const runners: Runners = {
     const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TMPDIR: work,
       GOCACHE: path.join(work, 'gocache'), GOMODCACHE: path.join(work, 'gomod'), GOWORK: 'off', GOFLAGS: '',
       GOTOOLCHAIN: 'local', GOPROXY: 'off', GOSUMDB: 'off', PYTHONPYCACHEPREFIX: path.join(work, 'pycache') };
-    const toolchain = path.dirname(path.dirname(fs.realpathSync(cmd)));
-    // System runtimes come from the image itself: never mount /usr over its own toolchain.
-    const ro = [qa, ...(['/usr', '/usr/local', '/'].includes(toolchain) ? [] : [toolchain])];
+    // System runtimes come from the image itself: never mount /usr over its own toolchain. The image's
+    // Python is not a host path; pyright runs on the host's node.
+    const toolchains = new Set(steps.map((s) => s.argv[0]).filter((c) => c !== sandbox.IMAGE_PYTHON)
+      .map((c) => path.dirname(path.dirname(fs.realpathSync(c)))).filter((t) => !['/usr', '/usr/local', '/'].includes(t)));
+    const ro = [qa, ...toolchains];
+    const found: string[] = [];
     for (const [i, { argv, cwd }] of steps.entries()) {
       const r = sandbox.run(argv, { cwd, env, timeoutMs: 600_000, rw: [work], ro });
       if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
@@ -312,14 +321,66 @@ export const runners: Runners = {
       const where = path.relative(dir, cwd);
       const step = i ? ` (${path.basename(argv[0])} ${argv[1]}${where ? ` in ${where}` : ''})` : '';
       if (r.status && steps[i].pass?.(r.stdout + r.stderr)) continue;
+      const { problems, exits } = steps[i];
+      if (problems && (exits ?? [0]).includes(r.status)) {
+        try { found.push(...problems(r.stdout)); } catch (e) { throw new Error(`compiler: ${path.basename(argv[1])}: ${e.message}`); }
+        continue;
+      }
+      if (exits) throw new Error(`compiler: ${path.basename(argv[1])} exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}`);
       if (r.status) return { ok: false, detail: `compiler exited ${r.status}${step}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
     }
     // The oracle indexes JS too, so every JS file must parse as JavaScript (#208 A8 (b)).
     const jsErrors = scriptFiles.flatMap((f) => { const e = jsSyntaxError(f, fs.readFileSync(path.join(dir, f), 'utf8')); return e ? [`${f}: ${e}`] : []; });
     if (jsErrors.length) return { ok: false, detail: `JavaScript syntax (${jsErrors.length} file${jsErrors.length > 1 ? 's' : ''}): ${jsErrors.join('\n').slice(0, 1800)}` };
-    return { ok: true, detail: `${lang} compiles` };
+    if (lang !== 'python') return { ok: true, detail: `${lang} compiles` };
+    // A multiset: a problem the input has twice may appear twice in the candidate.
+    const left = new Map<string, number>(); for (const k of opts.pyBaseline ?? []) left.set(k, (left.get(k) ?? 0) + 1);
+    const fresh = found.filter((k) => { const n = left.get(k) ?? 0; left.set(k, n - 1); return n <= 0; });
+    if (fresh.length) return { ok: false, problems: found, detail: `${fresh.length} Python problem${fresh.length > 1 ? 's' : ''} ${opts.pyBaseline ? 'the input does not have' : '(no --against input)'}: ${fresh.join('\n').slice(0, 1800)}` };
+    return { ok: true, problems: found, detail: `python compiles${found.length ? ` (${found.length} problem${found.length > 1 ? 's' : ''} the input also has)` : ''}` };
   },
 };
+
+/** The pyright rules the check enforces: names a candidate reads but never binds (or binds only on some
+ * paths), imports that do not resolve, import names a module does not bind, and __all__ entries. Of
+ * attribute errors only those about a name are kept (ATTRIBUTE_NAMES): the rest are type checking. */
+const PYRIGHT_RULES = ['reportUndefinedVariable', 'reportPossiblyUnboundVariable', 'reportUnboundVariable', 'reportMissingImports',
+  'reportAttributeAccessIssue', 'reportUnsupportedDunderAll'];
+const ATTRIBUTE_NAMES = /is unknown import symbol|is not a known attribute of module|^Cannot access attribute "[^"]*" for class "[^"]*" Attribute "[^"]*" is unknown$/;
+
+/** A pinned pyright run over the candidate: Python 3.12 on Linux, version checks evaluated, and an empty
+ * environment, so the host's site-packages never decide whether an import resolves. Every error counts;
+ * the enforced rules are errors and everything else that is a rule is off or a warning. */
+function pyright(dir: string, work: string, sources: number) {
+  const bin = path.join(qa, 'node_modules/pyright/index.js');
+  if (!fs.existsSync(bin)) throw new Error('pinned pyright missing; run npm ci --ignore-scripts');
+  fs.mkdirSync(path.join(work, 'pyright-venv/empty/lib/python3.12/site-packages'), { recursive: true });
+  const rel = path.relative(work, dir); const config = path.join(work, 'pyrightconfig.json');
+  fs.writeFileSync(config, JSON.stringify({ include: [rel], exclude: ['**/node_modules', '**/node_modules.fixture', '**/__pycache__'],
+    pythonVersion: '3.12', pythonPlatform: 'Linux', typeCheckingMode: 'off', venvPath: 'pyright-venv', venv: 'empty',
+    ...Object.fromEntries(PYRIGHT_RULES.map((r) => [r, 'error'])),
+    executionEnvironments: [{ root: rel, extraPaths: [path.join(rel, 'src')] }] }), { flag: 'wx' });
+  return { argv: [process.execPath, bin, '--outputjson', '-p', config], cwd: dir, exits: [0, 1], problems: (out: string) => {
+    const o = JSON.parse(out);
+    // A config that matched no files would pass every candidate.
+    if (o.summary.filesAnalyzed !== sources) throw new Error(`analyzed ${o.summary.filesAnalyzed} of ${sources} Python files`);
+    return o.generalDiagnostics.map((d: any) => ({ ...d, message: d.message.replace(/\s+/g, ' ').trim() }))
+      .filter((d: any) => d.severity === 'error' && (d.rule !== 'reportAttributeAccessIssue' || ATTRIBUTE_NAMES.test(d.message)))
+      .map((d: any) => `${path.relative(dir, d.file)}: [${d.rule ?? 'error'}] ${d.message}`);
+  } };
+}
+
+/** The Python problems of `dir` itself, for CheckOptions.pyBaseline. Throws if `dir` does not compile
+ * (a rejection without problems: problems alone are what the baseline records). */
+export function pythonBaseline(dir: string, runWith: Runners = runners): string[] {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-baseline-'));
+  try {
+    const copy = path.join(work, 'compile'); copyFixture(dir, copy);
+    const r = runWith.compile(copy, 'python', work);
+    if (!r.ok && !r.problems) throw new Error(`the input does not compile: ${r.detail}`);
+    return r.problems ?? [];
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+}
 
 /** Runners are injected for hermetic tests; copying, scoring and confirmation stay real. */
 export function checkCandidate(dir: string, expect: Expectation, lang: Language, build: string, runWith: Runners = runners, opts: CheckOptions = {}) {
@@ -359,7 +420,8 @@ export function main(argv: string[], runWith: Runners = runners, print = console
     if (!fs.statSync(o.build).isFile()) throw new Error(`no build at ${o.build}`);
     const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
     const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
-    const result = checkCandidate(o.dir, expect, o.lang, o.build, runWith);
+    if (o.against && o.lang !== 'python') throw new Error('--against applies to Python only');
+    const result = checkCandidate(o.dir, expect, o.lang, o.build, runWith, o.against ? { pyBaseline: pythonBaseline(o.against, runWith) } : {});
     if (o.json) fs.writeFileSync(o.json, `${JSON.stringify(result, null, 2)}\n`);
     for (const [name, c] of Object.entries(result.conditions)) print(`${name}: ${c.ok ? 'ok' : c.error ? 'error' : 'not interesting'} - ${c.detail.replace(/\s+/g, ' ')}`);
     return result.exitCode;

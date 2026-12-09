@@ -38,7 +38,9 @@ the tool changed recently, and run the compiler comparison on it.
    subject is still BROKEN, the compiler oracle confirms every right edge, and the code compiles
    (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks a
    candidate you have reduced by hand; `--build <codegraph.js>` selects a build and `--json <file>`
-   records the conditions and wall time.
+   records the conditions and wall time. For Python, `--against <input dir>` names the fixture the
+   candidate came from: the candidate then fails only on a name or import problem the input does not
+   have (without it, every problem fails, including a third-party import that is not installed).
    `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the shrinking:
    it removes files, then top-level blocks, then lines, keeping each removal the check still accepts,
    and writes the result (exactly the tree the check last accepted), the expectation it was checked

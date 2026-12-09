@@ -10,7 +10,7 @@ import { config } from '../lib/config.ts';
 import { validateExpect } from '../lib/expect.ts';
 import { fixtureHides } from '../lib/fixture.ts';
 import { isMain } from '../lib/main.ts';
-import { checkCandidate } from './shrink.ts';
+import { checkCandidate, pythonBaseline } from './shrink.ts';
 import type { Condition, Language } from './shrink.ts';
 import type { Expectation } from '../lib/types.ts';
 
@@ -93,16 +93,6 @@ export function ddmin<T>(items: T[], test: (keep: T[]) => boolean): T[] {
   }
   if (items.length === 1 && test([])) return [];
   return items;
-}
-
-/** The top-level Python modules of a fixture, at its root or under src/: the check rejects a candidate
- * that imports one the files pass deleted, which it could not tell from a third-party module (#222). */
-export function pythonModules(dir: string): string[] {
-  const names = listFiles(dir).filter((f) => f.endsWith('.py')).map((f) => {
-    const parts = f.split('/'); const top = parts[0] === 'src' && parts.length > 1 ? parts[1] : parts[0];
-    return top.replace(/\.py$/, '');
-  });
-  return [...new Set(names)].sort();
 }
 
 function listFiles(dir: string, rel = ''): string[] {
@@ -257,9 +247,10 @@ export function main(argv: string[], checkWith?: (expect: Expectation, lang: Lan
     if (!fs.statSync(o.input).isDirectory()) throw new Error('input is not a directory');
     const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
     const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
-    const opts = o.lang === 'python' ? { pyModules: pythonModules(o.input) } : {};
-    const check = checkWith ? checkWith(expect, o.lang, o.build) : (dir: string) => checkCandidate(dir, expect, o.lang, o.build, undefined, opts);
     if (!checkWith && !fs.statSync(o.build, { throwIfNoEntry: false })?.isFile()) throw new Error(`no build at ${o.build}`);
+    // A Python candidate is rejected only for problems the input does not have (#222).
+    const opts = !checkWith && o.lang === 'python' ? { pyBaseline: pythonBaseline(o.input) } : {};
+    const check = checkWith ? checkWith(expect, o.lang, o.build) : (dir: string) => checkCandidate(dir, expect, o.lang, o.build, undefined, opts);
     const r = reduce(o.input, expect, o.lang, o.out, check, o.maxSteps);
     print(`reduce: ${r.exitCode === 0 ? 'done' : r.exitCode === 1 ? 'step cap' : 'error'} - ${r.detail} (${r.cached} cached)`);
     return r.exitCode;
