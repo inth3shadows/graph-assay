@@ -692,6 +692,9 @@ try {
     o.buckets = { 'missing|found|py|method': found, 'missing|no-ref|py|method': noRef }; fs.writeFileSync(f, JSON.stringify(o));
   };
   const pair = (json, metric, a = 'codegraph', b = 'code-graph-rag') => json.pairedDifferences[metric].find((x) => x.a === a && x.b === b);
+  // SPEC §9: an interval from 5 repos, a drop-one range from 3. The checks below need a dev split of at least 5.
+  const MIN_INTERVAL = 5; const MIN_DROP = 3; const m = repos.length;
+  assert.ok(m >= MIN_INTERVAL, `the paired-difference checks need ${MIN_INTERVAL} dev repos, got ${m}`);
   check('identical per-repo rates give a paired difference of 0 with interval [0, 0] (SPEC §9, #223)', () => {
     fabricate(work);
     const { status, json, md } = tables(work);
@@ -699,11 +702,11 @@ try {
     assert.deepEqual(Object.keys(json.pairedDifferences), ['precision strict', 'recall strict', 'pair precision', 'pair recall']);
     for (const metric of Object.keys(json.pairedDifferences)) {
       const d = pair(json, metric);
-      assert.deepEqual([d.n, d.diff, d.ci, d.dropOne, d.crossesZero], [repos.length, 0, [0, 0], [0, 0], false], metric);
+      assert.deepEqual([d.n, d.diff, d.ci, d.dropOne, d.crossesZero], [m, 0, [0, 0], [0, 0], true], metric);
     }
     const at = (h: string) => md.indexOf(h);
     assert.ok(at('## T2 compiler agreement per language') < at('## T2 differences between subjects (paired)') && at('## T2 differences between subjects (paired)') < at('## Per repo'));
-    assert.match(md, /\| codegraph − code-graph-rag \| \+0\.0 pts \[\+0\.0, \+0\.0\] n=5; drop-one \+0\.0 to \+0\.0 \|/);
+    assert.ok(md.includes(`| codegraph − code-graph-rag | +0.0 pts [+0.0, +0.0] n=${m}; drop-one +0.0 to +0.0 (reaches or crosses zero) |`));
   });
   check('a constant per-repo offset gives that offset with a zero-width interval (SPEC §9, #223)', () => {
     fabricate(work);
@@ -712,18 +715,26 @@ try {
     assert.deepEqual([d.n, d.diff, d.ci, d.dropOne, d.crossesZero], [repos.length, 0.25, [0.25, 0.25], [0.25, 0.25], false]);
   });
   check('a paired difference over fewer than 5 repos has no interval, under 3 no drop-one range; a range reaching zero is named (SPEC §9, #223)', () => {
-    fabricate(work, { failed: repos[0] }); // a failed run has no precision (0/0), so the pair has 4 repos with a rate
+    // a failed run has no precision (0/0): failing m - 4 repos leaves the pair 4 repos with a rate, m - 2 leaves 2
+    fabricate(work, { failed: repos.slice(0, m - (MIN_INTERVAL - 1)) });
     let d = pair(tables(work).json, 'precision strict');
-    assert.equal(d.n, repos.length - 1); assert.deepEqual(d.ci, [null, null]); assert.match(d.noInterval, /under 5 repositories/); assert.deepEqual(d.dropOne, [0, 0]);
-    fabricate(work, { failed: repos.slice(0, 3) });
+    assert.equal(d.n, MIN_INTERVAL - 1); assert.deepEqual(d.ci, [null, null]); assert.match(d.noInterval, /under 5 repositories/); assert.deepEqual(d.dropOne, [0, 0]);
+    fabricate(work, { failed: repos.slice(0, m - (MIN_DROP - 1)) });
     d = pair(tables(work).json, 'precision strict');
-    assert.equal(d.n, 2); assert.deepEqual(d.dropOne, [null, null]);
+    assert.equal(d.n, MIN_DROP - 1); assert.deepEqual(d.dropOne, [null, null]);
+    // one repo 25 points apart, the rest equal: the drop-one range reaches zero
     fabricate(work);
-    repos.forEach((r, i) => { setRecall(r, '', i < 4 ? 3 : 0, i < 4 ? 1 : 4); setRecall(r, '-code-graph-rag', i < 4 ? 1 : 3, i < 4 ? 1 : 1); });
-    const { json, md } = tables(work);
-    d = pair(json, 'recall strict');
-    assert.equal(d.dropOne[0], 0); assert.equal(d.dropOne[1], 0.25); assert.equal(d.crossesZero, true);
-    assert.match(md, /drop-one \+0\.0 to \+25\.0 \(reaches or crosses zero\)/);
+    repos.forEach((r, i) => { setRecall(r, '', i ? 1 : 3, 1); setRecall(r, '-code-graph-rag', 1, 1); });
+    let out = tables(work);
+    d = pair(out.json, 'recall strict');
+    assert.deepEqual([d.dropOne[0], d.dropOne[1], d.crossesZero], [0, 0.25 / (m - 1), true]);
+    assert.ok(out.md.includes(`drop-one +0.0 to +${(25 / (m - 1)).toFixed(1)} (reaches or crosses zero)`));
+    // a mean of exactly 0 whose drop-one range crosses zero is named too (review F1)
+    fabricate(work);
+    repos.forEach((r, i) => { setRecall(r, '', i === 0 ? 3 : 1, 1); setRecall(r, '-code-graph-rag', i === 1 ? 3 : 1, 1); });
+    out = tables(work);
+    d = pair(out.json, 'recall strict');
+    assert.deepEqual([d.diff, d.dropOne[0] < 0, d.dropOne[1] > 0, d.crossesZero], [0, true, true, true]);
   });
   check('a pair with a subject that records no site lines has no call-site difference; a third subject moves no pair (SPEC §9, #223)', () => {
     fabricate(work, { sfxs: FOUR });

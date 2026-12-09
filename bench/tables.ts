@@ -284,8 +284,9 @@ result.perLanguage = Object.fromEntries(Object.entries(LANGUAGE_TRACKS).map(([tr
 // SPEC §9 (v8.4, #223): the paired difference between two subjects for each T2 headline metric. Per-tool intervals draw
 // different repos for each subject, so their overlap says little about a gap; here one resample of repos serves both.
 // The rows are the ones each subject's own average uses. Each pair and metric draws from a stream of its own, seeded
-// from --seed, the metric and the pair, so no existing number moves and adding a subject moves no other pair. Reported
-// only: never a rank, and nothing else is computed from it.
+// from --seed, the metric and the pair, so no existing number moves and adding a subject changes no other pair's draws
+// (a subject with a repo it did not run still removes that repo from every average, SPEC §8, and so from the pair).
+// Reported only: never a rank, and nothing else is computed from it.
 const PAIRED = { 'precision strict': (x) => x.fwd.strict, 'recall strict': (x) => x.miss.strict, 'pair precision': (x) => x.pairs?.precision, 'pair recall': (x) => x.pairs?.recall };
 const PAIRED_MIN_INTERVAL = 5; const PAIRED_MIN_DROP = 3;
 const pairDraw = (metric, a, b) => prng(createHash('sha256').update(`${seed}\0paired\0${metric}\0${a}\0${b}`).digest().readUInt32LE(0));
@@ -305,7 +306,7 @@ const pairedDifference = (a, b, metric) => {
   const ci = n >= PAIRED_MIN_INTERVAL ? bootstrap(d, mean, 2000, pairDraw(metric, a, b)) : [NaN, NaN];
   const drops = n >= PAIRED_MIN_DROP ? d.map((_, i) => mean(d.filter((__, j) => j !== i))) : [];
   const dropOne = drops.length ? [Math.min(...drops), Math.max(...drops)] : [NaN, NaN];
-  return { a, b, n, repos: both.map(([r]) => r), diff, ci, dropOne, crossesZero: drops.length > 0 && diff !== 0 && dropOne[0] <= 0 && dropOne[1] >= 0,
+  return { a, b, n, repos: both.map(([r]) => r), diff, ci, dropOne, crossesZero: drops.length > 0 && dropOne[0] <= 0 && dropOne[1] >= 0,
     ...(n && n < PAIRED_MIN_INTERVAL ? { noInterval: `under ${PAIRED_MIN_INTERVAL} repositories` } : {}) };
 };
 const pairOrder = Object.keys(result.subjects).sort((x, y) => SUBJECT_NAMES.indexOf(x) - SUBJECT_NAMES.indexOf(y));
