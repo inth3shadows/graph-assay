@@ -60,6 +60,7 @@ try {
   const exempt = {
     'lib/fixture-install.ts': 'copySeed itself',
     'lib/fixture.ts': 'copyFixture, which places the install',
+    'tools/reduce.ts': "the reducer's candidates, which keep node_modules.fixture/ for checkCandidate's copyFixture to place",
     'labels/questions.ts': "the labeller's copy, which hides installs as labels/protocol.json says",
     'lib/conformance.ts': "conformance's own sources, not fixtures",
     'benchmarks/pycg.ts': 'PyCG snippets, not fixtures',
