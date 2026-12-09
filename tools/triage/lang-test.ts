@@ -75,7 +75,7 @@ pin('go', `g1-go-new-receiver issue-3447 issue-3448 issue-3681 issue-3682 issue-
 pin(null, `issue-2975 issue-2976 j1-java-overload java-fq-static-receiver java-typed-var-wildcard kmp-22 laravel-route-fq-class
   laravel-route-group-use laravel-route-namespace-use pr-3132 pr-3206 pr-3262 issue-1124 issue-1961
   issue-750-java issue-750-luau issue-1258 issue-3492 pr-3199 pr-3200 pr-3201 pr-3202 pr-3203
-  issue-3490 pr-3088 pr-3135 issue-3719 issue-3719-php issue-3720 issue-3721 issue-3722 pr-3555-decoy`);
+  issue-3490 pr-3088 pr-3135 issue-3719 issue-3719-php issue-3720 issue-3721 issue-3722 pr-3555-decoy issue-3729 issue-3730`);
 const root = path.join(qa, 'fixtures', 'oracle-candidates');
 const names = fs.readdirSync(root).filter((n) => fs.existsSync(path.join(root, n, 'expect.json')));
 assert.ok(names.length > 50, `only ${names.length} fixtures found`);
