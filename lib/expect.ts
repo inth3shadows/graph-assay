@@ -27,13 +27,16 @@ function checkEdge(e: any, where: string, p: string[]): void {
 export function validateExpect(x: any): string[] {
   const p: string[] = [];
   if (!x || typeof x !== 'object') return ['not an object'];
-  for (const k of Object.keys(x)) if (!['issue', 'wrong', 'right', 'note'].includes(k)) p.push(`${k} unknown`);
+  for (const k of Object.keys(x)) if (!['issue', 'wrong', 'right', 'note', 'decoy'].includes(k)) p.push(`${k} unknown`);
   if (!(x.issue === null || Number.isInteger(x.issue))) p.push('issue must be a number or null');
   for (const list of ['wrong', 'right']) {
     if (!Array.isArray(x[list])) { p.push(`${list} must be an array`); continue; }
     x[list].forEach((e, i) => checkEdge(e, `${list}[${i}]`, p));
   }
   if (Array.isArray(x.wrong) && Array.isArray(x.right) && !x.wrong.length && !x.right.length) p.push('wrong and right are both empty');
+  if ('decoy' in x && typeof x.decoy !== 'boolean') p.push('decoy must be a boolean');
+  // A decoy (#186) is one `wrong` edge, the guess the guarded PR must not make, and no `right` edges (#217 reads its target).
+  if (x.decoy === true && !(Array.isArray(x.wrong) && x.wrong.length === 1 && Array.isArray(x.right) && !x.right.length)) p.push('a decoy has exactly one wrong edge and no right edges');
   return p;
 }
 

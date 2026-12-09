@@ -81,6 +81,8 @@ export interface ExpectEdge {
 export interface Expectation {
   issue: number | null;
   note?: string;
+  /** A decoy (#186) guards a heuristic-edge PR: one `wrong` edge, the guess it must not make, and no `right` edges. */
+  decoy?: boolean;
   wrong: ExpectEdge[];
   right: ExpectEdge[];
 }

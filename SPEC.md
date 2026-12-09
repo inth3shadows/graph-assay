@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.2)
+# Code-graph accuracy: scoring semantics (SPEC v8.3)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-06. Results produced under it record `SPEC v8.2`. Results
-produced under SPEC v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-09. Results produced under it record `SPEC v8.3`. Results
+produced under SPEC v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -50,6 +50,14 @@ repository cannot configure one tool's index and not another's. It moves no exis
 repositories that may be read (v4's dev rows, v1/v2's regression rows and their published held-out rows) holds any of
 those files at its pin, so on each of them the indexed tree is unchanged, and v8.0 and v8.1 results are scored with
 v8.2 ones (§12).
+
+v8.3 is a minor step, under §12's exception for a new optional expectation field (`decoy`): a decoy fixture (§9 T1)
+whose caller guesses, by the decoy's edge kind, a node named like the target but not it reads `CHANGED` instead of
+`FIXED`, so a build that renames or moves the guessed-onto node cannot hide the guess. It moves no existing number:
+the first decoy fixture was added on 2026-12-08, after the 2026-12 published results and the corpus v4 held-out run
+(2026-12-06), so no recorded T1 result holds a decoy, and v8.0 to v8.2 results are scored with v8.3 ones (§12). A
+replay of every fixture set on 2026-12-09 (codegraph f72c9d2, code-graph-rag and codebase-memory-mcp at their default
+builds), before and after the change, changed no verdict.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -351,11 +359,20 @@ folders, is indexed through an extra project that extends that config and lists 
   - `BROKEN`: a `wrong` edge is asserted by a non-guessed edge. A fixture with no `wrong` edges is
     also `BROKEN` while any `right` edge is missing.
   - `GUESSED`: a `wrong` edge is present only as a guessed edge.
-  - `CHANGED`: a `right` edge is missing.
+  - `CHANGED`: a `right` edge is missing, the fixture's caller is not in the graph, or a decoy's caller guesses a
+    renamed or moved copy of its target (below).
   - `FIXED`: none of the above.
   - `ERROR`: the fixture could not be indexed. It is listed, and is never a pass.
   The first that applies wins, in the order listed: a fixture with a guessed `wrong` edge and a
   missing `right` edge is `GUESSED`.
+- A **decoy** fixture (`"decoy": true`) guards a change that adds guessed edges: exactly one `wrong` edge, the guess
+  the change must not make, and no `right` edges. Its `wrong` edge names the target as the guarded build names that
+  node, so a build that renames or moves the node would match no `wrong` edge. A decoy that would read `FIXED` reads
+  `CHANGED` when its caller has a guessed edge of the decoy's kind to a node whose name ends like the target's (its
+  last `::` segment without a signature, after its last `.`: `title` in `Dashboard.title`), outside the caller's own
+  span unless the caller is a file. Only guesses count, since a decoy guards a guessing rule and a correct resolution
+  is asserted; an edge to the caller's own local is no relink either, so a build without the guessing rule stays
+  `FIXED`.
 - Regression fixtures (one per upstream issue) are a selected defect corpus. They are reported as
   pass/fail per fixture, never as a recall rate.
 - PyCG recall is the number of expected project edges hit by a non-guessed edge, divided by the
@@ -504,7 +521,10 @@ version it was scored under.
 - Results keep the version they were produced under. Results published under SPEC v0 stay labelled
   v0. They are never silently re-scored, and never mixed with results of another major in one table.
 - The snapshot (`snapshot@1`) and expectation (`expect@1`) schemas are versioned on their own. This version
-  reads `@1`, and a schema change that alters what a scorer can see requires a spec major.
+  reads `@1`, and a schema change that alters what a scorer can see requires a spec major. The one exception is a
+  new optional expectation field that no fixture of a recorded result uses: it can move no recorded verdict, so it is
+  a minor step. The step records a replay of every fixture set before and after it, with the same builds, in which
+  only fixtures that use the field may change verdict.
 - Section numbers §1–§13 are stable within a major. Other documents cite them.
 
 ## 13. Not in this version
