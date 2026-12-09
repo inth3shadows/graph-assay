@@ -288,13 +288,17 @@ export const runners: Runners = {
       const sources = files.filter((f) => f.endsWith('.py'));
       if (!sources.length) throw new Error('candidate has no Python sources');
       steps.push({ argv: [cmd, '-m', 'py_compile', ...sources.map((f) => `./${f}`)], cwd: dir });
+      // py_compile checks syntax only, so a deleted import whose name is still read passed (#221).
+      steps.push({ argv: [cmd, path.join(qa, 'tools/py-names.py'), ...sources.map((f) => `./${f}`)], cwd: dir });
     }
     const home = path.join(work, 'compile-home'); fs.mkdirSync(home);
     // Compilation can load config/plugins (Go/cgo in particular), so use the existing subject
     // sandbox runner, with no host credentials in the environment and writes only in temp dirs.
     const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TMPDIR: work,
       GOCACHE: path.join(work, 'gocache'), GOMODCACHE: path.join(work, 'gomod'), GOWORK: 'off', GOFLAGS: '',
-      GOTOOLCHAIN: 'local', GOPROXY: 'off', GOSUMDB: 'off', PYTHONPYCACHEPREFIX: path.join(work, 'pycache') };
+      GOTOOLCHAIN: 'local', GOPROXY: 'off', GOSUMDB: 'off', PYTHONPYCACHEPREFIX: path.join(work, 'pycache'),
+      // `-m` puts the candidate dir first on sys.path, where its own py_compile.py would replace the stdlib's.
+      PYTHONSAFEPATH: '1' };
     const toolchain = path.dirname(path.dirname(fs.realpathSync(cmd)));
     // System runtimes come from the image itself: never mount /usr over its own toolchain.
     const ro = [qa, ...(['/usr', '/usr/local', '/'].includes(toolchain) ? [] : [toolchain])];

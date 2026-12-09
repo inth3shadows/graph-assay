@@ -245,6 +245,35 @@ try {
     }
     assert.deepEqual(goFailures, [], 'Go test and tag-excluded files are checked');
   } else console.log('shrink: go not on PATH, Go compile cases skipped');
+  // #221: py_compile checks syntax only, so names the code reads must also be bound.
+  let pyOk = true; try { executable('python3'); } catch { pyOk = false; }
+  if (pyOk) {
+    const lib = { 'lib.py': 'def Option(default=None):\n    return default\n' };
+    const pyCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
+      { name: 'py-valid', files: { ...lib, 'cli.py': 'from typing import Annotated\nfrom lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 0 },
+      // the reducer's issue-3686 output: the import is gone and the annotation still reads it
+      { name: 'py-undefined-annotation', files: { ...lib, 'cli.py': 'from lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 1, detail: /cli\.py:2: undefined name 'Annotated'/ },
+      { name: 'py-undefined-in-body', files: { 'a.py': 'def f():\n    return missing()\n' }, code: 1, detail: /a\.py:2: undefined name 'missing'/ },
+      { name: 'py-class-name-in-method', files: { 'a.py': 'class C:\n    y = 1\n    def m(self):\n        return y\n' }, code: 1, detail: /undefined name 'y'/ },
+      { name: 'py-global-never-assigned', files: { 'a.py': 'def f():\n    global X\n    return X\n' }, code: 1, detail: /undefined name 'X'/ },
+      { name: 'py-global-assigned', files: { 'a.py': 'def f():\n    global X\n    X = 1\ndef g():\n    return X\n' }, code: 0 },
+      { name: 'py-walrus-in-module-comprehension', files: { 'a.py': 'ys = [y for x in range(3) if (y := x)]\nprint(y)\n' }, code: 0 },
+      { name: 'py-star-import', files: { 'a.py': 'from os.path import *\nprint(join)\n' }, code: 0 },
+      { name: 'py-implicit-names', files: { 'a.py': 'class C:\n    m = __module__\n    def f(self):\n        return __class__, __name__, __file__, len\n' }, code: 0 },
+      { name: 'py-string-annotation', files: { 'a.py': 'def f(x: "Missing") -> "Missing":\n    return x\n' }, code: 0 },
+      // A candidate's own py_compile.py once replaced the stdlib's (`-m` searched the candidate dir
+      // first), and `return` outside a function is an error only the compiler raises.
+      { name: 'py-shadowed-py-compile', files: { 'py_compile.py': 'import sys\nsys.exit(0)\n', 'a.py': 'return 1\n' }, code: 1, detail: /'return' outside function/ },
+    ];
+    const pyFailures: string[] = [];
+    for (const c of pyCases) {
+      const input = path.join(root, c.name); fs.mkdirSync(input);
+      for (const [f, text] of Object.entries(c.files)) fs.writeFileSync(path.join(input, f), text);
+      const checked = checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
+      if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) pyFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
+    }
+    assert.deepEqual(pyFailures, [], 'Python candidates read only names they bind');
+  } else console.log('shrink: python3 not on PATH, Python compile cases skipped');
   // V1: under docker, go test -exec runs inside the image, so the host's `true` path is irrelevant.
   const fakeBin = path.join(root, 'fakebin'); fs.mkdirSync(fakeBin); fs.writeFileSync(path.join(fakeBin, 'true'), ''); fs.chmodSync(path.join(fakeBin, 'true'), 0o755);
   assert.equal(goTestExec('docker', fakeBin), '/usr/bin/true');
