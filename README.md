@@ -11,7 +11,7 @@ A code-graph tool (an MCP server or CLI that answers "who calls this?", "what br
 this?") is only as good as its edges. A call linked to the wrong definition makes every answer
 built on it confidently wrong, and these defects rarely show up in the tool's own test suite.
 
-**Status.** SPEC v8.2 is in force: all four tools below are canonical subjects, measured together in
+**Status.** SPEC v8.3 is in force: all four tools below are canonical subjects, measured together in
 the reproduction. Two have published results:
 [codegraph](https://github.com/colbymchenry/codegraph) and
 [code-graph-rag](https://github.com/vitali87/code-graph-rag). Their results are published in
@@ -19,8 +19,8 @@ the reproduction. Two have published results:
 codegraph v1.6.7 and code-graph-rag 0.7.180 (the latest releases, and the pins here), plus the
 2026-11-17 builds re-scored, all under SPEC v7.0; corrections to the corpus are in
 [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
-TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 144 codegraph
-repros (143 name the upstream issue or PR they reproduce, 127 distinct), plus 4 for code-graph-rag. One of them (`pr-3555-decoy`) is a decoy: the pull request it names is one whose
+TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 145 codegraph
+repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag. One of them (`pr-3555-decoy`) is a decoy: the pull request it names is one whose
 guessed edge it guards, not a bug it reproduces (#186). Adapters for
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures

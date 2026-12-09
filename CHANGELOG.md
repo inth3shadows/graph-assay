@@ -14,6 +14,25 @@ All notable changes to this project are recorded here. The format follows
   repeated candidates come from a cache; a step cap (default 200) bounds the run, and every step is logged to `steps.jsonl`.
 
 ### Fixed
+- **A decoy fixture whose target was renamed no longer reads FIXED** (#217, SPEC v8.3, a minor step that moves no
+  number): `pr-3555-decoy` names its target as colbymchenry/codegraph#3555 names the prop node today, so a later push
+  that renamed the node and still linked `pageLabel` to it matched no `wrong` edge and read FIXED, hiding the guess the
+  decoy exists to catch. A decoy now reads CHANGED when its caller guesses, by the decoy's edge kind, a node whose
+  name ends like the target's but that is not the target, outside the caller's own span unless the caller is a file.
+  Only guesses count, so a correct asserted edge to a
+  same-named node (`Bar::run` beside a `Foo::run` decoy) is no relink, and a build without the heuristic stays FIXED
+  (measured on codegraph f72c9d2 and 60b0d7a9). The texts that explain
+  CHANGED (USAGE.md, the replay header, the maintainer Action's summary) now name all three causes, and so does SPEC §9's
+  T1 verdict list, which had left out the caller-not-in-graph cause the scorer already applied (#34). Decoys are marked with `"decoy": true` in `expect.json` (new optional field in `schema/expect.v1.json`,
+  checked: one `wrong` edge, no `right` edges). Known limits: not caught are a renamed copy the build asserts instead of
+  guessing, a relink by another edge kind, a rename of the last segment (`title` to `heading`) or one adding generic
+  parameters (`title<T>`); a decoy whose target is a file at the repository root (`a.ts`) compares only its extension.
+  The rule also misreads a signature that holds `::` (`Foo::run(std::string)`), reads CHANGED for a guess by another
+  heuristic to a different node with the target's last name, or a file caller's guess to its own function of that
+  name, and treats `provenance: ""` as asserted. No decoy today is affected; the redesign is #226.
+  SPEC §12 now names the exception this step relies on: a new optional expectation field that no fixture of a
+  recorded result uses is a minor step, recorded with a replay of every fixture set before and after it (review
+  finding F3; #227's call-site line uses the same rule).
 - **Fixture interestingness check: Python must bind the names it reads** (`tools/shrink.ts --check`, #221): the compile
   condition was `py_compile`, which checks syntax only, so the reducer could delete an import the remaining code still
   read (the #189 metric run dropped `from typing import Annotated` from issue-3686). The condition now runs
@@ -125,6 +144,9 @@ All notable changes to this project are recorded here. The format follows
 - Fixtures for colbymchenry/codegraph#3729 (Java: a call on a factory's result links another class's same-named
   nested type) and #3730 (Java: a call to an inherited method links a same-named class in another package). Both
   read BROKEN on codegraph `main`.
+- Fixture for colbymchenry/codegraph#3700 (Python: a local built from a class alias, in the calling file, the
+  class's module or a package `__init__.py`, has no type, so its method call gets no edge). Reads BROKEN on
+  codegraph `main`.
 - Fixtures for colbymchenry/codegraph#3723 (Python: calls inside a function miss the class that function defines
   locally; an import of the same name wins the instantiation, and a sibling function's local class of the same name
   wins the method call) and #3724 (Go: a call through an embedded field written by its type name gets no edge). Both

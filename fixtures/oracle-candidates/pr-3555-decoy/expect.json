@@ -1,1 +1,1 @@
-{"issue": 3555, "note": "decoy: pageLabel declares its own local `title`; a page-prop edge from pageLabel to the server prop `title` is a wrong guess", "wrong": [{"from": "pageLabel", "kind": "references", "to": "app/Http/DashboardController.php:Dashboard.title"}], "right": []}
+{"issue": 3555, "decoy": true, "note": "decoy: pageLabel declares its own local `title`; a page-prop edge from pageLabel to the server prop `title` is a wrong guess", "wrong": [{"from": "pageLabel", "kind": "references", "to": "app/Http/DashboardController.php:Dashboard.title"}], "right": []}

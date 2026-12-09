@@ -8,7 +8,8 @@ import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { adapterHash, ADAPTER_SHARED, recordedAdapterHash } from './provenance.ts';
 import { copyFixture, markerLeaks, scoreFixture } from './fixture.ts';
-import { chainMatch } from './expect.ts';
+import { chainMatch, validateExpect } from './expect.ts';
+import type { Expectation } from './types.ts';
 import { validateSnapshot } from './snapshot.ts';
 import { gate } from './scores.ts';
 
@@ -153,6 +154,70 @@ try {
     // 4. a nested file caller counts once its file holds a definition
     assert.equal(score([file('lib/hooks.js')], wrongOnly('lib/hooks.js')), 'CHANGED');
     assert.equal(score([file('lib/hooks.js'), fn('onRequest', 'lib/hooks.js')], wrongOnly('lib/hooks.js')), 'FIXED');
+  });
+  check('a decoy whose target was renamed or moved reads CHANGED, not FIXED, while its caller still links it (#217)', () => {
+    // pr-3555-decoy's shape: pageLabel (page file) must not reference the server prop the guarded PR names Dashboard.title.
+    const page = 'resources/js/Pages/Dashboard.tsx'; const php = 'app/Http/DashboardController.php';
+    const node = (id, name, file, start, end, qname = undefined) => ({ id, name, ...(qname ? { qname } : {}), kind: 'function', file, start, end });
+    const base = [{ id: 'fp', name: page, kind: 'file', file: page, start: 1, end: 8 }, { id: 'fx', name: php, kind: 'file', file: php, start: 1, end: 9 },
+      node('d', 'Dashboard', page, 2, 4), node('p', 'pageLabel', page, 5, 8)];
+    const ref = (dst, guessed = true, kind = 'references', src = 'p') => ({ kind, src, dst, line: 7, col: 9, provenance: guessed ? 'heuristic' : null });
+    const decoy: Expectation = { issue: 3555, decoy: true, wrong: [{ from: 'pageLabel', kind: 'references', to: `${php}:Dashboard.title` }], right: [] };
+    const score = (nodes, edges, expect: Expectation = decoy) => scoreFixture({ ...snap, nodes: [...base, ...nodes], edges }, expect);
+    const prop = node('t', 'Dashboard.title', php, 7, 7); const renamed = node('t', 'title', php, 7, 7, 'Dashboard::title');
+    // a build without the heuristic (measured on codegraph f72c9d2): no prop node, no edge from pageLabel
+    assert.equal(score([], []).verdict, 'FIXED');
+    // ... nor when pageLabel legitimately links something not named like the target (review F1)
+    assert.equal(score([], [ref('d', false)]).verdict, 'FIXED');
+    const callsDecoy = { ...decoy, wrong: [{ from: 'pageLabel', kind: 'calls', to: `${php}:Dashboard.title` }] };
+    assert.equal(score([node('h', 'helper', page, 1, 1)], [ref('h', false, 'calls')], callsDecoy).verdict, 'FIXED');
+    // the guarded PR's head as it stands: the guess lands on the node the decoy names
+    assert.equal(score([prop], [ref('t')]).verdict, 'GUESSED');
+    assert.equal(score([prop], [ref('t', false)]).verdict, 'BROKEN');
+    // a later push renames the node and still guesses pageLabel onto it
+    const moved = score([renamed], [ref('t')]);
+    assert.equal(moved.verdict, 'CHANGED');
+    assert.equal(moved.detail, `decoy relinked: no edge to ${php}:Dashboard.title, but the caller guesses a node named like it: pageLabel -references (guessed)-> ${php}:Dashboard::title`);
+    assert.equal(score([node('t', 'Dashboard.props.title', php, 7, 7)], [ref('t')]).verdict, 'CHANGED');
+    // ... or moves it into the page file, outside pageLabel
+    assert.equal(score([node('t', 'title', page, 3, 3, 'Dashboard::title')], [ref('t')]).verdict, 'CHANGED');
+    // ... while the old node survives unlinked (review F2)
+    assert.equal(score([node('o', 'Dashboard.title', php, 7, 7), node('t', 'title', page, 3, 3, 'Dashboard::title')], [ref('t')]).verdict, 'CHANGED');
+    // a toLine that no longer fits: the same node one line off, still linked (review F6)
+    assert.equal(score([node('t', 'Dashboard.title', php, 8, 8)], [ref('t')], { ...decoy, wrong: [{ ...decoy.wrong[0], toLine: 7 }] }).verdict, 'CHANGED');
+    // renamed but not linked: the heuristic made the right call
+    assert.equal(score([renamed], []).verdict, 'FIXED');
+    // pageLabel's own local is inside its span, so a reference to it is no relink
+    assert.equal(score([node('t', 'title', page, 6, 6, 'pageLabel::title')], [ref('t', false)]).verdict, 'FIXED');
+    // the caller rule is hasCaller's (#34): a node whose leading path segment is not its own file is not the caller (review F5)
+    assert.equal(score([renamed, node('q', 'pageLabel', page, 9, 9, 'other/x.ts::pageLabel')], [ref('t', true, 'references', 'q')]).verdict, 'FIXED');
+    // only guesses count (review R2-1): a correct resolution is asserted and may share the target's last name
+    assert.equal(score([node('o', 'title', 'app/Other.php', 1, 1, 'Other::title')], [ref('o', false)]).verdict, 'FIXED');
+    const runDecoy: Expectation = { issue: 1, decoy: true, wrong: [{ from: 'pageLabel', kind: 'calls', to: 'src/lib.ts:Foo::run' }], right: [] };
+    const bar = node('b', 'run', 'src/lib.ts', 5, 6, 'Bar::run');
+    assert.equal(score([node('f', 'run', 'src/lib.ts', 1, 2, 'Foo::run'), bar], [ref('b', false, 'calls')], runDecoy).verdict, 'FIXED');
+    assert.equal(score([bar], [ref('b', true, 'calls')], runDecoy).verdict, 'CHANGED');
+    // the last segment is read segment by segment, signatures dropped per segment (review R2-2)
+    const sigDecoy: Expectation = { issue: 1, decoy: true, wrong: [{ from: 'pageLabel', kind: 'calls', to: 'src/lib.ts:f(int)::g(int)' }], right: [] };
+    assert.equal(score([node('g', 'g', 'src/lib.ts', 3, 3, 'h(int)::g(int)')], [ref('g', true, 'calls')], sigDecoy).verdict, 'CHANGED');
+    const fDecoy: Expectation = { issue: 1, decoy: true, wrong: [{ from: 'pageLabel', kind: 'calls', to: 'src/lib.ts:Foo::f' }], right: [] };
+    assert.equal(score([node('z', 'zz', 'src/lib.ts', 3, 3, 'f(int)::zz(int)')], [ref('z', true, 'calls')], fDecoy).verdict, 'FIXED');
+    // a file caller (a script of top-level calls) spans its file, so a move into that file still counts (review R2-3)
+    const script = 'scripts/run.js';
+    const fileDecoy: Expectation = { issue: 1, decoy: true, wrong: [{ from: script, kind: 'calls', to: 'lib/a.js:Foo.go' }], right: [] };
+    const scriptNodes = [{ id: 'sf', name: script, kind: 'file', file: script, start: 1, end: 20 }, node('g', 'go', script, 10, 12)];
+    assert.equal(score(scriptNodes, [{ kind: 'calls', src: 'sf', dst: 'g', line: 2, col: 0, provenance: 'heuristic' }], fileDecoy).verdict, 'CHANGED');
+    // known limits: a renamed copy the build asserts, and a relink by another edge kind, are not caught
+    assert.equal(score([renamed], [ref('t', false)]).verdict, 'FIXED');
+    assert.equal(score([renamed], [ref('t', true, 'calls')]).verdict, 'FIXED');
+    // a plain wrong-only fixture keeps its rule: its target may legitimately be gone on a fixed build
+    const plain = { ...decoy }; delete plain.decoy;
+    assert.equal(score([renamed], [ref('t')], plain).verdict, 'FIXED');
+    // a decoy is one wrong edge and no right edges, marked by a boolean
+    assert.deepEqual(validateExpect(decoy), []);
+    assert.deepEqual(validateExpect({ ...decoy, decoy: 'yes' }), ['decoy must be a boolean']);
+    assert.deepEqual(validateExpect({ ...decoy, right: decoy.wrong }), ['a decoy has exactly one wrong edge and no right edges']);
+    assert.deepEqual(validateExpect({ ...decoy, wrong: [...decoy.wrong, decoy.wrong[0]] }), ['a decoy has exactly one wrong edge and no right edges']);
   });
   const seed = path.join(tmp, 'seed'); write(path.join(seed, 'main.js'), 'export function f() {}\nf();\n');
   write(path.join(seed, 'main.py'), '#!/usr/bin/env python3\nfrom __future__ import annotations\ndef f(): pass\nf()\n');
