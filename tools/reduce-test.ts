@@ -23,6 +23,8 @@ try {
   const py = ['import os', '@dec', 'def f():', '    return 1', '', 'class A:', '    x = 1'];
   assert.deepEqual(blocks(py), [[0], [1, 2, 3], [4, 5, 6]]);
   assert.deepEqual(blocks(['  indented first', 'x']), [[0], [1]]);
+  // PR #219 R8: an indented JSDoc body belongs to the declaration after it.
+  assert.deepEqual(blocks(['function a() {}', '/**', ' * Doc.', ' */', 'export function b() {}']), [[0], [1, 2, 3, 4]]);
 
   // Pinned files come from the expectation's targets and fromFile.
   const expect: Expectation = { issue: null, wrong: [{ from: 'run', kind: 'calls', to: 'wrong.ts:find' }],
@@ -76,11 +78,48 @@ try {
   const never: Check = () => ({ exitCode: 1, ms: 1, conditions: { subject: { ok: false, detail: 'FIXED' } } });
   const refused = reduce(input, expect, 'ts', path.join(root, 'never'), never);
   assert.equal(refused.exitCode, 2); assert.match(refused.detail, /does not pass --check \(subject: FIXED\)/);
+  // R7: the log that explains the refusal stays, and nothing else is written
+  assert.deepEqual(fs.readdirSync(path.join(root, 'never')), ['steps.jsonl']);
   assert.throws(() => reduce(input, expect, 'ts', out, check), /not empty/);
-  // A check error mid-reduction stops it rather than counting as "not interesting".
+  // A check error mid-reduction stops it rather than counting as "not interesting" (exit 2), and (R7)
+  // the best result so far, which the check accepted, is still written.
   let n = 0;
-  const flaky: Check = (dir) => (++n === 3 ? { exitCode: 2, ms: 1, conditions: { oracle: { ok: false, error: true, detail: 'scip crashed' } } } : check(dir));
-  assert.throws(() => reduce(input, expect, 'ts', path.join(root, 'flaky'), flaky), /check error: scip crashed/);
+  const flaky: Check = (dir) => (++n === 9 ? { exitCode: 2, ms: 1, conditions: { oracle: { ok: false, error: true, detail: 'scip crashed' } } } : check(dir));
+  const errored = reduce(input, expect, 'ts', path.join(root, 'flaky'), flaky);
+  assert.equal(errored.exitCode, 2); assert.match(errored.detail, /check error: scip crashed/);
+  assert.equal(check(path.join(root, 'flaky')).exitCode, 0, 'the best result so far is written');
+
+  // PR #219 R1/R5/R6: what copyFixture refuses, and an --out the reduction would write into, are refused.
+  const linked = path.join(root, 'linked'); fs.cpSync(input, linked, { recursive: true });
+  fs.mkdirSync(path.join(linked, 'node_modules.fixture/.bin')); fs.symlinkSync('../lib/index.d.ts', path.join(linked, 'node_modules.fixture/.bin/tool'));
+  assert.throws(() => reduce(linked, expect, 'ts', path.join(root, 'linked-out'), check), /symbolic link/);
+  fs.symlinkSync(input, path.join(root, 'input-link'));
+  assert.throws(() => reduce(path.join(root, 'input-link'), expect, 'ts', path.join(root, 'link-out'), check), /symbolic link/);
+  assert.throws(() => reduce(input, expect, 'ts', path.join(input, 'reduced'), check), /inside the input/);
+  assert.ok(!fs.existsSync(path.join(input, 'reduced')), 'the input is untouched');
+
+  // R2/R3: the output is the tree the check accepted: nested installs kept, the input's own log not copied over the new one.
+  const nested = path.join(root, 'nested'); fs.cpSync(input, nested, { recursive: true });
+  fs.mkdirSync(path.join(nested, 'sub/node_modules/dep'), { recursive: true }); fs.writeFileSync(path.join(nested, 'sub/node_modules/dep/index.d.ts'), 'export {};\n');
+  fs.mkdirSync(path.join(nested, 'sub/node_modules.fixture/seed'), { recursive: true }); fs.writeFileSync(path.join(nested, 'sub/node_modules.fixture/seed/index.js'), 'exports.x = 1;\n');
+  fs.writeFileSync(path.join(nested, 'steps.jsonl'), '{"old":true}\n');
+  const needsNested: Check = (dir) => (fs.existsSync(path.join(dir, 'sub/node_modules/dep/index.d.ts')) && fs.existsSync(path.join(dir, 'sub/node_modules.fixture/seed/index.js'))
+    ? check(dir) : { exitCode: 1, ms: 1, conditions: { compile: { ok: false, detail: 'nested install missing' } } });
+  const nestedOut = path.join(root, 'nested-out');
+  const rn = reduce(nested, expect, 'ts', nestedOut, needsNested, 500);
+  assert.equal(rn.exitCode, 0, rn.detail); assert.equal(needsNested(nestedOut).exitCode, 0, 'the written output passes the same check');
+  const newLog = read(nestedOut, 'steps.jsonl').trim().split('\n');
+  assert.equal(newLog.length, rn.steps); assert.ok(!/"old"/.test(newLog.join('')), "the input's steps.jsonl does not replace this run's log");
+
+  // R4: a file that becomes unused only after a block pass is removed whole, not left empty.
+  const later = path.join(root, 'later'); fs.cpSync(input, later, { recursive: true });
+  fs.writeFileSync(path.join(later, 'caller.ts'), `import './late.ts';\n${read(input, 'caller.ts')}`);
+  fs.writeFileSync(path.join(later, 'late.ts'), pad(2, 'late'));
+  const lateNeeded: Check = (dir) => (/import '\.\/late\.ts'/.test(read(dir, 'caller.ts')) && !fs.existsSync(path.join(dir, 'late.ts'))
+    ? { exitCode: 1, ms: 1, conditions: { compile: { ok: false, detail: 'late.ts missing' } } } : check(dir));
+  const laterOut = path.join(root, 'later-out');
+  assert.equal(reduce(later, expect, 'ts', laterOut, lateNeeded, 500).exitCode, 0);
+  assert.ok(!fs.existsSync(path.join(laterOut, 'late.ts')), 'late.ts removed once nothing imports it');
 
   // CLI.
   assert.throws(() => parseArgs([input, 'e.json', 'ts']), /usage/);

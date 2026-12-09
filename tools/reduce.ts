@@ -29,6 +29,7 @@ const PINNED = /(?:^|\/)(?:expect\.json|go\.mod|go\.sum|go\.work|tsconfig[^/]*\.
 const SKIP_DIRS = new Set(['node_modules', 'node_modules.fixture', '.git', '.codegraph']);
 
 class StepCap extends Error {}
+class CheckError extends Error {}
 
 export function parseArgs(argv: string[]) {
   const args = [...argv];
@@ -59,9 +60,12 @@ export function pinnedFiles(expect: Expectation): Set<string> {
  * bracket; blank lines, comments and decorators join the block after them, and indented or closing
  * lines join the block before them. No parser: a wrong split only costs steps, never a bad fixture. */
 export function blocks(lines: string[]): number[][] {
-  const out: number[][] = []; let pending: number[] = [];
+  const out: number[][] = []; let pending: number[] = []; let inComment = false;
   lines.forEach((line, i) => {
     const t = line.trimStart();
+    // a block comment opened in column 0 runs to its `*/`, indented body lines included
+    if (inComment) { pending.push(i); inComment = !t.includes('*/'); return; }
+    if (line === t && t.startsWith('/*') && !t.includes('*/', 2)) { pending.push(i); inComment = true; return; }
     if (!t || (line === t && /^(?:\/\/|\/\*|\*|#|@)/.test(t))) { pending.push(i); return; }
     if (line === t && !/^[)\]}]/.test(t)) { out.push([...pending, i]); pending = []; return; }
     if (!out.length) out.push([]);
@@ -99,11 +103,21 @@ function listFiles(dir: string, rel = ''): string[] {
 
 const size = (state: State) => [...state.values()].reduce((n, l) => n + l.length, 0);
 
-/** Writes the candidate: everything from the input except its reducible sources, then the state's. */
+/** The first symbolic link at or under `p`, or null. copyFixture refuses any, so the reducer does too. */
+function firstLink(p: string): string | null {
+  if (fs.lstatSync(p).isSymbolicLink()) return p;
+  if (!fs.statSync(p).isDirectory()) return null;
+  for (const e of fs.readdirSync(p)) { const l = firstLink(path.join(p, e)); if (l) return l; }
+  return null;
+}
+
+/** Writes a candidate, and at the end the result, the same way: every file of the input except its
+ * reducible sources and a previous run's root `steps.jsonl`, then the state's sources. So the output is
+ * exactly the tree the check accepted. */
 function materialize(input: string, sources: Set<string>, state: State, dir: string) {
   fs.cpSync(input, dir, { recursive: true, filter: (src) => {
     const rel = path.relative(input, src).split(path.sep).join('/');
-    return !sources.has(rel) && !fs.lstatSync(src).isSymbolicLink();
+    return !sources.has(rel) && rel !== 'steps.jsonl';
   } });
   for (const [f, lines] of state) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), lines.join('\n')); }
 }
@@ -113,6 +127,11 @@ export type ReduceResult = { exitCode: number; steps: number; cached: number; be
 /** Reduces `input` into `out` while `check` returns exit 0. Exit 0 done, 1 step cap hit (best so far
  * written), 2 when the input itself is not interesting or something failed. */
 export function reduce(input: string, expect: Expectation, lang: Language, out: string, check: Check, maxSteps = 200): ReduceResult {
+  input = path.resolve(input); out = path.resolve(out);
+  const link = firstLink(input);
+  if (link) throw new Error(`${link} is a symbolic link: --check refuses a fixture with links (copyFixture); pass the directory itself, without links`);
+  const rel = path.relative(input, out);
+  if (!rel || (!rel.startsWith('..') && !path.isAbsolute(rel))) throw new Error(`--out ${out} is inside the input ${input}`);
   if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`--out ${out} exists and is not empty`);
   const files = listFiles(input);
   const sources = new Set(files.filter((f) => SOURCES[lang].test(f) && !PINNED.test(f)));
@@ -122,11 +141,12 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-reduce-'));
   fs.mkdirSync(out, { recursive: true });
   const log = fs.openSync(path.join(out, 'steps.jsonl'), 'w');
-  const seen = new Map<string, boolean>(); let steps = 0; let cached = 0; let lastFailure = '';
+  const seen = new Map<string, boolean>(); let steps = 0; let cached = 0; let lastFailure = ''; let logOpen = true;
+  const closeLog = () => { if (logOpen) { fs.closeSync(log); logOpen = false; } };
   const key = (s: State) => crypto.createHash('sha256').update(JSON.stringify([...s].sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
   const test = (candidate: State, phase: string, what: string): boolean => {
     const k = key(candidate);
-    if (seen.has(k)) { cached++; return seen.get(k); }
+    if (seen.has(k)) { cached++; if (seen.get(k)) state = candidate; return seen.get(k); }
     if (steps >= maxSteps) throw new StepCap();
     steps++;
     const dir = path.join(tmp, `step-${steps}`);
@@ -136,33 +156,29 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
       const failed = Object.entries(r.conditions).find(([, c]) => !c.ok)?.[0] ?? null;
       if (failed) lastFailure = `${failed}: ${r.conditions[failed].detail.replace(/\s+/g, ' ').slice(0, 300)}`;
       fs.writeSync(log, `${JSON.stringify({ step: steps, phase, what, lines: size(candidate), files: candidate.size, exitCode: r.exitCode, failed, ms: r.ms })}\n`);
-      if (r.exitCode === 2) throw new Error(`step ${steps} (${phase} ${what}): check error: ${Object.values(r.conditions).find((c) => c.error)?.detail ?? 'exit 2'}`);
+      if (r.exitCode === 2) throw new CheckError(`step ${steps} (${phase} ${what}): check error: ${Object.values(r.conditions).find((c) => c.error)?.detail ?? 'exit 2'}`);
       seen.set(k, r.exitCode === 0);
       if (r.exitCode === 0) state = candidate;
       return r.exitCode === 0;
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   };
   const finish = (exitCode: number, detail: string): ReduceResult => {
-    for (const f of listFiles(input)) if (!sources.has(f)) {
-      fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.copyFileSync(path.join(input, f), path.join(out, f));
-    }
-    for (const [f, lines] of state) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.writeFileSync(path.join(out, f), lines.join('\n')); }
-    // The install seed is part of the fixture (copyFixture places it); other skipped directories are not.
-    if (fs.existsSync(path.join(input, 'node_modules.fixture'))) fs.cpSync(path.join(input, 'node_modules.fixture'), path.join(out, 'node_modules.fixture'), { recursive: true });
+    // The tree the check last accepted, and the expectation it was checked against.
+    materialize(input, sources, state, out);
     fs.writeFileSync(path.join(out, 'expect.json'), `${JSON.stringify(expect, null, 1)}\n`);
     return { exitCode, steps, cached, before, after: size(state), detail };
   };
   try {
     if (!test(state, 'precheck', 'input')) {
-      fs.closeSync(log); fs.rmSync(out, { recursive: true, force: true });
+      // only the log, which says why
       return { exitCode: 2, steps, cached, before, after: before, detail: `the input does not pass --check (${lastFailure})` };
     }
-    // Files: only unpinned sources can go whole.
-    const removable = [...state.keys()].filter((f) => !pinned.has(f));
-    ddmin(removable, (keep) => test(new Map([...state].filter(([f]) => !removable.includes(f) || keep.includes(f))), 'files', `keep ${keep.length}/${removable.length}`));
-    // Blocks, then lines, per file (largest first), until a whole pass removes nothing.
+    // Files (only unpinned sources go whole), then blocks, then lines per file (largest first), until a
+    // whole pass removes nothing: a file can become removable once a block that used it is gone.
     for (let pass = 1; ; pass++) {
-      const startSize = size(state);
+      const startSize = size(state); const startFiles = state.size;
+      const removable = [...state.keys()].filter((f) => !pinned.has(f));
+      ddmin(removable, (keep) => test(new Map([...state].filter(([f]) => !removable.includes(f) || keep.includes(f))), 'files', `keep ${keep.length}/${removable.length} (pass ${pass})`));
       for (const level of ['blocks', 'lines'] as const) {
         for (const f of [...state.keys()].sort((a, b) => state.get(b).length - state.get(a).length)) {
           const lines = state.get(f);
@@ -174,14 +190,18 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
           });
         }
       }
-      if (size(state) === startSize) break;
+      if (size(state) === startSize && state.size === startFiles) break;
     }
+    closeLog();
     return finish(0, `reduced ${before} to ${size(state)} source lines in ${steps} steps`);
   } catch (e) {
+    closeLog();
     if (e instanceof StepCap) return finish(1, `step cap ${maxSteps} hit: ${before} to ${size(state)} source lines so far`);
+    // the best result so far was accepted by the check; keep it, and report the error
+    if (e instanceof CheckError) return finish(2, `${e.message}; the best result so far (${size(state)} source lines) is written`);
     throw e;
   } finally {
-    try { fs.closeSync(log); } catch { /* closed on the precheck path */ }
+    closeLog();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
@@ -193,7 +213,7 @@ export function main(argv: string[], checkWith?: (expect: Expectation, lang: Lan
     const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
     const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
     const check = checkWith ? checkWith(expect, o.lang, o.build) : (dir: string) => checkCandidate(dir, expect, o.lang, o.build);
-    if (!checkWith && !fs.statSync(o.build).isFile()) throw new Error(`no build at ${o.build}`);
+    if (!checkWith && !fs.statSync(o.build, { throwIfNoEntry: false })?.isFile()) throw new Error(`no build at ${o.build}`);
     const r = reduce(o.input, expect, o.lang, o.out, check, o.maxSteps);
     print(`reduce: ${r.exitCode === 0 ? 'done' : r.exitCode === 1 ? 'step cap' : 'error'} - ${r.detail} (${r.cached} cached)`);
     return r.exitCode;

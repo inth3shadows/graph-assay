@@ -41,10 +41,12 @@ the tool changed recently, and run the compiler comparison on it.
    records the conditions and wall time.
    `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the shrinking:
    it removes files, then top-level blocks, then lines, keeping each removal the check still accepts,
-   and writes the result, the unchanged `expect.json` and a log of every step (`steps.jsonl`) to
-   `--out`. Each step re-indexes (about 12 s for TypeScript and Go, 22 s for Python), so it stops
-   after `--max-steps` (default 200) with the smallest result so far (exit 1). Read the result
-   before committing it as a fixture.
+   and writes the result (exactly the tree the check last accepted), the expectation it was checked
+   against and a log of every step (`steps.jsonl`) to an empty `--out` outside the input. Each step
+   re-runs the check (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here),
+   so it stops after `--max-steps` (default 200) with the smallest result so far (exit 1). A check
+   error also stops it, with that result written (exit 2). A candidate with symbolic links is
+   refused, as `--check` refuses it. Read the result before committing it as a fixture.
 5. Search the tool's existing issues, open and closed, before filing anything new.
 
 **Review a change to the tool.** Index the same pinned projects with the build before the change
