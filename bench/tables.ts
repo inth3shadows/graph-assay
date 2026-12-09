@@ -291,22 +291,25 @@ const PAIRED = { 'precision strict': (x) => x.fwd.strict, 'recall strict': (x) =
 const PAIRED_MIN_INTERVAL = 5; const PAIRED_MIN_DROP = 3;
 const pairDraw = (metric, a, b) => prng(createHash('sha256').update(`${seed}\0paired\0${metric}\0${a}\0${b}`).digest().readUInt32LE(0));
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+// Rates are exact fractions, so a mean that is 0 exactly can come out of floating point as ±1e-17: snapped to 0, it
+// reads as zero for the drop-one test and prints without a sign.
+const snap = (x: number) => (Math.abs(x) < 1e-12 ? 0 : x);
 const scoredRows = (v, metric) => v.rows.filter((x) => !diagnostic.has(x.language) && !notRun.has(x.repo) && !(!metric.startsWith('pair') && x.siteLines === false));
 const pairedDifference = (a, b, metric) => {
   const pick = PAIRED[metric]; const va = result.subjects[a]; const vb = result.subjects[b];
   if (!metric.startsWith('pair')) {
     const without = [a, b].find((s) => !result.subjects[s].callSite);
-    if (without) return { a, b, n: 0, repos: [], diff: NaN, ci: [NaN, NaN], dropOne: [NaN, NaN], crossesZero: false, notApplicable: `${without} ${NO_SITES}` };
+    if (without) return { a, b, n: 0, repos: [], diff: NaN, ci: [NaN, NaN], dropOne: [NaN, NaN], crossesZero: null, notApplicable: `${without} ${NO_SITES}` };
   }
   const rateB = new Map(scoredRows(vb, metric).map((x) => [x.repo, ratio(pick(x) ?? [0, 0])]));
   const both = scoredRows(va, metric).map((x) => [x.repo, ratio(pick(x) ?? [0, 0]), rateB.get(x.repo)] as [string, number, number])
     .filter(([, ra, rb]) => !Number.isNaN(ra) && rb !== undefined && !Number.isNaN(rb));
   const d = both.map(([, ra, rb]) => ra - rb); const n = d.length;
-  const diff = n ? mean(d) : NaN;
-  const ci = n >= PAIRED_MIN_INTERVAL ? bootstrap(d, mean, 2000, pairDraw(metric, a, b)) : [NaN, NaN];
-  const drops = n >= PAIRED_MIN_DROP ? d.map((_, i) => mean(d.filter((__, j) => j !== i))) : [];
+  const diff = n ? snap(mean(d)) : NaN;
+  const ci = n >= PAIRED_MIN_INTERVAL ? bootstrap(d, mean, 2000, pairDraw(metric, a, b)).map(snap) : [NaN, NaN];
+  const drops = n >= PAIRED_MIN_DROP ? d.map((_, i) => snap(mean(d.filter((__, j) => j !== i)))) : [];
   const dropOne = drops.length ? [Math.min(...drops), Math.max(...drops)] : [NaN, NaN];
-  return { a, b, n, repos: both.map(([r]) => r), diff, ci, dropOne, crossesZero: drops.length > 0 && dropOne[0] <= 0 && dropOne[1] >= 0,
+  return { a, b, n, repos: both.map(([r]) => r), diff, ci, dropOne, crossesZero: drops.length ? dropOne[0] <= 0 && dropOne[1] >= 0 : null,
     ...(n && n < PAIRED_MIN_INTERVAL ? { noInterval: `under ${PAIRED_MIN_INTERVAL} repositories` } : {}) };
 };
 const pairOrder = Object.keys(result.subjects).sort((x, y) => SUBJECT_NAMES.indexOf(x) - SUBJECT_NAMES.indexOf(y));

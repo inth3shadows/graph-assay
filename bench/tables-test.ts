@@ -721,7 +721,7 @@ try {
     assert.equal(d.n, MIN_INTERVAL - 1); assert.deepEqual(d.ci, [null, null]); assert.match(d.noInterval, /under 5 repositories/); assert.deepEqual(d.dropOne, [0, 0]);
     fabricate(work, { failed: repos.slice(0, m - (MIN_DROP - 1)) });
     d = pair(tables(work).json, 'precision strict');
-    assert.equal(d.n, MIN_DROP - 1); assert.deepEqual(d.dropOne, [null, null]);
+    assert.equal(d.n, MIN_DROP - 1); assert.deepEqual(d.dropOne, [null, null]); assert.equal(d.crossesZero, null, 'no drop-one range: no claim either way (review F5)');
     // one repo 25 points apart, the rest equal: the drop-one range reaches zero
     fabricate(work);
     repos.forEach((r, i) => { setRecall(r, '', i ? 1 : 3, 1); setRecall(r, '-code-graph-rag', 1, 1); });
@@ -735,13 +735,21 @@ try {
     out = tables(work);
     d = pair(out.json, 'recall strict');
     assert.deepEqual([d.diff, d.dropOne[0] < 0, d.dropOne[1] > 0, d.crossesZero], [0, true, true, true]);
+    // a leave-one-out mean that is 0 exactly, which floating point computes as +1.4e-17, still reaches zero (review F4)
+    fabricate(work);
+    const counts = [[[9, 1], [7, 3]], [[2, 8], [5, 5]], [[5, 5], [8, 2]], [[5, 5], [1, 9]], [[9, 1], [1, 9]]];
+    repos.forEach((r, i) => { const [cg, cgr] = counts[i] ?? [[1, 1], [1, 1]]; setRecall(r, '', ...cg as [number, number]); setRecall(r, '-code-graph-rag', ...cgr as [number, number]); });
+    out = tables(work);
+    d = pair(out.json, 'recall strict');
+    assert.deepEqual([d.dropOne[0], d.crossesZero], [0, true]);
+    assert.doesNotMatch(out.md, /−0\.0/);
   });
   check('a pair with a subject that records no site lines has no call-site difference; a third subject moves no pair (SPEC §9, #223)', () => {
     fabricate(work, { sfxs: FOUR });
     repos.forEach((r, i) => { setRecall(r, '', 3 + i, 1); setRecall(r, '-code-graph-rag', 1, 1 + i); });
     const four = tables(work).json;
     const cbm = pair(four, 'recall strict', 'codegraph', 'codebase-memory-mcp');
-    assert.match(cbm.notApplicable, /records no site lines/); assert.equal(cbm.n, 0);
+    assert.match(cbm.notApplicable, /records no site lines/); assert.equal(cbm.n, 0); assert.equal(cbm.crossesZero, null);
     assert.equal(pair(four, 'pair recall', 'codegraph', 'codebase-memory-mcp').n, repos.length);
     const two = tables(work, ['--subjects', 'codegraph,code-graph-rag']).json;
     assert.deepEqual(pair(two, 'recall strict'), pair(four, 'recall strict'));
