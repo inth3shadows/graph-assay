@@ -67,6 +67,10 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   its own Docker image, pinned by digest, as your uid, with the repository mounted, no capabilities, no
   new privileges, bounded processes and the same memory limit. It keeps network access, because Maven and
   Gradle download the project's dependencies.
+- **The fixture check's JavaScript parse** (`tools/shrink.ts --check`) reads every JS file of a candidate
+  and parses it with acorn in the graph-assay process, outside the sandbox. acorn is pure JavaScript that
+  only builds a syntax tree: no candidate code, config or plugin is loaded or run, and `copyFixture`
+  refuses symbolic links. Compilation itself runs in the sandbox.
 - **Corpus setup.** Dependencies install with `npm ci --ignore-scripts` / `npm install --ignore-scripts`,
   so package install scripts do not run.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model
