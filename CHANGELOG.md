@@ -17,12 +17,14 @@ All notable changes to this project are recorded here. The format follows
 - **A decoy fixture whose target was renamed no longer reads FIXED** (#217, SPEC v8.3, a minor step that moves no
   number): `pr-3555-decoy` names its target as colbymchenry/codegraph#3555 names the prop node today, so a later push
   that renamed the node and still linked `pageLabel` to it matched no `wrong` edge and read FIXED, hiding the guess the
-  decoy exists to catch. A decoy now reads CHANGED when its caller links, by the decoy's edge kind, a node outside
-  itself whose name ends like the target's but that is not the target; an edge to a node named otherwise is no relink,
-  so a build without the heuristic stays FIXED (measured on codegraph f72c9d2 and 60b0d7a9). The texts that explain
+  decoy exists to catch. A decoy now reads CHANGED when its caller guesses, by the decoy's edge kind, a node whose
+  name ends like the target's but that is not the target. Only guesses count, so a correct asserted edge to a
+  same-named node (`Bar::run` beside a `Foo::run` decoy) is no relink, and a build without the heuristic stays FIXED
+  (measured on codegraph f72c9d2 and 60b0d7a9). The texts that explain
   CHANGED (USAGE.md, the replay header, the maintainer Action's summary) now name all three causes. Decoys are marked with `"decoy": true` in `expect.json` (new optional field in `schema/expect.v1.json`,
-  checked: one `wrong` edge, no `right` edges). Known limits: a relink by another edge kind, or to a node whose name
-  no longer ends like the target's (`title` renamed `heading`), is not caught.
+  checked: one `wrong` edge, no `right` edges). Known limits: not caught are a renamed copy the build asserts instead of
+  guessing, a relink by another edge kind, a rename of the last segment (`title` to `heading`) or one adding generic
+  parameters (`title<T>`); a decoy whose target is a file at the repository root (`a.ts`) compares only its extension.
 - **Fixture interestingness check: JavaScript must parse** (`tools/shrink.ts --check`, #208 A8 (b)): a syntax or early
   error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
   project type-checked JS. Every `.js`/`.jsx`/`.mjs`/`.cjs` file is now parsed by one pinned parser, acorn 8.19.0 with

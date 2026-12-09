@@ -69,22 +69,30 @@ const show = (e) => `${e.from} -${e.kind}-> ${e.to}${e.toLine ? `@${e.toLine}` :
 /**
  * #217: a decoy (#186) names its target as the guarded PR's build names that node. A later build that renames or moves
  * the node and still links the caller to it matches no `wrong` edge, so the decoy would read FIXED and hide the guess.
- * This returns the caller's edges of the decoy's kind (guessed or not) to a node outside the caller's own span whose
- * name ends like the target's (`title` for `Dashboard.title`, `Dashboard::title` or `Dashboard.props.title`); the
- * caller rule is hasCaller's (#34). Called only when no edge matched the target itself (the verdict is still FIXED), so
- * any edge it returns reaches a renamed, moved or re-lined copy and makes the decoy CHANGED. An edge to an unrelated
- * name, or to the caller's own local, is no relink: a build without the PR's heuristic stays FIXED.
+ * This returns the caller's GUESSED edges of the decoy's kind to a node whose name ends like the target's (`title` for
+ * `Dashboard.title`, `Dashboard::title` or `Dashboard.props.title`), outside the caller's own span unless the caller
+ * is a file; the caller rule is hasCaller's (#34). Called only when no edge matched the target itself (the verdict is
+ * still FIXED), so any edge it returns reaches a renamed, moved or re-lined copy and makes the decoy CHANGED.
+ * A decoy guards a guessing rule, so only guesses count: a correct resolution is asserted and often shares the
+ * target's last name (`Bar::run` beside a `Foo::run` decoy), and an edge to the caller's own local is no relink either;
+ * a build without the PR's heuristic stays FIXED. A renamed copy the build asserts is not caught (known limit).
  */
-const tail = (q: string) => { const last = q.replace(/\(.*\)$/, '').split('::').pop() ?? ''; return last.includes('/') ? last : last.split('.').pop() ?? ''; };
+// The last segment of a qualified name, as chainMatch reads segments: split on `::` first, then drop that segment's
+// signature, then take what follows its last `.` (a segment holding `/`, a path or route, is kept whole).
+const tail = (q: string) => {
+  const last = q.split('::').pop() ?? '';
+  return last.includes('/') ? last : last.replace(/\(.*\)$/, '').split('.').pop() ?? '';
+};
 function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, defined: (file: string) => Set<string>): string[] {
   const want = tail(x.to.slice(x.to.indexOf(':') + 1));
   const byId = new Map<string, SnapshotNode>(snapshot.nodes.map((n) => [n.id, n]));
-  const inside = (t: SnapshotNode, s: SnapshotNode) => t.file === s.file && t.start >= s.start && t.end <= s.end;
+  // A file caller spans its whole file: every node there would read as its own, so no span is excluded for it.
+  const inside = (t: SnapshotNode, s: SnapshotNode) => s.kind !== 'file' && t.file === s.file && t.start >= s.start && t.end <= s.end;
   return snapshot.edges.flatMap((e) => {
     const s = byId.get(e.src); const t = byId.get(e.dst);
-    if (e.kind !== x.kind || !s || !t || inside(t, s) || !want || tail(t.qname ?? t.name) !== want) return [];
+    if (!e.provenance || e.kind !== x.kind || !s || !t || inside(t, s) || !want || tail(t.qname ?? t.name) !== want) return [];
     if ((x.fromFile && s.file !== x.fromFile) || !chainMatch(s.qname ?? s.name, x.from, defined(s.file), { file: s.file })) return [];
-    return [`${s.qname ?? s.name} -${e.kind}${e.provenance ? ' (guessed)' : ''}-> ${t.file}:${t.qname ?? t.name}`];
+    return [`${s.qname ?? s.name} -${e.kind} (guessed)-> ${t.file}:${t.qname ?? t.name}`];
   });
 }
 /** Same endpoint/provenance rules for ordinary replay and its canary, with no subject-specific names. */
@@ -111,7 +119,7 @@ export function scoreFixture(snapshot, expect) {
   if (verdict === 'FIXED' && absent.length) verdict = 'CHANGED';
   const relinked = verdict === 'FIXED' && expect.decoy ? decoyRelinked(snapshot, expect.wrong[0], defined) : [];
   if (relinked.length) verdict = 'CHANGED';
-  const detail = relinked.length ? `decoy relinked: no edge to ${expect.wrong[0].to}, but the caller links a node named like it: ${relinked.join('; ')}`
+  const detail = relinked.length ? `decoy relinked: no edge to ${expect.wrong[0].to}, but the caller guesses a node named like it: ${relinked.join('; ')}`
     : verdict === 'CHANGED' && !missing.length ? `caller not in graph: ${absent.join(', ')}` : wrong.length ? wrong.map(show).join('; ') : guessed.length ? `guessed ${guessed.map(show).join('; ')}` : missing.length ? `missing ${missing.map(show).join('; ')}${guessOnly.length ? ` (only guessed: ${guessOnly.map(show).join('; ')})` : ''}` : '';
   return { verdict, detail, guessOnly: guessOnly.map(show) };
 }
