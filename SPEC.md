@@ -51,9 +51,9 @@ repositories that may be read (v4's dev rows, v1/v2's regression rows and their 
 those files at its pin, so on each of them the indexed tree is unchanged, and v8.0 and v8.1 results are scored with
 v8.2 ones (§12).
 
-v8.3 is a minor step (§12): a decoy fixture (§9 T1) whose target names no node, while its caller still links a node
-outside itself by the decoy's edge kind, reads `CHANGED` instead of `FIXED`, so a build that renames the guessed-onto
-node cannot hide the guess. It moves no existing number: the first decoy fixture was added on 2026-12-08, after the
+v8.3 is a minor step (§12): a decoy fixture (§9 T1) whose caller links, by the decoy's edge kind, a node outside
+itself named like the target but not it reads `CHANGED` instead of `FIXED`, so a build that renames or moves the
+guessed-onto node cannot hide the guess. It moves no existing number: the first decoy fixture was added on 2026-12-08, after the
 2026-12 published results and the corpus v4 held-out run (2026-12-06), so no recorded T1 result holds a decoy, and
 v8.0 to v8.2 results are scored with v8.3 ones (§12).
 
@@ -364,9 +364,10 @@ folders, is indexed through an extra project that extends that config and lists 
   missing `right` edge is `GUESSED`.
 - A **decoy** fixture (`"decoy": true`) guards a change that adds guessed edges: exactly one `wrong` edge, the guess
   the change must not make, and no `right` edges. Its `wrong` edge names the target as the guarded build names that
-  node, so a build that renames the node would match no `wrong` edge. A decoy that would read `FIXED` reads `CHANGED`
-  when no node matches its target and its caller has an edge of the decoy's kind, guessed or not, to a node outside
-  the caller's own span. A build without the guessing rule has neither, and the decoy stays `FIXED`.
+  node, so a build that renames or moves the node would match no `wrong` edge. A decoy that would read `FIXED` reads
+  `CHANGED` when its caller has an edge of the decoy's kind, guessed or not, to a node outside the caller's own span
+  whose name ends like the target's (its last segment: `title` in `Dashboard.title`). An edge to a node named
+  otherwise, or to the caller's own local, is no relink, so a build without the guessing rule stays `FIXED`.
 - Regression fixtures (one per upstream issue) are a selected defect corpus. They are reported as
   pass/fail per fixture, never as a recall rate.
 - PyCG recall is the number of expected project edges hit by a non-guessed edge, divided by the

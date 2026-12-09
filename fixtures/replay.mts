@@ -20,7 +20,8 @@
 //   GUESSED  a wrong edge is present, but only as edges the subject marks guessed (provenance set;
 //            SPEC.md §4 scores those in their own column)
 //   FIXED    no wrong edge, every right edge present
-//   CHANGED  no wrong edge, but a right edge is missing (look by hand)
+//   CHANGED  no wrong edge, but a right edge is missing, the caller is not in the graph, or a decoy's caller links a
+//            node named like its target that is not it: a renamed or moved target (#217) (look by hand)
 //   ERROR    index failed
 //
 // Indexes run wasm-only (CODEGRAPH_KERNEL=0 unless set; any other value must load

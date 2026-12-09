@@ -104,7 +104,7 @@ export const droppedForUrlCredentials = (env: Record<string, string | undefined>
 /**
  * Whether a change fails `fail-on regressions`, given the fixture's rerun on this build (`again`):
  * - FIXED on the merge base and anything else on this build (BROKEN, GUESSED, CHANGED: FIXED means every right
- *   edge is there; or ERROR), unless the rerun on this build is FIXED. An unstable change counts too.
+ *   edge is there, the caller is in the graph and a decoy's caller links no renamed copy of its target; or ERROR), unless the rerun on this build is FIXED. An unstable change counts too.
  * - any verdict on the merge base and ERROR on this build, when the rerun errors again (a crash cannot pass).
  */
 export function isRegression(c: Change, again: Row | undefined): boolean {
@@ -147,7 +147,7 @@ export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; agai
     `- changed: ${o.changes.length} (${regressions.length} regression(s), ${o.changes.filter((c) => c.kind === 'fixed').length} fixed)`,
     ...(bothError.size ? [`- erroring on both builds, rerun on both and erroring again (not compared): ${bothError.size} (${[...bothError].join(', ')})`] : []),
     `- fail-on: ${o.failOn}${verdict ? ` (${verdict})` : ''}`, '',
-    'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, right edge missing) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice.', '',
+    'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, but a right edge is missing, the caller left the graph, or the caller of a decoy links a renamed copy of its target) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice.', '',
     '| fixture | upstream issue | merge base | this build | change |', '|---|---|---|---|---|'];
   for (const r of order) {
     const c = byName.get(r.name);
