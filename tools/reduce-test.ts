@@ -99,6 +99,17 @@ try {
   // V2: a check error on the input itself writes only the log.
   const preErr = reduce(input, expect, 'ts', path.join(root, 'pre-err'), () => ({ exitCode: 2, ms: 1, conditions: { oracle: { ok: false, error: true, detail: 'down' } } }));
   assert.equal(preErr.exitCode, 2); assert.deepEqual(fs.readdirSync(path.join(root, 'pre-err')), ['steps.jsonl']);
+  // Round 3, W1: so does any error thrown before the input is accepted (a full /tmp, a failed copy).
+  const preThrow = reduce(input, expect, 'ts', path.join(root, 'pre-throw'), () => { throw new Error('ENOSPC: no space left on device, mkdtemp'); });
+  assert.equal(preThrow.exitCode, 2); assert.match(preThrow.detail, /ENOSPC/); assert.doesNotMatch(preThrow.detail, /best result/);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'pre-throw')), ['steps.jsonl']);
+  // W5: setting up --out failing leaves no temp directory behind.
+  const tmpRoot = fs.mkdtempSync(path.join(root, 'tmpdir-')); const savedTmp = process.env.TMPDIR; process.env.TMPDIR = tmpRoot;
+  try {
+    fs.writeFileSync(path.join(root, 'a-file'), 'x\n');
+    assert.throws(() => reduce(input, expect, 'ts', path.join(root, 'a-file', 'out'), check), /ENOTDIR|EEXIST/);
+    assert.deepEqual(fs.readdirSync(tmpRoot), [], 'no graph-assay-reduce-* left');
+  } finally { if (savedTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = savedTmp; }
   // V4: any other failure after the precheck still writes the best result.
   let m = 0;
   const throwing: Check = (dir) => { if (++m === 9) throw new Error('ENOSPC: no space left on device'); return check(dir); };
@@ -138,15 +149,16 @@ try {
 
   // Round 2: what copyFixture hides from the check is not in the candidates or the output either.
   const hidden = path.join(root, 'hidden'); fs.cpSync(input, hidden, { recursive: true });
-  for (const f of ['.git/HEAD', '.env', '.env.local', 'AGENTS.md', '.codegraph/x', 'node_modules/stray/index.js']) {
+  // W3: sources there too (.env.ts, .claude/x.ts, .codegraph-cache/h.ts) are not sources
+  for (const f of ['.git/HEAD', '.env', '.env.local', 'AGENTS.md', '.codegraph/x', 'node_modules/stray/index.js', '.env.ts', '.claude/x.ts', '.codegraph-cache/h.ts']) {
     fs.mkdirSync(path.dirname(path.join(hidden, f)), { recursive: true }); fs.writeFileSync(path.join(hidden, f), 'x\n');
   }
   const sawHidden: string[] = [];
-  const noHidden: Check = (dir) => { for (const f of ['.git', '.env', '.env.local', 'AGENTS.md', '.codegraph', 'node_modules']) if (fs.existsSync(path.join(dir, f))) sawHidden.push(f); return check(dir); };
+  const noHidden: Check = (dir) => { for (const f of ['.git', '.env', '.env.local', 'AGENTS.md', '.codegraph', 'node_modules', '.env.ts', '.claude', '.codegraph-cache']) if (fs.existsSync(path.join(dir, f))) sawHidden.push(f); return check(dir); };
   const hiddenOut = path.join(root, 'hidden-out');
   assert.equal(reduce(hidden, expect, 'ts', hiddenOut, noHidden, 500).exitCode, 0);
   assert.deepEqual([...new Set(sawHidden)], [], 'candidates hold nothing copyFixture hides');
-  for (const f of ['.git', '.env', '.env.local', 'AGENTS.md', '.codegraph', 'node_modules']) assert.ok(!fs.existsSync(path.join(hiddenOut, f)), `${f} not in --out`);
+  for (const f of ['.git', '.env', '.env.local', 'AGENTS.md', '.codegraph', 'node_modules', '.env.ts', '.claude', '.codegraph-cache']) assert.ok(!fs.existsSync(path.join(hiddenOut, f)), `${f} not in --out`);
 
   // R4: a file that becomes unused only after a block pass is removed whole, not left empty.
   const later = path.join(root, 'later'); fs.cpSync(input, later, { recursive: true });

@@ -98,6 +98,7 @@ export function ddmin<T>(items: T[], test: (keep: T[]) => boolean): T[] {
 function listFiles(dir: string, rel = ''): string[] {
   return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => {
     const p = rel ? `${rel}/${e.name}` : e.name;
+    if (fixtureHides(dir, path.join(dir, p))) return []; // the check never sees it, so it is no source
     if (e.isDirectory()) return SKIP_DIRS.has(e.name) ? [] : listFiles(dir, p);
     return e.isFile() ? [p] : [];
   });
@@ -146,9 +147,11 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
   const pinned = pinnedFiles(expect);
   let state: State = new Map([...sources].sort().map((f) => [f, fs.readFileSync(path.join(input, f), 'utf8').split('\n')]));
   const before = size(state);
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-reduce-'));
   fs.mkdirSync(out, { recursive: true });
   const log = fs.openSync(path.join(out, 'steps.jsonl'), 'w');
+  // after --out is set up, so a failure there leaves no temp directory behind
+  let tmp: string;
+  try { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-reduce-')); } catch (e) { fs.closeSync(log); throw e; }
   const seen = new Map<string, boolean>(); let steps = 0; let cached = 0; let lastFailure = ''; let logOpen = true;
   const closeLog = () => { if (logOpen) { fs.closeSync(log); logOpen = false; } };
   const key = (s: State) => crypto.createHash('sha256').update(JSON.stringify([...s].sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
@@ -195,16 +198,14 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
     fs.writeFileSync(path.join(out, 'expect.json'), `${JSON.stringify(expect, null, 1)}\n`);
     return { exitCode, steps, cached, before, after: size(state), detail };
   };
+  // Only a state the check accepted is ever written to --out: until the input passes, every way out
+  // (refused, check error, thrown error) writes only the log, which says why.
+  let accepted = false;
   try {
-    let accepted: boolean;
-    try { accepted = test(state, 'precheck', 'input'); } catch (e) {
-      if (e instanceof CheckError) return { exitCode: 2, steps, cached, before, after: before, detail: e.message }; // only the log
-      throw e;
-    }
-    if (!accepted) {
-      // only the log, which says why
+    if (!test(state, 'precheck', 'input')) {
       return { exitCode: 2, steps, cached, before, after: before, detail: `the input does not pass --check (${lastFailure})` };
     }
+    accepted = true;
     // Files (only unpinned sources go whole), then blocks, then lines per file (largest first), until a
     // whole pass removes nothing: a file can become removable once a block that used it is gone.
     for (let pass = 1; ; pass++) {
@@ -228,6 +229,7 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
     return finish(0, `reduced ${before} to ${size(state)} source lines in ${steps} steps`);
   } catch (e) {
     closeLog();
+    if (!accepted) return { exitCode: 2, steps, cached, before, after: before, detail: `${e instanceof CheckError || e instanceof StepCap ? '' : 'error: '}${(e as Error).message || 'step cap hit before the input was checked'}` };
     if (e instanceof StepCap) return finish(1, `step cap ${maxSteps} hit: ${before} to ${size(state)} source lines so far`);
     // The best result so far was accepted by the check: keep it, and report the error (a check error, or
     // anything else after the precheck: a full disk, a failed copy).
