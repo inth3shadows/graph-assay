@@ -95,11 +95,12 @@ function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, defined: (file: string
     return [`${s.qname ?? s.name} -${e.kind} (guessed)-> ${t.file}:${t.qname ?? t.name}`];
   });
 }
-/** Same endpoint/provenance rules for ordinary replay and its canary, with no subject-specific names. */
+
 /** How a decoy's CHANGED detail starts when its caller guesses a renamed or moved copy of its target (#217). The
  *  fixture and PR watches and the maintainer Action read it to tell a decoy hit from a lost caller (#216, #231). */
 export const DECOY_RELINKED = 'decoy relinked:';
 
+/** Same endpoint/provenance rules for ordinary replay and its canary, with no subject-specific names. */
 export function scoreFixture(snapshot, expect) {
   const have = joinedEdges(snapshot); const defined = definedNames(snapshot);
   const present = (x) => hasEdge(x, have, defined);
