@@ -7,6 +7,15 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Paired differences between tools** (`bench/tables.ts`, SPEC v8.4, #223, a minor step that moves no number): the T2
+  tables now report, for each pair of subjects and each headline metric (strict precision and recall on the call-site
+  track, precision and recall on the function-pair track), the mean per-repository difference A − B over the repos
+  where both have a rate, with n. From 5 repos it carries a 95% interval that resamples the same repos for both
+  subjects, and from 3 the drop-one range (the smallest and largest difference with any one repo left out), named when
+  it reaches or crosses zero. Per-tool intervals resample different repos for each tool, so their overlap said little:
+  on the published 2026-12 dev tables codegraph's and code-graph-rag's strict-precision intervals overlap, yet every
+  drop-one difference is negative. Each pair and metric draws from a stream of its own, so every existing average and
+  interval is unchanged (pinned by a hash of every cell in `bench/tables-test.ts`). Reported only: never a ranking.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the

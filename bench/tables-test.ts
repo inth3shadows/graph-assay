@@ -22,6 +22,9 @@ const repos = readRepos(undefined, 'dev').map((r) => r.name);
 // SPEC §10 (v8.0): a canonical run holds every canonical subject's run.
 const FOUR = CANONICAL_SUBJECTS.map(workSuffix);
 const CBM = repos.map((r) => `${r}-codebase-memory-mcp`); // codebase-memory-mcp records no site lines
+// sha256 of every average and interval (agg, perLanguage) of the four-subject fixture in the last check, computed by
+// bench/tables.ts at SPEC v8.3 (before the paired differences, #223): adding a reported column moves none of them.
+const EXISTING_CELLS = '1df5b6092b686c2e160a75b22d9f24aacbe15b58255d23e3171719659c4e0b18';
 
 const PAIRS = (o?) => ({ oracle: 10, subject: 9, matched: 8, guessOnly: 0, subjectOnly: { oracleDisagrees: 1, oracleSilent: 3 }, skipped: 0,
   decorators: { total: 0, found: 0 }, unmappedEdges: { caller: 2, target: 1 }, skippedEdges: { 'skip-framework-self-site': 4 }, callerRanges: { enclosing: 5, braces: 0 }, unitsAtFileLevel: 1, ...o });
@@ -682,6 +685,83 @@ try {
     fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
     const t1 = tables(work, ['--canonical', ...canonicalInputs(otherMajor)]);
     assert.equal(t1.status, 2); assert.match(t1.stderr, /need T1 PyCG results scored under SPEC v\d+/);
+  });
+  // SPEC §9 (v8.4, #223): the paired difference between two subjects, over the repos where both have a rate.
+  const setRecall = (r: string, sfx: string, found: number, noRef: number) => {
+    const f = path.join(work, `w-pub-${r}${sfx}`, 'out-missing.json'); const o = JSON.parse(fs.readFileSync(f, 'utf8'));
+    o.buckets = { 'missing|found|py|method': found, 'missing|no-ref|py|method': noRef }; fs.writeFileSync(f, JSON.stringify(o));
+  };
+  const pair = (json, metric, a = 'codegraph', b = 'code-graph-rag') => json.pairedDifferences[metric].find((x) => x.a === a && x.b === b);
+  // SPEC §9: an interval from 5 repos, a drop-one range from 3. The checks below need a dev split of at least 5.
+  const MIN_INTERVAL = 5; const MIN_DROP = 3; const m = repos.length;
+  assert.ok(m >= MIN_INTERVAL, `the paired-difference checks need ${MIN_INTERVAL} dev repos, got ${m}`);
+  check('identical per-repo rates give a paired difference of 0 with interval [0, 0] (SPEC §9, #223)', () => {
+    fabricate(work);
+    const { status, json, md } = tables(work);
+    assert.equal(status, 0);
+    assert.deepEqual(Object.keys(json.pairedDifferences), ['precision strict', 'recall strict', 'pair precision', 'pair recall']);
+    for (const metric of Object.keys(json.pairedDifferences)) {
+      const d = pair(json, metric);
+      assert.deepEqual([d.n, d.diff, d.ci, d.dropOne, d.crossesZero], [m, 0, [0, 0], [0, 0], true], metric);
+    }
+    const at = (h: string) => md.indexOf(h);
+    assert.ok(at('## T2 compiler agreement per language') < at('## T2 differences between subjects (paired)') && at('## T2 differences between subjects (paired)') < at('## Per repo'));
+    assert.ok(md.includes(`| codegraph − code-graph-rag | +0.0 pts [+0.0, +0.0] n=${m}; drop-one +0.0 to +0.0 (reaches or crosses zero) |`));
+  });
+  check('a constant per-repo offset gives that offset with a zero-width interval (SPEC §9, #223)', () => {
+    fabricate(work);
+    for (const r of repos) { setRecall(r, '', 3, 1); setRecall(r, '-code-graph-rag', 1, 1); }
+    const d = pair(tables(work).json, 'recall strict');
+    assert.deepEqual([d.n, d.diff, d.ci, d.dropOne, d.crossesZero], [repos.length, 0.25, [0.25, 0.25], [0.25, 0.25], false]);
+  });
+  check('a paired difference over fewer than 5 repos has no interval, under 3 no drop-one range; a range reaching zero is named (SPEC §9, #223)', () => {
+    // a failed run has no precision (0/0): failing m - 4 repos leaves the pair 4 repos with a rate, m - 2 leaves 2
+    fabricate(work, { failed: repos.slice(0, m - (MIN_INTERVAL - 1)) });
+    let d = pair(tables(work).json, 'precision strict');
+    assert.equal(d.n, MIN_INTERVAL - 1); assert.deepEqual(d.ci, [null, null]); assert.match(d.noInterval, /under 5 repositories/); assert.deepEqual(d.dropOne, [0, 0]);
+    fabricate(work, { failed: repos.slice(0, m - (MIN_DROP - 1)) });
+    d = pair(tables(work).json, 'precision strict');
+    assert.equal(d.n, MIN_DROP - 1); assert.deepEqual(d.dropOne, [null, null]); assert.equal(d.crossesZero, null, 'no drop-one range: no claim either way (review F5)');
+    // one repo 25 points apart, the rest equal: the drop-one range reaches zero
+    fabricate(work);
+    repos.forEach((r, i) => { setRecall(r, '', i ? 1 : 3, 1); setRecall(r, '-code-graph-rag', 1, 1); });
+    let out = tables(work);
+    d = pair(out.json, 'recall strict');
+    assert.deepEqual([d.dropOne[0], d.dropOne[1], d.crossesZero], [0, 0.25 / (m - 1), true]);
+    assert.ok(out.md.includes(`drop-one +0.0 to +${(25 / (m - 1)).toFixed(1)} (reaches or crosses zero)`));
+    // a mean of exactly 0 whose drop-one range crosses zero is named too (review F1)
+    fabricate(work);
+    repos.forEach((r, i) => { setRecall(r, '', i === 0 ? 3 : 1, 1); setRecall(r, '-code-graph-rag', i === 1 ? 3 : 1, 1); });
+    out = tables(work);
+    d = pair(out.json, 'recall strict');
+    assert.deepEqual([d.diff, d.dropOne[0] < 0, d.dropOne[1] > 0, d.crossesZero], [0, true, true, true]);
+    // a leave-one-out mean that is 0 exactly, which floating point computes as +1.4e-17, still reaches zero (review F4)
+    fabricate(work);
+    const counts = [[[9, 1], [7, 3]], [[2, 8], [5, 5]], [[5, 5], [8, 2]], [[5, 5], [1, 9]], [[9, 1], [1, 9]]];
+    repos.forEach((r, i) => { const [cg, cgr] = counts[i] ?? [[1, 1], [1, 1]]; setRecall(r, '', ...cg as [number, number]); setRecall(r, '-code-graph-rag', ...cgr as [number, number]); });
+    out = tables(work);
+    d = pair(out.json, 'recall strict');
+    assert.deepEqual([d.dropOne[0], d.crossesZero], [0, true]);
+    assert.doesNotMatch(out.md, /−0\.0/);
+  });
+  check('a pair with a subject that records no site lines has no call-site difference; a third subject moves no pair (SPEC §9, #223)', () => {
+    fabricate(work, { sfxs: FOUR });
+    repos.forEach((r, i) => { setRecall(r, '', 3 + i, 1); setRecall(r, '-code-graph-rag', 1, 1 + i); });
+    const four = tables(work).json;
+    const cbm = pair(four, 'recall strict', 'codegraph', 'codebase-memory-mcp');
+    assert.match(cbm.notApplicable, /records no site lines/); assert.equal(cbm.n, 0); assert.equal(cbm.crossesZero, null);
+    assert.equal(pair(four, 'pair recall', 'codegraph', 'codebase-memory-mcp').n, repos.length);
+    const two = tables(work, ['--subjects', 'codegraph,code-graph-rag']).json;
+    assert.deepEqual(pair(two, 'recall strict'), pair(four, 'recall strict'));
+    assert.deepEqual(two.pairedDifferences['recall strict'].map((x) => `${x.a}-${x.b}`), ['codegraph-code-graph-rag']);
+    assert.deepEqual(four.pairedDifferences['recall strict'].map((x) => `${x.a}-${x.b}`).slice(0, 3), ['codegraph-code-graph-rag', 'codegraph-codebase-memory-mcp', 'codegraph-code-review-graph']);
+  });
+  check('the paired differences move no existing number: every average and interval matches v8.3 byte for byte (SPEC §9, #223)', () => {
+    fabricate(work, { sfxs: FOUR });
+    repos.forEach((r, i) => { setRecall(r, '', 3 + i, 1); setRecall(r, '-code-graph-rag', 1, 1 + i); });
+    const { json } = tables(work);
+    const cells = JSON.stringify({ subjects: Object.fromEntries(Object.entries<any>(json.subjects).map(([s, v]) => [s, v.agg])), perLanguage: json.perLanguage });
+    assert.equal(createHash('sha256').update(cells).digest('hex'), EXISTING_CELLS);
   });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.3)
+# Code-graph accuracy: scoring semantics (SPEC v8.4)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-09. Results produced under it record `SPEC v8.3`. Results
-produced under SPEC v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-09. Results produced under it record `SPEC v8.4`. Results
+produced under SPEC v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -58,6 +58,11 @@ the first decoy fixture was added on 2026-12-08, after the 2026-12 published res
 (2026-12-06), so no recorded T1 result holds a decoy, and v8.0 to v8.2 results are scored with v8.3 ones (§12). A
 replay of every fixture set on 2026-12-09 (codegraph f72c9d2, code-graph-rag and codebase-memory-mcp at their default
 builds), before and after the change, changed no verdict.
+
+v8.4 is a minor step (§12): the tables also report, for each pair of subjects, the paired difference of each T2
+headline metric (§9 Aggregation), a new reported column. It moves no existing number: the differences draw their
+resamples from streams of their own, so every average, interval and per-repository rate is unchanged, and v8.0 to
+v8.3 results are scored with v8.4 ones (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -453,6 +458,17 @@ folders, is indexed through an extra project that extends that config and lists 
   repositories behind each average. An average over one repository with a rate has no interval (a failed
   repository's precision and a zero denominator have no rate). These averages are
   reported only: no other average is computed from them.
+- Each pair of subjects in a table also gets a **paired difference** for each T2 headline metric (strict
+  precision and recall on the call-site track, precision and recall on the function-pair track): the mean,
+  over the averaged repositories where both subjects have a rate, of the per-repository difference A − B (the
+  subjects in their canonical order), with the number of repositories n behind it. Per-subject intervals
+  resample different repositories for each subject, so whether they overlap says little about a gap; the
+  paired difference resamples the same repositories for both. From 5 repositories it carries a 95% bootstrap
+  interval (2,000 resamples, a stream of its own seeded from the recorded seed, the metric and the pair); from
+  3, the drop-one range, the smallest and largest difference with any one repository left out, and a range
+  that reaches or crosses zero is named. A pair where either subject has no call-site score (§3) has no
+  call-site difference. These differences are reported only: never a rank, and no other average is computed
+  from them.
 - Rates are computed from exact counts and shown to one decimal place.
 
 **Lead.**
