@@ -20,10 +20,12 @@ const usage = 'usage: node tools/shrink.ts --check <candidate dir> <expect.json>
 export type Language = 'ts' | 'python' | 'go';
 export type Condition = { ok: boolean; detail: string; error?: boolean };
 export type Oracle = { index: any; forward: { sites: any[] }; missing: { sites: any[] } };
+/** pyModules: the top-level Python modules of the input a candidate was reduced from (tools/reduce.ts). */
+export type CheckOptions = { pyModules?: string[] };
 export type Runners = {
   subject: (dir: string, build: string) => Snapshot;
   oracle: (dir: string, lang: Language, build: string, work: string) => Oracle;
-  compile: (dir: string, lang: Language, work: string) => Condition;
+  compile: (dir: string, lang: Language, work: string, opts?: CheckOptions) => Condition;
 };
 
 export function parseArgs(argv: string[]) {
@@ -223,7 +225,7 @@ export const runners: Runners = {
     if (indices.length !== 1) throw new Error('oracle runner did not produce exactly one SCIP index');
     return { index: loadScip(path.join(work, 'scip', indices[0])), forward: read('out.json'), missing: read('out-missing.json') };
   },
-  compile(dir, lang, work) {
+  compile(dir, lang, work, opts = {}) {
     const files = fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.split(path.sep).some((p) => ['node_modules', 'node_modules.fixture', '.git', '.codegraph'].includes(p))
       && fs.statSync(path.join(dir, f)).isFile());
     // Each step is an argv and the directory it runs in; the first failing step rejects.
@@ -290,7 +292,9 @@ export const runners: Runners = {
       // compile() plus pyflakes' undefined names and a cross-file import check: py_compile alone checked
       // syntax only, so a deleted import whose name was still read passed (#221). Run by script path
       // with -I, the candidate dir is never on sys.path, so no candidate module can shadow the stdlib.
-      steps.push({ argv: [cmd, '-I', path.join(qa, 'tools/py-names.py'), '.', ...sources.map((f) => `./${f}`)], cwd: dir });
+      // --known: an import of one of the input's modules that the candidate no longer has is reported.
+      const known = opts.pyModules ? ['--known', opts.pyModules.join(',')] : [];
+      steps.push({ argv: [cmd, '-I', path.join(qa, 'tools/py-names.py'), ...known, '.', ...sources.map((f) => `./${f}`)], cwd: dir });
     }
     const home = path.join(work, 'compile-home'); fs.mkdirSync(home);
     // Compilation can load config/plugins (Go/cgo in particular), so use the existing subject
@@ -318,7 +322,7 @@ export const runners: Runners = {
 };
 
 /** Runners are injected for hermetic tests; copying, scoring and confirmation stay real. */
-export function checkCandidate(dir: string, expect: Expectation, lang: Language, build: string, runWith: Runners = runners) {
+export function checkCandidate(dir: string, expect: Expectation, lang: Language, build: string, runWith: Runners = runners, opts: CheckOptions = {}) {
   const t0 = Date.now(); const work = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-check-'));
   const conditions: Record<string, Condition> = {};
   const attempt = (name: string, fn: () => Condition) => {
@@ -341,7 +345,7 @@ export function checkCandidate(dir: string, expect: Expectation, lang: Language,
     });
     attempt('compile', () => {
       const copy = path.join(work, 'compile'); copyFixture(dir, copy);
-      return runWith.compile(copy, lang, work);
+      return runWith.compile(copy, lang, work, opts);
     });
     const values = Object.values(conditions);
     return { conditions, ms: Date.now() - t0, exitCode: values.some((c) => c.error) ? 2 : values.every((c) => c.ok) ? 0 : 1 };

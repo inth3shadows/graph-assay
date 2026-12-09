@@ -18,8 +18,10 @@ All notable changes to this project are recorded here. The format follows
   condition was `py_compile`, which checks syntax only, so the reducer could delete an import the remaining code still
   read (the #189 metric run dropped `from typing import Annotated` from issue-3686). The condition is now
   `tools/py-names.py`: `compile()` as before, then pyflakes' undefined-name reports (pyflakes 4.1.0, MIT, vendored
-  unmodified under `tools/vendor/` with pinned hashes; new dependency), a check of `global` names nothing binds, and a
-  check that a name imported from one of the candidate's own modules is defined there. It needs Python 3.11 or later
+  unmodified under `tools/vendor/` with pinned hashes; new dependency) with `global`, `nonlocal`, star imports, class-body
+  comprehensions and Python 2 builtins handled stricter than pyflakes does, and a check that a module the candidate
+  imports from itself exists and defines the name. `tools/reduce.ts` passes the input's top-level modules, so an import
+  of one its files pass deleted is rejected; a module that was never there may be third-party. It needs Python 3.11 or later
   (the docker image has 3.12); an older host Python is an execution error. It reports nothing on the tracked Python
   candidates here or on the requests and click sources at their corpus pins. The script runs by path with `-I`, so a
   candidate's own `py_compile.py` can no longer replace the stdlib module (`python -m py_compile` searched the

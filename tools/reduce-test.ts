@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { blocks, ddmin, main, parseArgs, pinnedFiles, reduce } from './reduce.ts';
+import { blocks, ddmin, main, parseArgs, pinnedFiles, pythonModules, reduce } from './reduce.ts';
 import type { Check } from './reduce.ts';
 import type { Expectation } from '../lib/types.ts';
 
@@ -179,5 +179,11 @@ try {
   const printed: string[] = [];
   assert.equal(main([input, ej, 'ts', '--out', path.join(root, 'cli')], () => check, (l) => printed.push(l)), 0);
   assert.match(printed[0], /^reduce: done - reduced \d+ to \d+ source lines in \d+ steps/);
-  console.log('reduce: ddmin, blocks, pinning, reduction, cap, refusal, errors and CLI passed');
+  // The input's top-level Python modules go to the check, so it can reject an import of one the files pass deleted.
+  const mods = fs.mkdtempSync(path.join(os.tmpdir(), 'reduce-mods-'));
+  for (const f of ['a.py', 'pkg/__init__.py', 'pkg/sub/b.py', 'src/app/c.py', 'src/d.py', 'ns/e.py', 'data/x.txt', '.git/f.py'])
+    { fs.mkdirSync(path.dirname(path.join(mods, f)), { recursive: true }); fs.writeFileSync(path.join(mods, f), ''); }
+  assert.deepEqual(pythonModules(mods), ['a', 'app', 'd', 'ns', 'pkg']);
+  fs.rmSync(mods, { recursive: true, force: true });
+  console.log('reduce: ddmin, blocks, pinning, reduction, cap, refusal, errors, CLI and Python modules passed');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

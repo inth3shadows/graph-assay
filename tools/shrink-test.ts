@@ -255,7 +255,7 @@ try {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(qa, 'tools/vendor', f))).digest('hex'), sha, `vendored ${f} is the pinned file`);
   let hostPy = false; try { hostPy = spawnSync(executable('python3'), ['-c', 'import sys; sys.exit(sys.version_info < (3, 11))']).status === 0; } catch { /* no python3 */ }
   const lib = { 'lib.py': 'def Option(default=None):\n    return default\n' };
-  const pyCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
+  const pyCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp; known?: string[] }[] = [
     { name: 'py-valid', files: { ...lib, 'cli.py': 'from typing import Annotated\nfrom lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 0 },
     // the reducer's issue-3686 output: the import is gone and the annotation still reads it
     { name: 'py-undefined-annotation', files: { ...lib, 'cli.py': 'from lib import Option\ndef annotated(name: Annotated[str, Option()] = "y"):\n    return name\n' }, code: 1, detail: /cli\.py:2: undefined name 'Annotated'/ },
@@ -277,15 +277,44 @@ try {
     // P6, P7: annotation and type-parameter scopes see class-level names (3.14 and 3.12 alike).
     { name: 'py-class-scope-annotations', files: { 'a.py': 'class Config:\n    class Mode:\n        pass\n    mode: Mode\n    Alias = int\n    def f(self, a: Alias) -> Alias:\n        return a\nclass C:\n    x = int\n    type A = x\n    def g[T](self, a: x) -> x:\n        return a\n' }, code: 0 },
     // P8: names guarded by a version check or `except NameError`.
-    { name: 'py-version-guards', files: { 'a.py': 'import sys\nif sys.version_info[0] < 3:\n    text_type = unicode\nif sys.version_info >= (3, 13):\n    E = PythonFinalizationError\ntry:\n    get_ipython\nexcept NameError:\n    pass\n' }, code: 0 },
+    { name: 'py-version-guards', files: { 'a.py': 'import sys\nif sys.version_info[0] < 3:\n    text_type = unicode\nif sys.version_info >= (3, 13):\n    E = PythonFinalizationError\ntry:\n    get_ipython\nexcept NameError:\n    pass\nPY2 = sys.version_info[0] == 2\nif PY2:\n    rng = xrange\nt = unicode if sys.version_info < (3,) else str\n' }, code: 0 },
     // P4: a deep but valid expression is checked, not an error.
     { name: 'py-deep-expression', files: { 'a.py': `x = ${Array(1500).fill('"a"').join(' + ')}\n` }, code: 0 },
     { name: 'py-implicit-names', files: { 'a.py': 'from os.path import *\nclass C:\n    m = __module__\n    def f(self):\n        return __class__, __name__, __file__, len, join\n' }, code: 0 },
     // P10: a name imported from a candidate module must be defined there.
     { name: 'py-cross-file-deleted-def', files: { 'lib.py': 'X = 1\n', 'cli.py': 'from lib import Option\nprint(Option)\n' }, code: 1, detail: /cli\.py:1: cannot import 'Option' from 'lib'/ },
     { name: 'py-cross-file-relative', files: { 'pkg/__init__.py': '', 'pkg/a.py': 'from .b import gone\n', 'pkg/b.py': 'Y = 1\n' }, code: 1, detail: /cannot import 'gone' from '\.b'/ },
-    { name: 'py-cross-file-submodule', files: { 'pkg/__init__.py': '', 'main.py': 'import pkg.missing\n' }, code: 1, detail: /cannot import 'missing' from 'pkg'/ },
+    { name: 'py-cross-file-submodule', files: { 'pkg/__init__.py': '', 'main.py': 'import pkg.missing\n' }, code: 1, detail: /no module 'pkg\.missing' in the candidate/ },
     { name: 'py-cross-file-valid', files: { 'pkg/__init__.py': 'from .core import run\nfrom . import util\n', 'pkg/core.py': 'def run():\n    return 1\n', 'pkg/util.py': 'from .core import run as r\n', 'pkg/sub/__init__.py': '', 'pkg/sub/leaf.py': 'from ..core import run\n', 'src/app/__init__.py': 'V = 1\n', 'types.py': 'X = 1\n', 'lazy.py': 'def __getattr__(name):\n    return name\n', 'compat.py': 'Y = 1\n', 'main.py': 'import pkg.sub.leaf\nfrom pkg import run, util, core\nfrom app import V\nfrom types import SimpleNamespace\nfrom lazy import anything\ntry:\n    from compat import fast\nexcept ImportError:\n    fast = None\nprint(pkg, run, util, core, V, SimpleNamespace, anything, fast)\n' }, code: 0 },
+    // #222 round 2. Q1: a candidate module that is gone. Only reduce.ts's files pass deletes one, and it
+    // passes the input's modules, since a missing top-level module could also be a third-party one.
+    { name: 'py-relative-missing-module', files: { 'pkg/__init__.py': '', 'pkg/a.py': 'from .util import thing\nthing()\n' }, code: 1, detail: /no module '\.util' in the candidate/ },
+    { name: 'py-dotted-missing-module', files: { 'a/__init__.py': '', 'm.py': 'import a.b.c\n' }, code: 1, detail: /no module 'a\.b\.c'/ },
+    { name: 'py-input-module-deleted', files: { 'a.py': 'from util import thing\nimport helpers\nthing(helpers)\n' }, known: ['a', 'helpers', 'util'], code: 1, detail: /no module 'util' in the candidate \(the input had one\)/ },
+    { name: 'py-external-module', files: { 'a.py': 'from helpers import fmt\nimport pytest\nfmt(pytest)\n' }, known: ['a'], code: 0 },
+    { name: 'py-module-runtime-submodule', files: { 'pkg/__init__.py': '', 'pkg/packages.py': 'import sys\n', 'a.py': 'from pkg.packages.urllib3 import x\n' }, code: 0 },
+    // Q2: a star import no longer hides every undefined name.
+    { name: 'py-star-stdlib-miss', files: { 'a.py': 'from os.path import *\nprint(compute(), join)\n' }, code: 1, detail: /undefined name 'compute'/ },
+    { name: 'py-star-candidate-miss', files: { 'pkg/__init__.py': '', 'pkg/models.py': 'X = 1\n_p = 2\n', 'pkg/a.py': 'from .models import *\nprint(X, _p)\n' }, code: 1, detail: /undefined name '_p'/ },
+    { name: 'py-star-valid', files: { 'm.py': '__all__ = ["pub"]\npub = 1\n', 'pkg/__init__.py': 'from .core import *\nprint(core.run)\n', 'pkg/core.py': 'def run():\n    pass\n', 'a.py': 'from m import *\nfrom numpy import *\ntry:\n    from _codecs import *\nexcept ImportError:\n    pass\nprint(pub, array, encode)\n' }, code: 0 },
+    // Q3, Q4: `global` declares, it does not bind; `nonlocal` stays in its function.
+    { name: 'py-global-only-export', files: { 'lib.py': 'def set_n(v):\n    global n\n    n = v\n', 'a.py': 'from lib import n\n' }, code: 1, detail: /cannot import 'n' from 'lib'/ },
+    { name: 'py-read-before-global-function', files: { 'a.py': 'print(X)\ndef f():\n    global X\n    X = 1\n' }, code: 1, detail: /a\.py:1: undefined name 'X'/ },
+    { name: 'py-nonlocal-leak', files: { 'a.py': 'def outer():\n    count = 0\n    def inc():\n        nonlocal count\n        count += 1\n    return inc\ndef other():\n    return count\n' }, code: 1, detail: /a\.py:8: undefined name 'count'/ },
+    { name: 'py-nonlocal-export', files: { 'lib.py': 'def outer():\n    leaked = 0\n    def inc():\n        nonlocal leaked\n        leaked = 1\n    return inc\n', 'a.py': 'from lib import leaked\n' }, code: 1, detail: /cannot import 'leaked'/ },
+    { name: 'py-global-nonlocal-valid', files: { 'lib.py': 'n = None\ndef set_n(v):\n    global n\n    n = v\n', 'a.py': 'from lib import n\ndef get():\n    return _cache\ndef init():\n    global _cache\n    _cache = {}\ndef outer():\n    count = 0\n    def inc():\n        nonlocal count\n        count += 1\n        return count\n    return inc\n' }, code: 0 },
+    // Q5: a Python 2 name is a builtin only under a version test.
+    { name: 'py-python2-name', files: { 'a.py': 'def total(f, xs):\n    return reduce(f, xs)\n' }, code: 1, detail: /undefined name 'reduce'/ },
+    // Q6: too deep to compile rejects (py_compile did); it is not an execution error.
+    { name: 'py-too-deep', files: { 'a.py': `x = ${'-'.repeat(200000)}1\n` }, code: 1 },
+    // Q7: a class-body comprehension does not see class variables (its first iterable does).
+    { name: 'py-class-comprehension', files: { 'a.py': 'class C:\n    n = 2\n    ys = [n for _ in range(2)]\n' }, code: 1, detail: /a\.py:3: undefined name 'n'/ },
+    { name: 'py-class-comprehension-valid', files: { 'a.py': 'm = 1\nclass C:\n    n = 2\n    m = 3\n    ys = [x for x in range(n)]\n    zs = [m + len(x) for x in "ab"]\n' }, code: 0 },
+    // Q8: a guarded import's name read with nothing else binding it.
+    { name: 'py-guarded-read-outside', files: { 'lib.py': 'X = 1\n', 'a.py': 'try:\n    from lib import helper\nexcept ImportError:\n    pass\nhelper()\n' }, code: 1, detail: /cannot import 'helper' from 'lib'/ },
+    // Q9: a del and a comprehension target do not bind a global.
+    { name: 'py-global-del', files: { 'a.py': 'def f():\n    global n\n    del n\n' }, code: 1, detail: /a\.py:3: undefined name 'n' \(declared global, never bound\)/ },
+    { name: 'py-global-comprehension-target', files: { 'a.py': 'def f():\n    global n\n    [n for n in range(3)]\n    return n\n' }, code: 1, detail: /declared global, never bound/ },
     // A candidate's own py_compile.py once replaced the stdlib's (`-m` searched the candidate dir
     // first), and `return` outside a function is an error only the compiler raises.
     { name: 'py-shadowed-py-compile', files: { 'py_compile.py': 'import sys\nsys.exit(0)\n', 'a.py': 'return 1\n' }, code: 1, detail: /'return' outside function/ },
@@ -301,16 +330,18 @@ try {
   };
   // P13: the image's interpreter under docker, and the host's with no isolation.
   const backends = [...(sandbox.backend() === 'docker' || hostPy ? [isolation] : []), ...(sandbox.backend() !== 'none' && hostPy ? ['none'] : [])];
+  const pycache = path.join(qa, 'tools/vendor/pyflakes/__pycache__'); fs.rmSync(pycache, { recursive: true, force: true });
   const pyFailures: string[] = [];
   for (const b of backends) {
     for (const c of pyCases) {
       const input = path.join(root, `${c.name}-${b ?? 'default'}`);
       for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
-      const checked = withBackend(b, () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }));
+      const checked = withBackend(b, () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }, c.known ? { pyModules: c.known } : {}));
       if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) pyFailures.push(`${c.name} (${b ?? sandbox.backend()}): expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail.slice(0, 300)}`);
     }
   }
   assert.deepEqual(pyFailures, [], 'Python candidates compile and read only names they bind');
+  assert.ok(!fs.existsSync(pycache), 'the check writes no bytecode into tools/vendor (-I ignores PYTHONPYCACHEPREFIX)');
   if (!backends.length) console.log('shrink: no Python 3.11+ to run, Python compile cases skipped');
   // An interpreter py-names.py cannot run on (exit 125) is an execution error, not a rejected candidate.
   const fakePy = path.join(root, 'fakepy'); fs.mkdirSync(fakePy);
