@@ -1,0 +1,68 @@
+#!/bin/bash
+# Run the Docker reproduction on another Docker host (a `docker context`) and copy the results back.
+#   tools/repro-remote --context NAME [--out DIR] [--cpus N] [--memory SIZE] [--detach] [-- REPRO_ARGS...]
+#   tools/repro-remote --context NAME fetch CONTAINER [--out DIR]
+# The image is built through the context (the build context streams over its connection), so nothing is
+# copied by hand. The run writes to /tmp/results inside its container (no bind mount: a -v path would name a
+# directory on the remote host), and `docker cp` brings it back. Exit status is the run's.
+# Only one run per context at a time: a running container labelled graph-assay.repro-remote blocks a second.
+# Detached or interrupted runs keep going on the remote host; collect them with `fetch`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+LABEL=graph-assay.repro-remote
+ctx=${REPRO_CONTEXT:-} out='' cpus=3 memory=6g detach=0 cmd=run fetch_name=''
+usage() { sed -n '2,3p' "$0" | sed 's/^# *//' >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case $1 in
+    --context) ctx=${2:?}; shift 2;;
+    --out) out=${2:?}; shift 2;;
+    --cpus) cpus=${2:?}; shift 2;;
+    --memory) memory=${2:?}; shift 2;;
+    --detach) detach=1; shift;;
+    fetch) cmd=fetch; fetch_name=${2:?usage: fetch CONTAINER}; shift 2;;
+    --) shift; break;;
+    -h|--help) usage;;
+    *) echo "repro-remote: unknown argument $1 (repro arguments go after --)" >&2; exit 2;;
+  esac
+done
+[ -n "$ctx" ] || { echo "repro-remote: --context NAME (or REPRO_CONTEXT) is required" >&2; exit 2; }
+d() { docker --context "$ctx" "$@"; }
+
+collect() {  # collect NAME OUTDIR: copy results + log back, then remove the container; returns the run's exit code
+  local name=$1 dir=$2 code
+  mkdir -p "$dir"
+  code=$(d inspect -f '{{.State.ExitCode}}' "$name")
+  d logs "$name" > "$dir/run.log" 2>&1 || true
+  if d cp "$name:/tmp/results/." "$dir/" 2>"$dir/cp.err"; then rm -f "$dir/cp.err"; else echo "repro-remote: no /tmp/results in $name (see $dir/cp.err)" >&2; fi
+  d rm "$name" > /dev/null
+  echo "repro-remote: $name exited $code; results in $dir" >&2
+  return "$code"
+}
+
+if [ "$cmd" = fetch ]; then
+  [ "$(d inspect -f '{{.State.Running}}' "$fetch_name")" = false ] || { echo "repro-remote: $fetch_name is still running" >&2; exit 1; }
+  collect "$fetch_name" "${out:-runs/remote-$fetch_name}"; exit
+fi
+
+busy=$(d ps -q --filter "label=$LABEL")
+[ -z "$busy" ] || { echo "repro-remote: a run is already going on context $ctx: $(d ps --filter "label=$LABEL" --format '{{.Names}} ({{.RunningFor}})')" >&2; exit 1; }
+
+sha=$(git rev-parse --short HEAD); dirty=$(git status --porcelain --untracked-files=no | grep -q . && echo -dirty || true)
+name="repro-${sha}${dirty}-$(date +%Y%m%d-%H%M%S)"
+out=${out:-runs/remote-$name}
+tools/pins-args > /dev/null
+echo "repro-remote: building on context $ctx at $sha$dirty" >&2
+# shellcheck disable=SC2046  # pins-args prints one --build-arg KEY=value per word, values are plain ASCII
+d build --platform linux/amd64 $(tools/pins-args) -t "graph-assay-repro:remote" . >&2
+d create --name "$name" --label "$LABEL=$sha$dirty" --cpus "$cpus" --memory "$memory" \
+  --security-opt seccomp=unconfined graph-assay-repro:remote --out /tmp/results "$@" > /dev/null
+d start "$name" > /dev/null
+echo "repro-remote: started $name on $ctx" >&2
+if [ "$detach" = 1 ]; then
+  echo "repro-remote: detached; collect with: tools/repro-remote --context $ctx fetch $name --out $out" >&2; exit 0
+fi
+trap 'echo; echo "repro-remote: left $name running on $ctx; collect with: tools/repro-remote --context $ctx fetch $name --out $out" >&2; exit 130' INT TERM
+d logs -f "$name" >&2 || true  # streams until the container exits; Ctrl-C stops only the stream
+d wait "$name" > /dev/null
+trap - INT TERM
+collect "$name" "$out"

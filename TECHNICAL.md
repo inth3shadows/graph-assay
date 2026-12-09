@@ -458,6 +458,21 @@ is written as your user. `HOME` and the caches are under `/tmp` in the container
 the tools and the checkout under `/opt` are root-owned and read-only to the run. A build without
 the pins fails at its first `FROM`, and the build checks that every pin it took equals `pins.env`
 (`tools/pins-args --check`), so the `pins.env` a manifest hashes is the one the image was built from.
+
+To run it on another Docker host, give `tools/repro-remote` a `docker context` (for example one over SSH,
+`docker context create box --docker host=ssh://box`):
+
+```sh
+tools/repro-remote --context box -- --split dev            # results in runs/remote-<name>/
+tools/repro-remote --context box --detach -- --split dev   # prints the fetch command
+tools/repro-remote --context box fetch <name> --out DIR    # collect a detached or interrupted run
+```
+
+It builds the image through the context, runs it with no bind mount (a `-v` path would name a directory
+on the remote host) writing to `/tmp/results` inside the container, streams the log, then copies the
+results back with `docker cp`, removes the container and exits with the run's status. It defaults to
+`--cpus 3 --memory 6g` and refuses to start while another `repro-remote` run is going on that context.
+Ctrl-C stops only the log stream; the run keeps going and `fetch` collects it.
 Mount a host directory at `/results` (a bind mount, as above: a new named volume is root-owned and the run cannot write it); it must be writable by the run's uid, and the run says so up front if not.
 
 ## Maintenance Commands
