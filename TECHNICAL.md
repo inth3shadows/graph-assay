@@ -348,10 +348,10 @@ None. Everything runs locally; every subject indexes isolated where it can (`lib
 | `SCIP_BIN` | `oracle/oracle.ts` | Path to the `scip` CLI (a decoded `.json` index needs none) | `~/.local/share/graph-assay/tools/scip` |
 | `ORACLE_LANG` | `oracle/oracle.ts` | Source languages to check: `python`, `jvm` (Java and Kotlin), or unset for TS/JS | TS/JS |
 | `CODEGRAPH_BUILD` | `oracle/run.sh` | The codegraph.js to test | `~/.cache/graph-assay/subjects/codegraph/dist/bin/codegraph.js` (build one with `tools/build-codegraph.sh`) |
-| `ORACLE_WORK`, `ORACLE_SCIP_CACHE` | `oracle/run.sh` | Work dirs (`w-<name>/`); cached SCIP indexes, keyed by repo HEAD sha, language, project dirs, SCIP tool version and the TS coverage mode | `~/.cache/graph-assay/oracle/{work,scip}` |
+| `ORACLE_WORK`, `ORACLE_SCIP_CACHE` | `oracle/run.sh` | Work dirs (`w-<name>/`); cached SCIP indexes, keyed by repo HEAD sha, language, project dirs, SCIP tool version, the TS coverage mode and, for JVM repos, the build tool and Maven arguments `oracle/scip-java.sh` passes | `~/.cache/graph-assay/oracle/{work,scip}` |
 | `ORACLE_GOMODCACHE` | `oracle/run.sh` | Go modules scip-go reads offline, filled by `go mod download` on the host first (#8) | `~/.cache/graph-assay/oracle/gomod` |
 | `ORACLE_INDEX_MEMORY` | `oracle/run.sh`, `oracle/scip-python.sh`, `oracle/scip-java.sh` | Each SCIP indexer's memory limit (a `systemd-run --user` scope; scip-java: `docker --memory`), swap included | `16g` |
-| `ORACLE_JVM_BUILD_TOOL` | `oracle/scip-java.sh`, `oracle/run.sh` | scip-java's `--build-tool` (`maven`, `gradle`, ...); part of the SCIP cache key when set | scip-java's own pick; `maven` for a repo with both a `pom.xml` and a Gradle build |
+| `ORACLE_JVM_BUILD_TOOL` | `oracle/scip-java.sh`, `oracle/run.sh` | scip-java's `--build-tool` (`maven`, `gradle`, ..., any case; a name with anything but letters stops the run); part of the SCIP cache key when set | scip-java's own pick; `maven` for a repo with a `pom.xml` and another build scip-java detects (Gradle, sbt, Mill, Bazel) |
 | `GRAPH_ASSAY_INDEX_ISOLATION` | `oracle/sandboxed.ts` | `bwrap`, `unshare` or `none` for the SCIP indexers; otherwise the first that works | auto |
 | `ORACLE_TOOLS` | `oracle/run.sh` | The scip-typescript / scip-python / scip-go install (`tools/setup-oracle-tools.sh`) | `~/.local/share/graph-assay/tools` |
 | `ORACLE_SHOW` | `oracle/oracle.ts` | Top groups to print per candidate bucket (`run.sh` sets 3) | 0 |
@@ -497,14 +497,16 @@ Indexing large repos is memory-hungry. Run one index at a time; `oracle/run.sh` 
   sources) leaves the whole fixture untagged; `.sh` and `.sql` count as neutral, so a Bash or SQL fixture with a
   `.py` helper would be tagged Python. No committed fixture is affected (`tools/triage/lang-test.ts` pins them).
 - **`scip-java` builds the project.** That runs the project's own build plugins, so it only runs inside
-  the pinned container. It picks Maven or Gradle itself and refuses a repo with both (spring-petclinic):
-  `oracle/scip-java.sh` then passes `--build-tool=maven`, or whatever `ORACLE_JVM_BUILD_TOOL` names, and the
+  the pinned container. It picks the build tool itself and refuses a repo with two (spring-petclinic has Maven
+  and Gradle): `oracle/scip-java.sh` then passes `--build-tool=maven`, or whatever `ORACLE_JVM_BUILD_TOOL` names, and the
   tool joins the SCIP cache key. Its Maven route swaps in its own `javac` through `-Dmaven.compiler.fork` and
   `-Dmaven.compiler.executable`; a POM that sets the compiler's `<fork>`, `<executable>` or `<compilerId>`
   itself wins, and the build succeeds with no index. Apache `commons-parent` does this from
-  `commons.compiler.fork` / `commons.compiler.javac`, which the script points at scip-java's `javac`; anything
-  else (javapoet's errorprone `compilerId`, say) still writes no index, and the script says so when Maven's
-  compile lines lack `forked`.
+  `commons.compiler.fork` / `commons.compiler.javac`, which the script points at scip-java's `javac` when the
+  POM's own `<parent>` is `commons-parent` (a grandparent is not followed). Arguments after `--` replace scip-java's
+  Maven goals, so the script passes them too (`--batch-mode clean verify -DskipTests`); these arguments also join
+  the cache key. Anything else (javapoet's errorprone `compilerId`, say) still writes no index: the script then
+  fails (exit 1), and its message, on whether Maven's compile lines show `forked`, is in the log run.sh prints.
 
 ## Scoring operations and history (moved from SPEC v0)
 

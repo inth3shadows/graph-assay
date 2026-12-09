@@ -6,26 +6,36 @@
 # (ORACLE_INDEX_MEMORY, default 16g). It keeps the network: Maven and Gradle
 # download the project's dependencies (SECURITY.md).
 # The build tool is scip-java's own pick, unless ORACLE_JVM_BUILD_TOOL names one
-# (maven, gradle, ...); a repo with both a pom.xml and a Gradle build gets maven,
-# because scip-java refuses to pick between them.
+# (maven, gradle, ..., any case); a repo with a pom.xml and another build scip-java
+# detects (Gradle, sbt, Mill, Bazel) gets maven, because scip-java refuses to pick.
+# No index written is a failure (exit 1).
 # Usage: scip-java.sh <repo dir>                  (writes <repo>/index.scip)
 #        scip-java.sh --build-tool-of <repo dir>  (prints the --build-tool it passes, or nothing)
 #        scip-java.sh --maven-args-of <repo dir>  (prints the Maven arguments it adds, one a line)
 set -euo pipefail
 build_tool_of() {
   if [ -n "${ORACLE_JVM_BUILD_TOOL:-}" ]; then
-    [[ $ORACLE_JVM_BUILD_TOOL =~ ^[a-z]+$ ]] || { echo "scip-java.sh: ORACLE_JVM_BUILD_TOOL must be a build tool name (maven, gradle, ...)" >&2; exit 2; }
-    echo "$ORACLE_JVM_BUILD_TOOL"
-  elif [ -f "$1/pom.xml" ] && { [ -f "$1/build.gradle" ] || [ -f "$1/build.gradle.kts" ] || [ -f "$1/settings.gradle" ] || [ -f "$1/settings.gradle.kts" ]; }; then
-    echo maven
+    [[ $ORACLE_JVM_BUILD_TOOL =~ ^[A-Za-z]+$ ]] || { echo "scip-java.sh: ORACLE_JVM_BUILD_TOOL must be a build tool name (maven, gradle, ...)" >&2; exit 2; }
+    echo "${ORACLE_JVM_BUILD_TOOL,,}"   # scip-java compares names case-insensitively; one spelling, one cache key
+  elif [ -f "$1/pom.xml" ]; then
+    # the files scip-java 0.12.3 detects each other build tool by (Gradle, sbt, Mill, Bazel), plus settings.gradle.kts
+    local m; for m in build.gradle build.gradle.kts settings.gradle settings.gradle.kts gradlew build.sbt project/build.properties build.sc WORKSPACE; do
+      [ -f "$1/$m" ] && { echo maven; return; }
+    done
   fi
+  return 0
 }
 # Maven's arguments after scip-java's own. scip-java swaps in its javac with -Dmaven.compiler.fork/executable;
 # Apache commons-parent sets the compiler's <fork> and <executable> from commons.compiler.fork/javac instead,
 # which win, so the build compiles unforked and writes no SemanticDB: point those at scip-java's javac too.
+# Anything after `--` replaces scip-java's goals (0.12.3: finalBuildCommand), so they come first, as it runs them.
+# Only a POM whose own <parent> is commons-parent (comments removed); a grandparent is not followed.
 maven_args_of() {
-  [ "$(build_tool_of "$1")" != gradle ] && [ -f "$1/pom.xml" ] && grep -q '<artifactId>commons-parent</artifactId>' "$1/pom.xml" \
-    && printf '%s\n' -Dcommons.compiler.fork=true '-Dcommons.compiler.javac=${maven.compiler.executable}'
+  local tool; tool=$(build_tool_of "$1")
+  { [ -z "$tool" ] || [ "$tool" = maven ]; } && [ -f "$1/pom.xml" ] \
+    && tr -d '[:space:]' < "$1/pom.xml" | sed -e 's/<!--\([^-]\|-[^-]\)*-->//g' | grep -o '<parent>.*</parent>' | sed 's#</parent>.*#</parent>#' \
+      | grep -q '<artifactId>commons-parent</artifactId>' \
+    && printf '%s\n' --batch-mode clean verify -DskipTests -Dcommons.compiler.fork=true '-Dcommons.compiler.javac=${maven.compiler.executable}'
   return 0
 }
 case "${1:-}" in
@@ -45,4 +55,5 @@ if [ ! -s "$repo/index.scip" ]; then
   # A POM that sets the compiler's fork, executable or compilerId itself (an errorprone compilerId, say) beats
   # scip-java's -D properties the same way commons-parent does: the build succeeds and writes no SemanticDB.
   echo "scip-java.sh: no index written. If Maven's compile lines above lack 'forked', the POM sets the compiler's fork, executable or compilerId itself (TECHNICAL.md, scip-java)." >&2
+  exit 1
 fi

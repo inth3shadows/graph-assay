@@ -260,6 +260,24 @@ check('scip-java gets --build-tool from ORACLE_JVM_BUILD_TOOL, maven for a repo 
     const kts = repo('kts', { 'pom.xml': pom, 'settings.gradle.kts': '' });
     const gradleOnly = repo('gradle', { 'build.gradle': '' });
     const commons = repo('commons', { 'pom.xml': '<project><parent><artifactId>commons-parent</artifactId></parent></project>' });
+    // PR #214 review: every build-tool marker scip-java 0.12.3 counts, case-insensitive names, commons-parent only as the parent.
+    const markers = ['gradlew', 'build.sbt', 'build.sc', 'WORKSPACE'].map((m) => repo(`marker-${m}`, { 'pom.xml': pom, [m]: '' }));
+    const sbtProps = repo('sbt-props', { 'pom.xml': pom }); fs.mkdirSync(path.join(sbtProps, 'project')); fs.writeFileSync(path.join(sbtProps, 'project/build.properties'), 'sbt.version=1.9.0\n');
+    const commonsComment = repo('commons-comment', { 'pom.xml': '<project><!-- was <parent><artifactId>commons-parent</artifactId></parent> --><artifactId>x</artifactId></project>' });
+    const commonsDep = repo('commons-dep', { 'pom.xml': '<project><parent><artifactId>other-parent</artifactId></parent><dependencies><dependency><artifactId>commons-parent</artifactId></dependency></dependencies></project>' });
+    const commonsMultiline = repo('commons-multiline', { 'pom.xml': '<project>\n  <parent>\n    <groupId>org.apache.commons</groupId>\n    <artifactId>\n      commons-parent\n    </artifactId>\n  </parent>\n</project>' });
+    const commonsArgs = '--batch-mode\nclean\nverify\n-DskipTests\n-Dcommons.compiler.fork=true\n-Dcommons.compiler.javac=${maven.compiler.executable}\n';
+    for (const m of [...markers, sbtProps]) assert.equal(run('--build-tool-of', m).stdout, 'maven\n', `pom.xml with ${path.basename(m)}`);
+    assert.equal(run('--build-tool-of', both, { ORACLE_JVM_BUILD_TOOL: 'Gradle' }).stdout, 'gradle\n', 'build tool names are case-insensitive');
+    assert.equal(run('--maven-args-of', commonsComment).stdout, '', 'commons-parent in a comment is not the parent');
+    assert.equal(run('--maven-args-of', commonsDep).stdout, '', 'commons-parent as a dependency is not the parent');
+    assert.equal(run('--maven-args-of', commonsMultiline).stdout, commonsArgs, 'a parent written over several lines');
+    assert.equal(run('--maven-args-of', commons, { ORACLE_JVM_BUILD_TOOL: 'sbt' }).stdout, '', 'Maven arguments only for Maven');
+    assert.equal(run('--maven-args-of', commons, { ORACLE_JVM_BUILD_TOOL: 'maven' }).stdout, commonsArgs);
+    // No index written: the script fails, so run.sh prints its log (a docker that writes nothing).
+    const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const none = spawnSync('bash', [path.join(here, 'scip-java.sh'), mavenOnly], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ORACLE_JVM_BUILD_TOOL: '' } });
+    assert.equal(none.status, 1, 'no index is a failure'); assert.match(none.stderr, /no index written/);
     assert.equal(run('--build-tool-of', mavenOnly).stdout, '');
     assert.equal(run('--build-tool-of', gradleOnly).stdout, '');
     assert.equal(run('--build-tool-of', both).stdout, 'maven\n');
@@ -268,13 +286,16 @@ check('scip-java gets --build-tool from ORACLE_JVM_BUILD_TOOL, maven for a repo 
     const bad = run('--build-tool-of', both, { ORACLE_JVM_BUILD_TOOL: 'maven --evil' });
     assert.equal(bad.status, 2); assert.equal(bad.stdout, '');
     assert.equal(run('--maven-args-of', mavenOnly).stdout, '');
-    assert.equal(run('--maven-args-of', commons).stdout, '-Dcommons.compiler.fork=true\n-Dcommons.compiler.javac=${maven.compiler.executable}\n');
+    // after `--`, scip-java runs only what it is given, so its default goals come first (PR #214 review, B1)
+    assert.equal(run('--maven-args-of', commons).stdout, commonsArgs);
     assert.equal(run('--maven-args-of', commons, { ORACLE_JVM_BUILD_TOOL: 'gradle' }).stdout, '');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   const s = commands('scip-java.sh').join('\n');
   assert.ok(s.includes('${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"}'), 'the docker run passes the build tool and the Maven arguments');
   const run = commands('run.sh').join('\n');
-  assert.match(run, /--build-tool-of "\$w\/repo"/); assert.match(run, /cut -c1-12\)" \$jvm_tag \$cover /);
+  assert.match(run, /--build-tool-of "\$w\/repo"\) \|\| exit 2$/m, 'a bad ORACLE_JVM_BUILD_TOOL stops the run');
+  assert.match(run, /--maven-args-of "\$w\/repo"\) \|\| exit 2$/m);
+  assert.match(run, /cut -c1-12\)" \$jvm_tag \$jvm_args_tag \$cover /, 'the build tool and the Maven arguments are in the cache key');
 });
 
 console.log(`${n}/${n} sandboxed checks`);
