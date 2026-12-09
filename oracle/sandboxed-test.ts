@@ -261,7 +261,7 @@ check('scip-java gets --build-tool from ORACLE_JVM_BUILD_TOOL, maven for a repo 
     const gradleOnly = repo('gradle', { 'build.gradle': '' });
     const commons = repo('commons', { 'pom.xml': '<project><parent><artifactId>commons-parent</artifactId></parent></project>' });
     // PR #214 review: every build-tool marker scip-java 0.12.3 counts, case-insensitive names, commons-parent only as the parent.
-    const markers = ['gradlew', 'build.sbt', 'build.sc', 'WORKSPACE'].map((m) => repo(`marker-${m}`, { 'pom.xml': pom, [m]: '' }));
+    const markers = ['gradlew', 'build.sbt', 'build.sc', 'WORKSPACE', 'scip-java.json', 'lsif-java.json'].map((m) => repo(`marker-${m}`, { 'pom.xml': pom, [m]: '' }));
     const sbtProps = repo('sbt-props', { 'pom.xml': pom }); fs.mkdirSync(path.join(sbtProps, 'project')); fs.writeFileSync(path.join(sbtProps, 'project/build.properties'), 'sbt.version=1.9.0\n');
     const commonsComment = repo('commons-comment', { 'pom.xml': '<project><!-- was <parent><artifactId>commons-parent</artifactId></parent> --><artifactId>x</artifactId></project>' });
     const commonsDep = repo('commons-dep', { 'pom.xml': '<project><parent><artifactId>other-parent</artifactId></parent><dependencies><dependency><artifactId>commons-parent</artifactId></dependency></dependencies></project>' });

@@ -270,7 +270,8 @@ elif [ "$lang" = go ]; then
   take_scip scip-go "$w/scip-out/index.scip"
 elif [ "$lang" = jvm ]; then
   # scip-java writes <repo>/index.scip; index a throwaway copy so the build's output stays out of $w/repo.
-  rm -rf "$w/jvm-build"; cp -a "$w/repo" "$w/jvm-build"; rm -rf "$w/jvm-build/.codegraph"
+  # an index.scip the repo tracks would pass for one this build wrote
+  rm -rf "$w/jvm-build"; cp -a "$w/repo" "$w/jvm-build"; rm -rf "$w/jvm-build/.codegraph" "$w/jvm-build/index.scip"
   bash "$qa/oracle/scip-java.sh" "$w/jvm-build" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-java FAILED"; logtail "$w/scip.log"; exit 1; }
   take_scip scip-java "$w/jvm-build/index.scip"; rm -rf "$w/jvm-build"

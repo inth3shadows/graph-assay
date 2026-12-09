@@ -16,10 +16,11 @@ set -euo pipefail
 build_tool_of() {
   if [ -n "${ORACLE_JVM_BUILD_TOOL:-}" ]; then
     [[ $ORACLE_JVM_BUILD_TOOL =~ ^[A-Za-z]+$ ]] || { echo "scip-java.sh: ORACLE_JVM_BUILD_TOOL must be a build tool name (maven, gradle, ...)" >&2; exit 2; }
-    echo "${ORACLE_JVM_BUILD_TOOL,,}"   # scip-java compares names case-insensitively; one spelling, one cache key
+    # scip-java compares names case-insensitively; one spelling, one cache key (tr: bash 3.2 has no ${v,,})
+    printf '%s\n' "$ORACLE_JVM_BUILD_TOOL" | tr '[:upper:]' '[:lower:]'
   elif [ -f "$1/pom.xml" ]; then
-    # the files scip-java 0.12.3 detects each other build tool by (Gradle, sbt, Mill, Bazel), plus settings.gradle.kts
-    local m; for m in build.gradle build.gradle.kts settings.gradle settings.gradle.kts gradlew build.sbt project/build.properties build.sc WORKSPACE; do
+    # the files scip-java 0.12.3 detects each other build tool by (Gradle, sbt, Mill, Bazel, its own config), plus settings.gradle.kts
+    local m; for m in build.gradle build.gradle.kts settings.gradle settings.gradle.kts gradlew build.sbt project/build.properties build.sc WORKSPACE scip-java.json lsif-java.json; do
       [ -f "$1/$m" ] && { echo maven; return; }
     done
   fi
@@ -33,7 +34,7 @@ build_tool_of() {
 maven_args_of() {
   local tool; tool=$(build_tool_of "$1")
   { [ -z "$tool" ] || [ "$tool" = maven ]; } && [ -f "$1/pom.xml" ] \
-    && tr -d '[:space:]' < "$1/pom.xml" | sed -e 's/<!--\([^-]\|-[^-]\)*-->//g' | grep -o '<parent>.*</parent>' | sed 's#</parent>.*#</parent>#' \
+    && tr -d '[:space:]' < "$1/pom.xml" | sed -E 's/<!--([^-]|-[^-])*-->//g' | grep -o '<parent>.*</parent>' | sed 's#</parent>.*#</parent>#' \
       | grep -q '<artifactId>commons-parent</artifactId>' \
     && printf '%s\n' --batch-mode clean verify -DskipTests -Dcommons.compiler.fork=true '-Dcommons.compiler.javac=${maven.compiler.executable}'
   return 0
@@ -47,7 +48,7 @@ repo=$(cd "$1" && pwd)
 image=sourcegraph/scip-java:0.12.3@sha256:2ad40207c69b0758fc0be783314fbb802232358acd648b5ecc2f870e372ee618
 mem=${ORACLE_INDEX_MEMORY:-16g}
 tool=$(build_tool_of "$repo")
-mapfile -t extra < <(maven_args_of "$repo")
+extra=(); while IFS= read -r a; do extra+=("$a"); done < <(maven_args_of "$repo")   # bash 3.2 has no mapfile
 nice -n 10 docker run --rm -v "$repo":/sources -w /sources --user "$(id -u):$(id -g)" -e HOME=/tmp \
   --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096 --memory "$mem" --memory-swap "$mem" \
   "$image" scip-java index --output /sources/index.scip ${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"}
