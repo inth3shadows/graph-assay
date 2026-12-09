@@ -96,6 +96,10 @@ function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, defined: (file: string
   });
 }
 /** Same endpoint/provenance rules for ordinary replay and its canary, with no subject-specific names. */
+/** How a decoy's CHANGED detail starts when its caller guesses a renamed or moved copy of its target (#217). The
+ *  fixture and PR watches and the maintainer Action read it to tell a decoy hit from a lost caller (#216, #231). */
+export const DECOY_RELINKED = 'decoy relinked:';
+
 export function scoreFixture(snapshot, expect) {
   const have = joinedEdges(snapshot); const defined = definedNames(snapshot);
   const present = (x) => hasEdge(x, have, defined);
@@ -119,7 +123,7 @@ export function scoreFixture(snapshot, expect) {
   if (verdict === 'FIXED' && absent.length) verdict = 'CHANGED';
   const relinked = verdict === 'FIXED' && expect.decoy ? decoyRelinked(snapshot, expect.wrong[0], defined) : [];
   if (relinked.length) verdict = 'CHANGED';
-  const detail = relinked.length ? `decoy relinked: no edge to ${expect.wrong[0].to}, but the caller guesses a node named like it: ${relinked.join('; ')}`
+  const detail = relinked.length ? `${DECOY_RELINKED} no edge to ${expect.wrong[0].to}, but the caller guesses a node named like it: ${relinked.join('; ')}`
     : verdict === 'CHANGED' && !missing.length ? `caller not in graph: ${absent.join(', ')}` : wrong.length ? wrong.map(show).join('; ') : guessed.length ? `guessed ${guessed.map(show).join('; ')}` : missing.length ? `missing ${missing.map(show).join('; ')}${guessOnly.length ? ` (only guessed: ${guessOnly.map(show).join('; ')})` : ''}` : '';
   return { verdict, detail, guessOnly: guessOnly.map(show) };
 }

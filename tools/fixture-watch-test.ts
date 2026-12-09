@@ -8,7 +8,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LIMIT, diff, draft, erroringOf, fixtureIssues, nextState, prRefs, prSection, prSelect, prState, prStateOf, report, rerunNames, reviewDraft, rows, signature, withIssues, type Change } from './fixture-watch.ts';
+import { scoreFixture } from '../lib/fixture.ts';
+import { LIMIT, decoyHit, diff, draft, erroringOf, fixtureIssues, nextState, prRefs, prSection, prSelect, prState, prStateOf, report, rerunNames, reviewDraft, rows, signature, withIssues, type Change } from './fixture-watch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // A test fixture's expect.json carries the issue its rows claim (issue-N -> N; f-k -> 100 + k), as a real one does.
@@ -884,5 +885,30 @@ check('#216 review F3: the fixture watch neither promises a decoy draft nor repo
   const out = report(ch, { ...ctx, states: { 3555: 'unknown' } });
   assert.doesNotMatch(out, /No draft for pr-3555-decoy/);
   assert.match(out, /decoy hit: the build makes the guess the decoy guards against \(no issue draft: check by hand\)/);
+});
+check('#231 R2-1: in the PR watch a decoy row points at the draft below it; the fixture watch keeps its wording', () => {
+  const d = (verdict: string, detail = '', issue: number | null = 3555) => ({ ...r('pr-3555-decoy', verdict, detail, issue), decoy: true, note: 'n' });
+  const ch = diff([d('FIXED')], [d('GUESSED', 'e')]);
+  const sec = prSection(3454, ch, pctx);
+  assert.match(sec, /\| decoy hit: this PR makes the guess the decoy guards against \(in the draft review below\) \|/);
+  assert.doesNotMatch(sec, /no issue draft/);
+  // a decoy with no issue is not drafted: its row says so
+  assert.match(prSection(3454, diff([d('FIXED', '', null)], [d('GUESSED', 'e', null)]), pctx), /decoy guards against \(not drafted: check by hand\) \|/);
+  assert.match(report(ch, ctx), /\| decoy hit: the build makes the guess the decoy guards against \(no issue draft: check by hand\) \|/);
+});
+check("#231 R2-5: the scorer's relink detail is what decoyHit reads as a relink", () => {
+  // lib/anti-gaming-test's #217 shape: pageLabel guesses a renamed copy of the decoy's target, Dashboard.title
+  const page = 'p.tsx'; const php = 'a.php';
+  const snapshot = { schema: 'graph-assay/snapshot@1', subject: { name: 'codegraph' },
+    capabilities: { siteLines: true, siteColumns: true, unresolved: true, provenance: true },
+    files: [{ path: page, language: 'tsx' }, { path: php, language: 'php' }],
+    nodes: [{ id: 'fp', name: page, kind: 'file', file: page, start: 1, end: 8 }, { id: 'fx', name: php, kind: 'file', file: php, start: 1, end: 9 },
+      { id: 'p', name: 'pageLabel', kind: 'function', file: page, start: 5, end: 8 },
+      { id: 't', name: 'title', qname: 'Dashboard::title', kind: 'function', file: php, start: 7, end: 7 }],
+    edges: [{ kind: 'references', src: 'p', dst: 't', line: 7, col: 9, provenance: 'heuristic' }], unresolved: [] };
+  const s = scoreFixture(snapshot, { issue: 3555, decoy: true, wrong: [{ from: 'pageLabel', kind: 'references', to: `${php}:Dashboard.title` }], right: [] });
+  assert.equal(s.verdict, 'CHANGED');
+  const to = { name: 'pr-3555-decoy', issue: 3555, verdict: s.verdict, detail: s.detail, decoy: true, note: 'n' };
+  assert.equal(decoyHit({ ...to, verdict: 'FIXED', detail: '' }, to), true);
 });
 console.log(`fixture-watch: ${n}/${n} checks`);

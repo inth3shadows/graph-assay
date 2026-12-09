@@ -14,6 +14,12 @@ All notable changes to this project are recorded here. The format follows
   repeated candidates come from a cache; a step cap (default 200) bounds the run, and every step is logged to `steps.jsonl`.
 
 ### Fixed
+- **Decoy hit follow-ups** (#231, review of #229): a decoy CHANGED is a regression, not a decoy hit, when either replay
+  of the pull request's build reads a lost caller (before, the first replay alone decided). The scorer's relink detail
+  prefix is one exported constant, `DECOY_RELINKED` in `lib/fixture.ts`, read by the watches and the Action, with a
+  test that feeds the scorer's own detail to `decoyHit`. The PR watch's row for a decoy hit points at the draft review
+  below it; the Action's log line says "CHANGED by a relink", and its summary prints `fail-on` normalized (a YAML block
+  value no longer splits the line).
 - **A decoy hit is no longer reported as a broken fix** (#216): a decoy fixture (`"decoy": true`) that reads FIXED on
   the base and BROKEN, GUESSED, or CHANGED by a relink (not by a lost caller, which stays a regression) on the head
   means the change makes the wrong guess the decoy guards against.

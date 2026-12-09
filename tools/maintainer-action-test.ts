@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { failOnClasses, hasUrlCredentials, isDecoyHit, isRegression } from './maintainer-action.ts';
+import { failOnClasses, hasUrlCredentials, isDecoyHit, isRegression, summarize } from './maintainer-action.ts';
 
 const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0;
@@ -137,6 +137,7 @@ db.close();`);
     assert.match(reg.md, /fail-on: regressions \(passing\)/);
     const dec = go(clean, decOnly, 'decoys', [], {}, fake, 'decoys');
     assert.equal(dec.status, 1); assert.match(dec.stderr, /decoy hits .*: dec/); assert.doesNotMatch(dec.stderr, /regressions \(/);
+    assert.match(dec.stderr, /reads BROKEN, GUESSED, or CHANGED by a relink, now/); // #231 R2-2: the log line says what a decoy hit is
     assert.match(dec.md, /\| dec \| #7005 \| FIXED \| BROKEN \| DECOY HIT: /); assert.match(dec.md, /fail-on: decoys \(failing: a decoy hit\)/);
     const all = go(clean, both, 'regressions,decoys', [], {}, fake, 'decoys');
     assert.equal(all.status, 1); assert.match(all.md, /fail-on: regressions,decoys \(failing: a regression and a decoy hit\)/);
@@ -513,6 +514,21 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     const r = sgo({}, { ok: { seq: 'B', detail: '[x](https://e.example) ![i](https://e.example/i.png) a|b <img src=x>' } }, 'none');
     assert.equal(r.status, 0, r.stderr + r.md);
     assert.ok(r.md.includes('| REGRESSION: `[x](https://e.example) ![i](https://e.example/i.png) a\\|b <img src=x>` |'), r.md);
+  });
+  check('#231 R2-4/R2-3: a lost caller on either replay of this build is a regression, not a decoy hit; the summary prints fail-on normalized', () => {
+    const dec = (verdict: string, detail = '') => ({ name: 'dec', issue: 3555, verdict, detail, decoy: true, note: 'n' });
+    const relink = dec('CHANGED', 'decoy relinked: no edge to a.php:T.t, but the caller guesses a node named like it: x');
+    const lost = dec('CHANGED', 'caller not in graph: caller');
+    const c = { name: 'dec', issue: 3555, kind: 'unstable' as const, from: dec('FIXED'), to: relink };
+    assert.equal(isDecoyHit(c, lost), false); assert.equal(isRegression(c, lost), true);
+    assert.equal(isDecoyHit({ ...c, to: lost }, relink), false); assert.equal(isRegression({ ...c, to: lost }, relink), true);
+    // a relink on both replays stays a decoy hit
+    const hit = { ...c, kind: 'decoy' as const };
+    assert.equal(isDecoyHit(hit, relink), true); assert.equal(isRegression(hit, relink), false);
+    const md = (failOn: string) => summarize({ prev: [dec('FIXED')], next: [dec('FIXED')], changes: [], again: new Map(), failOn });
+    assert.match(md('regressions\n'), /^- fail-on: regressions \(passing\)$/m);
+    assert.match(md(' decoys , regressions '), /^- fail-on: regressions,decoys \(passing\)$/m);
+    assert.match(md(' none '), /^- fail-on: none$/m);
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`${n} checks passed`);

@@ -19,6 +19,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DECOY_RELINKED } from '../lib/fixture.ts';
 import { code, decoyHit, diff, rerunNames, rows, withIssues, type Change, type Row } from './fixture-watch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,7 +33,7 @@ export const FAIL_ON = ['regressions', 'decoys'];
 export function failOnClasses(v: string): Set<string> {
   if (v.trim() === 'none') return new Set();
   const cs = v.split(',').map((c) => c.trim());
-  if (cs.some((c) => !FAIL_ON.includes(c)) || new Set(cs).size !== cs.length) throw new Error(`--fail-on must be none or a comma list of ${FAIL_ON.join(', ')}; got ${v}`);
+  if (cs.some((c) => !FAIL_ON.includes(c)) || new Set(cs).size !== cs.length) throw new Error(`--fail-on must be none or a comma list of ${FAIL_ON.join(', ')}; got ${JSON.stringify(v)}`);
   return new Set(cs);
 }
 // The replay's environment is an allow-list: what Node, the sandbox and the adapters read (each adapter then
@@ -111,25 +112,32 @@ export const replayEnv = (env: Record<string, string | undefined>) => Object.fro
 /** The allowed names left out for URL credentials in their value (named on stderr, never the value). */
 export const droppedForUrlCredentials = (env: Record<string, string | undefined>) => Object.entries(env).filter(([k, v]) => PASS_ENV.test(k) && !SECRET_NAME.test(k) && hasUrlCredentials(v ?? '')).map(([k]) => k).sort();
 
+/** A CHANGED row that is no relink: for a decoy, its caller left the graph (lib/fixture.ts scoreFixture). */
+const lostCaller = (r: Row | undefined) => r?.verdict === 'CHANGED' && !r.detail.startsWith(DECOY_RELINKED);
+/** A decoy hit that the rerun on this build does not contradict with a lost caller: a lost caller on either replay of
+ *  this build is a regression, whichever replay came first (#231). */
+const hitOnBoth = (c: Change, again: Row | undefined) => !!c.from && decoyHit(c.from, c.to) && !lostCaller(again);
+
 /**
  * Whether a change fails `fail-on regressions`, given the fixture's rerun on this build (`again`):
  * - FIXED on the merge base and anything else on this build (BROKEN, GUESSED, CHANGED: FIXED means every right
  *   edge is there and the caller is in the graph; or ERROR), unless the rerun on this build is FIXED. An unstable
- *   change counts too. A decoy hit is not a regression of a fix: it is its own class (isDecoyHit).
+ *   change counts too. A decoy hit is not a regression of a fix: it is its own class (isDecoyHit), unless either
+ *   replay on this build reads a lost caller (#231).
  * - any verdict on the merge base and ERROR on this build, when the rerun errors again (a crash cannot pass).
  */
 export function isRegression(c: Change, again: Row | undefined): boolean {
-  if (!c.from || decoyHit(c.from, c.to)) return false;
+  if (!c.from || hitOnBoth(c, again)) return false;
   if (c.from.verdict === 'FIXED' && c.to.verdict !== 'FIXED') return again?.verdict !== 'FIXED';
   return c.to.verdict === 'ERROR' && (!again || again.verdict === 'ERROR');
 }
 /**
  * Whether a change fails `fail-on decoys` (#216): a decoy that read FIXED on the merge base reads BROKEN, GUESSED or
  * CHANGED by a relink on this build (it makes the guess the decoy guards against; decoyHit), unless the rerun on this
- * build is FIXED. An unstable change counts too.
+ * build is FIXED or reads a lost caller (then it is a regression, #231). An unstable change counts too.
  */
 export function isDecoyHit(c: Change, again: Row | undefined): boolean {
-  return !!c.from && decoyHit(c.from, c.to) && again?.verdict !== 'FIXED';
+  return hitOnBoth(c, again) && again?.verdict !== 'FIXED';
 }
 
 // Detail text is the PR build's output: inline code only (no link, image or HTML), and a pipe escaped for the table.
@@ -169,7 +177,7 @@ export function summarize(o: { prev: Row[]; next: Row[]; changes: Change[]; agai
   const lines = ['', `- merge base (table): ${tally(o.prev)}`, `- this build (table): ${tally(o.next)}`,
     `- changed: ${o.changes.length} (${regressions.length} regression(s), ${hits.length ? `${hits.length} decoy hit(s), ` : ''}${o.changes.filter((c) => c.kind === 'fixed').length} fixed)`,
     ...(bothError.size ? [`- erroring on both builds, rerun on both and erroring again (not compared): ${bothError.size} (${[...bothError].join(', ')})`] : []),
-    `- fail-on: ${o.failOn}${verdict ? ` (${verdict})` : ''}`, '',
+    `- fail-on: ${FAIL_ON.filter((k) => classes.has(k)).join(',') || 'none'}${verdict ? ` (${verdict})` : ''}`, '', // normalized (#231)
     'The whole set is replayed on both builds, by the replay the fixture watch uses; table totals count the comparison rows below (after merge-base and both-build error reruns; this-build confirmation reruns appear in the change column). A verdict is BROKEN (the bug is there), GUESSED (there, but marked as a guess), FIXED (no wrong edge, every right edge), CHANGED (wrong edge gone, but a right edge is missing, the caller left the graph, or the caller of a decoy guesses a renamed copy of its target) or ERROR (index failed). A regression: FIXED on the merge base and not FIXED here (unless a rerun here is FIXED), or an index that fails here twice. A decoy hit: a decoy fixture, which marks a guess a change should not make, read FIXED on the merge base and reads BROKEN, GUESSED, or CHANGED by a relink, here (unless a rerun here is FIXED); it is not a regression of a fix.', '',
     '| fixture | upstream issue | merge base | this build | change |', '|---|---|---|---|---|'];
   for (const r of order) {
@@ -294,7 +302,7 @@ function run(args: string[], out: (s: string) => void): number {
     const bad = classes.has('regressions') ? changes.filter((c) => isRegression(c, again.get(c.name))) : [];
     const hits = classes.has('decoys') ? changes.filter((c) => isDecoyHit(c, again.get(c.name))) : [];
     if (bad.length) console.error(`regressions (FIXED before and not now, or an index that fails twice): ${bad.map((c) => c.name).join(', ')}`);
-    if (hits.length) console.error(`decoy hits (a decoy FIXED before reads BROKEN, GUESSED or CHANGED now): ${hits.map((c) => c.name).join(', ')}`);
+    if (hits.length) console.error(`decoy hits (a decoy FIXED before reads BROKEN, GUESSED, or CHANGED by a relink, now): ${hits.map((c) => c.name).join(', ')}`);
     return bad.length || hits.length ? 1 : 0;
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }

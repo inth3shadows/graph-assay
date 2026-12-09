@@ -49,6 +49,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DECOY_RELINKED } from '../lib/fixture.ts';
 
 export const UPSTREAM = 'colbymchenry/codegraph';
 export const REPO = 'inth3shadows/graph-assay';
@@ -114,7 +115,7 @@ const broken = (v: string) => v === 'BROKEN' || v === 'GUESSED';
  * any fixture (#229 review, F1). `decoy` comes from the checkout's expect.json (withIssues).
  */
 export const decoyHit = (from: Row | null | undefined, to: Row) => !!to.decoy && from?.verdict === 'FIXED'
-  && (broken(to.verdict) || (to.verdict === 'CHANGED' && to.detail.startsWith('decoy relinked:')));
+  && (broken(to.verdict) || (to.verdict === 'CHANGED' && to.detail.startsWith(DECOY_RELINKED)));
 const same = (a: Row | undefined, b: Row) => !!a && a.verdict === b.verdict && a.detail === b.detail;
 
 /**
@@ -233,8 +234,12 @@ export function draft(c: Change, ctx: Ctx): string | null {
   return null;
 }
 
-const what = (c: Change): string => ({
-  fixed: 'fixed', regression: 'REGRESSION', decoy: 'decoy hit: the build makes the guess the decoy guards against (no issue draft: check by hand)',
+/** A change's row text. `inDraft` is set by the PR watch, where a decoy hit is drafted as a review on the PR when it
+ *  has an issue; the fixture watch leaves it unset and never drafts one (#231). */
+const what = (c: Change, inDraft?: boolean): string => ({
+  fixed: 'fixed', regression: 'REGRESSION',
+  decoy: inDraft === undefined ? 'decoy hit: the build makes the guess the decoy guards against (no issue draft: check by hand)'
+    : `decoy hit: this PR makes the guess the decoy guards against (${inDraft ? 'in the draft review below' : 'not drafted: check by hand'})`,
   edges: 'wrong edges changed', changed: 'changed (look by hand)',
   new: 'first verdict (no draft)', error: 'errors on the new commit: check by hand', recovered: 'has a verdict again after erroring: check by hand (no draft)',
   'prev-error': 'the previous commit errored when re-scored: check by hand (no draft)',
@@ -369,10 +374,10 @@ export function reviewDraft(pr: number, changes: Change[], ctx: Ctx, allScored =
 /** One PR's section of the tracking-issue comment ('' when nothing changed). Upstream-written text (the PR's title) is never rendered. */
 export function prSection(pr: number, changes: Change[], ctx: Ctx, allScored = true): string {
   if (!changes.length) return '';
+  const d = reviewDraft(pr, changes, ctx, allScored);
   const lines = [`#### ${ref(pr)} at \`${short(ctx.next)}\` (merge base \`${short(ctx.prev)}\`)`, '',
     '| fixture | upstream issue | base | head | change |', '|---|---|---|---|---|',
-    ...changes.map((c) => `| ${c.name} | ${issueCell(c, ctx)} | ${c.from?.verdict ?? '-'} | ${c.to.verdict} | ${what(c)} |`)];
-  const d = reviewDraft(pr, changes, ctx, allScored);
+    ...changes.map((c) => `| ${c.name} | ${issueCell(c, ctx)} | ${c.from?.verdict ?? '-'} | ${c.to.verdict} | ${what(c, !!d && drafted(c))} |`)];
   const left = changes.filter((c) => !drafted(c)).map((c) => c.name);
   if (d && left.length) lines.push('', `Not in the draft, check by hand before posting: ${left.join(', ')}.`);
   if (d) lines.push('', `<details><summary>Draft review comment for ${refHtml(pr)}</summary>`, '', '````markdown', d.trimEnd(), '````', '', '</details>');
