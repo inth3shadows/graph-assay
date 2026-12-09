@@ -18,13 +18,21 @@ All notable changes to this project are recorded here. The format follows
   number): `pr-3555-decoy` names its target as colbymchenry/codegraph#3555 names the prop node today, so a later push
   that renamed the node and still linked `pageLabel` to it matched no `wrong` edge and read FIXED, hiding the guess the
   decoy exists to catch. A decoy now reads CHANGED when its caller guesses, by the decoy's edge kind, a node whose
-  name ends like the target's but that is not the target. Only guesses count, so a correct asserted edge to a
+  name ends like the target's but that is not the target, outside the caller's own span unless the caller is a file.
+  Only guesses count, so a correct asserted edge to a
   same-named node (`Bar::run` beside a `Foo::run` decoy) is no relink, and a build without the heuristic stays FIXED
   (measured on codegraph f72c9d2 and 60b0d7a9). The texts that explain
-  CHANGED (USAGE.md, the replay header, the maintainer Action's summary) now name all three causes. Decoys are marked with `"decoy": true` in `expect.json` (new optional field in `schema/expect.v1.json`,
+  CHANGED (USAGE.md, the replay header, the maintainer Action's summary) now name all three causes, and so does SPEC §9's
+  T1 verdict list, which had left out the caller-not-in-graph cause the scorer already applied (#34). Decoys are marked with `"decoy": true` in `expect.json` (new optional field in `schema/expect.v1.json`,
   checked: one `wrong` edge, no `right` edges). Known limits: not caught are a renamed copy the build asserts instead of
   guessing, a relink by another edge kind, a rename of the last segment (`title` to `heading`) or one adding generic
   parameters (`title<T>`); a decoy whose target is a file at the repository root (`a.ts`) compares only its extension.
+  The rule also misreads a signature that holds `::` (`Foo::run(std::string)`), reads CHANGED for a guess by another
+  heuristic to a different node with the target's last name, or a file caller's guess to its own function of that
+  name, and treats `provenance: ""` as asserted. No decoy today is affected; the redesign is #226.
+  SPEC §12 now names the exception this step relies on: a new optional expectation field that no fixture of a
+  recorded result uses is a minor step, recorded with a replay of every fixture set before and after it (review
+  finding F3; #227's call-site line uses the same rule).
 - **Fixture interestingness check: JavaScript must parse** (`tools/shrink.ts --check`, #208 A8 (b)): a syntax or early
   error in a JavaScript file (`const x;`, a redeclaration, `import` in `.cjs`) passed the compile condition unless the
   project type-checked JS. Every `.js`/`.jsx`/`.mjs`/`.cjs` file is now parsed by one pinned parser, acorn 8.19.0 with

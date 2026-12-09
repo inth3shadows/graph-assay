@@ -51,11 +51,13 @@ repositories that may be read (v4's dev rows, v1/v2's regression rows and their 
 those files at its pin, so on each of them the indexed tree is unchanged, and v8.0 and v8.1 results are scored with
 v8.2 ones (§12).
 
-v8.3 is a minor step (§12): a decoy fixture (§9 T1) whose caller guesses, by the decoy's edge kind, a node named like
-the target but not it reads `CHANGED` instead of `FIXED`, so a build that renames or moves the guessed-onto node cannot
-hide the guess. It moves no existing number: the first decoy fixture was added on 2026-12-08, after the
-2026-12 published results and the corpus v4 held-out run (2026-12-06), so no recorded T1 result holds a decoy, and
-v8.0 to v8.2 results are scored with v8.3 ones (§12).
+v8.3 is a minor step, under §12's exception for a new optional expectation field (`decoy`): a decoy fixture (§9 T1)
+whose caller guesses, by the decoy's edge kind, a node named like the target but not it reads `CHANGED` instead of
+`FIXED`, so a build that renames or moves the guessed-onto node cannot hide the guess. It moves no existing number:
+the first decoy fixture was added on 2026-12-08, after the 2026-12 published results and the corpus v4 held-out run
+(2026-12-06), so no recorded T1 result holds a decoy, and v8.0 to v8.2 results are scored with v8.3 ones (§12). A
+replay of every fixture set on 2026-12-09 (codegraph f72c9d2, code-graph-rag and codebase-memory-mcp at their default
+builds), before and after the change, changed no verdict.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -357,7 +359,8 @@ folders, is indexed through an extra project that extends that config and lists 
   - `BROKEN`: a `wrong` edge is asserted by a non-guessed edge. A fixture with no `wrong` edges is
     also `BROKEN` while any `right` edge is missing.
   - `GUESSED`: a `wrong` edge is present only as a guessed edge.
-  - `CHANGED`: a `right` edge is missing, or a decoy's caller guesses a renamed or moved copy of its target (below).
+  - `CHANGED`: a `right` edge is missing, the fixture's caller is not in the graph, or a decoy's caller guesses a
+    renamed or moved copy of its target (below).
   - `FIXED`: none of the above.
   - `ERROR`: the fixture could not be indexed. It is listed, and is never a pass.
   The first that applies wins, in the order listed: a fixture with a guessed `wrong` edge and a
@@ -518,7 +521,10 @@ version it was scored under.
 - Results keep the version they were produced under. Results published under SPEC v0 stay labelled
   v0. They are never silently re-scored, and never mixed with results of another major in one table.
 - The snapshot (`snapshot@1`) and expectation (`expect@1`) schemas are versioned on their own. This version
-  reads `@1`, and a schema change that alters what a scorer can see requires a spec major.
+  reads `@1`, and a schema change that alters what a scorer can see requires a spec major. The one exception is a
+  new optional expectation field that no fixture of a recorded result uses: it can move no recorded verdict, so it is
+  a minor step. The step records a replay of every fixture set before and after it, with the same builds, in which
+  only fixtures that use the field may change verdict.
 - Section numbers §1–§13 are stable within a major. Other documents cite them.
 
 ## 13. Not in this version
