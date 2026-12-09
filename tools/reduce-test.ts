@@ -190,5 +190,8 @@ try {
   withBase(); assert.equal(compiles, 1, 'the baseline is computed once');
   const noBase = pythonOptions(pyIn, stub({ ok: false, detail: 'compiler exited 1: SyntaxError' }) as any);
   assert.deepEqual(noBase(), { pyInput: pyIn }, 'an input that does not compile has no baseline, and no error is thrown');
+  compiles = 0; noBase(); assert.equal(compiles, 0, 'a failed baseline is not retried');
+  const failing = pythonOptions(pyIn, { ...stub({ ok: true, detail: '' }), compile: () => { throw new Error('compiler: pyright exited 3: bad config'); } } as any);
+  assert.throws(() => failing(), /pyright exited 3/, 'any other baseline failure is the error, not swallowed');
   console.log('reduce: ddmin, blocks, pinning, reduction, cap, refusal, errors, CLI and Python options passed');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

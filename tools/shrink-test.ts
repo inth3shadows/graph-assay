@@ -335,6 +335,12 @@ try {
       base: { 'a.py': 'try:\n    import fastlib\nexcept ImportError:\n    fastlib = None\n', 'fastlib.py': 'X = 1\n' }, code: 1, detail: /deleted module 'fastlib' is still imported/ },
     // The rule judges deletions only: an input accepts itself, and a deletion nothing references passes.
     { name: 'py-unreferenced-deletion', files: { 'a.py': 'import os\nprint(os.sep)\n' }, base: { 'a.py': 'import os\nimport json\nprint(os.sep)\ndef unused():\n    return 1\n' }, code: 0 },
+    // Round 5: a star import in another file, a bare relative import, and a file the check leaves out.
+    { name: 'py-star-import-consumer', files: { 'lib.py': 'x = 1\n', 'main.py': '# type: ignore\nfrom lib import *\nprint(helper())\n' },
+      base: { 'lib.py': 'def helper():\n    return 1\n', 'main.py': '# type: ignore\nfrom lib import *\nprint(helper())\n' }, code: 1, detail: /'helper' is still read through a star import of 'lib'/ },
+    { name: 'py-relative-package-name', files: { 'pkg/__init__.py': 'X = 1\n', 'pkg/a.py': 'from . import VERSION  # type: ignore\nprint(VERSION)\n' },
+      base: { 'pkg/__init__.py': 'X = 1\nVERSION = "1"\n', 'pkg/a.py': 'from . import VERSION  # type: ignore\nprint(VERSION)\n' }, code: 1, detail: /'VERSION' is still imported from 'pkg'/ },
+    { name: 'py-unparsed-unchecked-file', files: { 'a.py': 'print(1)\n', 'node_modules.fixture/gyp/old.py': 'print "py2"\n' }, base: 'self', code: 0 },
     { name: 'py-same-problem-twice', files: { 'a.py': 'import gone\nimport gone\n' }, base: { 'a.py': 'import gone\n' }, code: 1, detail: /Import "gone" could not be resolved/ },
     { name: 'py-deleted-method', files: { 'a.py': 'class C:\n    pass\nC().m()\n' }, base: { 'a.py': 'class C:\n    def m(self):\n        pass\nC().m()\n' }, code: 1, detail: /Cannot access attribute "m" for class "C"/ },
     { name: 'py-deleted-module-attribute', files: { 'lib.py': 'X = 1\n', 'a.py': 'import lib\nlib.func()\n' }, code: 1, detail: /"func" is not a known attribute of module "lib"/ },

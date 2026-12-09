@@ -236,7 +236,7 @@ export const runners: Runners = {
     // `problems` parses a step's stdout into problem keys when it exits with a status in `exits`
     // (default [0]); with `exits` set, any other status is an execution error, not a rejection.
     let cmd: string; let scriptFiles: string[] = [];
-    const steps: { argv: string[]; cwd: string; pass?: (out: string) => boolean; problems?: (out: string) => string[]; exits?: number[] }[] = [];
+    const steps: { argv: string[]; cwd: string; name?: string; pass?: (out: string) => boolean; problems?: (out: string) => string[]; exits?: number[] }[] = [];
     if (lang === 'ts') {
       cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
       if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
@@ -325,12 +325,12 @@ export const runners: Runners = {
       const where = path.relative(dir, cwd);
       const step = i ? ` (${path.basename(argv[0])} ${argv[1]}${where ? ` in ${where}` : ''})` : '';
       if (r.status && steps[i].pass?.(r.stdout + r.stderr)) continue;
-      const { problems, exits } = steps[i];
+      const { problems, exits } = steps[i]; const name = steps[i].name ?? path.basename(argv[1]);
       if (problems && (exits ?? [0]).includes(r.status)) {
-        try { found.push(...problems(r.stdout)); } catch (e) { throw new Error(`compiler: ${path.basename(argv[1])}: ${e.message}`); }
+        try { found.push(...problems(r.stdout)); } catch (e) { throw new Error(`compiler: ${name}: ${e.message}`); }
         continue;
       }
-      if (exits) throw new Error(`compiler: ${path.basename(argv[1])} exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}`);
+      if (exits) throw new Error(`compiler: ${name} exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}`);
       if (r.status) return { ok: false, detail: `compiler exited ${r.status}${step}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
     }
     // The oracle indexes JS too, so every JS file must parse as JavaScript (#208 A8 (b)).
@@ -364,13 +364,16 @@ function pyright(dir: string, work: string, sources: number) {
     pythonVersion: '3.12', pythonPlatform: 'Linux', typeCheckingMode: 'off', venvPath: 'pyright-venv', venv: 'empty',
     ...Object.fromEntries(PYRIGHT_RULES.map((r) => [r, 'error'])),
     executionEnvironments: [{ root: rel, extraPaths: [path.join(rel, 'src')] }] }), { flag: 'wx' });
-  return { argv: [process.execPath, bin, '--outputjson', '-p', config], cwd: dir, exits: [0, 1], problems: (out: string) => {
+  // Keys are relative to the real path, in case pyright reports files with symlinks resolved.
+  const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
+  const base = real(dir);
+  return { argv: [process.execPath, bin, '--outputjson', '-p', config], cwd: dir, name: 'pyright', exits: [0, 1], problems: (out: string) => {
     const o = JSON.parse(out);
     // A config that matched no files would pass every candidate.
     if (o.summary.filesAnalyzed !== sources) throw new Error(`analyzed ${o.summary.filesAnalyzed} of ${sources} Python files`);
     return o.generalDiagnostics.map((d: any) => ({ ...d, message: d.message.replace(/\s+/g, ' ').trim() }))
       .filter((d: any) => d.severity === 'error' && (d.rule !== 'reportAttributeAccessIssue' || ATTRIBUTE_NAMES.test(d.message)))
-      .map((d: any) => `${path.relative(dir, d.file)}: [${d.rule ?? 'error'}] ${d.message}`);
+      .map((d: any) => `${path.relative(base, real(d.file))}: [${d.rule ?? 'error'}] ${d.message}`);
   } };
 }
 

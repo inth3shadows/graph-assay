@@ -176,11 +176,12 @@ class Scan(ast.NodeVisitor):
     name) reads; attrs/strings: attribute names read and identifier strings; imported: (module, name)
     of `from module import name`; stars: star imports; modrefs: module names imports mention."""
 
-    def __init__(self):
+    def __init__(self, rel=''):
+        self.rel = rel
         self.scope, self.kinds, self.glob = (), {(): 'module'}, {}
         self.binds, self.stars = Counter(), Counter()
         self.loads, self.imported = [], []
-        self.attrs, self.strings, self.modrefs = set(), set(), set()
+        self.attrs, self.strings, self.modrefs, self.starred = set(), set(), set(), set()
 
     def bind(self, name):
         self.binds[((), name) if name in self.glob.get(self.scope, ()) else (self.scope, name)] += 1
@@ -230,14 +231,26 @@ class Scan(ast.NodeVisitor):
             self.bind(a.asname or a.name.split('.')[0])
             self.modrefs.update(a.name.split('.'))
 
+    def source(self, n):
+        """The module name `from ... import` reads from: the last part of its module, or for a bare
+        relative import (`from . import x`) the package directory it names."""
+        if n.module:
+            return n.module.split('.')[-1]
+        base = os.path.dirname(self.rel)
+        for _ in range(n.level - 1):
+            base = os.path.dirname(base)
+        return os.path.basename(base)
+
     def visit_ImportFrom(self, n):
+        mod = self.source(n)
         self.modrefs.update((n.module or '').split('.'))
         for a in n.names:
             if a.name == '*':
                 self.stars[(n.module, n.level)] += 1
+                self.starred.add(mod)
             else:
                 self.bind(a.asname or a.name)
-                self.imported.append(((n.module or '').split('.')[-1], a.name))
+                self.imported.append((mod, a.name))
                 self.modrefs.add(a.name)
 
     def visit_ExceptHandler(self, n):
@@ -257,18 +270,28 @@ class Scan(ast.NodeVisitor):
             self.strings.add(n.value)
 
 
+SKIP_DIRS = {'__pycache__', 'node_modules', 'node_modules.fixture', '.git', '.codegraph'}
+
+
 def scan_dir(d):
-    """Scan of every .py file under d, by path relative to d (what copyFixture copied)."""
+    """Scan of every .py file under d, by path relative to d, outside the directories the check and
+    pyright leave out. A file that does not parse is left out too: compile() has already rejected one
+    the check covers."""
     out = {}
     for top, dirs, names in os.walk(d):
-        dirs[:] = [x for x in dirs if x != '__pycache__']
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
         for name in names:
             if name.endswith('.py'):
                 path = os.path.join(top, name)
-                with open(path, 'rb') as fh:
-                    scan = Scan()
-                    scan.visit(ast.parse(fh.read(), filename=path))
-                out[os.path.relpath(path, d)] = scan
+                rel = os.path.relpath(path, d)
+                try:
+                    with open(path, 'rb') as fh:
+                        tree = ast.parse(fh.read(), filename=path)
+                    scan = Scan(rel)
+                    scan.visit(tree)
+                except (SyntaxError, ValueError, RecursionError, MemoryError):
+                    continue
+                out[rel] = scan
     return out
 
 
@@ -310,6 +333,8 @@ def deleted_bindings(input_root, root):
                 continue
             if sc == () and any(mod == module_name(f) and nm == n for s in b.values() for mod, nm in s.imported):
                 out.append(f'{f}: {n!r} is still imported from {module_name(f)!r} but a binding of it was deleted')
+            elif sc == () and any(module_name(f) in s.starred and any(m == n for _, m in s.loads) for s in b.values()):
+                out.append(f'{f}: {n!r} is still read through a star import of {module_name(f)!r} but a binding of it was deleted')
             elif n in attrs and (sc == () or n not in still):
                 out.append(f'{f}: {n!r} is still referenced as an attribute or string but a binding of it in {where} was deleted')
     return sorted(set(out))

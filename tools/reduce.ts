@@ -246,9 +246,15 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
  * check, after reduce()'s refusals and log; if the input has no baseline (it does not compile), the
  * precheck reports why. */
 export function pythonOptions(input: string, runWith?: Parameters<typeof pythonBaseline>[1]): () => CheckOptions {
-  let base: string[] | undefined;
+  let base: string[] | undefined, done = false;
   return () => {
-    try { base ??= pythonBaseline(input, runWith); } catch { /* the precheck fails and reports the input's own error */ }
+    if (!done) {
+      try { base = pythonBaseline(input, runWith); } catch (e) {
+        // Only an input that does not compile is left to the precheck; any other failure is the error.
+        if (!/the input does not compile/.test(e instanceof Error ? e.message : String(e))) throw e;
+      }
+      done = true;
+    }
     return { pyInput: input, ...(base ? { pyBaseline: base } : {}) };
   };
 }
