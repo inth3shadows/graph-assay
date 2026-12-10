@@ -81,12 +81,17 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   environment, the checkout read-only and only its own directories mounted (`tools/ci-sandbox.sh` in
   edgediff, #199; pr-watch's `sandbox` step). Each codegraph commit builds in its own container and sees
   only its own build directory. A container's output reaches the runner only as regular files under
-  50 MB (no symlinks), copied after it exits. Builds have the network (`npm ci`), and the edgediff job
+  50 MB, never through a symlink, copied after every sandbox container is removed: a step that times out
+  or is cancelled kills the docker client but not the container, so each copy first removes them all
+  (`tools/ci-sandbox.sh --stop`, which fails if one is left) and the copy itself refuses to run while one
+  is up. Mounts on a runner must be directories made for the job under `RUNNER_TEMP` (not the runner's
+  own `_*` directories, which hold the `GITHUB_ENV` file) or the oracle tools. Builds have the network (`npm ci`), and the edgediff job
   indexes offline. The scored comparison keeps the network, because each repository's setup
   (`npm ci --ignore-scripts`, `go mod download`) runs inside it, so its indexers can reach the network
-  too, from a container that holds no credentials. Each job first checks those limits on the runner
-  itself (`tools/ci-sandbox.sh --probe`), and `lib/manifest-test.ts` fails if a build, index or
-  comparison runs outside the sandbox.
+  too, from a container that holds no credentials. In edgediff each job first checks those limits on the
+  runner itself (`tools/ci-sandbox.sh --probe`), and `lib/manifest-test.ts` fails if a line in either job
+  runs code under test (a build, the built `codegraph.js`, the oracle, npm) other than as one sandbox call,
+  or copies before removing the containers. pr-watch's container has neither the probe nor that test.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model
   providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine.
   A prompt injection in a corpus file could steer a labeller to read other local files, so where

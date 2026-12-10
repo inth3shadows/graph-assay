@@ -11,7 +11,8 @@ All notable changes to this project are recorded here. The format follows
   blocked and the runner user has passwordless sudo, so the edgediff workflow's codegraph builds (their npm scripts),
   indexes and SCIP runs had no isolation and ran as effective root on the VM. They now run only in
   `tools/ci-sandbox.sh`'s container (no capabilities, no new privileges, no docker socket, no runner environment, the
-  checkout read-only), each commit's build in its own; outputs leave it as regular files only. Builds keep the network
+  checkout read-only), each commit's build in its own; outputs leave it as regular files only, copied after every
+  sandbox container is removed (a timed-out step leaves its container running). Builds keep the network
   and the edgediff index runs offline; the scored comparison keeps the network, since each repository's setup runs
   inside it. Each job probes those limits on the runner first, and `lib/manifest-test.ts` fails if a build, index or
   comparison runs outside the sandbox. The container's image (`docker/ci-sandbox.Dockerfile`) is the Docker

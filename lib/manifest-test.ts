@@ -117,58 +117,98 @@ for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow ru
     .filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `${name}.yml's path filter leaves out: ${missing.join(', ')}`);
 });
-check('the edgediff workflow runs the code under test only in the CI sandbox, and probes it first (#199)', () => {
-  // On GitHub's runners bwrap and unshare are blocked and the runner user has passwordless sudo: a commit's build or index
-  // run on the host is root on the VM. Every build, index and scored comparison goes through tools/ci-sandbox.sh.
-  const wf = fs.readFileSync(path.join(qa, '.github/workflows/edgediff.yml'), 'utf8');
+// #199: on GitHub's runners bwrap and unshare are blocked and the runner user has passwordless sudo, so a commit's build
+// or index run on the host is root on the VM. In each edgediff job every line that runs code under test (a build, the
+// built codegraph.js, an index, the oracle, npm) must be one tools/ci-sandbox.sh call with that code inside its quoted
+// script and nothing chained after it; a probe comes before the first; every --take follows a --stop in its step (a
+// killed step leaves its container running, and a running sandbox could swap a directory for a symlink mid-copy); and
+// no upload names a sandbox directory. Returns what breaks those rules.
+const UNDER_TEST = /build-codegraph\.sh|differential\/(?:builds|scored-builds|scored)\.ts(?! --fetch)|oracle\/|codegraph\.js|\bnp[mx]\b|\$RUNNER_TEMP\/builds\/[^\s"':]*\/(?:dist|node_modules|bin)\b/;
+const SANDBOX_CALL = /^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*tools\/ci-sandbox\.sh\s+(?:(?:--offline|--ro\s+\S+|--rw\s+\S+|--env\s+[A-Z_][A-Z0-9_]*)\s+)*--\s+'([^']*)'(?:\s+"[^"\s;&|]*"|\s+[^\s;&|'"]+)*(?:\s+\|\|\s+true)?\s*$/;
+function sandboxViolations(wf: string): string[] {
+  const bad: string[] = [];
   const jobs = Object.fromEntries(wf.slice(wf.indexOf('\njobs:\n')).split(/\n(?= {2}[a-z][\w-]*:\n)/).slice(1).map((j) => [j.trim().split(':')[0], j]));
-  const UNDER_TEST = /tools\/build-codegraph\.sh|differential\/builds\.ts(?! --fetch)|differential\/scored-builds\.ts/;
   for (const name of ['edgediff', 'scored']) {
     const job = jobs[name];
-    assert.ok(job, `no ${name} job`);
-    // one logical line per shell command: backslash continuations joined
-    const lines = job.replace(/\s*\\\n\s*/g, ' ').split('\n').filter((l) => !/^\s*#/.test(l));
-    const runs = lines.filter((l) => UNDER_TEST.test(l));
-    assert.ok(runs.length >= 2, `${name}: expected a build and a comparison, found ${runs.length}`);
-    for (const l of runs) {
-      const at = l.indexOf('tools/ci-sandbox.sh');
-      assert.ok(at >= 0 && l.indexOf(" -- '", at) >= 0 && l.indexOf(" -- '", at) < l.search(UNDER_TEST), `${name}: runs code under test outside the sandbox: ${l.trim()}`);
+    if (!job) { bad.push(`no ${name} job`); continue; }
+    let probed = false, runs = 0;
+    for (const step of job.split(/\n(?= {6}- )/).slice(1)) {
+      // one logical line per shell command: backslash continuations joined, comments dropped
+      const lines = step.replace(/\s*\\\n\s*/g, ' ').split('\n').filter((l) => !/^\s*#/.test(l));
+      let stopped = false;
+      for (const l of lines) {
+        if (/tools\/ci-sandbox\.sh --probe\b/.test(l)) probed = true;
+        if (/tools\/ci-sandbox\.sh --stop\b/.test(l)) stopped = true;
+        if (/tools\/ci-sandbox\.sh --take\b/.test(l) && !stopped) bad.push(`${name}: --take before --stop in its step: ${l.trim()}`);
+        if (!UNDER_TEST.test(l)) continue;
+        runs++;
+        const m = SANDBOX_CALL.exec(l);
+        if (!m || !UNDER_TEST.test(m[1]) || UNDER_TEST.test(l.replace(m[1], ''))) bad.push(`${name}: runs code under test outside the sandbox: ${l.trim()}`);
+        else if (!probed) bad.push(`${name}: no sandbox probe before ${l.trim()}`);
+      }
     }
-    const probe = lines.findIndex((l) => /tools\/ci-sandbox\.sh --probe\b/.test(l));
-    assert.ok(probe >= 0 && probe < lines.findIndex((l) => UNDER_TEST.test(l)), `${name}: no sandbox probe before the first build`);
-    // only files taken out of a sandbox's directory are uploaded, never the directory itself
-    assert.doesNotMatch(job.slice(job.indexOf('actions/upload-artifact')), /RUNNER_TEMP|\/out\b/, `${name}: uploads a sandbox directory`);
+    if (runs < 2) bad.push(`${name}: expected a build and a comparison, found ${runs}`);
+    if (/RUNNER_TEMP|\/out\b/.test(job.slice(job.indexOf('actions/upload-artifact')))) bad.push(`${name}: uploads a sandbox directory`);
   }
+  return bad;
+}
+check('the edgediff workflow runs the code under test only in the CI sandbox, probes it first, and stops it before a take (#199)', () => {
+  const wf = fs.readFileSync(path.join(qa, '.github/workflows/edgediff.yml'), 'utf8');
+  assert.deepEqual(sandboxViolations(wf), []);
+  // each of these, added to the scored job, must be caught (review round 1: M2, M3, H1)
+  const at = wf.indexOf('      - name: Scored diff');
+  const add = (run: string) => wf.slice(0, at) + `      - name: added\n        run: |\n          ${run}\n` + wf.slice(at);
+  for (const run of [
+    'node "$RUNNER_TEMP/builds/new/dist/bin/codegraph.js" --version',
+    `tools/ci-sandbox.sh --offline -- 'true'; node differential/scored-builds.ts a b c`,
+    `tools/ci-sandbox.sh --offline -- 'true' && bash oracle/run.sh x y python`,
+    'npm --prefix "$RUNNER_TEMP/builds/new" run build',
+    `tools/ci-sandbox.sh --offline -- 'node differential/scored.ts' | sh`,
+    'tools/ci-sandbox.sh --take "$out" scored/logs scored/logs',
+  ]) assert.ok(sandboxViolations(add(run)).length > 0, `not caught: ${run}`);
   const sh = fs.readFileSync(path.join(qa, 'tools/ci-sandbox.sh'), 'utf8');
   const run = sh.slice(sh.indexOf('exec docker run'));
-  for (const flag of ['--cap-drop ALL', '--security-opt no-new-privileges', '--user "$(id -u):$(id -g)"', '-v "$PWD:/ga:ro"', 'GRAPH_ASSAY_ISOLATION=none'])
+  for (const flag of ['--init', '--label "$LABEL"', '--cap-drop ALL', '--security-opt no-new-privileges', '--user "$(id -u):$(id -g)"', '-v "$PWD:/ga:ro"', 'GRAPH_ASSAY_ISOLATION=none'])
     assert.ok(run.includes(flag), `ci-sandbox.sh's docker run lacks ${flag}`);
   assert.doesNotMatch(run, /--privileged|docker\.sock|--network[ =]host|--pid[ =]host|--ipc[ =]host|--cap-add|seccomp[=:]unconfined/, 'ci-sandbox.sh loosens the container');
 });
-check('ci-sandbox.sh --take copies regular files only, and the sandbox refuses host system paths (#199)', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-take-'));
+// ci-sandbox.sh runs on GitHub's Linux runners only (GNU find, realpath; /etc is not /private/etc)
+if (process.platform === 'linux') check('ci-sandbox.sh --take copies regular files only, never through a symlink, and refuses host paths as mounts (#199)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-take-')));
   const sh = path.join(qa, 'tools/ci-sandbox.sh');
+  const take = (...a: string[]) => spawnSync(sh, ['--take', ...a], { encoding: 'utf8', env: { ...process.env, PATH: `${tmp}/nodocker:${process.env.PATH}` } });
   try {
-    const src = path.join(tmp, 'out');
-    fs.mkdirSync(path.join(src, 'd'), { recursive: true });
-    fs.writeFileSync(path.join(src, 'a.md'), 'a');
-    fs.writeFileSync(path.join(src, 'd', 'b.json'), 'b');
-    fs.symlinkSync('/etc/passwd', path.join(src, 'link'));
-    fs.symlinkSync('/etc', path.join(src, 'd', 'etc'));
-    let r = spawnSync(sh, ['--take', src, path.join(tmp, 'taken')], { encoding: 'utf8' });
+    // a docker that lists no running sandbox, so this needs no daemon
+    fs.mkdirSync(path.join(tmp, 'nodocker'));
+    fs.writeFileSync(path.join(tmp, 'nodocker', 'docker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const out = path.join(tmp, 'out');
+    fs.mkdirSync(path.join(out, 'scored', 'd', 'nl\n'), { recursive: true });
+    fs.writeFileSync(path.join(out, 'scored', 'a.md'), 'a');
+    fs.writeFileSync(path.join(out, 'scored', 'd', 'b.json'), 'b');
+    fs.writeFileSync(path.join(out, 'scored', 'd', 'nl\n', 'c'), 'c');
+    fs.symlinkSync('/etc/passwd', path.join(out, 'scored', 'link'));
+    fs.symlinkSync('/etc', path.join(out, 'scored', 'd', 'etc'));
+    fs.symlinkSync('/etc', path.join(out, 'evil'));
+    let r = take(out, 'scored', path.join(tmp, 'taken'));
     assert.equal(r.status, 0, r.stderr);
-    const got = spawnSync('find', ['.', '-mindepth', '1'], { cwd: path.join(tmp, 'taken'), encoding: 'utf8' }).stdout.trim().split('\n').sort();
-    assert.deepEqual(got, ['./a.md', './d', './d/b.json']);
-    for (const p of ['taken/a.md', 'taken/d/b.json']) assert.ok(!fs.lstatSync(path.join(tmp, p)).isSymbolicLink(), p);
-    r = spawnSync(sh, ['--take', path.join(src, 'link'), path.join(tmp, 'one')], { encoding: 'utf8' });
-    assert.equal(r.status, 1); assert.ok(!fs.existsSync(path.join(tmp, 'one')), 'a symlink was taken');
-    fs.symlinkSync(src, path.join(tmp, 'dirlink'));
-    r = spawnSync(sh, ['--take', path.join(tmp, 'dirlink'), path.join(tmp, 'two')], { encoding: 'utf8' });
-    assert.equal(r.status, 1); assert.ok(!fs.existsSync(path.join(tmp, 'two')), 'a symlinked directory was taken');
+    const got = spawnSync('find', ['.', '-mindepth', '1', '-type', 'f', '-print0'], { cwd: path.join(tmp, 'taken'), encoding: 'utf8' }).stdout.split('\0').filter(Boolean).sort();
+    // the last one sits in a directory whose name ends in a newline (review L8)
+    assert.deepEqual(got, ['./a.md', './d/b.json', './d/nl\n/c']);
+    for (const [rel, why] of [['scored/link', 'a symlink'], ['evil/passwd', 'a symlinked directory on the way'], ['evil', 'a symlinked directory'], ['../out/scored/a.md', 'a .. component'], ['/etc/passwd', 'an absolute REL']]) {
+      r = take(out, rel, path.join(tmp, 'x'));
+      assert.notEqual(r.status, 0, `${why} was taken`); assert.ok(!fs.existsSync(path.join(tmp, 'x')), `${why} was taken`);
+    }
+    // a docker that lists a running sandbox: nothing is taken
+    fs.writeFileSync(path.join(tmp, 'nodocker', 'docker'), '#!/bin/sh\necho abc123\n', { mode: 0o755 });
+    r = take(out, 'scored/a.md', path.join(tmp, 'y'));
+    assert.equal(r.status, 1); assert.match(r.stderr, /still running/); assert.ok(!fs.existsSync(path.join(tmp, 'y')));
     // refused before docker runs, so this needs no docker
-    for (const m of ['/:/x', '/etc:/x', '/run:/x', `${os.homedir()}:/x`, 'rel:/x']) {
-      r = spawnSync(sh, ['--rw', m, '--', 'true'], { encoding: 'utf8', cwd: tmp });
-      assert.equal(r.status, 2, `${m}: ${r.stderr}`);
+    const rt = path.join(tmp, 'rt');
+    for (const d of ['_runner_file_commands', 'ok']) fs.mkdirSync(path.join(rt, d), { recursive: true });
+    for (const [m, env] of [['/:/x', {}], ['/etc:/x', {}], ['/run:/x', {}], [`${os.homedir()}:/x`, {}], [`${path.dirname(os.homedir())}:/x`, {}], ['rel:/x', {}],
+      [`${rt}:/x`, { RUNNER_TEMP: rt }], [`${rt}/_runner_file_commands:/x`, { RUNNER_TEMP: rt }], [`${out}:/x`, { RUNNER_TEMP: rt }]] as const) {
+      r = spawnSync(sh, ['--rw', m, '--', 'true'], { encoding: 'utf8', cwd: tmp, env: { ...process.env, ...env } });
+      assert.equal(r.status, 2, `${m} ${JSON.stringify(env)}: ${r.stderr}`);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

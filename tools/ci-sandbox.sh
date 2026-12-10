@@ -10,27 +10,56 @@
 #   tools/ci-sandbox.sh [--offline] [--ro HOST:DIR]... [--rw HOST:DIR]... [--env NAME]... -- SCRIPT [ARG...]
 #       Run SCRIPT with bash -eo pipefail in the container, from /ga; ARGs are $1... --offline: no network.
 #       --env NAME passes the host's value of NAME (only the names listed).
-#   tools/ci-sandbox.sh --take SRC DST
-#       Copy what a sandbox wrote out to DST: regular files only (no symlinks, which could point at a host file the
-#       upload would then read), each under 50 MB. SRC may be a file (DST is then a file) or a directory.
+#   tools/ci-sandbox.sh --stop
+#       Remove every sandbox container (they carry the label graph-assay.ci-sandbox) and fail unless none is left.
+#       A step that times out or is cancelled kills the docker client, not the container: run this before a --take.
+#   tools/ci-sandbox.sh --take ROOT REL DST
+#       Copy what a sandbox wrote under ROOT (a directory the host made and mounted) at REL out to DST: regular files
+#       only, each under 50 MB, never through a symlink (one could point at a host file the upload would then read):
+#       REL is refused if any of its components is a symlink, and inside a directory only regular files are copied.
+#       REL may be a file (DST is then a file) or a directory. Refused while a sandbox container runs: it could swap a
+#       directory for a symlink between the listing and the copy.
 #   tools/ci-sandbox.sh --probe
 #       Check the limits from inside an offline sandbox, on the runner itself; exits 1 naming any that does not hold.
 # Env: CI_SANDBOX_IMAGE (default graph-assay-ci-sandbox:1, built from docker/ci-sandbox.Dockerfile: the Docker
 # reproduction's Node, Python and Go at pins.env's digests).
 set -euo pipefail
+LABEL=graph-assay.ci-sandbox
+
+if [ "${1:-}" = --stop ]; then
+  ids=$(docker ps -aq --filter "label=$LABEL")
+  [ -z "$ids" ] || docker rm -f $ids > /dev/null
+  left=$(docker ps -aq --filter "label=$LABEL")
+  [ -z "$left" ] || { echo "ci-sandbox: sandbox containers still present after removal: $left" >&2; exit 1; }
+  exit 0
+fi
 
 if [ "${1:-}" = --take ]; then
-  [ $# -eq 3 ] || { echo "usage: $0 --take SRC DST" >&2; exit 2; }
-  src=$2 dst=$3 max=$((50 * 1000 * 1000))
+  [ $# -eq 4 ] || { echo "usage: $0 --take ROOT REL DST" >&2; exit 2; }
+  root=$2 rel=$3 dst=$4 max=$((50 * 1000 * 1000))
+  [ -d "$root" ] && [ ! -L "$root" ] || { echo "ci-sandbox: not taken: $root is not a directory" >&2; exit 1; }
+  src=$(cd "$root" && pwd -P)
+  IFS=/ read -ra parts <<< "$rel"
+  for c in "${parts[@]}"; do
+    case $c in ''|.|..) echo "ci-sandbox: not taken: REL must be relative, without . or .. ($rel)" >&2; exit 2 ;; esac
+    src=$src/$c
+    [ ! -L "$src" ] || { echo "ci-sandbox: not taken: $rel goes through a symlink ($c)" >&2; exit 1; }
+  done
+  # with no docker there is no sandbox to race; a docker that answers must list none running
+  if command -v docker > /dev/null && running=$(docker ps -q --filter "label=$LABEL" 2> /dev/null) && [ -n "$running" ]; then
+    echo "ci-sandbox: not taken: a sandbox container is still running ($running); run --stop first" >&2; exit 1
+  fi
+  size() { wc -c < "$1" | tr -d ' '; }
   if [ -d "$src" ] && [ ! -L "$src" ]; then
     mkdir -p "$dst"
-    # find without -L lists symlinks as type l and does not descend into a symlinked directory
+    # find without -L lists symlinks as type l and does not descend into a symlinked directory. ${f%/*} keeps a
+    # trailing newline in a directory name, which $(dirname) would strip.
     (cd "$src" && find . -type f -print0) | while IFS= read -r -d '' f; do
-      [ "$(stat -c %s "$src/$f")" -lt "$max" ] || { echo "ci-sandbox: skipped $f (50 MB or more)" >&2; continue; }
-      mkdir -p "$dst/$(dirname "$f")" && cp -P "$src/$f" "$dst/$f"
+      [ "$(size "$src/$f")" -lt "$max" ] || { echo "ci-sandbox: skipped $f (50 MB or more)" >&2; continue; }
+      mkdir -p -- "$dst/${f%/*}" && cp -P -- "$src/$f" "$dst/$f"
     done
-  elif [ -f "$src" ] && [ ! -L "$src" ] && [ "$(stat -c %s "$src")" -lt "$max" ]; then
-    mkdir -p "$(dirname "$dst")" && cp -P "$src" "$dst"
+  elif [ -f "$src" ] && [ ! -L "$src" ] && [ "$(size "$src")" -lt "$max" ]; then
+    mkdir -p -- "$(dirname -- "$dst")" && cp -P -- "$src" "$dst"
   else
     echo "ci-sandbox: not taken: $src (missing, a symlink, not a regular file, or 50 MB or more)" >&2; exit 1
   fi
@@ -48,8 +77,21 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] && [[ "$2" == /*:/* ]] || { echo "ci-sandbox: $1 takes HOST:DIR (both absolute)" >&2; exit 2; }
       host=${2%%:*}
       [ -d "$host" ] || { echo "ci-sandbox: $host is not a directory" >&2; exit 2; }
-      case $(realpath "$host") in /|/run|/run/*|/var/run|/var/run/*|/proc*|/sys*|/dev*|/etc|/etc/*|"$HOME")
-        echo "ci-sandbox: refusing to mount $host" >&2; exit 2 ;; esac
+      real=$(realpath "$host") home=$(realpath "$HOME")
+      refuse() { echo "ci-sandbox: refusing to mount $host ($real): $1" >&2; exit 2; }
+      case $real in /run|/run/*|/var/run|/var/run/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/etc|/etc/*|/private/etc|/private/etc/*|/var/lib/docker|/var/lib/docker/*)
+        refuse 'a system directory' ;; esac
+      # the root, home, and every directory between them
+      [ "$real" != / ] || refuse 'the root directory'
+      case $home/ in "$real"/*) refuse 'home or a directory above it' ;; esac
+      # on a runner, only a directory made for this job under RUNNER_TEMP (not the runner's own _* directories, which
+      # hold the files GITHUB_ENV and GITHUB_PATH name), or the oracle tools
+      if [ -n "${RUNNER_TEMP:-}" ]; then
+        rt=$(realpath "$RUNNER_TEMP")
+        case $real in "$rt"/_*) refuse "the runner's own directory" ;;
+          "$rt"/?*|"$home/.local/share/graph-assay/tools") ;;
+          *) refuse 'not a directory under RUNNER_TEMP' ;; esac
+      fi
       if [ "$1" = --ro ]; then mounts+=(-v "$2:ro"); else mounts+=(-v "$2"); fi; shift 2 ;;
     --env) [ $# -ge 2 ] && [[ "$2" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { echo "ci-sandbox: --env takes a NAME" >&2; exit 2; }
       envs+=(-e "$2=${!2-}"); shift 2 ;;
@@ -76,7 +118,8 @@ fi
 [ $# -ge 1 ] || { echo "ci-sandbox: no script given" >&2; exit 2; }
 script=$1; shift
 
-exec docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges "${net[@]}" \
+# --init: a tini PID 1 passes SIGTERM on (a bash PID 1 ignores it); the label lets --stop find what a killed client left
+exec docker run --rm --init --label "$LABEL" --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges "${net[@]}" \
   -e HOME=/tmp/home -e GRAPH_ASSAY_ISOLATION=none -e GRAPH_ASSAY_INDEX_ISOLATION=none "${envs[@]}" \
   -v "$PWD:/ga:ro" "${mounts[@]}" -w /ga \
   "$image" bash -eo pipefail -c "mkdir -p \"\$HOME\"; $script" ci-sandbox "$@"

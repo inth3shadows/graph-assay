@@ -169,8 +169,9 @@ jobs:
           out="$RUNNER_TEMP/edgediff-out"; mkdir -p "$out"
           tools/ci-sandbox.sh --offline --ro "$RUNNER_TEMP/builds:/builds" --ro "$RUNNER_TEMP/repos:/repos" --rw "$out:/out" -- \
             'node differential/builds.ts /builds/old/dist/bin/codegraph.js /builds/new/dist/bin/codegraph.js /repos/* --md /out/edgediff.md --json /out/edgediff.json' || true
-          tools/ci-sandbox.sh --take "$out/edgediff.md" edgediff.md || true
-          tools/ci-sandbox.sh --take "$out/edgediff.json" edgediff.json || true
+          tools/ci-sandbox.sh --stop
+          tools/ci-sandbox.sh --take "$out" edgediff.md edgediff.md || true
+          tools/ci-sandbox.sh --take "$out" edgediff.json edgediff.json || true
           [ ! -f edgediff.md ] || cat edgediff.md >> "$GITHUB_STEP_SUMMARY"
           echo "The code under test ran in tools/ci-sandbox.sh's container (#199): builds with network, indexing offline." >> "$GITHUB_STEP_SUMMARY"
           # DIFFER is the answer, not a failure; a repo that failed to index fails the job
@@ -255,21 +256,32 @@ jobs:
             'ORACLE_TOOLS=/tools node differential/scored-builds.ts /builds/old/dist/bin/codegraph.js /builds/new/dist/bin/codegraph.js /repos --out /out/scored --md /out/scored.md --json /out/scored.json'
           status=$?
           set -e
-          tools/ci-sandbox.sh --take "$out/scored.md" scored.md || true
-          tools/ci-sandbox.sh --take "$out/scored.json" scored.json || true
+          tools/ci-sandbox.sh --stop
+          tools/ci-sandbox.sh --take "$out" scored.md scored.md || true
+          tools/ci-sandbox.sh --take "$out" scored.json scored.json || true
           [ ! -f scored.md ] || cat scored.md >> "$GITHUB_STEP_SUMMARY"
           echo "The code under test ran in tools/ci-sandbox.sh's container (#199): builds and this comparison with network." >> "$GITHUB_STEP_SUMMARY"
           # 1 (some regression) is the answer, not a failure; 2 (incomplete, refused or an error) fails the job. A 0 or 1
           # without a report is Node failing before the script ran (an import error exits 1): a failure too (review C2).
           if [ "$status" -gt 1 ] || [ ! -f scored.md ]; then echo "scored-builds: exit $status, report ${PWD}/scored.md $([ -f scored.md ] && echo present || echo missing)" >&2; exit 1; fi
-      # Only regular files leave the sandbox's directory: a symlink there would make the upload read a host file.
+      # A step that timed out or was cancelled leaves its container running (the runner kills the docker client, not
+      # the container), and a running sandbox could swap a directory for a symlink mid-copy: every sandbox is removed
+      # first, and the step fails before copying anything if one is left. Then only what the upload keeps is copied,
+      # regular files only (a symlink there would make the upload read a host file), each copy best-effort.
       - name: Collect the scored outputs
         if: always()
         run: |
+          tools/ci-sandbox.sh --stop
           out="$RUNNER_TEMP/scored-out"
-          [ ! -d "$out/scored" ] || tools/ci-sandbox.sh --take "$out/scored" scored
-          [ -f scored.md ] || [ ! -e "$out/scored.md" ] || tools/ci-sandbox.sh --take "$out/scored.md" scored.md || true
-          [ -f scored.json ] || [ ! -e "$out/scored.json" ] || tools/ci-sandbox.sh --take "$out/scored.json" scored.json || true
+          [ -f scored.md ] || tools/ci-sandbox.sh --take "$out" scored.md scored.md || true
+          [ -f scored.json ] || tools/ci-sandbox.sh --take "$out" scored.json scored.json || true
+          tools/ci-sandbox.sh --take "$out" scored/logs scored/logs || true
+          tools/ci-sandbox.sh --take "$out" scored/times.json scored/times.json || true
+          for m in "$out"/scored/*/manifest.json; do
+            [ -e "$m" ] || continue
+            rel=${m#"$out"/}
+            tools/ci-sandbox.sh --take "$out" "$rel" "$rel" || true
+          done
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         if: always()
         with:
