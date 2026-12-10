@@ -157,6 +157,27 @@ try {
     fabricate(work);
     assert.doesNotMatch(tables(work).md, /resolution tier/);
   });
+  check('unaligned call sites are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
+    fabricate(work);
+    const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    j.buckets = { ...j.buckets, 'no-scip-ref|calls|-|method>-': 4, 'scip-local-undefined|calls': 2, 'scip-name-mismatch|calls|-|function>function': 3 };
+    fs.writeFileSync(f, JSON.stringify(j));
+    const { json, md } = tables(work);
+    assert.deepEqual(json.subjects.codegraph.rows.find((x) => x.repo === repos[0]).fwd.unalignedBy,
+      { 'no-scip-ref': 4, 'outside-scip': 0, 'scip-local-undefined': 2, 'scip-name-mismatch': 3 });
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(md, /## Unaligned call sites by reason/);
+    assert.match(md, /\| subject \| repo \| unaligned \| no-scip-ref \| outside-scip \| scip-local-undefined \| scip-name-mismatch \|/);
+    assert.match(md, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| 9 \\| 4 \\| 0 \\| 2 \\| 3 \\|$`, 'm'));
+    assert.match(md, new RegExp(`^\\| code-graph-rag \\| ${esc(repos[0])} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
+    const block = md.split('## Unaligned call sites by reason')[1].split('\n## ')[0];
+    const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag) \|/.test(l));
+    assert.equal(lines.length, json.subjects.codegraph.rows.length + json.subjects['code-graph-rag'].rows.length);
+    for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
+    // The per-repo table's unaligned column is the same number.
+    const perRepo = md.split('## Per repo, with the coverage waterfall')[1].split('\n## ')[0];
+    assert.match(perRepo, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| [^|]+ \\| 19 \\| 0 / 0 \\| 9 \\| 10 \\|`, 'm'));
+  });
   check('every subject with work dirs is tabled; --subjects narrows the set', () => {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-code-review-graph'] });
     const all = tables(work);

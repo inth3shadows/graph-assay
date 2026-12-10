@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.4)
+# Code-graph accuracy: scoring semantics (SPEC v8.5)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-09. Results produced under it record `SPEC v8.4`. Results
-produced under SPEC v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-09. Results produced under it record `SPEC v8.5`. Results
+produced under SPEC v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -63,6 +63,11 @@ v8.4 is a minor step (§12): the tables also report, for each pair of subjects, 
 headline metric (§9 Aggregation), a new reported column. It moves no existing number: the differences draw their
 resamples from streams of their own, so every average, interval and per-repository rate is unchanged, and v8.0 to
 v8.3 results are scored with v8.4 ones (§12).
+
+v8.5 is a minor step (§12): the coverage waterfall (§7) also reports the unaligned forward units by §5 reason
+(`no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch`), a new reported column, so a reason that
+starts firing on a repository is visible. The stored results already record each reason; the split sums to the
+unaligned count, moves no existing number, and v8.0 to v8.4 results are scored with v8.5 ones (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -313,7 +318,7 @@ language` → `indexed by the subject` → `indexed by the oracle` → `units al
 
 Each step must also be published:
 - Forward: call edges, `skipped` by reason (`guessed:<provenance>`, `no-site-line`,
-  `corpus-exclude`, each `skip-*` rule) and unaligned edges.
+  `corpus-exclude`, each `skip-*` rule) and unaligned edges by §5 reason, every reason shown, zeros included.
 - Missing: oracle call sites by verdict, skipped sites by rule, and decorator sites.
 - Function pairs: oracle and subject pairs, matched, disagreeing, silent, skipped, decorator-only and
   guess-only pairs, and the edges that formed no pair (unmapped or skipped).

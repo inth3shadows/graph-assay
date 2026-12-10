@@ -1,7 +1,9 @@
 // Shared T2 bucket mapping for benchmark tables and build-vs-build effect-size gating.
 const STRICT_OK = /^(ok|ok-overload-set)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
 const MISMATCH = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback)\|/;
-const NOISE = /^noise:/; const UNALIGNED = /^(no-scip-ref|outside-scip|scip-local-undefined|scip-name-mismatch)\|/;
+/** The §5 reasons a forward unit has no oracle answer (unaligned), in SPEC order; the tables show each (SPEC §7, v8.5). */
+export const UNALIGNED_REASONS = ['no-scip-ref', 'outside-scip', 'scip-local-undefined', 'scip-name-mismatch'] as const;
+const NOISE = /^noise:/; const UNALIGNED = new RegExp(`^(${UNALIGNED_REASONS.join('|')})\\|`);
 
 /** Verdict counts keyed `verdict|...` (oracle out-forward.json / out-missing.json `buckets`). */
 type Buckets = Record<string, number>;
@@ -11,8 +13,13 @@ interface Trigger { scope: string; metric: string; before: number[] | string; af
 
 export function forward(j: ForwardResult) {
   const c = { match: 0, tol: 0, mismatch: 0, noise: 0, unaligned: 0 };
-  for (const [k, v] of Object.entries(j.buckets)) c[forwardClass(k)] += v;
-  return { ...c, skipped: Object.values(j.skipped ?? {}).reduce((a, b) => a + b, 0), skippedBy: j.skipped ?? {},
+  // unalignedBy: the unaligned count split by §5 reason, every reason present (0 included), summing to unaligned.
+  const unalignedBy = Object.fromEntries(UNALIGNED_REASONS.map((r) => [r, 0])) as Record<typeof UNALIGNED_REASONS[number], number>;
+  for (const [k, v] of Object.entries(j.buckets)) {
+    const cls = forwardClass(k); c[cls] += v;
+    if (cls === 'unaligned') unalignedBy[k.split('|')[0]] += v;
+  }
+  return { ...c, unalignedBy, skipped: Object.values(j.skipped ?? {}).reduce((a, b) => a + b, 0), skippedBy: j.skipped ?? {},
     strict: [c.match, c.match + c.tol + c.mismatch + c.noise], tolerant: [c.match + c.tol, c.match + c.tol + c.mismatch] };
 }
 /** One forward verdict key's class, the one mapping forward() and differential/scored.ts count by (SPEC §5): match is a strict match, tol a tolerant-only

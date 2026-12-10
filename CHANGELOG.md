@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Unaligned call sites by reason** (`bench/tables.ts`, SPEC v8.5, #241, a minor step that moves no number): the tables
+  split each subject and repository's unaligned call sites by the SPEC §5 reason the oracle has no answer
+  (`no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch`), every reason shown with zeros, so a
+  reason that starts firing on a held-out repository is visible (#109, #58). The split sums to the per-repo unaligned
+  column; `tables.json` carries it as `rows[].fwd.unalignedBy`. SPEC §7 now requires it.
 - **Paired differences between tools** (`bench/tables.ts`, SPEC v8.4, #223, a minor step that moves no number): the T2
   tables now report, for each pair of subjects and each headline metric (strict precision and recall on the call-site
   track, precision and recall on the function-pair track), the mean per-repository difference A − B over the repos
