@@ -157,36 +157,73 @@ check('H2: a first commit with no plain files exports an empty s0/', () => {
   const w = roundTrip(history([{ '': '' }, { 'a.py': '1\n' }]));
   assert.equal(loadSeed(w.seedDir, SYNC_OUTPUT_DIRS).base.length, 0);
 });
-check('H3: a path that is not valid UTF-8 refuses the window', () => {
-  const h = (() => {
-    const dir = path.join(tmp, `r${++nrepo}`); fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main');
-    write(dir, 'a.py', '1\n'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'c1');
-    for (const [b, s] of [[0xff, 'one'], [0xfe, 'two']] as const) fs.writeFileSync(Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([b]), Buffer.from('.py')]), s);
-    git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'c2');
-    const head = git(dir, 'rev-parse', 'HEAD');
-    const b = fetchHistory({ name: 'u', url: `file://${dir}`, sha: head, split: 'dev' }, 50, path.join(tmp, `bare${nrepo}`));
-    return { b, head };
-  })();
+/** Commits whose trees are written with git plumbing (any path bytes, any case), not through the filesystem, so a
+ * case-insensitive or byte-checking filesystem (APFS) cannot change them; fetched bare. */
+const plumbed = (trees: [Buffer | string, string][][]) => {
+  const dir = path.join(tmp, `r${++nrepo}`); fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main');
+  for (const [i, entries] of trees.entries()) {
+    git(dir, 'read-tree', '--empty');
+    const lines = entries.map(([p, s]) => {
+      const sha = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, env, input: s, encoding: 'utf8' }).stdout.trim();
+      return Buffer.concat([Buffer.from(`100644 ${sha}\t`), Buffer.from(p), Buffer.from('\n')]);
+    });
+    const r = spawnSync('git', ['update-index', '--index-info'], { cwd: dir, env, input: Buffer.concat(lines) });
+    assert.equal(r.status, 0, String(r.stderr));
+    git(dir, 'commit', '-q', '--allow-empty', '-m', `c${i + 1}`);
+  }
+  const head = git(dir, 'rev-parse', 'HEAD');
+  const b = fetchHistory({ name: `p${nrepo}`, url: `file://${dir}`, sha: head, split: 'dev' }, 50, path.join(tmp, `bare${nrepo}`));
   const out = path.join(tmp, `x${nrepo}`); fs.mkdirSync(out);
-  assert.throws(() => exportWindow(h.b, 'u', h.head, firstParents(h.b, h.head, 50), out), /not valid UTF-8/);
+  return () => exportWindow(b, `p${nrepo}`, head, firstParents(b, head, 50), out);
+};
+check('H3: a path that is not valid UTF-8 refuses the window', () => {
+  const bad = (b: number) => Buffer.concat([Buffer.from([b]), Buffer.from('.py')]);
+  assert.throws(plumbed([[['a.py', '1\n']], [['a.py', '1\n'], [bad(0xff), 'one'], [bad(0xfe), 'two']]]), /not valid UTF-8/);
 });
 check('H4: two paths equal after case folding refuse the window; a case-only rename replays', () => {
-  const h = history([{ 'a.py': '1\n' }, { Makefile: 'x\n', makefile: 'y\n' }]);
-  const out = path.join(tmp, `y${nrepo}`); fs.mkdirSync(out);
-  assert.throws(() => exportWindow(h.bare, 'c', h.head, h.commits, out), /Makefile and makefile differ only in case/);
+  assert.throws(plumbed([[['a.py', '1\n']], [['Makefile', 'x\n'], ['makefile', 'y\n']]]), /Makefile and makefile differ only in case/);
+  assert.throws(plumbed([[['a.py', '1\n']], [['A/x.py', 'x\n'], ['a', 'y\n']]]), /A and a differ only in case/);
   roundTrip(history([{ 'Foo.py': '1\n', 'a.py': '0\n' }, { 'Foo.py': null, 'foo.py': '1\n' }]));
 });
+check('V9: names equal under case folding but not toLowerCase (final sigma) refuse the window', () => {
+  assert.throws(plumbed([[['a.py', '1\n']], [['\u03b1\u03c3.py', 'x\n'], ['\u03b1\u03c2.py', 'y\n']]]), /differ only in case/);
+});
+check('V10: a tree that names one path twice refuses the window', () => {
+  const dir = path.join(tmp, `r${++nrepo}`); fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main');
+  const blob = (s: string) => spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, env, input: s, encoding: 'utf8' }).stdout.trim();
+  const entry = (name: string, sha: string) => Buffer.concat([Buffer.from(`100644 ${name}\0`), Buffer.from(sha, 'hex')]);
+  const tree = (...e: Buffer[]) => spawnSync('git', ['hash-object', '-w', '-t', 'tree', '--literally', '--stdin'], { cwd: dir, env, input: Buffer.concat(e), encoding: 'utf8' }).stdout.trim();
+  const c1 = git(dir, 'commit-tree', tree(entry('a', blob('1\n'))), '-m', 'c1');
+  const c2 = git(dir, 'commit-tree', tree(entry('a', blob('2\n')), entry('a', blob('3\n'))), '-p', c1, '-m', 'c2');
+  git(dir, 'update-ref', 'refs/heads/main', c2);
+  const b = fetchHistory({ name: 'dup', url: `file://${dir}`, sha: c2, split: 'dev' }, 50, path.join(tmp, `bare${nrepo}`));
+  const out = path.join(tmp, `x${nrepo}`); fs.mkdirSync(out);
+  assert.throws(() => exportWindow(b, 'dup', c2, firstParents(b, c2, 50), out), /names a twice/);
+});
+check('V1: a root file or directory that folds to DELETE refuses the window', () => {
+  for (const rel of ['delete', 'Delete', 'DELETE/x.py', 'delete/y.py']) assert.match(historyPathRefusal(rel, SYNC_OUTPUT_DIRS) ?? '', /DELETE/, rel);
+  assert.equal(historyPathRefusal('src/delete', SYNC_OUTPUT_DIRS), null);
+});
+check('V3: an export never reuses a seed directory that exists', () => {
+  const h = history([{ 'a.py': '1\n' }, { 'a.py': '2\n' }]);
+  const out = path.join(tmp, `z${nrepo}`); fs.mkdirSync(out);
+  // an export that failed after writing s0/ leaves it behind; the next export must not merge into it
+  fs.mkdirSync(path.join(out, `v3@${h.commits[0].slice(0, 7)}+1`, 's0'), { recursive: true });
+  fs.writeFileSync(path.join(out, `v3@${h.commits[0].slice(0, 7)}+1`, 's0', 'stale.py'), 'x');
+  assert.throws(() => exportWindow(h.bare, 'v3', h.head, h.commits, out), /EEXIST/);
+});
 check('H5: a process that ran host git leaves no empty HOME behind', () => {
-  const count = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('cgqa-history-git-')).length;
-  const before = count();
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(new URL('./sync-history.ts', import.meta.url).href)}); m.hostGit(${JSON.stringify(tmp)}, ['--version']);`], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(count(), before);
+  const own = fs.mkdtempSync(path.join(tmp, 'tmpdir-'));
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(new URL('./sync-history.ts', import.meta.url).href)}); m.hostGit(${JSON.stringify(tmp)}, ['--version']); if (!(await import('node:fs')).readdirSync(${JSON.stringify(own)}).length) process.exit(3);`], { encoding: 'utf8', env: { ...process.env, TMPDIR: own } });
+  assert.equal(r.status, 0, `the child made its HOME under its TMPDIR: ${r.stderr}`);
+  assert.deepEqual(fs.readdirSync(own), []);
 });
 check('H6: a git failure with no stderr still names its cause', () => {
   assert.match(gitError(['cat-file'], { status: null, stderr: Buffer.alloc(0), error: Object.assign(new Error('spawnSync git ENOBUFS'), { code: 'ENOBUFS' }) }), /git cat-file failed: spawnSync git ENOBUFS/);
   assert.match(gitError(['fetch'], { status: null, signal: 'SIGKILL', stderr: Buffer.alloc(0) }), /git fetch failed: killed by SIGKILL/);
   assert.match(gitError(['fetch'], { status: 128, stderr: Buffer.from('fatal: no\nmore\n') }), /git fetch failed: fatal: no$/);
+  assert.match(gitError(['fetch'], { status: 1, stderr: Buffer.from('  \n') }), /git fetch failed: status 1$/);
+  assert.match(gitError(['fetch'], { status: null, stderr: Buffer.from('warning: x\n'), error: new Error('spawnSync git ENOBUFS') }), /failed: spawnSync git ENOBUFS/);
 });
 check('H7: the fetched pin is kept by a ref, so git does not prune its objects', () => {
   const r = spawnSync('git', ['for-each-ref', '--format=%(refname) %(objectname)'], { cwd: bare, env, encoding: 'utf8' });

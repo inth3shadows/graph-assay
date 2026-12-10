@@ -248,6 +248,9 @@ check('F1: "Synced 0 changed files" is no sign the update took the step in', () 
   assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 0 changed files ●', ms: 1 }), false);
   assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 2 changed files ●', ms: 1 }), true);
 });
+check('V2: a step that both writes and deletes one path is refused (deletions run first, so its meaning is unclear)', () => {
+  assert.throws(() => loadSeed(mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y', DELETE: ['a.txt'] } }), '.stub'), /s1: both writes and deletes a\.txt/);
+});
 check('F2: trees that differ only in empty directories are separate fresh indexes', () => {
   const a = fs.mkdtempSync(path.join(tmp, 'f2-')); fs.writeFileSync(path.join(a, 'a.txt'), 'x');
   const b = fs.mkdtempSync(path.join(tmp, 'f2-')); fs.writeFileSync(path.join(b, 'a.txt'), 'x'); fs.mkdirSync(path.join(b, 'new'));

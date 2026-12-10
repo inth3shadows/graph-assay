@@ -37,7 +37,8 @@ export type HistoryWindow = { name: string; repo: string; pin: string; seedDir: 
 let emptyHome: string | null = null;
 /** Why git failed, in one line: its stderr's first line, else the spawn error, else the signal or status. */
 export function gitError(args: string[], r: { status: number | null; signal?: string | null; stderr?: Buffer | null; error?: Error }): string {
-  const err = r.stderr?.length ? r.stderr.toString().trim().split('\n')[0] : r.error?.message ?? (r.signal ? `killed by ${r.signal}` : `status ${r.status}`);
+  // a spawn error (ENOBUFS, ETIMEDOUT) is the cause even when git printed a warning first
+  const err = r.error?.message || r.stderr?.toString().trim().split('\n')[0] || (r.signal ? `killed by ${r.signal}` : `status ${r.status}`);
   return `git ${args[0]} failed: ${err}`;
 }
 
@@ -93,6 +94,8 @@ export function plainFiles(git: string, commit: string): { files: Map<string, En
     const tab = rec.indexOf(0x09); const [mode, type, blob] = rec.subarray(0, tab).toString('latin1').split(' ');
     const raw = rec.subarray(tab + 1); const p = raw.toString('utf8');
     if (!Buffer.from(p, 'utf8').equals(raw)) throw new Error(`commit ${commit.slice(0, 7)}: a path that is not valid UTF-8: ${JSON.stringify(raw.toString('latin1'))}`);
+    // git refuses such a tree, but fetch does not check: one entry would silently replace the other
+    if (files.has(p) || leftOut.includes(p)) throw new Error(`commit ${commit.slice(0, 7)}: the tree names ${p} twice`);
     if (type === 'blob' && (mode === '100644' || mode === '100755')) files.set(p, { mode, blob }); else leftOut.push(p);
   }
   return { files, leftOut };
@@ -119,7 +122,8 @@ function readBlobs(git: string, blobs: string[]): Map<string, Buffer> {
  * that would be read as a step's DELETE list or would not survive a DELETE line. */
 export function historyPathRefusal(rel: string, outputDirs: string[]): string | null {
   if (/[\n\r]/.test(rel) || rel !== rel.trim()) return `a path a DELETE line cannot hold: ${JSON.stringify(rel)}`;
-  if (rel === 'DELETE') return 'a root file named DELETE, which a step would read as its deletions';
+  // in any case, and a directory too: on a case-insensitive filesystem either would collide with a step's DELETE list
+  if (fold(rel.split('/')[0]) === fold('DELETE')) return 'a root file named DELETE (or a directory, in any case), which a step would read as, or mix with, its deletions';
   return checkRel(rel, outputDirs);
 }
 
@@ -152,7 +156,8 @@ export function exportWindow(git: string, repo: string, pin: string, commits: st
     }
     return t.files;
   };
-  fs.mkdirSync(path.join(seedDir, 's0'), { recursive: true }); // s0/ even when the first commit has no plain file
+  fs.mkdirSync(seedDir); // never into one that exists: a failed export's s0/ would merge with this one
+  fs.mkdirSync(path.join(seedDir, 's0')); // s0/ even when the first commit has no plain file
   let prev = tree(commits[0]);
   write(path.join(seedDir, 's0'), [...prev]);
   const kept = [commits[0]]; const dropped: string[] = [];

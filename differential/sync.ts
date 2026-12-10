@@ -50,7 +50,7 @@ export type Seed = { dir: string; name: string; base: string[]; steps: Step[] };
 
 // A name as a case-insensitive filesystem (APFS, NTFS) or HFS+ would see it: case folded, and the
 // code points HFS+ ignores dropped (the same set git refuses in `.git`, CVE-2014-9390).
-export const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
+export const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase().replace(/\u03c2/g, '\u03c3'); // final sigma folds as σ
 
 // Where the adapters (code-review-graph, code-graph-rag, codebase-memory-mcp) extract a snapshot in the tree.
 const GRAPH_ASSAY_DIR = '.graph-assay';
@@ -108,6 +108,8 @@ export function loadSeed(dir: string, outputDir: string | string[]): Seed {
       ? fs.readFileSync(path.join(dir, d, 'DELETE'), 'utf8').split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '') : [];
     for (const l of deletes) if (l !== l.trim()) throw new Error(`${name}/${d}/DELETE: spaces around ${JSON.stringify(l)}`);
     check(files, d); check(deletes, `${d}/DELETE`);
+    // deletions run before files (applyStep), so a path in both would be written, not removed: say which is meant
+    for (const f of files) if (deletes.includes(f)) throw new Error(`${name}/${d}: both writes and deletes ${f}`);
     return { files, deletes };
   });
   return { dir, name, base, steps };
