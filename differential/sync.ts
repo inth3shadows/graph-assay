@@ -25,7 +25,8 @@
 // Isolation: Docker only. Between steps the host writes files and runs git in the tree the tool just
 // indexed; under `unshare -rn` the tool runs with the user's file permissions and could plant a link
 // or a git setting there for the host to follow (SECURITY.md, #51). The Docker sandbox mounts the tree
-// read-only apart from the tool's own output dir.
+// read-only apart from the tool's own output dir. A skipped subject (SYNC_SKIPPED) runs nothing, so it needs no
+// Docker: its build is only asked its version.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';

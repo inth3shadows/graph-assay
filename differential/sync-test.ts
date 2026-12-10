@@ -573,8 +573,10 @@ check('CLI: codebase-memory-mcp at its measured version says why it is skipped a
   const none = cli('--subject', 'codebase-memory-mcp', '/no/such/build', 'seeds');
   assert.equal(none.status, 2); assert.match(none.stderr, /no codebase-memory-mcp build at \/no\/such\/build/);
   // K3: seeds are checked, and stray arguments fail as for any subject
-  assert.equal(cli('--subject', 'codebase-memory-mcp', measured, 'no-such-seed').status, 2);
-  assert.equal(cli('--subject', 'codebase-memory-mcp', '--subject', 'codegraph', 'default', 'seeds').status, 2);
+  const seed = cli('--subject', 'codebase-memory-mcp', measured, 'no-such-seed');
+  assert.equal(seed.status, 2); assert.match(seed.stderr, /no-such-seed/);
+  const twice = cli('--subject', 'codebase-memory-mcp', '--subject', 'codegraph', 'default', 'seeds');
+  assert.equal(twice.status, 2); assert.match(twice.stderr, /no codebase-memory-mcp build at --subject/);
   // K8: a record that cannot be written prints no skip
   const bad = cli('--subject', 'codebase-memory-mcp', measured, 'seeds', '--json', path.join(tmp, 'no', 'such', 'dir', 'y.json'));
   assert.equal(bad.status, 2); assert.doesNotMatch(bad.stdout, /skipped/); assert.match(bad.stderr, /--json .*y\.json/);
@@ -586,6 +588,7 @@ check('CLI: codebase-memory-mcp at its measured version says why it is skipped a
 check('K5, K6, K7: the header, finish and the CLI help describe the skip', () => {
   const src = fs.readFileSync(new URL('./sync.ts', import.meta.url), 'utf8');
   assert.match(src.slice(0, 2000), /^\/\/ .*3 = the subject is skipped/m);
+  assert.match(src.slice(0, 3000), /^\/\/ Isolation: Docker only[\s\S]*?^\/\/ .*skipped subject[^\n]*runs nothing/m, 'V2: the header says a skip needs no Docker');
   assert.match(src, /\*\/\nexport function finish\(/);
   assert.doesNotMatch(src, /\*\/\n\/\*\*/, 'no doc comment stacked on another');
   const help = spawnSync(process.execPath, [new URL('../bin/graph-assay', import.meta.url).pathname, 'help'], { encoding: 'utf8' });
