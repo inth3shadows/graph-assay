@@ -51,7 +51,7 @@ const FINDINGS = new Set(['DRIFT', 'UNSTABLE', 'INCOMPLETE', 'NONDETERMINISTIC']
 const AGREED = new Set(['SAME', 'UNCHANGED', 'INCONCLUSIVE']);
 /** The paths a canonical graph lists as files. */
 const listed = (c): string[] => [...c.files.keys()].map((k: string) => JSON.parse(k)[0]);
-const UNEVALUATED = new Set(['FAILED', 'INCONCLUSIVE']);
+export const UNEVALUATED = new Set(['FAILED', 'INCONCLUSIVE']);
 
 type Step = { files: string[]; deletes: string[] };
 export type Seed = { dir: string; name: string; base: string[]; steps: Step[] };

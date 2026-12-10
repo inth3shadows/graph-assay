@@ -2,11 +2,12 @@
 // Hermetic tests for the sync differential's history lane (sync-history.ts, #235 step 7a): a local git
 // repository stands in for a dev repository; nothing is fetched from the network and no tool runs.
 import * as assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, plainFiles, type Repo } from './sync-history.ts';
+import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, planWindows, plainFiles, readLog, takeLogged, type Repo } from './sync-history.ts';
 import { loadSeed, materialize, treeKey } from './sync.ts';
 import { SYNC_OUTPUT_DIRS } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -228,6 +229,136 @@ check('H6: a git failure with no stderr still names its cause', () => {
 check('H7: the fetched pin is kept by a ref, so git does not prune its objects', () => {
   const r = spawnSync('git', ['for-each-ref', '--format=%(refname) %(objectname)'], { cwd: bare, env, encoding: 'utf8' });
   assert.match(r.stdout, new RegExp(`^refs/graph-assay/pin ${pin}$`, 'm'));
+});
+
+// #235 step 7c: several windows, a time budget, a flight log and resume.
+const hist = (n: number) => Array.from({ length: n }, (_, i) => `c${String(i).padStart(3, '0')}`);
+check('7c W1: window 0 is the one --seed always picked; more windows are other, distinct picks', () => {
+  const c = hist(100);
+  assert.deepEqual(pickWindow(c, 5, '1', 'r', 0), pickWindow(c, 5, '1', 'r'));
+  // window 0's start is the one a single window always had: sha256(seed NUL name), first 4 bytes, modulo the starts
+  const start = createHash('sha256').update('1\0r').digest().readUInt32BE(0) % (100 - 6 + 1);
+  assert.deepEqual(pickWindow(c, 5, '1', 'r', 0), c.slice(start, start + 6));
+  const plan = planWindows([{ name: 'r', commits: c }], 4, 5, '1');
+  assert.equal(plan.length, 4);
+  assert.equal(new Set(plan.map((w) => w.commits[0])).size, 4, 'no window picked twice');
+  assert.deepEqual(planWindows([{ name: 'r', commits: c }], 4, 5, '1'), plan, 'the same arguments, the same windows');
+});
+check('7c W2: windows are interleaved across repositories, so a budget reaches every one', () => {
+  const plan = planWindows([{ name: 'a', commits: hist(50) }, { name: 'b', commits: hist(50) }], 2, 3, '1');
+  assert.deepEqual(plan.map((w) => w.repo), ['a', 'b', 'a', 'b']);
+});
+check('7c W3: a history too short for distinct windows gives fewer, never a repeat', () => {
+  const plan = planWindows([{ name: 'r', commits: hist(5) }], 10, 3, '1');
+  assert.ok(plan.length >= 1 && plan.length <= 2, `${plan.length} windows`);
+  assert.equal(new Set(plan.map((w) => w.commits[0])).size, plan.length);
+});
+const ident = { subject: 'codegraph', build: '/b/codegraph.js', version: '1.6.7', adapterSha256: 'a', differentialSha256: 'd', steps: 5, depth: 200 };
+check('7c L1: the log is one JSON line per finished window, read back by name', () => {
+  const f = path.join(tmp, 'l1.jsonl');
+  appendLog(f, ident, { name: 'r@c000000+5', repo: 'r', commits: ['x'], dropped: [], leftOut: [] }, { seed: 'r@c000000+5', steps: [{ step: 1, verdict: 'SAME' }] });
+  appendLog(f, ident, { name: 'r@c010000+5', repo: 'r', commits: ['y'], dropped: [], leftOut: [] }, { seed: 'r@c010000+5', steps: [{ step: 1, verdict: 'DRIFT' }] });
+  assert.equal(fs.readFileSync(f, 'utf8').trim().split('\n').length, 2);
+  const got = readLog(f, ident);
+  assert.deepEqual([...got.values()].map((v) => v.window.name), ['r@c000000+5', 'r@c010000+5']);
+  assert.equal(takeLogged(got, { repo: 'r', commits: ['y'] }, undefined)?.result.steps[0].verdict, 'DRIFT');
+  assert.equal(readLog(path.join(tmp, 'none.jsonl'), ident).size, 0, 'no log yet: nothing done');
+});
+check('7c L2: a log from another run (subject, version, hashes, steps or depth) is refused', () => {
+  const f = path.join(tmp, 'l2.jsonl');
+  appendLog(f, ident, { name: 'w', repo: 'r', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] });
+  for (const k of Object.keys(ident)) assert.throws(() => readLog(f, { ...ident, [k]: k === 'steps' || k === 'depth' ? 7 : 'other' }), new RegExp(`another run.*${k}`), k);
+  assert.throws(() => readLog(f, { ...ident, version: null }), /no version/, 'a build with no version cannot be tied to a log');
+  assert.throws(() => appendLog(path.join(tmp, 'l2b.jsonl'), { ...ident, version: null }, { name: 'w', repo: 'r', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] }), /no version/);
+});
+check('7c L3: a torn last line (a crash mid-write) is dropped, so that window runs again; a torn line before it is refused', () => {
+  const f = path.join(tmp, 'l3.jsonl');
+  appendLog(f, ident, { name: 'w1', repo: 'r', commits: ['c1'], dropped: [], leftOut: [] }, { seed: 'w1', steps: [] });
+  fs.appendFileSync(f, '{"name":"w2","res');
+  assert.deepEqual([...readLog(f, ident).values()].map((v) => v.window.name), ['w1']);
+  fs.appendFileSync(f, '\n{"name":"w3"}\n');
+  assert.throws(() => readLog(f, ident), /line 2/);
+});
+
+check('7c C1: the CLI refuses --resume without --log, a log that exists without --resume, and a bad --windows or --budget', () => {
+  const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync-history.ts', import.meta.url).pathname, 'default', 'dev', ...a], { encoding: 'utf8' });
+  for (const a of [['--resume'], ['--windows', '0'], ['--windows', '1.5'], ['--budget', '0'], ['--budget', 'soon']]) {
+    const r = cli(...a); assert.equal(r.status, 2, a.join(' ')); assert.match(r.stderr, /^usage: /m, a.join(' '));
+  }
+  const f = path.join(tmp, 'c1.jsonl'); fs.writeFileSync(f, '');
+  const r = cli('--log', f); assert.equal(r.status, 2); assert.match(r.stderr, /exists: --resume to go on with it, or remove it/);
+});
+
+// Review round 1 (7c), named by ledger id (.review/feat-235-sync-budget.md).
+const lw = (name: string, start = 'c000', repo = 'r') => ({ name, repo, pin: 'p', commits: [start], dropped: [], leftOut: [] });
+check('7c review B1: an append after a torn last line starts on a fresh line, so the log stays readable', () => {
+  const f = path.join(tmp, 'b1.jsonl');
+  appendLog(f, ident, lw('w1', 'c001'), { seed: 'w1', steps: [{ step: 1, verdict: 'SAME' }] });
+  fs.appendFileSync(f, '{"subject":"codegraph","vers');
+  appendLog(f, ident, lw('w2', 'c002'), { seed: 'w2', steps: [{ step: 1, verdict: 'SAME' }] });
+  assert.deepEqual([...readLog(f, ident).values()].map((v) => v.window.name), ['w1', 'w2']);
+});
+check('7c review B2/S2: a window logged with a step not evaluated is reused, or with --retry runs again; the latest line counts', () => {
+  const f = path.join(tmp, 'b2.jsonl');
+  appendLog(f, ident, lw('w1', 'c001'), { seed: 'w1', steps: [{ step: 1, verdict: 'SAME' }, { step: 2, verdict: 'FAILED' }] });
+  appendLog(f, ident, lw('w2', 'c002'), { seed: 'w2', steps: [{ step: 1, verdict: 'INCONCLUSIVE' }] });
+  assert.equal(readLog(f, ident).size, 2, 'without --retry: reused, so a chain of budgeted resumes finishes');
+  assert.equal(readLog(f, ident, true).size, 0, '--retry: both run again');
+  appendLog(f, ident, lw('w1', 'c001'), { seed: 'w1', steps: [{ step: 1, verdict: 'SAME' }, { step: 2, verdict: 'DRIFT' }] });
+  assert.deepEqual([...readLog(f, ident, true).values()].map((v) => v.window.name), ['w1'], 'the later line, fully evaluated, is the one that counts');
+});
+check('7c review B3: a repository with too short a history gets no window; the others still do', () => {
+  const plan = planWindows([{ name: 'a', commits: hist(50) }, { name: 'tiny', commits: ['only'] }], 2, 3, '1');
+  assert.deepEqual(plan.map((w) => w.repo), ['a', 'a']);
+});
+check('7c review B5: windows take every distinct start before giving up, and no more', () => {
+  assert.equal(planWindows([{ name: 'r', commits: hist(20) }], 10, 10, '1').length, 10, '10 starts, 10 windows');
+  assert.equal(planWindows([{ name: 'r', commits: hist(20) }], 12, 10, '1').length, 10, 'only 10 starts exist');
+});
+check('7c review B6/S3: a logged window is found by repository and full start, and refused under another pin', () => {
+  const f = path.join(tmp, 'b6.jsonl');
+  // two starts sharing a 7-character prefix: one name, two windows
+  appendLog(f, ident, lw('r@c000aaa+0', 'c000aaaa1'), { seed: 'r@c000aaa+0', steps: [{ step: 1, verdict: 'SAME' }] });
+  appendLog(f, ident, lw('r@c000aaa+0', 'c000aaaa2'), { seed: 'r@c000aaa+0', steps: [{ step: 1, verdict: 'DRIFT' }] });
+  const done = readLog(f, ident);
+  assert.equal(takeLogged(done, { repo: 'r', commits: ['c000aaaa1'] }, 'p')?.result.steps[0].verdict, 'SAME');
+  assert.equal(takeLogged(done, { repo: 'r', commits: ['c000aaaa2'] }, 'p')?.result.steps[0].verdict, 'DRIFT');
+  assert.equal(takeLogged(done, { repo: 'r', commits: ['c111'] }, 'p'), null, 'not logged');
+  assert.equal(takeLogged(done, { repo: 'other', commits: ['c000aaaa1'] }, 'p'), null, 'another repository: not logged');
+  assert.throws(() => takeLogged(done, { repo: 'r', commits: ['c000aaaa1'] }, 'q'), /another history/);
+});
+check('7c review B9: a logged step with no known verdict is refused', () => {
+  const f = path.join(tmp, 'b9.jsonl');
+  appendLog(f, ident, lw('w1'), { seed: 'w1', steps: [{ step: 1, verdict: 'MAYBE' } as never] });
+  assert.throws(() => readLog(f, ident), /line 1: .*verdict/);
+});
+
+// Review round 2 (7c, verify).
+check('7c review V1: a logged step that is not an object with a known verdict (0, "", false, null) is refused by line', () => {
+  for (const bad of [0, '', false, null]) {
+    const f = path.join(tmp, `v1-${String(bad)}.jsonl`); fs.rmSync(f, { force: true });
+    appendLog(f, ident, lw('w1'), { seed: 'w1', steps: [bad as never] });
+    assert.throws(() => readLog(f, ident), /line 1: a step with no known verdict/, JSON.stringify(bad));
+  }
+});
+check('7c review V3: --windows far past the distinct starts stops once every start is used', () => {
+  const t0 = Date.now();
+  assert.equal(planWindows([{ name: 'r', commits: hist(50) }], 1e9, 10, '1').length, 40);
+  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+});
+check('7c review S7: a window whose start is taken goes to another hashed start, not the neighbour of the one taken', () => {
+  const c = hist(1000);
+  // find a seed whose window 1 hashes to window 0's start (W1 pins window 0)
+  let seed = '';
+  for (let s = 0; s < 200000 && !seed; s++) if (pickWindow(c, 5, String(s), 'r', 1)[0] === pickWindow(c, 5, String(s), 'r', 0)[0]) seed = String(s);
+  assert.ok(seed, 'a colliding seed exists');
+  const [w0, w1] = planWindows([{ name: 'r', commits: c }], 2, 5, seed);
+  assert.notEqual(w1.commits[0], w0.commits[0]);
+  assert.ok(Math.abs(c.indexOf(w1.commits[0]) - c.indexOf(w0.commits[0])) > 1, 'not a near-copy of window 0');
+});
+check('7c review S7: the first W windows stay the same when --windows grows', () => {
+  const r = [{ name: 'r', commits: hist(30) }];
+  assert.deepEqual(planWindows(r, 20, 5, '3').slice(0, 8), planWindows(r, 8, 5, '3'));
 });
 
 sandbox.remove(tmp);
