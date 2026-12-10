@@ -73,28 +73,27 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   refuses symbolic links. Compilation itself runs in the sandbox.
 - **Corpus setup.** Dependencies install with `npm ci --ignore-scripts` / `npm install --ignore-scripts`,
   so package install scripts do not run.
-- **CI on GitHub's runners** (`.github/workflows/edgediff.yml`, `pr-watch.yml`). There bwrap and `unshare -rn`
+- **CI on GitHub's runners** (`.github/workflows/edgediff.yml`, `fixture-watch.yml`, `pr-watch.yml`). There bwrap and `unshare -rn`
   are blocked (Ubuntu 24.04's AppArmor policy) and the runner user has passwordless sudo, so code run on
-  the host would be root on the VM, able to read the job's tokens from the runner process. Both workflows
-  run the code under test (a codegraph commit's npm scripts and build, every index, and the scored
-  comparison) only in a container with no capabilities, no new privileges, no docker socket, no runner
+  the host would be root on the VM, able to read the job's tokens from the runner process. All three
+  run the code under test (a codegraph commit's npm scripts and build, every index and replay, and the
+  scored comparison) only in a container with no capabilities, no new privileges, no docker socket, no runner
   environment, the checkout read-only and only its own directories mounted (`tools/ci-sandbox.sh` in
-  edgediff, #199; pr-watch's `sandbox` step). Each codegraph commit builds in its own container and sees
-  only its own build directory. In edgediff, a container also has memory and process limits (so a runaway
+  edgediff, #199, and the fixture watch, #249; pr-watch's `sandbox` step). Each codegraph commit builds in its own container and sees
+  only its own build directory. With `tools/ci-sandbox.sh`, a container also has memory and process limits (so a runaway
   index cannot take the runner agent down), and its output reaches the runner only as regular files under
   50 MB, never through a symlink, copied after every sandbox container is removed: a step that times out
   or is cancelled kills the docker client but not the container, so each copy first removes them all
   (`tools/ci-sandbox.sh --stop`, which fails if one is left) and the copy itself refuses to run while one
   is up. Mounts on a runner must be directories made for the job under `RUNNER_TEMP` (not the runner's
-  own `_*` directories, which hold the `GITHUB_ENV` file) or the oracle tools. Builds have the network (`npm ci`), and the edgediff job
-  indexes offline. The scored comparison keeps the network, because each repository's setup
+  own `_*` directories, which hold the `GITHUB_ENV` file) or the oracle tools. Builds have the network (`npm ci`); the edgediff job
+  indexes and the fixture watch replays offline. The scored comparison keeps the network, because each repository's setup
   (`npm ci --ignore-scripts`, `go mod download`) runs inside it, so its indexers can reach the network
-  too, from a container that holds no credentials. In edgediff each job first checks those limits on the
-  runner itself (`tools/ci-sandbox.sh --probe`), and `lib/manifest-test.ts` fails if a line in either job
-  runs code under test (a build, the built `codegraph.js`, the oracle, npm) other than as one sandbox call,
-  or copies before removing the containers. pr-watch's container has neither the probe nor that test,
-  and its copy-out checks only the last path component. The fixture watch (`fixture-watch.yml`) still
-  builds and replays upstream codegraph commits on the runner itself (#249).
+  too, from a container that holds no credentials. Each job that uses `tools/ci-sandbox.sh` first checks
+  those limits on the runner itself (`--probe`), and `lib/manifest-test.ts` fails if a line in one of
+  those jobs runs code under test (a build, the built `codegraph.js`, a replay, the oracle, npm) other
+  than as one sandbox call, or copies before removing the containers. pr-watch's container has neither
+  the probe nor that test, and its copy-out checks only the last path component.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model
   providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine.
   A prompt injection in a corpus file could steer a labeller to read other local files, so where

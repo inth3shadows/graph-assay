@@ -212,7 +212,8 @@ check('the command line: baseline, a confirmed change, flips; F3: changes need b
 });
 check('the workflow: the previous commit is replayed with today\'s checkout; reruns are required; the report job takes only replay results and checks the state it diffs', () => {
   const wf = fs.readFileSync(path.join(here, '..', '.github/workflows/fixture-watch.yml'), 'utf8');
-  assert.match(wf, /replay "\$PREV_JS" --json watch\/prev\.json/); // F5
+  // F5: the previous commit's build is replayed with this checkout's replay.mts (in the sandbox since #249)
+  assert.match(wf, /'node fixtures\/replay\.mts \/builds\/prev\/dist\/bin\/codegraph\.js --json \/out\/prev\.json'/);
   assert.match(wf, /test -s watch\/confirm-next\.json/); // F3
   assert.match(wf, /test -s watch\/confirm-prev\.json/);
   const dl = /uses: actions\/download-artifact@\S+[^\n]*\n(?: {8}.*\n)+/.exec(wf)?.[0] ?? '';
@@ -224,7 +225,11 @@ check('the workflow: the previous commit is replayed with today\'s checkout; rer
   assert.doesNotMatch(wf, /A change is rerun on both commits before it counts/); // #82: errors are listed without a rerun
   assert.match(wf, /--summary-out watch\/full\.md/); // R2-5/R3-6: the report job's own uncapped summary
   assert.doesNotMatch(wf, /actions\/cache/i); // #202: builds are no longer cached (supersedes R3-2)
-  assert.match(wf, /set -o pipefail\n[\s\S]*NEW_JS=.*&& \[ -f "\$NEW_JS" \] \|\| \{ [^}\n]*exit 1; \}[\s\S]*PREV_JS=.*&& \[ -f "\$PREV_JS" \] \|\| \{ [^}\n]*exit 1; \}/); // #202: failed build fails step; pins the `|| exit 1` tail, since under bash -e a failing `&&` list does not stop the step
+  // #202: a failed build fails the step. Both commits build in one loop (#249), each in a sandbox whose script ends in
+  // `|| { ...; exit 1; }`: under bash -e a failing `&&` list does not stop a script, so the tail is pinned; the sandbox's
+  // nonzero exit then stops the step's own bash -e.
+  assert.match(wf, /for side in new prev; do\n[\s\S]*?tools\/ci-sandbox\.sh --rw "\$RUNNER_TEMP\/builds\/\$side:\/build"[^\n]*\n\s*'js=\$\(tools\/build-codegraph\.sh "\$SHA" \/build \| tail -1\) && [^']*\[ -f "\$js" \] \|\| \{ [^}']*exit 1; \}'\n\s*done/);
+  assert.doesNotMatch(wf, /run: \|\n\s*set \+e[\s\S]*?for side in new prev/); // the build loop runs under bash -e
   assert.equal(wf.match(/node-version: \$\{\{ env\.NODE_VERSION \}\}/g)?.length, 2);
   assert.equal(wf.match(/(?:flips|issues) --prev watch\/prev\.json --next watch\/next\.json [^\n]*--fixtures fixtures\/oracle-candidates/g)?.length, 2); // R3-5: both reads of replay names are checked
   assert.equal(wf.match(/if \[ -f watch\/stored\.json \]; then args\+=\(--state watch\/stored\.json\); fi/g)?.length, 2); // R3-3

@@ -117,18 +117,19 @@ for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow ru
     .filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `${name}.yml's path filter leaves out: ${missing.join(', ')}`);
 });
-// #199: on GitHub's runners bwrap and unshare are blocked and the runner user has passwordless sudo, so a commit's build
-// or index run on the host is root on the VM. In each edgediff job every line that runs code under test (a build, the
+// #199, #249: on GitHub's runners bwrap and unshare are blocked and the runner user has passwordless sudo, so a commit's
+// build or index run on the host is root on the VM. In each job that runs upstream code (edgediff's two, the fixture
+// watch's replay) every line that runs code under test (a build, the
 // built codegraph.js, an index, the oracle, npm) must be one tools/ci-sandbox.sh call with that code inside its quoted
-// script and nothing chained after it; a probe comes before the first; every --take follows a --stop in its step (a
-// killed step leaves its container running, and a running sandbox could swap a directory for a symlink mid-copy); and
-// no upload names a sandbox directory. Returns what breaks those rules.
-const UNDER_TEST = /build-codegraph\.sh|differential\/(?:builds|scored-builds|scored)\.ts(?! --fetch)|oracle\/|codegraph\.js|\b(?:np[mx]|pnpm|yarn)\b|\$RUNNER_TEMP\/builds\/[^\s"':]*\/(?:dist|node_modules|bin)\b|\$RUNNER_TEMP\/repos\/|\bcd\b[^;&|]*\$RUNNER_TEMP\/(?:builds|repos)\b/;
+// script and nothing chained after it; a probe comes before the first; every --take follows a --stop in its step, with
+// no sandbox run in between (a killed step leaves its container running, and a running sandbox could swap a directory
+// for a symlink mid-copy); and no upload names a sandbox directory. Returns what breaks those rules.
+const UNDER_TEST = /build-codegraph\.sh|fixtures\/replay\.mts|differential\/(?:builds|scored-builds|scored)\.ts(?! --fetch)|oracle\/|codegraph\.js|\b(?:np[mx]|pnpm|yarn)\b|\$RUNNER_TEMP\/builds\/[^\s"':]*\/(?:dist|node_modules|bin)\b|\$RUNNER_TEMP\/repos\/|\bcd\b[^;&|]*\$RUNNER_TEMP\/(?:builds|repos)\b/;
 const SANDBOX_CALL = /^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*tools\/ci-sandbox\.sh\s+(?:(?:--offline|--ro\s+\S+|--rw\s+\S+|--env\s+[A-Z_][A-Z0-9_]*)\s+)*--\s+'([^']*)'(?:\s+"[^"\s;&|]*"|\s+[^\s;&|'"]+)*(?:\s+\|\|\s+true)?\s*$/;
-function sandboxViolations(wf: string): string[] {
+function sandboxViolations(wf: string, jobNames = ['edgediff', 'scored']): string[] {
   const bad: string[] = [];
   const jobs = Object.fromEntries(wf.slice(wf.indexOf('\njobs:\n')).split(/\n(?= {2}[a-z][\w-]*:\n)/).slice(1).map((j) => [j.trim().split(':')[0], j]));
-  for (const name of ['edgediff', 'scored']) {
+  for (const name of jobNames) {
     const job = jobs[name];
     if (!job) { bad.push(`no ${name} job`); continue; }
     let probed = false, runs = 0;
@@ -143,6 +144,8 @@ function sandboxViolations(wf: string): string[] {
         if (/tools\/ci-sandbox\.sh --take\b/.test(l) && !stopped) bad.push(`${name}: --take before --stop in its step: ${l.trim()}`);
         if (!UNDER_TEST.test(l)) continue;
         runs++;
+        // a sandbox run after a stop needs a stop of its own before the next take
+        stopped = false;
         const m = SANDBOX_CALL.exec(l);
         // the host shell runs a command substitution in the call's own arguments (round 2)
         const rest = m ? l.replace(m[1], '') : l;
@@ -189,6 +192,18 @@ check('the edgediff workflow runs the code under test only in the CI sandbox, pr
   for (const flag of ['--init', '--label "$LABEL"', '--memory "$mem"', '--memory-swap "$mem"', '--pids-limit', '--cap-drop ALL', '--security-opt no-new-privileges', '--user "$(id -u):$(id -g)"', '-v "$PWD:/ga:ro"', 'GRAPH_ASSAY_ISOLATION=none'])
     assert.ok(run.includes(flag), `ci-sandbox.sh's docker run lacks ${flag}`);
   assert.doesNotMatch(run, /--privileged|docker\.sock|--network[ =]host|--pid[ =]host|--ipc[ =]host|--cap-add|seccomp[=:]unconfined/, 'ci-sandbox.sh loosens the container');
+});
+check('the fixture watch runs upstream codegraph only in the CI sandbox, probes it first, and stops it before a take (#249)', () => {
+  const wf = fs.readFileSync(path.join(qa, '.github/workflows/fixture-watch.yml'), 'utf8');
+  assert.deepEqual(sandboxViolations(wf, ['replay']), []);
+  const at = wf.indexOf('      - name: Report (job summary');
+  const add = (run: string) => wf.slice(0, at) + `      - name: added\n        run: |\n          ${run}\n` + wf.slice(at);
+  for (const run of [
+    'node fixtures/replay.mts "$NEW_JS" --json watch/next.json',
+    `tools/ci-sandbox.sh --offline -- 'true'; node fixtures/replay.mts x`,
+    // a sandbox run after the step's stop, then a take with no stop of its own
+    `tools/ci-sandbox.sh --stop\n          tools/ci-sandbox.sh --offline -- 'node fixtures/replay.mts x --json /out/a.json'\n          tools/ci-sandbox.sh --take "$out" a.json watch/a.json`,
+  ]) assert.ok(sandboxViolations(add(run), ['replay']).length > 0, `not caught: ${run}`);
 });
 // ci-sandbox.sh runs on GitHub's Linux runners only (GNU find, realpath; /etc is not /private/etc)
 if (process.platform === 'linux') check('ci-sandbox.sh --take copies regular files only, never through a symlink, and refuses host paths as mounts (#199)', () => {

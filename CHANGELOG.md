@@ -17,8 +17,12 @@ All notable changes to this project are recorded here. The format follows
   inside it. Each job probes those limits on the runner first, and `lib/manifest-test.ts` fails if a build, index or
   comparison runs outside the sandbox. The container's image (`docker/ci-sandbox.Dockerfile`) is the Docker
   reproduction's toolchain (Node 22.23.2, Python 3.12.12, Go 1.27.2, rsync, pinned in `pins.env`), so CI now builds
-  and indexes in that environment rather than the runner image's. The fixture watch still builds and replays upstream
-  codegraph on the runner (#249).
+  and indexes in that environment rather than the runner image's.
+- **CI: the fixture watch no longer runs upstream codegraph on the runner** (#249). Its replay job built both commits
+  and replayed every fixture on them on the runner, next to the runner process, and the report job (write token) trusts
+  its results. Each build now runs in its own `tools/ci-sandbox.sh` container and each replay offline with the builds
+  read-only; the results reach `watch/` only through `--stop` and `--take`. The job probes the sandbox first, and the
+  guard test in `lib/manifest-test.ts` covers it too.
 
 ### Added
 - **Unaligned call sites by reason** (`bench/tables.ts`, SPEC v8.5, #241, a minor step that moves no number): the tables
