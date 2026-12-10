@@ -1,7 +1,7 @@
-# Routes an issue into its harm class: when an issue's harm:* labels change it becomes a sub-issue of its class's
-# issue (AGENTS.md, "Review leftovers"), so review leftovers gather in one issue per class instead of a new
-# grab-bag per PR. No checkout and no action: the issue's labels at run time decide, through the workflow's token.
-# workflow_dispatch routes one issue by number (a backfill, or a retry after a failed run).
+# Routes an issue into its class: when an issue's harm:* or idea labels change it becomes a sub-issue of its class's
+# issue (AGENTS.md, "Review leftovers"), so review leftovers gather in one issue per harm class and ideas under the
+# roadmap, instead of a new grab-bag per PR. No checkout and no action: the issue's labels at run time decide,
+# through the workflow's token. workflow_dispatch routes one issue by number (a backfill, or a retry after a failed run).
 
 name: harm-routing
 
@@ -19,8 +19,8 @@ permissions: {}
 
 jobs:
   route:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
-    # On the job, not the workflow, so a run skipped by the if (a label that is not harm:*) does not take the group's
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:') || github.event.label.name == 'idea'
+    # On the job, not the workflow, so a run skipped by the if (a label that is not a class label) does not take the group's
     # one pending slot and cancel a pending routing run. GitHub's concurrency docs do not say how a skipped job is
     # treated; a lost run is retried with workflow_dispatch.
     concurrency:
@@ -41,8 +41,9 @@ jobs:
           # A REST dispatch can send any string as the number: stop before it reaches a path or an annotation.
           # Digits spelled out: a [0-9] range also matches other scripts' digits in some locales.
           case "$ISSUE" in ''|0*|*[!0123456789]*) echo "::error::the issue to route is not an issue number"; exit 1 ;; esac
-          # The class issues; AGENTS.md lists the same map (lib/manifest-test.ts keeps the two in step).
-          declare -A parent=([harm:score]=262 [harm:isolation]=263 [harm:robustness]=264 [harm:output]=265 [harm:code-health]=266)
+          # The class issues by label: the five harm classes, and the roadmap for ideas. AGENTS.md lists the same map
+          # (lib/manifest-test.ts keeps the two in step).
+          declare -A parent=([harm:score]=262 [harm:isolation]=263 [harm:robustness]=264 [harm:output]=265 [harm:code-health]=266 [idea]=261)
           gh api "repos/$REPO/issues/$ISSUE" > "$RUNNER_TEMP/issue.json"
           if jq -e .pull_request "$RUNNER_TEMP/issue.json" > /dev/null; then echo "::notice::#$ISSUE is a pull request; only issues are routed"; exit 0; fi
           for p in "${parent[@]}"; do
@@ -53,22 +54,44 @@ jobs:
           for p in "${parent[@]}"; do
             if [ "$url" = "https://api.github.com/repos/$REPO/issues/$p" ]; then at=$p; fi
           done
-          # Read first, so set -e sees a jq failure (inside < <(...) it would read as no labels).
-          names=$(jq -r '.labels[].name | select(startswith("harm:"))' "$RUNNER_TEMP/issue.json")
-          harms=(); if [ -n "$names" ]; then mapfile -t harms <<< "$names"; fi
-          if [ "${#harms[@]}" -ne 1 ]; then
-            if [ -n "$at" ]; then echo "::warning::#$ISSUE has ${#harms[@]} harm:* labels and stays under class issue #$at; give it exactly one"; exit 0; fi
-            echo "::notice::#$ISSUE has ${#harms[@]} harm:* labels (${harms[*]:-none}); it is routed only with exactly one"; exit 0
+          id=$(jq -r .id "$RUNNER_TEMP/issue.json")
+          # Its class labels, lowercased (GitHub ignores case in label names). Read first, so set -e sees a jq failure
+          # (inside < <(...) it would read as no labels).
+          names=$(jq -r '.labels[].name | ascii_downcase | select(startswith("harm:") or . == "idea")' "$RUNNER_TEMP/issue.json")
+          found=(); if [ -n "$names" ]; then mapfile -t found <<< "$names"; fi
+          # Only labels in the map count; an unknown harm: label (a typo, or a class not yet mapped) is reported.
+          labels=()
+          for l in "${found[@]}"; do
+            if [ -n "${parent[$l]:-}" ]; then labels+=("$l"); else echo "::warning::$l names no class issue (label names are compared in lower case); add it to the map here and in AGENTS.md"; fi
+          done
+          # No class label left: it leaves its class issue. The labels alone decide, whatever the event, so a class
+          # issue's sub-issues are the issues carrying its label, and a dispatch retries a failed or cancelled detach.
+          if [ "${#labels[@]}" -eq 0 ] && [ -n "$at" ]; then
+            if ! gh api -X DELETE "repos/$REPO/issues/$at/sub_issue" -F "sub_issue_id=$id" > /dev/null 2> "$RUNNER_TEMP/delete.err"; then
+              echo "::error::could not detach #$ISSUE from #$at: $(tr '\n' ' ' < "$RUNNER_TEMP/delete.err")"; exit 1
+            fi
+            echo "#$ISSUE has no class label; detached from #$at"; exit 0
           fi
-          label=${harms[0]}; to=${parent[$label]:-}
-          if [ -z "$to" ]; then echo "::warning::$label names no class issue; add it to the map here and in AGENTS.md"; exit 0; fi
+          if [ "${#labels[@]}" -ne 1 ]; then
+            if [ -n "$at" ]; then echo "::warning::#$ISSUE has ${#labels[@]} class labels and stays under class issue #$at; give it exactly one"; exit 0; fi
+            echo "::notice::#$ISSUE has ${#labels[@]} class labels (${labels[*]:-none}); it is routed only with exactly one"; exit 0
+          fi
+          label=${labels[0]}; to=${parent[$label]}
           if [ "$at" = "$to" ]; then echo "#$ISSUE is already under #$to"; exit 0; fi
           if [ -n "$url" ] && [ -z "$at" ]; then echo "::notice::#$ISSUE has a parent outside the class issues ($url); not moved to #$to"; exit 0; fi
-          # Under another class issue (relabelled to one other class): moved. With no or several harm:* labels it stays
-          # where it is, with the warning above.
+          if ! gh api "repos/$REPO/issues/$to" > "$RUNNER_TEMP/class.json" 2> "$RUNNER_TEMP/get.err"; then
+            echo "::error::could not read class issue #$to; retry with workflow_dispatch: $(tr '\n' ' ' < "$RUNNER_TEMP/get.err")"; exit 1
+          fi
+          state=$(jq -r .state "$RUNNER_TEMP/class.json")
+          if [ "$state" = closed ]; then
+            echo "::error::#$to is closed; open a new issue for that class and change its number in AGENTS.md and the workflow"; exit 1
+          fi
+          if [ "$state" != open ]; then echo "::error::class issue #$to reads as state $state; retry with workflow_dispatch"; exit 1; fi
+          n=$(jq -r '.sub_issues_summary.total // "an unknown number of"' "$RUNNER_TEMP/class.json")
+          # Under another class issue (its one class label changed): moved. With several class labels it stays where
+          # it is, with the warning above; with none it is detached.
           move=(); if [ -n "$at" ]; then move=(-F replace_parent=true); fi
-          if ! gh api -X POST "repos/$REPO/issues/$to/sub_issues" -F "sub_issue_id=$(jq -r .id "$RUNNER_TEMP/issue.json")" "${move[@]}" > /dev/null 2> "$RUNNER_TEMP/post.err"; then
-            n=$(gh api "repos/$REPO/issues/$to" --jq '.sub_issues_summary.total // "an unknown number of"' || echo "an unknown number of")
+          if ! gh api -X POST "repos/$REPO/issues/$to/sub_issues" -F "sub_issue_id=$id" "${move[@]}" > /dev/null 2> "$RUNNER_TEMP/post.err"; then
             echo "::error::could not attach #$ISSUE under #$to (it has $n sub-issues): $(tr '\n' ' ' < "$RUNNER_TEMP/post.err")"; exit 1
           fi
           echo "#$ISSUE ($label) attached under #$to${at:+, moved from #$at}"

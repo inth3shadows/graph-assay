@@ -424,11 +424,11 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
   const decl = /declare -A parent=\(([^)]*)\)/.exec(wf);
   assert.ok(decl, 'harm-routing.yml has no class map');
   const pairs = (re: RegExp, text: string) => Object.fromEntries([...text.matchAll(re)].map((m) => [m[1], m[2]]));
-  const wfMap = pairs(/\[(harm:[\w-]+)\]=(\d+)/g, decl[1]);
+  const wfMap = pairs(/\[(harm:[\w-]+|idea)\]=(\d+)/g, decl[1]);
   const rule = /^- Review leftovers[\s\S]*?(?=\n- |\n\n)/m.exec(agents);
   assert.ok(rule, 'AGENTS.md has no "Review leftovers" rule');
-  assert.equal(Object.keys(wfMap).length, 5, 'expected the five harm classes');
-  assert.deepEqual(pairs(/`(harm:[\w-]+)` #(\d+)/g, rule[0].replace(/\s+/g, ' ')), wfMap, 'AGENTS.md and the workflow name different class issues');
+  assert.equal(Object.keys(wfMap).length, 6, 'expected the five harm classes and idea');
+  assert.deepEqual(pairs(/`(harm:[\w-]+|idea)` #(\d+)/g, rule[0].replace(/\s+/g, ' ')), wfMap, 'AGENTS.md and the workflow name different class issues');
   // Least privilege and no injection: no token scope at the top, no action, no expression inside the script.
   assert.match(wf, /^permissions: \{\}$/m);
   assert.match(wf, /\n {4}permissions:\n {6}issues: write\n {4}steps:/);
@@ -436,15 +436,15 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
   // The triggers and the job around the script, pinned whole: what fires it, with which token, for which issue.
   assert.ok(wf.includes(`\non:\n  issues:\n    types: [labeled, unlabeled]\n  workflow_dispatch:\n    inputs:\n      issue:
         description: Number of the issue to route\n        required: true\n        type: number\n\npermissions: {}\n\njobs:\n  route:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
-    # On the job, not the workflow, so a run skipped by the if (a label that is not harm:*) does not take the group's
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:') || github.event.label.name == 'idea'
+    # On the job, not the workflow, so a run skipped by the if (a label that is not a class label) does not take the group's
     # one pending slot and cancel a pending routing run. GitHub's concurrency docs do not say how a skipped job is
     # treated; a lost run is retried with workflow_dispatch.
     concurrency:\n      group: harm-routing-\${{ github.event.issue.number || inputs.issue }}\n      cancel-in-progress: false\n    runs-on: ubuntu-24.04
     timeout-minutes: 5\n    permissions:\n      issues: write\n    steps:\n      - name: Attach the issue to its class issue\n        env:
           GH_TOKEN: \${{ github.token }}\n          REPO: \${{ github.repository }}\n          ISSUE: \${{ github.event.issue.number || inputs.issue }}
         run: |\n`), 'harm-routing.yml: its triggers, token or job changed');
-  // No workflow-level concurrency: a skipped run (a label that is not harm:*) would take the group's one pending slot
+  // No workflow-level concurrency: a skipped run (a label that is not a class label) would take the group's one pending slot
   // and cancel a pending routing run.
   assert.equal((wf.match(/^\S/gm) ?? []).filter((c) => c !== '#').length, 4, 'harm-routing.yml: a top-level key was added');
   const block = /\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/.exec(wf);
@@ -468,10 +468,17 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
       'if [ "$2" = -X ]; then echo "${*:3}" >> "$STUB/posts"; if [ -e "$STUB/fail" ]; then echo "HTTP 422: Validation Failed" >&2; exit 1; fi; exit 0; fi',
       'if [ "${3:-}" = --jq ]; then jq -r "$4" "$STUB/${2##*/}.json"; else cat "$STUB/${2##*/}.json"; fi', ''].join('\n'), { mode: 0o755 });
     const here = (k: number) => `https://api.github.com/repos/o/r/issues/${k}`;
-    const route = (n: number, labels: string[], parentUrl: string | null, extra: object = {}, status: number | 'fails' = 0) => {
+    // Every class issue open with 3 sub-issues, unless a case says otherwise.
+    // A class given as null is unreadable (its GET fails). action is the event's (labeled, unlabeled, or '' for a
+    // dispatch); the workflow ignores it, and the cases pass it to show that.
+    const route = (n: number, labels: string[], parentUrl: string | null, extra: object = {}, status: number | 'fails' = 0, classes: Record<number, object | null> = {}, action = 'labeled') => {
+      for (const k of [261, 262, 263, 264, 265, 266]) {
+        if (classes[k] === null) fs.rmSync(path.join(tmp, `${k}.json`), { force: true });
+        else fs.writeFileSync(path.join(tmp, `${k}.json`), JSON.stringify({ id: 9000 + k, number: k, state: 'open', sub_issues_summary: { total: 3 }, ...classes[k] }));
+      }
       fs.writeFileSync(path.join(tmp, `${n}.json`), JSON.stringify({ id: 9000 + n, number: n, parent_issue_url: parentUrl, labels: labels.map((name) => ({ name })), ...extra }));
       fs.rmSync(path.join(tmp, 'posts'), { force: true });
-      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: String(n) } });
+      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: String(n), ACTION: action } });
       if (status === 'fails') assert.notEqual(r.status, 0, `#${n}: ${r.stdout}${r.stderr}`);
       else assert.equal(r.status, status, `#${n}: ${r.stdout}${r.stderr}`);
       const posts = fs.existsSync(path.join(tmp, 'posts')) ? fs.readFileSync(path.join(tmp, 'posts'), 'utf8').trim() : '';
@@ -481,13 +488,43 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
     assert.equal(route(301, ['harm:code-health'], null).posts, 'POST repos/o/r/issues/266/sub_issues -F sub_issue_id=9301');
     // Relabelled from one class to another (or the second of two labels removed): moved, never left behind.
     assert.equal(route(307, ['harm:score'], here(265)).posts, 'POST repos/o/r/issues/262/sub_issues -F sub_issue_id=9307 -F replace_parent=true');
+    // An idea goes under the roadmap, and in and out of it like any class; label case does not matter (#268 W2, W3).
+    assert.equal(route(314, ['idea'], null).posts, 'POST repos/o/r/issues/261/sub_issues -F sub_issue_id=9314');
+    assert.equal(route(317, ['idea'], here(265)).posts, 'POST repos/o/r/issues/261/sub_issues -F sub_issue_id=9317 -F replace_parent=true');
+    assert.equal(route(305, ['harm:output'], here(261)).posts, 'POST repos/o/r/issues/265/sub_issues -F sub_issue_id=9305 -F replace_parent=true');
+    assert.equal(route(315, ['Harm:Score'], null).posts, 'POST repos/o/r/issues/262/sub_issues -F sub_issue_id=9315');
+    // Its last class label removed: it leaves the class issue (#268 W2).
+    const left = route(316, ['P3'], here(265), {}, 0, {}, 'unlabeled');
+    assert.equal(left.posts, 'DELETE repos/o/r/issues/265/sub_issue -F sub_issue_id=9316');
+    assert.ok(left.out.includes('#316 has no class label; detached from #265'), left.out);
+    // An unknown harm: label is warned about and not counted: a typo does not pin an issue under its old class (#271 A2).
+    const typo = route(325, ['harm:scor'], here(261), {}, 0, {}, 'labeled');
+    assert.equal(typo.posts, 'DELETE repos/o/r/issues/261/sub_issue -F sub_issue_id=9325');
+    assert.ok(typo.out.includes('::warning::harm:scor names no class issue'), typo.out);
+    // The labels alone decide, whatever the event: a class issue's sub-issues are the issues carrying its label, so a
+    // dispatch also detaches (it retries a failed or cancelled detach; #271 verify round 2).
+    const redo = route(322, ['P3'], here(265), {}, 0, {}, '');
+    assert.equal(redo.posts, 'DELETE repos/o/r/issues/265/sub_issue -F sub_issue_id=9322');
+    // A refused detach, an unreadable class issue and a class issue in an unknown state fail with what failed (#271 N1, N3, N5).
+    fs.writeFileSync(path.join(tmp, 'fail'), '');
+    assert.ok(route(321, [], here(265), {}, 1, {}, 'unlabeled').out.includes('::error::could not detach #321 from #265: HTTP 422'));
+    fs.rmSync(path.join(tmp, 'fail'));
+    assert.ok(route(323, ['harm:output'], null, {}, 1, { 265: null }).out.includes('::error::could not read class issue #265; retry with workflow_dispatch:'));
+    const odd = route(324, ['harm:output'], null, {}, 1, { 265: { state: undefined } });
+    assert.ok(odd.out.includes('::error::class issue #265 reads as state null') && !odd.out.includes('is closed'), odd.out);
+    // A closed class issue: the run fails before attaching (#268 W4).
+    const shut = route(318, ['harm:output'], null, {}, 1, { 265: { state: 'closed' } });
+    assert.equal(shut.posts, '');
+    assert.ok(shut.out.includes('::error::#265 is closed'), shut.out);
     for (const [n, labels, parentUrl, says, extra] of [
-      [302, ['P3'], null, '0 harm:* labels', {}],
-      [303, ['harm:output', 'harm:score'], null, '2 harm:* labels', {}],
-      [308, ['harm:output', 'harm:score'], here(265), '::warning::#308 has 2 harm:* labels and stays under class issue #265', {}],
+      [302, ['P3'], null, '0 class labels', {}],
+      [303, ['harm:output', 'harm:score'], null, '2 class labels', {}],
+      [319, ['harm:output', 'idea'], null, '2 class labels', {}],
+      [308, ['harm:output', 'harm:score'], here(265), '::warning::#308 has 2 class labels and stays under class issue #265', {}],
       [263, ['harm:isolation'], null, 'is a class issue itself', {}],
+      [261, ['idea'], null, 'is a class issue itself', {}],
       [304, ['harm:output'], here(265), 'already under #265', {}],
-      [305, ['harm:output'], here(261), 'a parent outside the class issues', {}],
+      [320, ['harm:output'], here(150), 'a parent outside the class issues', {}],
       [309, ['harm:output'], 'https://api.github.com/repos/other/repo/issues/265', 'a parent outside the class issues', {}],
       [306, ['harm:new'], null, 'names no class issue', {}],
       [310, ['harm:output'], null, 'is a pull request', { pull_request: { url: 'x' } }],
@@ -508,11 +545,9 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
     // Labels jq cannot read fail the run instead of reading as "no harm:* labels".
     assert.ok(route(312, [], null, { labels: null }, 'fails').posts === '');
     // A refused POST fails the run with the class issue's sub-issue count, not a bare API error.
-    fs.writeFileSync(path.join(tmp, '265.json'), JSON.stringify({ id: 9265, number: 265, sub_issues_summary: { total: 100 } }));
     fs.writeFileSync(path.join(tmp, 'fail'), '');
-    assert.ok(route(311, ['harm:output'], null, {}, 1).out.includes('::error::could not attach #311 under #265 (it has 100 sub-issues): HTTP 422'));
-    fs.writeFileSync(path.join(tmp, '265.json'), JSON.stringify({ id: 9265, number: 265 }));
-    assert.ok(route(313, ['harm:output'], null, {}, 1).out.includes('(it has an unknown number of sub-issues)'));
+    assert.ok(route(311, ['harm:output'], null, {}, 1, { 265: { sub_issues_summary: { total: 100 } } }).out.includes('::error::could not attach #311 under #265 (it has 100 sub-issues): HTTP 422'));
+    assert.ok(route(313, ['harm:output'], null, {}, 1, { 265: { sub_issues_summary: undefined } }).out.includes('(it has an unknown number of sub-issues)'));
     fs.rmSync(path.join(tmp, 'fail'));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
