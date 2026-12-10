@@ -10,7 +10,7 @@ All notable changes to this project are recorded here. The format follows
 - **Review leftovers go into one issue per harm class.** AGENTS.md now says where a review's open findings go: the
   issue for their class (#262 score integrity, #263 isolation, #264 hang or crash, #265 misleading output, #266 code
   health), not a new issue per PR. A new `harm-routing` workflow makes any issue given a `harm:*` label a sub-issue of
-  its class's issue.
+  its class's issue, and moves it when the label changes.
 
 ### Security
 - **CI: the edgediff workflow no longer runs the code under test on the runner** (#199). On GitHub's runners bwrap and `unshare -rn` are

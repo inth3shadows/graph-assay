@@ -432,40 +432,74 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
   assert.match(wf, /^permissions: \{\}$/m);
   assert.match(wf, /\n {4}permissions:\n {6}issues: write\n {4}steps:/);
   assert.doesNotMatch(wf, /^\s*(?:- )?uses:/m, 'harm-routing.yml uses an action');
+  // The triggers and the job around the script, pinned whole: what fires it, with which token, for which issue.
+  assert.ok(wf.includes(`\non:\n  issues:\n    types: [labeled, unlabeled]\n  workflow_dispatch:\n    inputs:\n      issue:
+        description: Number of the issue to route\n        required: true\n        type: number\n\npermissions: {}\n\nconcurrency:
+  group: harm-routing-\${{ github.event.issue.number || inputs.issue }}\n  cancel-in-progress: false\n\njobs:\n  route:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')\n    runs-on: ubuntu-24.04
+    timeout-minutes: 5\n    permissions:\n      issues: write\n    steps:\n      - name: Attach the issue to its class issue\n        env:
+          GH_TOKEN: \${{ github.token }}\n          REPO: \${{ github.repository }}\n          ISSUE: \${{ github.event.issue.number || inputs.issue }}
+        run: |\n`), 'harm-routing.yml: its triggers, token or job changed');
+  assert.equal((wf.match(/^\S/gm) ?? []).filter((c) => c !== '#').length, 5, 'harm-routing.yml: a top-level key was added');
   const block = /\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/.exec(wf);
   assert.ok(block, 'harm-routing.yml has no run block');
   const script = block[1].replace(/^ {10}/gm, '');
   assert.doesNotMatch(script, /\$\{\{/, 'an expression inside the run block');
-  const can = spawnSync('bash', ['-c', 'declare -A x=([a]=1); command -v jq'], { encoding: 'utf8' });
-  if (can.status !== 0) { console.log('note  harm-routing run block not executed here: it needs bash 4 and jq'); return; }
+  // Every feature the script needs, joined with && so any one missing skips it (macOS /bin/bash 3.2 has no declare -A);
+  // CI must run it.
+  const can = spawnSync('bash', ['-c', 'declare -A x=([a]=1) && mapfile -t y < /dev/null && e=() && echo "${e[@]}" && command -v jq'], { encoding: 'utf8' });
+  if (can.status !== 0) {
+    assert.ok(!process.env.CI, 'CI must run the harm-routing script, which needs bash 4.4 and jq');
+    console.log('note  harm-routing run block not executed here: it needs bash 4.4 and jq'); return;
+  }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harm-routing-'));
   try {
     fs.mkdirSync(path.join(tmp, 'bin'));
-    // The stub answers `gh api repos/R/issues/N` with N.json and logs each POST's path and field.
-    fs.writeFileSync(path.join(tmp, 'bin/gh'), '#!/usr/bin/env bash\nif [ "$2" = -X ]; then echo "$3 $4 $6" >> "$STUB/posts"; exit 0; fi\ncat "$STUB/${2##*/}.json"\n', { mode: 0o755 });
-    const route = (n: number, labels: string[], parentOf: number | null) => {
-      const url = parentOf ? `https://api.github.com/repos/o/r/issues/${parentOf}` : null;
-      fs.writeFileSync(path.join(tmp, `${n}.json`), JSON.stringify({ id: 9000 + n, number: n, parent_issue_url: url, labels: labels.map((name) => ({ name })) }));
+    // The stub answers `gh api repos/R/issues/N [--jq F]` from N.json and logs each POST's arguments; it fails a POST
+    // when the file `fail` exists.
+    fs.writeFileSync(path.join(tmp, 'bin/gh'), [
+      '#!/usr/bin/env bash',
+      'if [ "$2" = -X ]; then echo "${*:3}" >> "$STUB/posts"; if [ -e "$STUB/fail" ]; then echo "HTTP 422: Validation Failed" >&2; exit 1; fi; exit 0; fi',
+      'if [ "${3:-}" = --jq ]; then jq -r "$4" "$STUB/${2##*/}.json"; else cat "$STUB/${2##*/}.json"; fi', ''].join('\n'), { mode: 0o755 });
+    const here = (k: number) => `https://api.github.com/repos/o/r/issues/${k}`;
+    const route = (n: number, labels: string[], parentUrl: string | null, extra: object = {}, status = 0) => {
+      fs.writeFileSync(path.join(tmp, `${n}.json`), JSON.stringify({ id: 9000 + n, number: n, parent_issue_url: parentUrl, labels: labels.map((name) => ({ name })), ...extra }));
       fs.rmSync(path.join(tmp, 'posts'), { force: true });
       const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: String(n) } });
-      assert.equal(r.status, 0, `#${n}: ${r.stderr}`);
+      assert.equal(r.status, status, `#${n}: ${r.stdout}${r.stderr}`);
       const posts = fs.existsSync(path.join(tmp, 'posts')) ? fs.readFileSync(path.join(tmp, 'posts'), 'utf8').trim() : '';
       return { out: r.stdout, posts };
     };
-    assert.deepEqual(route(300, ['P3', 'harm:output'], null).posts, 'POST repos/o/r/issues/265/sub_issues sub_issue_id=9300');
-    assert.deepEqual(route(301, ['harm:code-health'], null).posts, 'POST repos/o/r/issues/266/sub_issues sub_issue_id=9301');
-    for (const [n, labels, parentOf, says] of [
-      [302, ['P3'], null, '0 harm:* labels'],
-      [303, ['harm:output', 'harm:score'], null, '2 harm:* labels'],
-      [263, ['harm:isolation'], null, 'is a class issue itself'],
-      [304, ['harm:output'], 265, 'already under #265'],
-      [305, ['harm:output'], 261, 'under #261 already; not moved'],
-      [306, ['harm:new'], null, 'names no class issue'],
+    assert.equal(route(300, ['P3', 'harm:output'], null).posts, 'POST repos/o/r/issues/265/sub_issues -F sub_issue_id=9300');
+    assert.equal(route(301, ['harm:code-health'], null).posts, 'POST repos/o/r/issues/266/sub_issues -F sub_issue_id=9301');
+    // Relabelled from one class to another (or the second of two labels removed): moved, never left behind.
+    assert.equal(route(307, ['harm:score'], here(265)).posts, 'POST repos/o/r/issues/262/sub_issues -F sub_issue_id=9307 -F replace_parent=true');
+    for (const [n, labels, parentUrl, says, extra] of [
+      [302, ['P3'], null, '0 harm:* labels', {}],
+      [303, ['harm:output', 'harm:score'], null, '2 harm:* labels', {}],
+      [308, ['harm:output', 'harm:score'], here(265), '::warning::#308 has 2 harm:* labels and stays under class issue #265', {}],
+      [263, ['harm:isolation'], null, 'is a class issue itself', {}],
+      [304, ['harm:output'], here(265), 'already under #265', {}],
+      [305, ['harm:output'], here(261), 'a parent outside the class issues', {}],
+      [309, ['harm:output'], 'https://api.github.com/repos/other/repo/issues/265', 'a parent outside the class issues', {}],
+      [306, ['harm:new'], null, 'names no class issue', {}],
+      [310, ['harm:output'], null, 'is a pull request', { pull_request: { url: 'x' } }],
     ] as const) {
-      const r = route(n, [...labels], parentOf);
+      const r = route(n, [...labels], parentUrl, extra);
       assert.equal(r.posts, '', `#${n} was attached`);
-      assert.match(r.out, new RegExp(says.replace(/[*#]/g, '\\$&')), `#${n}: ${r.out}`);
+      assert.ok(r.out.includes(says), `#${n}: ${r.out}`);
     }
+    // An ISSUE that is not a plain number (a REST dispatch can send any string) stops before any call or annotation.
+    for (const bad of ['12\n::warning::forged', '406/..', '']) {
+      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: bad } });
+      assert.equal(r.status, 1, `ISSUE ${JSON.stringify(bad)}: ${r.stdout}${r.stderr}`);
+      assert.ok(!/^::warning::forged/m.test(r.stdout) && r.stdout.startsWith('::error::'), `ISSUE ${JSON.stringify(bad)}: ${r.stdout}`);
+    }
+    // A refused POST fails the run with the class issue's sub-issue count, not a bare API error.
+    fs.writeFileSync(path.join(tmp, '265.json'), JSON.stringify({ id: 9265, number: 265, sub_issues_summary: { total: 100 } }));
+    fs.writeFileSync(path.join(tmp, 'fail'), '');
+    assert.ok(route(311, ['harm:output'], null, {}, 1).out.includes('::error::could not attach #311 under #265, which has 100 sub-issues: HTTP 422'));
+    fs.rmSync(path.join(tmp, 'fail'));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 console.log(`${n}/${n} manifest checks`);
