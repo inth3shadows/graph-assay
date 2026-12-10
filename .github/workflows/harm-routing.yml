@@ -36,7 +36,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
-          ACTION: ${{ github.event.action }}
         run: |
           set -euo pipefail
           # A REST dispatch can send any string as the number: stop before it reaches a path or an annotation.
@@ -63,12 +62,11 @@ jobs:
           # Only labels in the map count; an unknown harm: label (a typo, or a class not yet mapped) is reported.
           labels=()
           for l in "${found[@]}"; do
-            if [ -n "${parent[$l]:-}" ]; then labels+=("$l"); else echo "::warning::$l names no class issue; add it to the map here and in AGENTS.md"; fi
+            if [ -n "${parent[$l]:-}" ]; then labels+=("$l"); else echo "::warning::$l names no class issue (label names are compared in lower case); add it to the map here and in AGENTS.md"; fi
           done
-          # Its last class label removed: it leaves the class issue. A dispatch or another event leaves an issue someone
-          # put there by hand.
+          # No class label left: it leaves its class issue. The labels alone decide, whatever the event, so a class
+          # issue's sub-issues are the issues carrying its label, and a dispatch retries a failed or cancelled detach.
           if [ "${#labels[@]}" -eq 0 ] && [ -n "$at" ]; then
-            if [ "$ACTION" != unlabeled ]; then echo "::notice::#$ISSUE has no class label and sits under #$at; only removing a class label detaches"; exit 0; fi
             if ! gh api -X DELETE "repos/$REPO/issues/$at/sub_issue" -F "sub_issue_id=$id" > /dev/null 2> "$RUNNER_TEMP/delete.err"; then
               echo "::error::could not detach #$ISSUE from #$at: $(tr '\n' ' ' < "$RUNNER_TEMP/delete.err")"; exit 1
             fi

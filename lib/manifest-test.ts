@@ -442,9 +442,9 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
     # treated; a lost run is retried with workflow_dispatch.
     concurrency:\n      group: harm-routing-\${{ github.event.issue.number || inputs.issue }}\n      cancel-in-progress: false\n    runs-on: ubuntu-24.04
     timeout-minutes: 5\n    permissions:\n      issues: write\n    steps:\n      - name: Attach the issue to its class issue\n        env:
-          GH_TOKEN: \${{ github.token }}\n          REPO: \${{ github.repository }}\n          ISSUE: \${{ github.event.issue.number || inputs.issue }}\n          ACTION: \${{ github.event.action }}
+          GH_TOKEN: \${{ github.token }}\n          REPO: \${{ github.repository }}\n          ISSUE: \${{ github.event.issue.number || inputs.issue }}
         run: |\n`), 'harm-routing.yml: its triggers, token or job changed');
-  // No workflow-level concurrency: a skipped run (a label that is not harm:*) would take the group's one pending slot
+  // No workflow-level concurrency: a skipped run (a label that is not a class label) would take the group's one pending slot
   // and cancel a pending routing run.
   assert.equal((wf.match(/^\S/gm) ?? []).filter((c) => c !== '#').length, 4, 'harm-routing.yml: a top-level key was added');
   const block = /\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/.exec(wf);
@@ -469,7 +469,8 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
       'if [ "${3:-}" = --jq ]; then jq -r "$4" "$STUB/${2##*/}.json"; else cat "$STUB/${2##*/}.json"; fi', ''].join('\n'), { mode: 0o755 });
     const here = (k: number) => `https://api.github.com/repos/o/r/issues/${k}`;
     // Every class issue open with 3 sub-issues, unless a case says otherwise.
-    // A class given as null is unreadable (its GET fails). action is the event's: labeled, unlabeled, or '' for a dispatch.
+    // A class given as null is unreadable (its GET fails). action is the event's (labeled, unlabeled, or '' for a
+    // dispatch); the workflow ignores it, and the cases pass it to show that.
     const route = (n: number, labels: string[], parentUrl: string | null, extra: object = {}, status: number | 'fails' = 0, classes: Record<number, object | null> = {}, action = 'labeled') => {
       for (const k of [261, 262, 263, 264, 265, 266]) {
         if (classes[k] === null) fs.rmSync(path.join(tmp, `${k}.json`), { force: true });
@@ -496,14 +497,14 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
     const left = route(316, ['P3'], here(265), {}, 0, {}, 'unlabeled');
     assert.equal(left.posts, 'DELETE repos/o/r/issues/265/sub_issue -F sub_issue_id=9316');
     assert.ok(left.out.includes('#316 has no class label; detached from #265'), left.out);
-    // Only a removed label detaches: a dispatch leaves an issue someone put there by hand (#271 N2).
     // An unknown harm: label is warned about and not counted: a typo does not pin an issue under its old class (#271 A2).
-    const typo = route(325, ['harm:scor'], here(261), {}, 0, {}, 'unlabeled');
+    const typo = route(325, ['harm:scor'], here(261), {}, 0, {}, 'labeled');
     assert.equal(typo.posts, 'DELETE repos/o/r/issues/261/sub_issue -F sub_issue_id=9325');
     assert.ok(typo.out.includes('::warning::harm:scor names no class issue'), typo.out);
-    const kept = route(322, ['P3'], here(265), {}, 0, {}, '');
-    assert.equal(kept.posts, '');
-    assert.ok(kept.out.includes('::notice::#322 has no class label and sits under #265; only removing a class label detaches'), kept.out);
+    // The labels alone decide, whatever the event: a class issue's sub-issues are the issues carrying its label, so a
+    // dispatch also detaches (it retries a failed or cancelled detach; #271 verify round 2).
+    const redo = route(322, ['P3'], here(265), {}, 0, {}, '');
+    assert.equal(redo.posts, 'DELETE repos/o/r/issues/265/sub_issue -F sub_issue_id=9322');
     // A refused detach, an unreadable class issue and a class issue in an unknown state fail with what failed (#271 N1, N3, N5).
     fs.writeFileSync(path.join(tmp, 'fail'), '');
     assert.ok(route(321, [], here(265), {}, 1, {}, 'unlabeled').out.includes('::error::could not detach #321 from #265: HTTP 422'));
