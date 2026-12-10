@@ -157,7 +157,7 @@ try {
     fabricate(work);
     assert.doesNotMatch(tables(work).md, /resolution tier/);
   });
-  check('unaligned call sites are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
+  check('unaligned call edges are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
     fabricate(work);
     const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
     j.buckets = { ...j.buckets, 'no-scip-ref|calls|-|method>-': 4, 'scip-local-undefined|calls': 2, 'scip-name-mismatch|calls|-|function>function': 3 };
@@ -697,6 +697,20 @@ try {
       const [pg, po] = pr.split('|')[5].split('/').map((x) => Number(x.trim()));
       assert.deepEqual([sum(g), sum(o), Number(total)], [pg, po, pg + po], l);
     }
+  });
+  check('skipped reason keys are escaped for markdown and sorted by byte order (#250 review F1, F5)', () => {
+    fabricate(work);
+    const f = path.join(work, `w-pub-${repos[0]}-code-graph-rag`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    // A provenance is the subject's own string: it may hold '|' or a newline, and case orders by byte, not locale.
+    j.skipped = { 'guessed:a|b': 2, 'guessed:x\ny': 1, 'guessed:Zeta': 1, 'guessed:alpha': 1, 'skip-x': 1 };
+    fs.writeFileSync(f, JSON.stringify(j));
+    const { md } = tables(work);
+    const block = md.split('## Skipped call edges by reason')[1].split('\n## ')[0];
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const want = `| code-graph-rag | ${repos[0]} | 6 | guessed:Zeta 1, guessed:alpha 1, guessed:a\\|b 2, guessed:x y 1 | skip-x 1 |`;
+    assert.match(block, new RegExp(`^${esc(want)}$`, 'm'));
+    // every row keeps exactly five cells: no unescaped '|' and no line split
+    for (const l of block.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| subject'))) assert.equal((l.match(/(?<!\\)\|/g) ?? []).length, 6, l);
   });
   check('per language, a diagnostic language is left out on both tracks with its reason (SPEC §9, #151)', () => {
     fabricate(work, { sites: true });

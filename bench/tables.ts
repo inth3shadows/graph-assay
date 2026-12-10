@@ -441,7 +441,10 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
 // Every row is listed; a reason not listed skipped no edge.
 {
   const isGuessed = (k: string) => k.startsWith('guessed');
-  const list = (e: [string, number][]) => e.filter(([, v]) => v).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k} ${v}`).join(', ') || '-';
+  // A provenance is the subject's own string: escape '|' and fold line breaks so a key cannot break the row, and sort by
+  // code unit, not locale, so the order is the same on every machine.
+  const cell = (k: string) => k.replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
+  const list = (e: [string, number][]) => e.filter(([, v]) => v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${cell(k)} ${v}`).join(', ') || '-';
   md.push('', '## Skipped call edges by reason', '',
     'SPEC §7: the skipped call edges in the per-repo table, by reason: guessed edges by provenance, the others by rule. Every row is shown; a reason not listed skipped no edge, and the two cells sum to the per-repo "guessed / other".', '',
     '| subject | repo | skipped | guessed (by provenance) | other (by rule) |', '|---|---|---|---|---|');
