@@ -19,8 +19,26 @@ export function forward(j: ForwardResult) {
     const cls = forwardClass(k); c[cls] += v;
     if (cls === 'unaligned') unalignedBy[k.split('|')[0]] += v;
   }
-  return { ...c, unalignedBy, skipped: Object.values(j.skipped ?? {}).reduce((a, b) => a + b, 0), skippedBy: j.skipped ?? {},
-    strict: [c.match, c.match + c.tol + c.mismatch + c.noise], tolerant: [c.match + c.tol, c.match + c.tol + c.mismatch] };
+  const skippedBy = j.skipped ?? {};
+  const skipped = Object.values(skippedBy).reduce((a, b) => a + b, 0);
+  const strict = [c.match, c.match + c.tol + c.mismatch + c.noise];
+  // SPEC §7 (v8.6, #257): skipped edges are guessed (§4, apart by design), unjudgeable (in scope, no oracle answer:
+  // `no-site-line`) or out of scope by a rule (`corpus-exclude`, each `skip-*`; §1, §5). Unjudgeable edges with the
+  // unaligned ones are what headline precision cannot see: judgedShare is judged ÷ (judged + unjudgeable), and worst
+  // and best are strict agreement if every unjudgeable edge disagreed or agreed with the oracle.
+  // Every key is classed explicitly; one outside the four classes throws, as forwardClass does (#267 review F6).
+  let guessed = 0; let noSiteLine = 0; let outOfScope = 0;
+  for (const [k, v] of Object.entries(skippedBy)) {
+    if (k.startsWith('guessed')) guessed += v;
+    else if (k === 'no-site-line') noSiteLine += v;
+    else if (k === 'corpus-exclude' || k.startsWith('skip-')) outOfScope += v;
+    else throw new Error(`unknown forward skip ${k} (SPEC §7): fix the oracle or the mapping`);
+  }
+  const unjudgeable = c.unaligned + noSiteLine;
+  const inScope = strict[1] + unjudgeable;
+  return { ...c, unalignedBy, skipped, skippedBy, strict, tolerant: [c.match + c.tol, c.match + c.tol + c.mismatch],
+    guessed, unjudgeable, outOfScope,
+    judgedShare: [strict[1], inScope], worst: [c.match, inScope], best: [c.match + unjudgeable, inScope] };
 }
 /** One forward verdict key's class, the one mapping forward() and differential/scored.ts count by (SPEC §5): match is a strict match, tol a tolerant-only
  * match, mismatch a non-match in both variants, noise a documented oracle artifact, unaligned no oracle answer.

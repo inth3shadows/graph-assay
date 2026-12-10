@@ -25,6 +25,9 @@ const CBM = repos.map((r) => `${r}-codebase-memory-mcp`); // codebase-memory-mcp
 // sha256 of every average and interval (agg, perLanguage) of the four-subject fixture in the last check, computed by
 // bench/tables.ts at SPEC v8.3 (before the paired differences, #223): adding a reported column moves none of them.
 const EXISTING_CELLS = '1df5b6092b686c2e160a75b22d9f24aacbe15b58255d23e3171719659c4e0b18';
+// sha256 of every average, interval and paired difference of the heterogeneous four-subject fixture in the #257
+// invariance check, computed by bench/tables.ts at SPEC v8.5 (main a496b17, before the judged share and sensitivity).
+const EXISTING_V85 = '65e74ed56c358bc710b4be9076f9698cb376fa0dfde3f2fe9758b9c17ae69154';
 
 const PAIRS = (o?) => ({ oracle: 10, subject: 9, matched: 8, guessOnly: 0, subjectOnly: { oracleDisagrees: 1, oracleSilent: 3 }, skipped: 0,
   decorators: { total: 0, found: 0 }, unmappedEdges: { caller: 2, target: 1 }, skippedEdges: { 'skip-framework-self-site': 4 }, callerRanges: { enclosing: 5, braces: 0 }, unitsAtFileLevel: 1, ...o });
@@ -841,6 +844,110 @@ try {
     assert.deepEqual(pair(two, 'recall strict'), pair(four, 'recall strict'));
     assert.deepEqual(two.pairedDifferences['recall strict'].map((x) => `${x.a}-${x.b}`), ['codegraph-code-graph-rag']);
     assert.deepEqual(four.pairedDifferences['recall strict'].map((x) => `${x.a}-${x.b}`).slice(0, 3), ['codegraph-code-graph-rag', 'codegraph-codebase-memory-mcp', 'codegraph-code-review-graph']);
+  });
+  // SPEC §7, §9 (v8.6, #257): the judged share and bounds beside headline precision, and each call-site pair's sensitivity.
+  const setForward = (r: string, sfx: string, buckets: Record<string, number>, skipped: Record<string, number> = {}) => {
+    const f = path.join(work, `w-pub-${r}${sfx}`, 'out.json'); const o = JSON.parse(fs.readFileSync(f, 'utf8'));
+    o.buckets = buckets; o.skipped = skipped; fs.writeFileSync(f, JSON.stringify(o));
+  };
+  const SKIPS = { 'guessed:heuristic': 3, 'no-site-line': 1, 'skip-composite-literal': 5, 'corpus-exclude': 1 };
+  check('headline precision shows the judged share and its bounds; guessed and out-of-scope edges stay out of both (SPEC §7, v8.6, #257)', () => {
+    fabricate(work);
+    // codegraph: judged 10 (9 ok, 1 wrong), unjudgeable 3 (2 unaligned + 1 no-site-line); 3 guessed and 6 out of scope apart
+    for (const r of repos) { setForward(r, '', { 'ok|calls': 9, 'wrong-target|calls|-|method>method': 1, 'no-scip-ref|calls|-|method>-': 2 }, SKIPS); setForward(r, '-code-graph-rag', { 'ok|calls': 8, 'wrong-target|calls|-|method>method': 2 }); }
+    const { status, json, md } = tables(work);
+    assert.equal(status, 0);
+    const j = json.subjects.codegraph.judged;
+    assert.equal(j.n, m); assert.deepEqual(j.noJudged, []);
+    for (const k of ['macro', 'micro']) { assert.equal(j.share[k], 10 / 13); assert.equal(j.worst[k], 9 / 13); assert.equal(j.best[k], 12 / 13); }
+    assert.equal(json.subjects['code-graph-rag'].judged.share.macro, 1);
+    const row = json.subjects.codegraph.rows[0].fwd;
+    assert.deepEqual([row.judgedShare, row.worst, row.best, row.unjudgeable, row.outOfScope], [[10, 13], [9, 13], [12, 13], 3, 6]);
+    assert.ok(md.includes('| subject | precision strict (macro) | judged share (macro) | bounds (macro) |'));
+    assert.match(md, new RegExp(`^\\| codegraph \\| 90\\.0% \\[90\\.0-90\\.0\\] n=${m} \\| 76\\.9% n=${m} \\| 69\\.2%–92\\.3% \\|$`, 'm'));
+    assert.match(md, /judged share is judged ÷ \(judged \+ unjudgeable\)/);
+  });
+  check('a subject without site lines has no judged share; a repo with no judged edge is listed; a failed run is left out (SPEC §3, §8, v8.6, #257)', () => {
+    fabricate(work, { sfxs: FOUR, failed: `${repos[1]}` });
+    setForward(repos[0], '', { 'no-scip-ref|calls|-|method>-': 4 });
+    const { json, md } = tables(work);
+    const j = json.subjects.codegraph.judged;
+    assert.deepEqual(j.noJudged, [repos[0]]); assert.equal(j.n, m - 2);
+    // #267 review F2: the cell says how many repos were left out for having no judged edge
+    assert.match(md, new RegExp(`^\\| codegraph \\| [^|]+ \\| [0-9.]+% n=${m - 2} \\(1 with no judged edge, left out\\) \\| [0-9.]+%–[0-9.]+% \\|$`, 'm'));
+    // #267 review F8: no repo with a rate prints '-' for the bounds, not '-–-'
+    for (const r of repos) setForward(r, '', { 'no-scip-ref|calls|-|method>-': 4 });
+    const none = tables(work).md;
+    assert.match(none, new RegExp(`^\\| codegraph \\| - n=0 \\| - n=0 \\(${m} with no judged edge, left out\\) \\| - \\|$`, 'm'));
+    assert.match(json.subjects['codebase-memory-mcp'].judged.notApplicable, /records no site lines/);
+    assert.match(md, /^\| codebase-memory-mcp \| n\/a: records no site lines \(SPEC §3\) \| n\/a \| n\/a \|$/m);
+  });
+  check('each call-site pair carries its range under the bounds, the sensitivity line and the one-arm slice (SPEC §9, v8.6, #257)', () => {
+    fabricate(work, { sfxs: FOUR });
+    for (const r of repos) { setForward(r, '', { 'ok|calls': 9, 'wrong-target|calls|-|method>method': 1, 'no-scip-ref|calls|-|method>-': 2 }, SKIPS); setForward(r, '-code-graph-rag', { 'ok|calls': 8, 'wrong-target|calls|-|method>method': 2 }); }
+    const { json, md } = tables(work);
+    const d = pair(json, 'precision strict');
+    const sv = d.sensitivity;
+    assert.equal(sv.state, 'slice'); assert.equal(sv.lead, 'codegraph');
+    assert.ok(Math.abs(sv.range[0] - (9 / 13 - 0.8)) < 1e-12 && Math.abs(sv.range[1] - (12 / 13 - 0.8)) < 1e-12);
+    assert.deepEqual(Object.keys(sv.line), ['L_A', 's_A', 'L_B', 's_B']);
+    // the closed form agrees with a scan of the leader's rate over q, the other subject at its judged rate
+    const rows = json.subjects.codegraph.rows.map((x) => x.fwd);
+    const rate = (q) => rows.reduce((a, f) => a + (f.worst[0] + q * f.unjudgeable) / f.worst[1], 0) / rows.length;
+    let scan = NaN; for (let q = 0; q <= 1; q += 1e-5) if (rate(q) >= 0.8) { scan = q; break; }
+    assert.ok(Math.abs(sv.q - scan) < 1e-4, `${sv.q} vs ${scan}`); assert.ok(Math.abs(sv.q - (0.8 - 9 / 13) / (3 / 13)) < 1e-12);
+    assert.ok(md.includes('| subjects (A − B) | precision strict | recall strict | precision strict under the bounds |'));
+    assert.equal(sv.qOther, null); // code-graph-rag has no unjudgeable edge, so only codegraph's side can turn the sign
+    // #267 round 2 G2: each slice is a condition with the other subject at its judged rate, not the only way the sign turns
+    assert.ok(md.includes("range −10.8 to +12.3 pts; with code-graph-rag's at its judged rate, the sign turns if codegraph's unjudgeable edges agree under 46.7% |"));
+    // a subject without site lines: no call-site pair, so no sensitivity; other metrics carry none
+    assert.equal(pair(json, 'precision strict', 'codegraph', 'codebase-memory-mcp').sensitivity, null);
+    assert.equal('sensitivity' in pair(json, 'recall strict'), false);
+  });
+  check('the sensitivity states: holds in every case, holds in the slice, a tie (SPEC §9, v8.6, #257)', () => {
+    fabricate(work);
+    for (const r of repos) { setForward(r, '', { 'ok|calls': 9, 'wrong-target|calls|-|method>method': 1 }); setForward(r, '-code-graph-rag', { 'ok|calls': 8, 'wrong-target|calls|-|method>method': 2, 'no-scip-ref|calls|-|method>-': 5 }); }
+    let out = tables(work);
+    assert.deepEqual([pair(out.json, 'precision strict').sensitivity.state, pair(out.json, 'precision strict').sensitivity.q], ['holds', null]);
+    assert.ok(out.md.includes('range +3.3 to +36.7 pts: the sign holds in every case'));
+    for (const r of repos) setForward(r, '-code-graph-rag', { 'ok|calls': 8, 'wrong-target|calls|-|method>method': 2, 'no-scip-ref|calls|-|method>-': 20 });
+    out = tables(work);
+    // #267 review F5: the trailing subject's side, codegraph at its judged rate: (0.9 − 8/30) / (20/30) = 95%
+    const sv = pair(out.json, 'precision strict').sensitivity;
+    assert.deepEqual([sv.state, sv.lead, sv.q], ['slice', 'codegraph', null]); assert.ok(Math.abs(sv.qOther - 0.95) < 1e-12);
+    assert.ok(out.md.includes("range −3.3 to +63.3 pts; with codegraph's at its judged rate, the sign turns if code-graph-rag's unjudgeable edges agree over 95.0% |"));
+    // #267 review F3, F4: a threshold of exactly 0 (a tie, not a turn), reached exactly or with float noise, turns no sign
+    for (const r of repos) { setForward(r, '', { 'ok|calls': 8, 'no-scip-ref|calls|-|method>-': 2 }); setForward(r, '-code-graph-rag', { 'ok|calls': 8, 'wrong-target|calls|-|method>method': 2 }); }
+    let x = tables(work); let t = pair(x.json, 'precision strict').sensitivity;
+    // #267 round 2 G1: a range that reaches zero only at its end holds the sign; its worst corner ties
+    assert.deepEqual([t.state, t.q, t.qOther], ['holds', null, null]);
+    assert.ok(x.md.includes('range +0.0 to +20.0 pts: the sign holds in every case, at worst a tie |'));
+    const oks = [8, 6, 2, 5, 4];
+    repos.forEach((r, i) => { const ok = oks[i % 5]; setForward(r, '', { 'ok|calls': ok, 'no-scip-ref|calls|-|method>-': 10 - ok }); setForward(r, '-code-graph-rag', { 'ok|calls': 5, 'wrong-target|calls|-|method>method': 5 }); });
+    x = tables(work); t = pair(x.json, 'precision strict').sensitivity;
+    assert.equal(t.q, null); assert.doesNotMatch(x.md, /agree under 0\.0%/);
+    // a range that crosses zero although neither subject's unjudgeable edges alone turn the sign: only both together can
+    for (const r of repos) { setForward(r, '', { 'ok|calls': 88, 'wrong-target|calls|-|method>method': 2, 'no-scip-ref|calls|-|method>-': 10 }); setForward(r, '-code-graph-rag', { 'ok|calls': 7, 'wrong-target|calls|-|method>method': 1, 'no-scip-ref|calls|-|method>-': 2 }); }
+    x = tables(work); t = pair(x.json, 'precision strict').sensitivity;
+    assert.deepEqual([t.state, t.lead, t.q, t.qOther], ['slice', 'codegraph', null, null]);
+    assert.ok(x.md.includes("range −2.0 to +28.0 pts; with either subject's at its judged rate, the other's alone cannot turn the sign; both together can |"));
+    fabricate(work);
+    out = tables(work);
+    assert.deepEqual([pair(out.json, 'precision strict').sensitivity.state, pair(out.json, 'precision strict').sensitivity.lead], ['tie', null]);
+    assert.ok(out.md.includes('range +0.0 to +0.0 pts; no difference'));
+  });
+  check('the judged share and sensitivity move no existing number: averages, intervals and paired differences match v8.5 (SPEC §9, v8.6, #257)', () => {
+    fabricate(work, { sfxs: FOUR });
+    // heterogeneous per-repo rates and counts, so a shifted bootstrap draw would change an interval
+    FOUR.forEach((sfx, k) => repos.forEach((r, i) => {
+      setForward(r, sfx, { 'ok|calls': 5 + 3 * i + k, 'wrong-target|calls|-|method>method': 1 + ((i + k) % 4), 'no-scip-ref|calls|-|method>-': (i * k) % 3 },
+        { 'guessed:heuristic': i, 'no-site-line': (i + k) % 2, 'skip-composite-literal': k });
+      setRecall(r, sfx, 4 + i + 2 * k, 1 + ((i * 3 + k) % 5));
+    }));
+    const { json } = tables(work);
+    const paired = Object.fromEntries(Object.entries<any>(json.pairedDifferences).map(([k, xs]) => [k, xs.map(({ sensitivity, ...x }) => x)]));
+    const cells = JSON.stringify({ subjects: Object.fromEntries(Object.entries<any>(json.subjects).map(([s, v]) => [s, v.agg])), perLanguage: json.perLanguage, paired });
+    assert.equal(createHash('sha256').update(cells).digest('hex'), EXISTING_V85);
   });
   check('the paired differences move no existing number: every average and interval matches v8.3 byte for byte (SPEC §9, #223)', () => {
     fabricate(work, { sfxs: FOUR });

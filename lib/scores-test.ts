@@ -20,6 +20,27 @@ const anchored = (r) => ({ ...baseline(r), repos: { small: r, anchor: repo(10000
 const perRepo = (result) => result.triggers.filter((t) => t.scope === 'small');
 const old = anchored(repo());
 
+check('forward splits skipped edges into guessed, unjudgeable and out of scope, with the judged share and bounds (SPEC §7, v8.6, #257)', () => {
+  const f = forward({ buckets: { 'ok|calls': 6, 'ok-other-column|calls': 1, 'wrong-target|calls': 2, 'noise:scip|calls': 1,
+    'no-scip-ref|calls': 2, 'scip-local-undefined|calls': 1 },
+    skipped: { 'guessed:heuristic': 4, guessed: 1, 'no-site-line': 3, 'corpus-exclude': 5, 'skip-composite-literal': 7, 'skip-property-read': 2 } });
+  // judged J = strict[1] = 10; unjudgeable U = unaligned 3 + no-site-line 3 = 6; out of scope = 5 + 7 + 2 = 14; guessed 5 apart.
+  assert.deepEqual(f.strict, [6, 10]);
+  assert.equal(f.unjudgeable, 6); assert.equal(f.outOfScope, 14);
+  assert.deepEqual(f.judgedShare, [10, 16]); assert.deepEqual(f.worst, [6, 16]); assert.deepEqual(f.best, [12, 16]);
+  // every edge in exactly one class
+  assert.equal(f.strict[1] + f.unjudgeable + f.outOfScope + 5, 10 + 3 + f.skipped);
+  // no edge at all, and no judged edge but unjudgeable ones
+  const none = forward({ buckets: {} });
+  assert.deepEqual([none.judgedShare, none.worst, none.best, none.unjudgeable, none.outOfScope], [[0, 0], [0, 0], [0, 0], 0, 0]);
+  const blind = forward({ buckets: { 'outside-scip|calls': 4 } });
+  assert.deepEqual([blind.judgedShare, blind.worst, blind.best], [[0, 4], [0, 4], [4, 4]]);
+  // #267 review F6, F7: every skip key is classed explicitly, an unknown one throws, and the guessed count is returned
+  assert.equal(f.guessed, 5);
+  assert.throws(() => forward({ buckets: {}, skipped: { 'no-scip-file': 2 } }), /unknown forward skip no-scip-file/);
+  // the existing keys come first, in their order, so a reader of the old fields sees them unchanged
+  assert.deepEqual(Object.keys(f).slice(0, 9), ['match', 'tol', 'mismatch', 'noise', 'unaligned', 'unalignedBy', 'skipped', 'skippedBy', 'strict']);
+});
 check('shared mapping preserves strict, tolerant, unaligned, noise and skipped counts', () => {
   const f = forward({ buckets: { ok: 10, 'ok-overload-set|calls': 2, 'ok-other-column|calls': 3,
     'local-module-alias|calls': 4, 'wrong-target|calls': 5, 'external|calls': 6, 'local-shadow|calls': 7,
