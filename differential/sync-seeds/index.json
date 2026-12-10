@@ -1,0 +1,42 @@
+{
+  "fx-dup": {
+    "upstream": null,
+    "about": "TypeScript: b.ts re-exports a.ts's interface W as type TW, which t.ts uses; step 1 moves W into b.ts and deletes a.ts."
+  },
+  "fx-go": {
+    "upstream": null,
+    "about": "Go: step 1 adds model(), which assigns f from openT(p) and calls f.Close() before openT exists, while db.DB has a Close method; step 2 adds openT returning *os.File."
+  },
+  "fx-go-one": {
+    "upstream": null,
+    "about": "Control for fx-go: model() and openT arrive in the same step."
+  },
+  "fx-py": {
+    "upstream": null,
+    "about": "Python: t.py does `from top import sub` and calls sub.b(); step 1 makes top/sub/__init__.py re-export b as well as a."
+  },
+  "fx-py-ctl": {
+    "upstream": null,
+    "about": "Control for fx-py: t.py does `import top.sub` and calls top.sub.b(); the same step."
+  },
+  "fx-ts": {
+    "upstream": "colbymchenry/codegraph#3015",
+    "about": "TypeScript: a test calls __testing.bar() while the exported object __testing = { foo } has no bar; step 1 adds bar to the object. Reads SAME on codegraph v1.6.7, where #3015 is fixed."
+  },
+  "fx-tsx": {
+    "upstream": null,
+    "about": "TSX: a types barrel re-exports ./other; step 1 adds clocks.ts with interface Clock, step 2 a page that imports type Clock from the barrel, step 3 adds `export * from './clocks'` to the barrel."
+  },
+  "fx-tsx-p": {
+    "upstream": null,
+    "about": "fx-tsx's first two steps only: the barrel never re-exports ./clocks."
+  },
+  "fx-tsx2": {
+    "upstream": null,
+    "about": "fx-tsx with a Python class Clock elsewhere in the tree, a namesake the page's Clock must not link to."
+  },
+  "fx-tsx2-p": {
+    "upstream": null,
+    "about": "fx-tsx2's first two steps only: the barrel never re-exports ./clocks."
+  }
+}

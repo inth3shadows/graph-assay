@@ -8,6 +8,11 @@
 # and says which changed call sites the oracle calls fixed, regressed, still wrong or unverified
 # (differential/scored-builds.ts, #191). A regression is the answer, not a failure; an incomplete comparison fails it.
 # Nothing is saved to a cache after upstream code has run, and codegraph builds are not cached at all (#200).
+# The code under test (each commit's npm scripts, its build, every index, and the scored job's per-repo setup) runs only
+# in tools/ci-sandbox.sh's container (#199): no capabilities, no new privileges, no docker socket, no runner environment,
+# the checkout read-only. On these runners bwrap and `unshare -rn` are blocked and the runner user has passwordless
+# sudo, so on the host that code would be root on the VM. Each commit builds in its own container with only its own
+# directory; a sandbox's output reaches the host only through `ci-sandbox.sh --take` (regular files, no symlinks).
 name: edgediff
 on:
   workflow_dispatch:
@@ -47,6 +52,8 @@ on:
       - lib/subjects/version.ts
       - lib/types.ts
       - tools/build-codegraph.sh
+      - tools/ci-sandbox.sh
+      - docker/ci-sandbox.Dockerfile
       # The scored job: what differential/scored-builds.ts loads, what oracle/run.sh runs, and the oracle tools' pins.
       - differential/scored-builds.ts
       - differential/scored.ts
@@ -135,24 +142,38 @@ jobs:
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: '22.23.2'
-      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
-      # code that ran unsandboxed after it (#199), and a later run would trust it (#200).
-      - name: Build both commits
+      - name: Build the sandbox image and check its limits on this runner
+        run: |
+          # the Docker reproduction's Node, Python and Go (pins.env), so the comparison runs in that environment
+          tools/pins-args > /dev/null && docker build -q --platform linux/amd64 $(tools/pins-args) -t graph-assay-ci-sandbox:1 -f docker/ci-sandbox.Dockerfile docker
+          tools/ci-sandbox.sh --probe
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could hold what code under
+      # test wrote after it (#200). Each commit builds in its own sandbox, with the network (npm ci), and sees only its
+      # own directory, so one commit's scripts can't touch the other's build.
+      - name: Build both commits (sandboxed)
         env:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          # each assignment fails the step on its own: inside echo "$(...)" a failed build would leave an empty path
-          old_js=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1) && [ -f "$old_js" ] || { echo "build of $OLD failed" >&2; exit 1; }
-          new_js=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$new_js" ] || { echo "build of $NEW failed" >&2; exit 1; }
-          echo "OLD_JS=$old_js" >> "$GITHUB_ENV"
-          echo "NEW_JS=$new_js" >> "$GITHUB_ENV"
+          for side in old new; do
+            if [ "$side" = old ]; then SHA=$OLD; else SHA=$NEW; fi
+            mkdir -p "$RUNNER_TEMP/builds/$side"
+            SHA=$SHA tools/ci-sandbox.sh --rw "$RUNNER_TEMP/builds/$side:/build" --env SHA --env CODEGRAPH_REPO -- \
+              'js=$(tools/build-codegraph.sh "$SHA" /build | tail -1) && [ "$js" = /build/dist/bin/codegraph.js ] && [ -f "$js" ] || { echo "build of $SHA failed" >&2; exit 1; }'
+          done
+      # git only: nothing from the repos runs here
       - name: Fetch pinned public repos
-        run: node differential/builds.ts --fetch ~/graph-assay-repos
-      - name: Diff
+        run: node differential/builds.ts --fetch "$RUNNER_TEMP/repos"
+      - name: Diff (sandboxed, offline)
         run: |
-          node differential/builds.ts "$OLD_JS" "$NEW_JS" ~/graph-assay-repos/* --md edgediff.md --json edgediff.json || true
-          cat edgediff.md >> "$GITHUB_STEP_SUMMARY"
+          out="$RUNNER_TEMP/edgediff-out"; mkdir -p "$out"
+          tools/ci-sandbox.sh --offline --ro "$RUNNER_TEMP/builds:/builds" --ro "$RUNNER_TEMP/repos:/repos" --rw "$out:/out" -- \
+            'node differential/builds.ts /builds/old/dist/bin/codegraph.js /builds/new/dist/bin/codegraph.js /repos/* --md /out/edgediff.md --json /out/edgediff.json' || true
+          tools/ci-sandbox.sh --stop
+          tools/ci-sandbox.sh --take "$out" edgediff.md edgediff.md || true
+          tools/ci-sandbox.sh --take "$out" edgediff.json edgediff.json || true
+          [ ! -f edgediff.md ] || cat edgediff.md >> "$GITHUB_STEP_SUMMARY"
+          echo "The code under test ran in tools/ci-sandbox.sh's container (#199): builds with network, indexing offline." >> "$GITHUB_STEP_SUMMARY"
           # DIFFER is the answer, not a failure; a repo that failed to index fails the job
           node -e 'const r=require("./edgediff.json").results.filter(x=>x.verdict==="FAILED");for(const x of r)console.error(x.repo, x.error);process.exit(r.length?1:0)'
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -181,7 +202,8 @@ jobs:
           go-version: '1.27.2'
           cache: false
       # The oracle tools are restored, installed and saved before any upstream code runs: the build below runs a
-      # codegraph commit's npm scripts unsandboxed, so nothing is saved to a cache after it (review C1).
+      # codegraph commit's npm scripts (in the sandbox, which still shares this runner), so nothing is saved to a cache
+      # after it (review C1).
       - name: Restore oracle tools
         id: tools
         uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
@@ -196,36 +218,72 @@ jobs:
         with:
           path: ~/.local/share/graph-assay/tools
           key: ${{ steps.tools.outputs.cache-primary-key }}
-      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
-      # code that ran unsandboxed after it (#199), and a later run would trust it (#200).
-      - name: Build both commits
+      - name: Build the sandbox image and check its limits on this runner
+        run: |
+          # the Docker reproduction's Node, Python and Go (pins.env), so the comparison runs in that environment
+          tools/pins-args > /dev/null && docker build -q --platform linux/amd64 $(tools/pins-args) -t graph-assay-ci-sandbox:1 -f docker/ci-sandbox.Dockerfile docker
+          tools/ci-sandbox.sh --probe
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could hold what code under
+      # test wrote after it (#200). Each commit builds in its own sandbox, with the network (npm ci), and sees only its
+      # own directory, so one commit's scripts can't touch the other's build.
+      - name: Build both commits (sandboxed)
         env:
           OLD: ${{ needs.commits.outputs.old }}
           NEW: ${{ needs.commits.outputs.new }}
         run: |
-          # each assignment fails the step on its own: inside echo "$(...)" a failed build would leave an empty path
-          old_js=$(tools/build-codegraph.sh "$OLD" ~/graph-assay-builds/"$OLD" | tail -1) && [ -f "$old_js" ] || { echo "build of $OLD failed" >&2; exit 1; }
-          new_js=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$new_js" ] || { echo "build of $NEW failed" >&2; exit 1; }
-          echo "OLD_JS=$old_js" >> "$GITHUB_ENV"
-          echo "NEW_JS=$new_js" >> "$GITHUB_ENV"
+          for side in old new; do
+            if [ "$side" = old ]; then SHA=$OLD; else SHA=$NEW; fi
+            mkdir -p "$RUNNER_TEMP/builds/$side"
+            SHA=$SHA tools/ci-sandbox.sh --rw "$RUNNER_TEMP/builds/$side:/build" --env SHA --env CODEGRAPH_REPO -- \
+              'js=$(tools/build-codegraph.sh "$SHA" /build | tail -1) && [ "$js" = /build/dist/bin/codegraph.js ] && [ -f "$js" ] || { echo "build of $SHA failed" >&2; exit 1; }'
+          done
+      # git only: nothing from the repos runs here
       - name: Fetch pinned public repos
-        run: node differential/builds.ts --fetch ~/graph-assay-repos
+        run: node differential/builds.ts --fetch "$RUNNER_TEMP/repos"
       # One SCIP index per repo pin, shared by the two builds within this run (scored/scip). It is not kept across runs:
-      # the codegraph index runs unsandboxed in the same job and could write there (review C1). The cold base side took
+      # the codegraph index runs in the same sandbox and could write there (review C1). The cold base side took
       # 57 s of oracle time for the five dev repos on GitHub (run 47818323532).
-      - name: Scored diff
-        # A hang ends here, not at the job limit; the upload below still keeps the logs and times.json (one entry per repo
-        # done), which name the repo that hung. A normal run takes a few minutes.
+      # The whole comparison runs in one sandbox WITH the network: each repo's setup (npm ci --ignore-scripts, go mod
+      # download) runs mid-step, so the indexers have the network too. The sandbox still keeps them off the runner (#199).
+      - name: Scored diff (sandboxed)
+        # A hang ends here, not at the job limit; the collect and upload steps below still keep the logs and times.json
+        # (one entry per repo done), which name the repo that hung. A normal run takes a few minutes.
         timeout-minutes: 60
         run: |
+          out="$RUNNER_TEMP/scored-out"; mkdir -p "$out"
+          tools=$(node lib/config.ts tools)
           set +e
-          node differential/scored-builds.ts "$OLD_JS" "$NEW_JS" ~/graph-assay-repos --out scored --md scored.md --json scored.json
+          tools/ci-sandbox.sh --ro "$RUNNER_TEMP/builds:/builds" --rw "$RUNNER_TEMP/repos:/repos" \
+            --ro "$tools:/tools" --rw "$out:/out" -- \
+            'ORACLE_TOOLS=/tools node differential/scored-builds.ts /builds/old/dist/bin/codegraph.js /builds/new/dist/bin/codegraph.js /repos --out /out/scored --md /out/scored.md --json /out/scored.json'
           status=$?
           set -e
-          [ -f scored.md ] && cat scored.md >> "$GITHUB_STEP_SUMMARY"
+          tools/ci-sandbox.sh --stop
+          tools/ci-sandbox.sh --take "$out" scored.md scored.md || true
+          tools/ci-sandbox.sh --take "$out" scored.json scored.json || true
+          [ ! -f scored.md ] || cat scored.md >> "$GITHUB_STEP_SUMMARY"
+          echo "The code under test ran in tools/ci-sandbox.sh's container (#199): builds and this comparison with network." >> "$GITHUB_STEP_SUMMARY"
           # 1 (some regression) is the answer, not a failure; 2 (incomplete, refused or an error) fails the job. A 0 or 1
           # without a report is Node failing before the script ran (an import error exits 1): a failure too (review C2).
           if [ "$status" -gt 1 ] || [ ! -f scored.md ]; then echo "scored-builds: exit $status, report ${PWD}/scored.md $([ -f scored.md ] && echo present || echo missing)" >&2; exit 1; fi
+      # A step that timed out or was cancelled leaves its container running (the runner kills the docker client, not
+      # the container), and a running sandbox could swap a directory for a symlink mid-copy: every sandbox is removed
+      # first, and the step fails before copying anything if one is left. Then only what the upload keeps is copied,
+      # regular files only (a symlink there would make the upload read a host file), each copy best-effort.
+      - name: Collect the scored outputs
+        if: always()
+        run: |
+          tools/ci-sandbox.sh --stop
+          out="$RUNNER_TEMP/scored-out"
+          [ -f scored.md ] || tools/ci-sandbox.sh --take "$out" scored.md scored.md || true
+          [ -f scored.json ] || tools/ci-sandbox.sh --take "$out" scored.json scored.json || true
+          tools/ci-sandbox.sh --take "$out" scored/logs scored/logs || true
+          tools/ci-sandbox.sh --take "$out" scored/times.json scored/times.json || true
+          for m in "$out"/scored/*/manifest.json; do
+            [ -e "$m" ] || continue
+            rel=${m#"$out"/}
+            tools/ci-sandbox.sh --take "$out" "$rel" "$rel" || true
+          done
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         if: always()
         with:

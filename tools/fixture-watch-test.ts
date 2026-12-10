@@ -8,13 +8,34 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LIMIT, diff, draft, erroringOf, fixtureIssues, nextState, prRefs, prSection, prSelect, prState, prStateOf, report, rerunNames, reviewDraft, rows, signature, withIssues, type Change } from './fixture-watch.ts';
+import { scoreFixture } from '../lib/fixture.ts';
+import { LIMIT, decoyHit, diff, draft, erroringOf, fixtureIssues, nextState, prRefs, prSection, prSelect, prState, prStateOf, report, rerunNames, reviewDraft, rows, signature, withIssues, type Change } from './fixture-watch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // A test fixture's expect.json carries the issue its rows claim (issue-N -> N; f-k -> 100 + k), as a real one does.
 const expectFor = (name: string) => JSON.stringify({ issue: /^issue-(\d+)$/.test(name) ? Number(name.slice(6)) : /^f-(\d+)$/.test(name) ? 100 + Number(name.slice(2)) : null });
 let n = 0;
 const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    ${name}`); };
+// #202, #253 G3: what in the fixture watch's build step would let a failed build through it: bash -e turned off, or
+// anything that catches the sandbox call's exit (a list after it, an if around it). Quoted scripts are blanked first.
+const buildSwallows = (wf: string): string[] => {
+  const at = wf.indexOf('      - name: Build both commits (sandboxed)');
+  if (at < 0) return ['no build step'];
+  const step = wf.slice(at, wf.indexOf('\n      - ', at + 1)).replace(/\s*\\\n\s*/g, ' ').replace(/'[^']*'/g, "''");
+  const bad: string[] = [];
+  if (/\bset\b[^\n;]*\+[a-z]*e|errexit/.test(step)) bad.push('turns bash -e off');
+  // #253 H4: nor for the whole step, and nothing around the loop catches its exit
+  if (/^\s*(?:continue-on-error|shell):/m.test(step)) bad.push('changes how the step fails or which shell runs it');
+  // the run block: its lines are indented past `run:`; the comments above the next step are not
+  const lines = step.slice(step.indexOf('run: |\n') + 7).split('\n');
+  const end = lines.findIndex((l) => l.trim() && !l.startsWith('          '));
+  const script = lines.slice(0, end < 0 ? lines.length : end).map((l) => l.trim()).filter(Boolean);
+  if (script[0] !== 'for side in new prev; do' || script.at(-1) !== 'done') bad.push(`the build loop is not the whole step: ${script[0]} ... ${script.at(-1)}`);
+  const calls = step.split('\n').filter((l) => l.includes('tools/ci-sandbox.sh'));
+  if (calls.length !== 1) bad.push(`expected one sandbox call, found ${calls.length}`);
+  for (const l of calls) if (!/^\s*SHA=\$SHA tools\/ci-sandbox\.sh [^;&|]*''\s*$/.test(l)) bad.push(`catches the build's exit: ${l.trim()}`);
+  return bad;
+};
 const r = (name: string, verdict: string, detail = '', issue: number | null = 1) => ({ name, issue, verdict, detail });
 const A = 'a'.repeat(40); const B = 'b'.repeat(40); const C = 'd'.repeat(40); const G = 'c'.repeat(40);
 const ctx = { prev: A, next: B, graphAssay: G, date: '2026-11-24', states: { 1: 'closed', 2: 'open' } as Record<string, string> };
@@ -211,7 +232,16 @@ check('the command line: baseline, a confirmed change, flips; F3: changes need b
 });
 check('the workflow: the previous commit is replayed with today\'s checkout; reruns are required; the report job takes only replay results and checks the state it diffs', () => {
   const wf = fs.readFileSync(path.join(here, '..', '.github/workflows/fixture-watch.yml'), 'utf8');
-  assert.match(wf, /replay "\$PREV_JS" --json watch\/prev\.json/); // F5
+  // F5: the previous commit's build is replayed with this checkout's replay.mts (in the sandbox since #249).
+  // #253 G2: each replay mounts only its own commit's build, read-only, and an output directory no other replay
+  // mounts, so one commit's code cannot write the other's result; each result is taken from its own directory.
+  const calls = [...wf.matchAll(/tools\/ci-sandbox\.sh --offline (.*?) -- \\\n\s*'node fixtures\/replay\.mts \/build\/dist\/bin\/codegraph\.js (?:"\$@" )?--json \/out\/([\w-]+)\.json'/g)];
+  assert.deepEqual(calls.map((c) => c[2]).sort(), ['confirm-next', 'confirm-prev', 'next', 'prev']);
+  for (const [, mounts, name] of calls) {
+    assert.equal(mounts, `--ro "$RUNNER_TEMP/builds/${name.endsWith('prev') ? 'prev' : 'new'}:/build" --rw "$out/${name}:/out"`, name);
+    assert.equal(wf.split(`tools/ci-sandbox.sh --take "$out/${name}" ${name}.json watch/${name}.json`).length, 2, `${name} is taken once, from its own directory`);
+  }
+  assert.equal(wf.match(/--rw "\$out[^"]*:\/out"/g)?.length, 4, 'an output directory is mounted by more than its replay');
   assert.match(wf, /test -s watch\/confirm-next\.json/); // F3
   assert.match(wf, /test -s watch\/confirm-prev\.json/);
   const dl = /uses: actions\/download-artifact@\S+[^\n]*\n(?: {8}.*\n)+/.exec(wf)?.[0] ?? '';
@@ -223,7 +253,26 @@ check('the workflow: the previous commit is replayed with today\'s checkout; rer
   assert.doesNotMatch(wf, /A change is rerun on both commits before it counts/); // #82: errors are listed without a rerun
   assert.match(wf, /--summary-out watch\/full\.md/); // R2-5/R3-6: the report job's own uncapped summary
   assert.doesNotMatch(wf, /actions\/cache/i); // #202: builds are no longer cached (supersedes R3-2)
-  assert.match(wf, /set -o pipefail\n[\s\S]*NEW_JS=.*&& \[ -f "\$NEW_JS" \] \|\| \{ [^}\n]*exit 1; \}[\s\S]*PREV_JS=.*&& \[ -f "\$PREV_JS" \] \|\| \{ [^}\n]*exit 1; \}/); // #202: failed build fails step; pins the `|| exit 1` tail, since under bash -e a failing `&&` list does not stop the step
+  // #202: a failed build fails the step. Both commits build in one loop (#249), each in a sandbox whose script ends in
+  // `|| { ...; exit 1; }`: under bash -e a failing `&&` list does not stop a script, so the tail is pinned; the sandbox's
+  // nonzero exit then stops the step's own bash -e.
+  assert.match(wf, /for side in new prev; do\n[\s\S]*?tools\/ci-sandbox\.sh --rw "\$RUNNER_TEMP\/builds\/\$side:\/build"[^\n]*\n\s*'js=\$\(tools\/build-codegraph\.sh "\$SHA" \/build \| tail -1\) && [^']*\[ -f "\$js" \] \|\| \{ [^}']*exit 1; \}'\n\s*done/);
+  assert.deepEqual(buildSwallows(wf), []); // the build loop runs under bash -e
+  // #253 G3: each of these lets a failed build through the step
+  const loop = 'for side in new prev; do\n';
+  for (const bad of [
+    wf.replace(loop, loop + '            set +e\n'),
+    wf.replace(loop, loop + '            set +o errexit\n'),
+    wf.replace(/(exit 1; \}')\n(\s*done)/, '$1 || true\n$2'),
+    wf.replace(/(exit 1; \}')\n(\s*done)/, '$1; true\n$2'),
+    wf.replace('SHA=$SHA tools/ci-sandbox.sh --rw', 'if SHA=$SHA tools/ci-sandbox.sh --rw').replace(/(exit 1; \}')\n(\s*done)/, '$1; then :; fi\n$2'),
+    // #253 round 2, H4: the loop's own exit caught, or bash -e off for the whole step
+    wf.replace(/(exit 1; \}'\n\s*done)\n/, '$1 || true\n'),
+    wf.replace(/(exit 1; \}'\n\s*done)\n/, '$1 | cat\n'),
+    wf.replace(loop, '( ' + loop).replace(/(exit 1; \}'\n\s*done)\n/, '$1 ) &\n'),
+    wf.replace("      - name: Build both commits (sandboxed)\n", "      - name: Build both commits (sandboxed)\n        continue-on-error: true\n"),
+    wf.replace("      - name: Build both commits (sandboxed)\n", "      - name: Build both commits (sandboxed)\n        shell: bash {0}\n"),
+  ]) { assert.notEqual(bad, wf); assert.ok(buildSwallows(bad).length > 0, `not caught:\n${bad.slice(bad.indexOf(loop), bad.indexOf(loop) + 600)}`); }
   assert.equal(wf.match(/node-version: \$\{\{ env\.NODE_VERSION \}\}/g)?.length, 2);
   assert.equal(wf.match(/(?:flips|issues) --prev watch\/prev\.json --next watch\/next\.json [^\n]*--fixtures fixtures\/oracle-candidates/g)?.length, 2); // R3-5: both reads of replay names are checked
   assert.equal(wf.match(/if \[ -f watch\/stored\.json \]; then args\+=\(--state watch\/stored\.json\); fi/g)?.length, 2); // R3-3
@@ -884,5 +933,30 @@ check('#216 review F3: the fixture watch neither promises a decoy draft nor repo
   const out = report(ch, { ...ctx, states: { 3555: 'unknown' } });
   assert.doesNotMatch(out, /No draft for pr-3555-decoy/);
   assert.match(out, /decoy hit: the build makes the guess the decoy guards against \(no issue draft: check by hand\)/);
+});
+check('#231 R2-1: in the PR watch a decoy row points at the draft below it; the fixture watch keeps its wording', () => {
+  const d = (verdict: string, detail = '', issue: number | null = 3555) => ({ ...r('pr-3555-decoy', verdict, detail, issue), decoy: true, note: 'n' });
+  const ch = diff([d('FIXED')], [d('GUESSED', 'e')]);
+  const sec = prSection(3454, ch, pctx);
+  assert.match(sec, /\| decoy hit: this PR makes the guess the decoy guards against \(in the draft review below\) \|/);
+  assert.doesNotMatch(sec, /no issue draft/);
+  // a decoy with no issue is not drafted: its row says so
+  assert.match(prSection(3454, diff([d('FIXED', '', null)], [d('GUESSED', 'e', null)]), pctx), /decoy guards against \(not drafted: check by hand\) \|/);
+  assert.match(report(ch, ctx), /\| decoy hit: the build makes the guess the decoy guards against \(no issue draft: check by hand\) \|/);
+});
+check("#231 R2-5: the scorer's relink detail is what decoyHit reads as a relink", () => {
+  // lib/anti-gaming-test's #217 shape: pageLabel guesses a renamed copy of the decoy's target, Dashboard.title
+  const page = 'p.tsx'; const php = 'a.php';
+  const snapshot = { schema: 'graph-assay/snapshot@1', subject: { name: 'codegraph' },
+    capabilities: { siteLines: true, siteColumns: true, unresolved: true, provenance: true },
+    files: [{ path: page, language: 'tsx' }, { path: php, language: 'php' }],
+    nodes: [{ id: 'fp', name: page, kind: 'file', file: page, start: 1, end: 8 }, { id: 'fx', name: php, kind: 'file', file: php, start: 1, end: 9 },
+      { id: 'p', name: 'pageLabel', kind: 'function', file: page, start: 5, end: 8 },
+      { id: 't', name: 'title', qname: 'Dashboard::title', kind: 'function', file: php, start: 7, end: 7 }],
+    edges: [{ kind: 'references', src: 'p', dst: 't', line: 7, col: 9, provenance: 'heuristic' }], unresolved: [] };
+  const s = scoreFixture(snapshot, { issue: 3555, decoy: true, wrong: [{ from: 'pageLabel', kind: 'references', to: `${php}:Dashboard.title` }], right: [] });
+  assert.equal(s.verdict, 'CHANGED');
+  const to = { name: 'pr-3555-decoy', issue: 3555, verdict: s.verdict, detail: s.detail, decoy: true, note: 'n' };
+  assert.equal(decoyHit({ ...to, verdict: 'FIXED', detail: '' }, to), true);
 });
 console.log(`fixture-watch: ${n}/${n} checks`);

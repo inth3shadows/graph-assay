@@ -11,7 +11,7 @@ A code-graph tool (an MCP server or CLI that answers "who calls this?", "what br
 this?") is only as good as its edges. A call linked to the wrong definition makes every answer
 built on it confidently wrong, and these defects rarely show up in the tool's own test suite.
 
-**Status.** SPEC v8.3 is in force: all four tools below are canonical subjects, measured together in
+**Status.** SPEC v8.6 is in force: all four tools below are canonical subjects, measured together in
 the reproduction. Two have published results:
 [codegraph](https://github.com/colbymchenry/codegraph) and
 [code-graph-rag](https://github.com/vitali87/code-graph-rag). Their results are published in
@@ -49,7 +49,8 @@ Every check compares a tool's graph with something independent and reports where
   (add decoy files nothing imports, shift every line down, index twice) and diff the graphs.
 - **Differentials** (`differential/`): the same source under each execution mode a tool documents
   as equivalent (native vs WASM, worker counts, incremental sync), two builds of a tool on a pinned
-  corpus, and the agent-facing answers (`callers`, `explore`) of two builds.
+  corpus, the agent-facing answers (`callers`, `explore`) of two builds, and the tool's incremental
+  update after each step of an edit sequence against a fresh index of the same tree.
 - **Benchmarks and tables** (`benchmarks/`, `bench/`): the PyCG micro-benchmark, plus tables that
   score call sites and (caller, callee) pairs with confidence intervals and an oracle-noise
   estimate from a blind-labelled sample (`labels/`).

@@ -4,6 +4,8 @@ CanvasRenderingContext2D
 HTMLCanvasElement
 # JavaScript global value (tools/fixture-watch-test.ts: an uncapped report limit).
 Infinity
+# JavaScript global value (bench/tables.ts: a paired difference with no rate, #223).
+NaN
 # A function issue-3429's repro only declares (fixtures/oracle-candidates/issue-3429/src/index.ts).
 createInstance
 # A function declared inside a namespace in the #97 frozen store (lib/test/adapters/codebase-memory-mcp-file-only/ts-ns/src/onlyns.ts).
@@ -25,3 +27,5 @@ paint
 KeyboardEvent
 HTMLElement
 React
+# A bash builtin the CI guard's regex names, not a call (lib/manifest-test.ts, #253).
+declare

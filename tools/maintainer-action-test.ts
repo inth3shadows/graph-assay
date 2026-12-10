@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { failOnClasses, hasUrlCredentials, isDecoyHit, isRegression } from './maintainer-action.ts';
+import { failOnClasses, hasUrlCredentials, isDecoyHit, isRegression, summarize } from './maintainer-action.ts';
 
 const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0;
@@ -137,6 +137,7 @@ db.close();`);
     assert.match(reg.md, /fail-on: regressions \(passing\)/);
     const dec = go(clean, decOnly, 'decoys', [], {}, fake, 'decoys');
     assert.equal(dec.status, 1); assert.match(dec.stderr, /decoy hits .*: dec/); assert.doesNotMatch(dec.stderr, /regressions \(/);
+    assert.match(dec.stderr, /reads BROKEN, GUESSED, or CHANGED by a relink, now/); // #231 R2-2: the log line says what a decoy hit is
     assert.match(dec.md, /\| dec \| #7005 \| FIXED \| BROKEN \| DECOY HIT: /); assert.match(dec.md, /fail-on: decoys \(failing: a decoy hit\)/);
     const all = go(clean, both, 'regressions,decoys', [], {}, fake, 'decoys');
     assert.equal(all.status, 1); assert.match(all.md, /fail-on: regressions,decoys \(failing: a regression and a decoy hit\)/);
@@ -513,6 +514,39 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     const r = sgo({}, { ok: { seq: 'B', detail: '[x](https://e.example) ![i](https://e.example/i.png) a|b <img src=x>' } }, 'none');
     assert.equal(r.status, 0, r.stderr + r.md);
     assert.ok(r.md.includes('| REGRESSION: `[x](https://e.example) ![i](https://e.example/i.png) a\\|b <img src=x>` |'), r.md);
+  });
+  check('#231 R2-4 + #233 G1/G2: a split between a decoy hit and a lost caller on the two replays of this build counts as both; the row shows the rerun detail', () => {
+    const dec = (verdict: string, detail = '') => ({ name: 'dec', issue: 3555, verdict, detail, decoy: true, note: 'n' });
+    const relink = dec('CHANGED', 'decoy relinked: no edge to a.php:T.t, but the caller guesses a node named like it: x');
+    const lost = dec('CHANGED', 'caller not in graph: caller'); const guessed = dec('GUESSED', 'caller -references-> t');
+    const un = (to: any) => ({ name: 'dec', issue: 3555, kind: 'unstable' as const, from: dec('FIXED'), to });
+    const both = (to: any, again: any) => [isRegression(un(to), again), isDecoyHit(un(to), again)];
+    assert.deepEqual(both(relink, lost), [true, true]); assert.deepEqual(both(lost, relink), [true, true]);
+    assert.deepEqual(both(guessed, lost), [true, true]); assert.deepEqual(both(lost, guessed), [true, true]); // G1: GUESSED first, too
+    // agreeing replays keep one class; a rerun reading FIXED clears both
+    const hit = (to: any) => ({ ...un(to), kind: 'decoy' as const });
+    assert.deepEqual([isRegression(hit(relink), relink), isDecoyHit(hit(relink), relink)], [false, true]);
+    assert.deepEqual([isRegression(hit(guessed), undefined), isDecoyHit(hit(guessed), undefined)], [false, true]);
+    assert.deepEqual(both(lost, undefined), [true, false]); assert.deepEqual(both(lost, dec('FIXED')), [false, false]); assert.deepEqual(both(guessed, dec('FIXED')), [false, false]);
+    // a fixture that is no decoy is untouched: a guess on its rerun is no decoy hit
+    const plain = (verdict: string, detail = '') => ({ name: 'p', issue: 1, verdict, detail });
+    const pc = { name: 'p', issue: 1, kind: 'unstable' as const, from: plain('FIXED'), to: plain('CHANGED', 'caller not in graph: c') };
+    assert.deepEqual([isRegression(pc, plain('GUESSED', 'e')), isDecoyHit(pc, plain('GUESSED', 'e'))], [true, false]);
+    // the summary: labels by the classes that fail, counts the split in both, and shows the rerun's detail (G2)
+    const sum = (failOn: string) => summarize({ prev: [dec('FIXED')], next: [relink], changes: [un(relink)], again: new Map([['dec', lost]]), failOn });
+    const note = 'unstable \\(reruns disagree\\); rerun on this build: CHANGED: `caller not in graph: caller`\\): `decoy relinked: ';
+    assert.match(sum('regressions'), new RegExp(`\\| REGRESSION \\(${note}`)); assert.match(sum('decoys'), new RegExp(`\\| DECOY HIT \\(${note}`));
+    assert.match(sum('regressions,decoys'), new RegExp(`\\| REGRESSION and DECOY HIT \\(${note}`));
+    assert.match(sum('regressions,decoys'), /- changed: 1 \(1 regression\(s\), 1 decoy hit\(s\), 0 fixed\)/);
+    assert.match(sum('regressions,decoys'), /- fail-on: regressions,decoys \(failing: a regression and a decoy hit\)/);
+    assert.match(sum('none'), /\| unstable \(reruns disagree\); rerun on this build: CHANGED: `caller not in graph: caller`: `decoy relinked: /);
+  });
+  check('#231 R2-3: the summary prints fail-on normalized', () => {
+    const dec = (verdict: string) => ({ name: 'dec', issue: 3555, verdict, detail: '', decoy: true, note: 'n' });
+    const md = (failOn: string) => summarize({ prev: [dec('FIXED')], next: [dec('FIXED')], changes: [], again: new Map(), failOn });
+    assert.match(md('regressions\n'), /^- fail-on: regressions \(passing\)$/m);
+    assert.match(md(' decoys , regressions '), /^- fail-on: regressions,decoys \(passing\)$/m);
+    assert.match(md(' none '), /^- fail-on: none$/m);
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`${n} checks passed`);

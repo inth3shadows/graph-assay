@@ -7,6 +7,112 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Review leftovers go into one issue per harm class.** AGENTS.md now says where a review's open findings go: the
+  issue for their class (#262 score integrity, #263 isolation, #264 hang or crash, #265 misleading output, #266 code
+  health), not a new issue per PR. A new `harm-routing` workflow makes any issue given a `harm:*` label a sub-issue of
+  its class's issue, and moves it when that label changes to another class's.
+- **Harm routing: ideas, label case, removed labels and closed class issues** (follow-up to #268). An `idea` label
+  routes the issue under the roadmap (#261) the same way; labels match in any letter case; removing an issue's last
+  class label detaches it from its class issue; a closed class issue fails the run instead of taking new items.
+
+### Security
+- **CI: the edgediff workflow no longer runs the code under test on the runner** (#199). On GitHub's runners bwrap and `unshare -rn` are
+  blocked and the runner user has passwordless sudo, so the edgediff workflow's codegraph builds (their npm scripts),
+  indexes and SCIP runs had no isolation and ran as effective root on the VM. They now run only in
+  `tools/ci-sandbox.sh`'s container (no capabilities, no new privileges, no docker socket, no runner environment, the
+  checkout read-only), each commit's build in its own; outputs leave it as regular files only, copied after every
+  sandbox container is removed (a timed-out step leaves its container running). Builds keep the network
+  and the edgediff index runs offline; the scored comparison keeps the network, since each repository's setup runs
+  inside it. Each job probes those limits on the runner first, and `lib/manifest-test.ts` fails if a build, index or
+  comparison runs outside the sandbox. The container's image (`docker/ci-sandbox.Dockerfile`) is the Docker
+  reproduction's toolchain (Node 22.23.2, Python 3.12.12, Go 1.27.2, rsync, pinned in `pins.env`), so CI now builds
+  and indexes in that environment rather than the runner image's.
+- **CI: the fixture watch no longer runs upstream codegraph on the runner** (#249). Its replay job built both commits
+  and replayed every fixture on them on the runner, next to the runner process, and the report job (write token) trusts
+  its results. Each build now runs in its own `tools/ci-sandbox.sh` container, and each replay runs offline in its own,
+  with only its own commit's build (read-only) and its own output directory, so one commit cannot write the other's
+  result; the results reach `watch/` only through `--stop` and `--take`. The job probes the sandbox first, and the
+  guard test in `lib/manifest-test.ts` covers it too. The guard now also fails a host line that touches a directory
+  under `RUNNER_TEMP` (in either spelling, or through a variable assigned from it) other than to make it, mount it,
+  `--take` from it, fetch the corpus into it first, or keep it in a lower-case shell variable: `git -C` in a build
+  directory runs that build's own `.git/config`, and `PATH`, `HOME`, `BASH_ENV` or `NODE_OPTIONS` pointed at a
+  sandbox's output runs what it planted. This tightens edgediff's jobs too.
+
+### Added
+- **Call-site precision beside its judged share** (`bench/tables.ts`, `lib/scores.ts`, SPEC v8.6, #257, a minor step that
+  moves no number): a new table under the call-site headline gives each subject's judged share, the share of its in-scope
+  asserted call edges the oracle could judge (unaligned edges and edges without a site line are unjudgeable; guessed and
+  out-of-scope rule skips are in neither), and the bounds of its strict precision if every unjudgeable edge disagreed or
+  agreed with the oracle. The paired call-site table gains a column with each precision difference's range under the bounds
+  and, when that range crosses zero, each subject's one-arm condition (with the other subject's at its judged rate) for turning the sign;
+  `tables.json` keeps the full sensitivity line. No resampling: every existing average, interval and paired difference is
+  byte-identical, checked against a frozen v8.5 hash and on the held-out and dev re-tables.
+- **Skipped call edges by reason** (`bench/tables.ts`, #247, no SPEC step: SPEC §7 already requires it): `tables.md` lists
+  each subject and repository's skipped call edges by reason, guessed edges by provenance apart from the other rules
+  (`no-site-line`, `corpus-exclude`, each `skip-*` rule). Before, `tables.md` showed only "skipped (guessed / other)" and the
+  per-rule counts were only in `tables.json` (`rows[].fwd.skippedBy`), so a rule that starts firing on a held-out
+  repository was hidden in a larger "other" count (#109). Reason keys are escaped for markdown and sorted by code unit.
+  The #241 section is renamed from "Unaligned call sites by reason" to "Unaligned call edges by reason", as SPEC §7 words
+  it. No number moves.
+- **Unaligned call edges by reason** (`bench/tables.ts`, SPEC v8.5, #241, a minor step that moves no number): the tables
+  split each subject and repository's unaligned call edges by the SPEC §5 reason the oracle has no answer
+  (`no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch`), every reason shown with zeros, so a
+  reason that starts firing on a held-out repository is visible (#109, #58). The split sums to the per-repo unaligned
+  column; `tables.json` carries it as `rows[].fwd.unalignedBy`. SPEC §7 now requires it.
+- **Paired differences between tools** (`bench/tables.ts`, SPEC v8.4, #223, a minor step that moves no number): the T2
+  tables now report, for each pair of subjects and each headline metric (strict precision and recall on the call-site
+  track, precision and recall on the function-pair track), the mean per-repository difference A − B over the repos
+  where both have a rate, with n. From 5 repos it carries a 95% interval that resamples the same repos for both
+  subjects, and from 3 the drop-one range (the smallest and largest difference with any one repo left out), named when
+  it reaches or crosses zero. Per-tool intervals resample different repos for each tool, so their overlap said little:
+  on the published 2026-12 dev tables codegraph's and code-graph-rag's strict-precision intervals overlap, yet every
+  drop-one difference is negative. Each pair and metric draws from a stream of its own, so every existing average and
+  interval is unchanged (pinned by a hash of every cell in `bench/tables-test.ts`). Reported only: never a ranking.
+- **Sync differential** (`graph-assay sync`, `differential/sync.ts`, #235 step 1): replays an edit sequence (a
+  seed in `differential/sync-seeds/`) through a tool's incremental update and compares the graph after each step
+  with two fresh indexes of the same tree: SAME, DRIFT, INCOMPLETE, NONDETERMINISTIC, INCONCLUSIVE or FAILED. Exit 0
+  never hides an unfinished index (codegraph's `status --json` is checked), an edge moved between two nodes with the
+  same span is a difference (`canonical()` takes `names: true`), and edits that would leave the tree, touch `.git`
+  or the tool's output dir, or pass through a link are refused. Docker isolation only. codegraph only, with ten seeds
+  (#235 step 2; `differential/sync-seeds/index.json` says what each does and names the upstream issue it was made for,
+  and `graph-assay check` fails when a seed does not load or the index and the seeds differ). On codegraph v1.6.7,
+  3 of 17 steps drift, in 3 of 10 seeds: `fx-py` (after a package `__init__.py` starts re-exporting `b`, `sync`
+  leaves the call `sub.b()` unresolved where a fresh index links it), `fx-go` step 2 (once `openT` exists and
+  returns `*os.File`, `sync` keeps the earlier guess that `f.Close()` calls `db.DB::Close`, where a fresh index
+  leaves it unresolved) and `fx-dup` (the fresh index records the unresolved type reference `TW` twice, `sync`
+  once; no edge differs). code-review-graph too (#235 step 3, `--subject code-review-graph`): an index counts as
+  finished when `status --json` says `build_incomplete` false and the run that made it reported no unfinished work
+  (files that failed to parse, `Errors: N` from a build or a warning from an update, or any line crg logs at WARNING or
+  above, such as a resolver or change discovery that failed; none is logged on the committed seeds), and its incremental signal is a line `Incremental: N files updated`. On code-review-graph 2.4.0 all 17 steps read SAME, each with
+  the incremental signal, and each a step that changes a fresh index's graph. `.graph-assay`, where adapters extract
+  a snapshot, is now refused in a seed for every subject, and `--json` records `differentialSha256`, a hash of the
+  runner and the subjects' rules, beside the adapter's. code-graph-rag too (#235 step 4, `--subject code-graph-rag`):
+  it runs with its adapter's own arguments but without `-q`, which logs errors only and so hid both its incremental
+  count and its warnings; an index counts as finished when its run's log was visible (a line at INFO), it reported no
+  unfinished work (anything at WARNING or above, files skipped as unreadable, a Python warning or traceback) and its
+  state under the kept home owes no work (no `.cgr-...pending` marker), and its incremental signal is its log line
+  `Skipped N unchanged files`. On code-graph-rag 0.7.180, the pinned version, all 17 steps read SAME, each with the
+  incremental signal, and each a step that changes a fresh index's graph. codebase-memory-mcp is skipped (#235 step 5,
+  `--subject codebase-memory-mcp` prints why and exits 3, a code of its own so a skip never reads as a clean run;
+  `--json` records the reason with the build, version and adapter hash; a build of another version is refused with
+  exit 2): on its pinned 0.12.1 a re-index
+  with its home kept rebuilds the whole store whenever any file changed (8,000 files, one changed: fresh 19.3 s,
+  update 15.4 s, a new store; the same in fast and moderate mode and in a git repository), so there is no incremental
+  update to compare. `sync-test` fails when the pin moves, so the skip is measured again rather than carried forward.
+- **Sync differential on real history** (`graph-assay sync-history`, #235 step 7a): a window of consecutive commits
+  before a dev repository's pin, replayed as a seed, so each commit's update is compared with fresh indexes of that
+  commit. Repositories are read from git objects only, never checked out; held-out repositories are refused. A seed
+  step now applies its deletions before its files and removes any directory a deletion empties, so a step can turn a
+  file into a directory of the same name (as `foo.py` to `foo/__init__.py` histories do) and every tree is exactly
+  its commit's; no committed seed step writes and deletes the same path.
+- **Longer history runs** (`graph-assay sync-history --windows W --budget MIN --log file --resume`, #235 step 7c):
+  several windows per repository, interleaved so a time budget reaches each; a JSON-lines log of finished windows,
+  synced as it goes, and a resume that runs only the windows the log does not hold, plus with `--retry` those that
+  did not finish evaluating (a log from another tool, build, version, hash, `--steps` or `--depth` is refused).
+- **Sync differential re-update and UNCHANGED** (#235 step 7b): after each step the tool updates again with nothing
+  changed; a graph that moves reads UNSTABLE (a finding). A step that changes no file the tool indexes, and leaves its
+  graph as it was, now reads UNCHANGED, which passes, instead of INCONCLUSIVE, which exited 2: on codegraph's first real-history run (50 steps),
+  all 14 inconclusive steps were commits touching only docs, a readme, `package.json` or a Makefile.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the
@@ -14,6 +120,14 @@ All notable changes to this project are recorded here. The format follows
   repeated candidates come from a cache; a step cap (default 200) bounds the run, and every step is logged to `steps.jsonl`.
 
 ### Fixed
+- **Decoy hit follow-ups** (#231, review of #229): in the maintainer Action, a decoy whose two replays of the pull
+  request's build split between a decoy hit and a lost caller counts as both a regression and a decoy hit, so
+  neither `fail-on` class lets it pass (before, the first replay alone decided); its row shows the rerun's detail. The
+  fixture and PR watches show such a split as `unstable`, with no draft. The scorer's relink detail
+  prefix is one exported constant, `DECOY_RELINKED` in `lib/fixture.ts`, read by the watches and the Action, with a
+  test that feeds the scorer's own detail to `decoyHit`. The PR watch's row for a decoy hit points at the draft review
+  below it; the Action's log line says "CHANGED by a relink", and its summary prints `fail-on` normalized (a YAML block
+  value no longer splits the line).
 - **A decoy hit is no longer reported as a broken fix** (#216): a decoy fixture (`"decoy": true`) that reads FIXED on
   the base and BROKEN, GUESSED, or CHANGED by a relink (not by a lost caller, which stays a regression) on the head
   means the change makes the wrong guess the decoy guards against.

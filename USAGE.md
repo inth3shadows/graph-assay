@@ -139,6 +139,29 @@ a job that times out still shows the replays that finished.
 same code under each mode the tool documents as equivalent (native or WASM parsing, worker counts,
 incremental sync) and reports every difference.
 
+**Check that an updated index matches a fresh one.** `graph-assay sync [--subject <tool>] <build | default> seeds`
+replays each seed in `differential/sync-seeds/` (a starting tree, then edit steps): after every step the
+tool updates its index, and the result is compared with two fresh indexes of the same tree. DRIFT means the
+update ended somewhere a fresh index does not; NONDETERMINISTIC means two fresh indexes already disagree. After each
+step the tool updates once more with nothing changed, and UNSTABLE means that moved the graph. UNCHANGED means the step
+changed no file the tool indexes (a commit to the readme, say) and the tool rightly did nothing; it passes, as SAME does.
+It runs only in the Docker sandbox (`GRAPH_ASSAY_ISOLATION=docker`), because the host edits the tree between
+steps. codegraph (the default), code-review-graph and code-graph-rag for now (#235); `differential/sync-seeds/index.json` says what each seed exercises.
+`--subject codebase-memory-mcp` is skipped (exit 3, the reason printed and kept in `--json`): its pinned 0.12.1 rebuilds
+its whole store whenever a file changed, so there is no incremental update to compare with a fresh index. A build
+that reports another version is refused (exit 2) until it is measured.
+
+**The same on a real repository's history.** `graph-assay sync-history [--subject <tool>] <build | default> <repo ... | dev> [--steps N] [--seed S]`
+fetches each dev repository of `corpus/v1.txt` with its history (into the oracle cache), picks `N` + 1 consecutive
+commits ending at or before its pin (the same `--seed`, `--steps`, `--depth` and repository always pick the same ones), and replays them as a seed: after each commit
+the tool updates its index and the result is compared with two fresh indexes of that commit's files. Held-out
+repositories are refused. Symlinks and submodules are left out of every tree, and a commit that changes no other file
+is dropped; both are counted. A path that is not valid UTF-8, or two paths that differ only in case, refuse the
+window. For a longer run, `--windows W` takes W windows from each repository, `--budget MIN` starts no window after MIN
+minutes, and `--log run.jsonl` records each finished window; after a stop, the same command with `--resume` runs only
+the windows the log does not hold (add `--retry` to run again those with a step not evaluated, after fixing what
+failed). Two runs at once share the fetched repositories and may fail on git's locks: run them one after another.
+
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of
 every input. The exact commands are in the Technical Reference under "Docker reproduction".

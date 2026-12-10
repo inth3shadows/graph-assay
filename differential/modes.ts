@@ -63,11 +63,16 @@ const count = (keys) => { const m = new Map(); for (const k of keys) m.set(k, (m
 /** The snapshot as multisets with ids replaced by what they point at. SPEC §2: a node is identified
  * by kind, file and line span (and language), never by name, since subjects encode position in names
  * (code-graph-rag's `setup@26`). Names are compared in their own `names` category, so a renamed node
- * is one `names` difference rather than every one of its edges reported as moved. */
-export function canonical(s) {
+ * is one `names` difference rather than every one of its edges reported as moved.
+ * `names: true` adds the name and qname to every node identity, so an edge moved between two nodes
+ * that share kind, file and span is a difference too. Only for two graphs from the same tool, build
+ * and tree (the sync differential), where a name cannot differ by position alone. */
+export function canonical(s, { names = false } = {}) {
   const byId = new Map(s.nodes.map((n) => [n.id, n]));
   // An edge whose endpoint is not a node is a graph defect to report, not a crash.
-  const id = (n, ref?) => (n ? JSON.stringify([n.kind, n.file, n.start, n.end, n.language ?? null]) : JSON.stringify(['<dangling>', ref ?? null]));
+  const id = (n, ref?) => (n
+    ? JSON.stringify([n.kind, n.file, n.start, n.end, n.language ?? null, ...(names ? [n.name ?? null, n.qname ?? null] : [])])
+    : JSON.stringify(['<dangling>', ref ?? null]));
   return {
     files: count(s.files.map((f) => JSON.stringify([f.path, f.language ?? null]))),
     nodes: count(s.nodes.map(id)),
