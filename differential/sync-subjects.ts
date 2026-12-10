@@ -146,37 +146,67 @@ export function cgrRun(dir: string, home: string, index: CgrIndex): Run {
   return { ...r, ok: false, output: `${r.output}\n[graph-assay] code-graph-rag exited 0 but wrote no export` };
 }
 
-// cgr logs through loguru as "<time> | <LEVEL> | <module>:<function>:<line> - <message>". Any line at WARNING or
-// above is unfinished work: a file it failed to parse or ingest, a resolver or pass that failed. None is logged on
-// any index or update of the committed seeds, so a false alarm reads INCOMPLETE, never SAME.
-const CGR_UNFINISHED = /^[^\n|]*\| (?:WARNING|ERROR|CRITICAL) +\| [^\n]*/gm;
+// cgr logs through loguru as "<time> | <LEVEL> | <module>:<function>:<line> - <message>". Unfinished work: any
+// line at WARNING or above (a file it failed to parse or ingest, a resolver or pass that failed), files it skipped
+// as unreadable (logged at INFO), and what Python or a library reports in its own form (a stdlib logging warning, a
+// `warnings` line, a traceback). None is printed on any index or update of the committed seeds, so a false alarm
+// reads INCOMPLETE, never SAME.
+const CGR_UNFINISHED = new RegExp([
+  String.raw`^[^\n|]*\| (?:WARNING|ERROR|CRITICAL) +\| [^\n]*`,
+  String.raw`^[^\n|]*\| INFO +\| \S+ - Skipped [1-9]\d* unreadable files[^\n]*`,
+  String.raw`^(?:WARNING|ERROR|CRITICAL):[^\n]*`,
+  String.raw`^[^\n]*:\d+: \w*Warning: [^\n]*`,
+  String.raw`^Traceback \(most recent call last\):`,
+].join('|'), 'gm');
 
-/** Work cgr's own state says it still owes: a marker named `.cgr-...pending...` in a checkout's state dir
- * (`$HOME/.cgr/state/<project>/`), left by a prune, a cleanup or an embeddings pass it did not finish. Nothing is
- * followed: an entry that is not a plain directory or file counts as unfinished. */
-export function cgrOwed(home: string): string[] {
-  const state = path.join(home, '.cgr', 'state');
-  if (!fs.lstatSync(state, { throwIfNoEntry: false })?.isDirectory()) return ['no code-graph-rag state under its home'];
-  const owed: string[] = [];
-  for (const p of fs.readdirSync(state, { withFileTypes: true })) {
-    if (!p.isDirectory()) { owed.push(`${p.name} in its state is not a plain directory`); continue; }
-    for (const f of fs.readdirSync(path.join(state, p.name), { withFileTypes: true }))
-      if (/^\.cgr-.*pending/.test(f.name)) owed.push(`${p.name}/${f.name}`);
-  }
-  return owed;
+/** The run's output with a line break between stdout and stderr: the adapter joins them as they are, so a stdout
+ * that does not end in one would glue the first stderr line onto its last. */
+function cgrText(r: Run): string {
+  const out = r?.output ?? '';
+  return r?.stdout && out.startsWith(r.stdout) ? `${r.stdout}\n${out.slice(r.stdout.length)}` : out;
 }
 
-/** code-graph-rag is complete when the run that made the index logged nothing at WARNING or above and its state
- * owes no work. */
+/** At most three reasons, then how many more. */
+const whyOf = (why: string[]) => (why.length > 3 ? `${why.slice(0, 3).join(', ')} (+${why.length - 3} more)` : why.join(', '));
+
+/** Work cgr's own state says it still owes: a marker named `.cgr-...pending...` in a checkout's state dir
+ * (`$HOME/.cgr/state/<project>/`), left by a prune, a cleanup or an embeddings pass it did not finish. The tool
+ * writes this HOME, so nothing in it is followed: `.cgr` and `state` must be plain directories, a project entry
+ * that is not one is unfinished, and so is anything that cannot be read. Only names are read. */
+export function cgrOwed(home: string): string[] {
+  const cgrHome = path.join(home, '.cgr');
+  const state = path.join(cgrHome, 'state');
+  try {
+    if (!fs.lstatSync(cgrHome, { throwIfNoEntry: false })?.isDirectory() || !fs.lstatSync(state, { throwIfNoEntry: false })?.isDirectory())
+      return ['no code-graph-rag state under its home'];
+    const owed: string[] = [];
+    for (const p of fs.readdirSync(state, { withFileTypes: true })) {
+      if (!p.isDirectory()) { owed.push(`${p.name} in its state is not a plain directory`); continue; }
+      for (const f of fs.readdirSync(path.join(state, p.name), { withFileTypes: true }))
+        if (/^\.cgr-.*pending/.test(f.name)) owed.push(`${p.name}/${f.name}`);
+    }
+    return owed;
+  } catch (e) {
+    return [`cannot read code-graph-rag state (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`];
+  }
+}
+
+/** code-graph-rag is complete when the run that made the index logged at INFO (so its log was visible: a silenced
+ * one would hide every warning), reported no unfinished work, and its state owes none. */
 export function cgrComplete(home: string, run: Run): Completeness {
-  const why = [...((run?.output ?? '').match(CGR_UNFINISHED) ?? []), ...cgrOwed(home)];
-  return why.length ? { ok: false, why: why.join(', ') } : { ok: true };
+  const text = cgrText(run);
+  const why = [
+    ...(/^[^\n|]*\| INFO +\| /m.test(text) ? [] : ['code-graph-rag logged nothing at INFO: its log was not visible']),
+    ...(text.match(CGR_UNFINISHED) ?? []),
+    ...cgrOwed(home),
+  ];
+  return why.length ? { ok: false, why: whyOf(why) } : { ok: true };
 }
 
 /** An update cgr ran incrementally logs "Skipped N unchanged files" (files its hash cache matched); a run from
  * nothing has no cache to match and never does. */
 export const cgrIncremental = (r: Run) =>
-  Number(/^[^\n|]*\| INFO +\| \S+ - Skipped (\d+) unchanged files$/m.exec(r.output)?.[1] ?? 0) >= 1;
+  Number(/^[^\n|]*\| INFO +\| \S+ - Skipped (\d+) unchanged files$/m.exec(cgrText(r))?.[1] ?? 0) >= 1;
 
 export function cgrSubject(build: string): SyncSubject {
   const index: CgrIndex = (dir, home, args) => cgr.index(dir, build, { home, args });

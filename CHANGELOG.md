@@ -62,10 +62,11 @@ All notable changes to this project are recorded here. The format follows
   a snapshot, is now refused in a seed for every subject, and `--json` records `differentialSha256`, a hash of the
   runner and the subjects' rules, beside the adapter's. code-graph-rag too (#235 step 4, `--subject code-graph-rag`):
   it runs with its adapter's own arguments but without `-q`, which logs errors only and so hid both its incremental
-  count and its warnings; an index counts as finished when its run logged nothing at WARNING or above and its state
-  under the kept home owes no work (no `.cgr-...pending` marker), and its incremental signal is its log line
-  `Skipped N unchanged files`. On code-graph-rag 0.5.0 all 17 steps read SAME, each with the incremental signal, and
-  each a step that changes a fresh index's graph.
+  count and its warnings; an index counts as finished when its run's log was visible (a line at INFO), it reported no
+  unfinished work (anything at WARNING or above, files skipped as unreadable, a Python warning or traceback) and its
+  state under the kept home owes no work (no `.cgr-...pending` marker), and its incremental signal is its log line
+  `Skipped N unchanged files`. On code-graph-rag 0.7.180, the pinned version, all 17 steps read SAME, each with the
+  incremental signal, and each a step that changes a fresh index's graph.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the

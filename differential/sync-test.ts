@@ -624,6 +624,53 @@ check('cgr: registered, with .graph-assay as its output dir', () => {
   assert.ok(subjects.SYNC_OUTPUT_DIRS.includes('.graph-assay'));
 });
 
+// PR 4 review round 1 (.review/feat-235-sync-cgr.md).
+const cgrRunOf = (...lines: string[]) => ({ ok: true, status: 0, output: `Updating knowledge graph for: /w\n${[cgrLine('INFO', 'Parser registry ready; grammars load on first use.'), ...lines].join('\n')}\n`, ms: 1 });
+check('K1: cgr 0.7.180 stamps its log lines with a UTC offset; both forms are read', () => {
+  const r = (msg: string) => ({ ok: true, status: 0, output: `2026-12-10 05:28:06.913 +00:00 | INFO     | codebase_rag.graph_updater:_log_process_counts:9734 - ${msg}\n`, ms: 1 });
+  assert.equal(subjects.cgrIncremental(r('Skipped 2 unchanged files')), true);
+  assert.match(subjects.cgrComplete(cgrHome(), { ...r('x'), output: r('x').output.replace('INFO    ', 'WARNING ') }).why ?? '', /WARNING/);
+});
+check('K2/A2: cgr state that cannot be read, or reached through a link, reads unfinished and never throws', () => {
+  const clean = cgrRunOf();
+  const locked = cgrHome(); const proj = path.join(locked, '.cgr', 'state', 'w__be9c518d'); fs.chmodSync(proj, 0);
+  try { assert.match(subjects.cgrComplete(locked, clean).why ?? '', /cannot read/); } finally { fs.chmodSync(proj, 0o755); }
+  const fileHome = fs.mkdtempSync(path.join(tmp, 'cgrh-')); fs.writeFileSync(path.join(fileHome, '.cgr'), '');
+  assert.match(subjects.cgrComplete(fileHome, clean).why ?? '', /no code-graph-rag state/);
+  const outside = fs.mkdtempSync(path.join(tmp, 'host-')); fs.mkdirSync(path.join(outside, 'state', 'secret-project'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'state', 'secret-project', '.cgr-x-pending'), '');
+  const linkHome = fs.mkdtempSync(path.join(tmp, 'cgrh-')); fs.symlinkSync(outside, path.join(linkHome, '.cgr'));
+  const why = subjects.cgrComplete(linkHome, clean).why ?? '';
+  assert.match(why, /no code-graph-rag state/); assert.doesNotMatch(why, /secret-project/);
+});
+check('K3: warnings in other forms, and a stderr line glued to stdout, are unfinished work', () => {
+  for (const l of ['WARNING:root:failed to load grammar', '/v/lib/python3.12/site-packages/x.py:12: UserWarning: skipped a.go', 'Traceback (most recent call last):'])
+    assert.equal(subjects.cgrComplete(cgrHome(), cgrRunOf(l)).ok, false, l);
+  const glued = { ok: true, status: 0, stdout: 'Graph exported | done', output: `Graph exported | done${cgrLine('WARNING', 'Failed to load hash cache')}\n${cgrLine('INFO', 'Parser registry ready; grammars load on first use.')}\n`, ms: 1 };
+  assert.match(subjects.cgrComplete(cgrHome(), glued).why ?? '', /Failed to load hash cache/);
+  const gluedSkip = { ...glued, output: `Graph exported | done${cgrLine('INFO', 'Skipped 2 unchanged files')}\n` };
+  assert.equal(subjects.cgrIncremental(gluedSkip), true);
+});
+check('K6: a long list of unfinished work is cut to the first three and a count', () => {
+  const r = cgrRunOf(...Array.from({ length: 10 }, (_, i) => cgrLine('ERROR', `Failed to parse or ingest /w/f${i}.py: boom`)));
+  const why = subjects.cgrComplete(cgrHome(), r).why ?? '';
+  assert.match(why, /f0\.py[\s\S]*f2\.py[\s\S]*\(\+7 more\)$/); assert.doesNotMatch(why, /f3\.py/);
+});
+check('K5: a link at the output dir itself stops the run before anything is removed', () => {
+  const dir = fs.mkdtempSync(path.join(tmp, 'cgrw-')); const outside = fs.mkdtempSync(path.join(tmp, 'host-'));
+  fs.writeFileSync(path.join(outside, 'export.json'), 'keep'); fs.symlinkSync(outside, path.join(dir, '.graph-assay'));
+  const r = subjects.cgrRun(dir, '/h', () => { throw new Error('ran the tool over a linked output dir'); });
+  assert.equal(r.ok, false); assert.equal(fs.readFileSync(path.join(outside, 'export.json'), 'utf8'), 'keep');
+});
+check('A1: a run whose log cannot be seen is not complete (a silenced log would hide every warning)', () => {
+  assert.match(subjects.cgrComplete(cgrHome(), { ok: true, status: 0, output: 'Updating knowledge graph for: /w\nGraph exported successfully\n', ms: 1 }).why ?? '', /logged nothing at INFO/);
+  assert.deepEqual(subjects.cgrComplete(cgrHome(), cgrRunOf()), { ok: true });
+});
+check('A4: files cgr skipped as unreadable are unfinished work', () => {
+  assert.match(subjects.cgrComplete(cgrHome(), cgrRunOf(cgrLine('INFO', 'Skipped 1 unreadable files (removed or not readable)'))).why ?? '', /unreadable/);
+  assert.deepEqual(subjects.cgrComplete(cgrHome(), cgrRunOf(cgrLine('INFO', 'Skipped 2 unchanged files'))), { ok: true });
+});
+
 sandbox.remove(tmp);
 console.log(`sync-test: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
