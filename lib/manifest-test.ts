@@ -434,20 +434,24 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
   assert.doesNotMatch(wf, /^\s*(?:- )?uses:/m, 'harm-routing.yml uses an action');
   // The triggers and the job around the script, pinned whole: what fires it, with which token, for which issue.
   assert.ok(wf.includes(`\non:\n  issues:\n    types: [labeled, unlabeled]\n  workflow_dispatch:\n    inputs:\n      issue:
-        description: Number of the issue to route\n        required: true\n        type: number\n\npermissions: {}\n\nconcurrency:
-  group: harm-routing-\${{ github.event.issue.number || inputs.issue }}\n  cancel-in-progress: false\n\njobs:\n  route:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')\n    runs-on: ubuntu-24.04
+        description: Number of the issue to route\n        required: true\n        type: number\n\npermissions: {}\n\njobs:\n  route:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
+    # On the job, not the workflow: a run skipped by the if (a label that is not harm:*) must not take the group's
+    # one pending slot, or it would cancel a pending routing run.
+    concurrency:\n      group: harm-routing-\${{ github.event.issue.number || inputs.issue }}\n      cancel-in-progress: false\n    runs-on: ubuntu-24.04
     timeout-minutes: 5\n    permissions:\n      issues: write\n    steps:\n      - name: Attach the issue to its class issue\n        env:
           GH_TOKEN: \${{ github.token }}\n          REPO: \${{ github.repository }}\n          ISSUE: \${{ github.event.issue.number || inputs.issue }}
         run: |\n`), 'harm-routing.yml: its triggers, token or job changed');
-  assert.equal((wf.match(/^\S/gm) ?? []).filter((c) => c !== '#').length, 5, 'harm-routing.yml: a top-level key was added');
+  // No workflow-level concurrency: a skipped run (a label that is not harm:*) would take the group's one pending slot
+  // and cancel a pending routing run.
+  assert.equal((wf.match(/^\S/gm) ?? []).filter((c) => c !== '#').length, 4, 'harm-routing.yml: a top-level key was added');
   const block = /\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/.exec(wf);
   assert.ok(block, 'harm-routing.yml has no run block');
   const script = block[1].replace(/^ {10}/gm, '');
   assert.doesNotMatch(script, /\$\{\{/, 'an expression inside the run block');
   // Every feature the script needs, joined with && so any one missing skips it (macOS /bin/bash 3.2 has no declare -A);
   // CI must run it.
-  const can = spawnSync('bash', ['-c', 'declare -A x=([a]=1) && mapfile -t y < /dev/null && e=() && echo "${e[@]}" && command -v jq'], { encoding: 'utf8' });
+  const can = spawnSync('bash', ['-c', 'set -u; declare -A x=([a]=1) && mapfile -t y < /dev/null && e=() && : "${e[@]}" && command -v jq'], { encoding: 'utf8' });
   if (can.status !== 0) {
     assert.ok(!process.env.CI, 'CI must run the harm-routing script, which needs bash 4.4 and jq');
     console.log('note  harm-routing run block not executed here: it needs bash 4.4 and jq'); return;
@@ -462,11 +466,12 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
       'if [ "$2" = -X ]; then echo "${*:3}" >> "$STUB/posts"; if [ -e "$STUB/fail" ]; then echo "HTTP 422: Validation Failed" >&2; exit 1; fi; exit 0; fi',
       'if [ "${3:-}" = --jq ]; then jq -r "$4" "$STUB/${2##*/}.json"; else cat "$STUB/${2##*/}.json"; fi', ''].join('\n'), { mode: 0o755 });
     const here = (k: number) => `https://api.github.com/repos/o/r/issues/${k}`;
-    const route = (n: number, labels: string[], parentUrl: string | null, extra: object = {}, status = 0) => {
+    const route = (n: number, labels: string[], parentUrl: string | null, extra: object = {}, status: number | 'fails' = 0) => {
       fs.writeFileSync(path.join(tmp, `${n}.json`), JSON.stringify({ id: 9000 + n, number: n, parent_issue_url: parentUrl, labels: labels.map((name) => ({ name })), ...extra }));
       fs.rmSync(path.join(tmp, 'posts'), { force: true });
       const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: String(n) } });
-      assert.equal(r.status, status, `#${n}: ${r.stdout}${r.stderr}`);
+      if (status === 'fails') assert.notEqual(r.status, 0, `#${n}: ${r.stdout}${r.stderr}`);
+      else assert.equal(r.status, status, `#${n}: ${r.stdout}${r.stderr}`);
       const posts = fs.existsSync(path.join(tmp, 'posts')) ? fs.readFileSync(path.join(tmp, 'posts'), 'utf8').trim() : '';
       return { out: r.stdout, posts };
     };
@@ -490,11 +495,14 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
       assert.ok(r.out.includes(says), `#${n}: ${r.out}`);
     }
     // An ISSUE that is not a plain number (a REST dispatch can send any string) stops before any call or annotation.
-    for (const bad of ['12\n::warning::forged', '406/..', '']) {
-      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: bad } });
+    // Under a UTF-8 locale where one exists: there a [0-9] range in bash also matches '٣' (Arabic-Indic three).
+    for (const bad of ['12\n::warning::forged', '406/..', '', '٣', '012']) {
+      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8', PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: bad } });
       assert.equal(r.status, 1, `ISSUE ${JSON.stringify(bad)}: ${r.stdout}${r.stderr}`);
       assert.ok(!/^::warning::forged/m.test(r.stdout) && r.stdout.startsWith('::error::'), `ISSUE ${JSON.stringify(bad)}: ${r.stdout}`);
     }
+    // Labels jq cannot read fail the run instead of reading as "no harm:* labels".
+    assert.ok(route(312, [], null, { labels: null }, 'fails').posts === '');
     // A refused POST fails the run with the class issue's sub-issue count, not a bare API error.
     fs.writeFileSync(path.join(tmp, '265.json'), JSON.stringify({ id: 9265, number: 265, sub_issues_summary: { total: 100 } }));
     fs.writeFileSync(path.join(tmp, 'fail'), '');

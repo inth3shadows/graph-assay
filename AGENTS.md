@@ -44,6 +44,8 @@ Read [README.md](README.md) for what graph-assay is and [TECHNICAL.md](TECHNICAL
   class, as items under a `From #<PR>` heading, never into a new issue per PR: `harm:score` #262, `harm:isolation`
   #263, `harm:robustness` #264, `harm:output` #265, `harm:code-health` #266. A finding gets its own issue only when
   it is one bug with a repro; give it its class's `harm:*` label and `.github/workflows/harm-routing.yml` makes it
-  a sub-issue of that class's issue (changing the label moves it). A new kind of check or subject is an `idea`: a sub-issue of #261.
+  a sub-issue of that class's issue (changing it to another class's label moves it). If a class issue is full
+  (GitHub caps the sub-issues of one issue), the run fails saying so: open a new issue for that class and change its
+  number here and in the workflow. A new kind of check or subject is an `idea`: a sub-issue of #261.
 - Indexing runs in a sandbox (temp HOME, telemetry off); see [SECURITY.md](SECURITY.md) before
   running anything on an untrusted repository.

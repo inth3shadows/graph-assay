@@ -17,13 +17,14 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: harm-routing-${{ github.event.issue.number || inputs.issue }}
-  cancel-in-progress: false
-
 jobs:
   route:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
+    # On the job, not the workflow: a run skipped by the if (a label that is not harm:*) must not take the group's
+    # one pending slot, or it would cancel a pending routing run.
+    concurrency:
+      group: harm-routing-${{ github.event.issue.number || inputs.issue }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -37,7 +38,8 @@ jobs:
         run: |
           set -euo pipefail
           # A REST dispatch can send any string as the number: stop before it reaches a path or an annotation.
-          if ! [[ "$ISSUE" =~ ^[1-9][0-9]*$ ]]; then echo "::error::the issue to route is not an issue number"; exit 1; fi
+          # Digits spelled out: a [0-9] range also matches other scripts' digits in some locales.
+          case "$ISSUE" in ''|0*|*[!0123456789]*) echo "::error::the issue to route is not an issue number"; exit 1 ;; esac
           # The class issues; AGENTS.md lists the same map (lib/manifest-test.ts keeps the two in step).
           declare -A parent=([harm:score]=262 [harm:isolation]=263 [harm:robustness]=264 [harm:output]=265 [harm:code-health]=266)
           gh api "repos/$REPO/issues/$ISSUE" > "$RUNNER_TEMP/issue.json"
@@ -50,7 +52,9 @@ jobs:
           for p in "${parent[@]}"; do
             if [ "$url" = "https://api.github.com/repos/$REPO/issues/$p" ]; then at=$p; fi
           done
-          mapfile -t harms < <(jq -r '.labels[].name | select(startswith("harm:"))' "$RUNNER_TEMP/issue.json")
+          # Read first, so set -e sees a jq failure (inside < <(...) it would read as no labels).
+          names=$(jq -r '.labels[].name | select(startswith("harm:"))' "$RUNNER_TEMP/issue.json")
+          harms=(); if [ -n "$names" ]; then mapfile -t harms <<< "$names"; fi
           if [ "${#harms[@]}" -ne 1 ]; then
             if [ -n "$at" ]; then echo "::warning::#$ISSUE has ${#harms[@]} harm:* labels and stays under class issue #$at; give it exactly one"; exit 0; fi
             echo "::notice::#$ISSUE has ${#harms[@]} harm:* labels (${harms[*]:-none}); it is routed only with exactly one"; exit 0
@@ -59,10 +63,11 @@ jobs:
           if [ -z "$to" ]; then echo "::warning::$label names no class issue; add it to the map here and in AGENTS.md"; exit 0; fi
           if [ "$at" = "$to" ]; then echo "#$ISSUE is already under #$to"; exit 0; fi
           if [ -n "$url" ] && [ -z "$at" ]; then echo "::notice::#$ISSUE has a parent outside the class issues ($url); not moved to #$to"; exit 0; fi
-          # Under another class issue (relabelled): moved, so it never stays under a class it no longer has.
+          # Under another class issue (relabelled to one other class): moved. With no or several harm:* labels it stays
+          # where it is, with the warning above.
           move=(); if [ -n "$at" ]; then move=(-F replace_parent=true); fi
           if ! gh api -X POST "repos/$REPO/issues/$to/sub_issues" -F "sub_issue_id=$(jq -r .id "$RUNNER_TEMP/issue.json")" "${move[@]}" > /dev/null 2> "$RUNNER_TEMP/post.err"; then
-            n=$(gh api "repos/$REPO/issues/$to" --jq .sub_issues_summary.total || echo "an unknown number of")
+            n=$(gh api "repos/$REPO/issues/$to" --jq '.sub_issues_summary.total // "an unknown number of"' || echo "an unknown number of")
             echo "::error::could not attach #$ISSUE under #$to, which has $n sub-issues: $(tr '\n' ' ' < "$RUNNER_TEMP/post.err")"; exit 1
           fi
           echo "#$ISSUE ($label) attached under #$to${at:+, moved from #$at}"
