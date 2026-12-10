@@ -43,7 +43,7 @@ import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
 import { SUBJECT_NAMES, TAG, workSuffix, parseSubjects, CANONICAL_SUBJECTS, NOISE_SUBJECTS, SITE_LINES } from '../lib/subjects/names.ts';
 import { recordedAdapterHash } from '../lib/provenance.ts';
-import { forward, forwardTiers, missing, pairs } from '../lib/scores.ts';
+import { forward, forwardTiers, missing, pairs, UNALIGNED_REASONS } from '../lib/scores.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { DIAGNOSTIC_FLOOR, MIN_STRATUM_LABELS, MIN_STRATUM_WEIGHT, noiseGate } from '../labels/score.ts';
 import { stratumCounts, type StratumCount } from '../labels/strata.ts';
@@ -427,6 +427,14 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
     const scored = f.strict[1];
     md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${x.language}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${scored + f.unaligned + f.skipped} | ${guessed} / ${f.skipped - guessed} | ${f.unaligned} | ${scored} | ${x.siteLines === false ? 'n/a' : pct(ratio(f.strict))} | ${x.miss.total} | ${x.siteLines === false ? 'n/a' : pct(ratio(x.miss.strict))} | ${x.miss.guessOnly} | ${x.miss.decl[1] ? `${x.miss.decl[0]}/${x.miss.decl[1]}` : '-'} | ${x.miss.decorators ? `${x.miss.decorators[0]}/${x.miss.decorators[1]}` : 'unknown (legacy)'} | ${x.indexSeconds ?? '-'} | ${x.peakMB ?? '-'} |`);
   }
+}
+// SPEC §7 (v8.5, #241): the per-repo unaligned call sites split by §5 reason, every row and every reason (zeros
+// shown), so a reason that starts firing on a repository is visible. The split sums to the unaligned column above.
+md.push('', '## Unaligned call sites by reason', '',
+  'SPEC §7: the unaligned call sites in the per-repo table, by the §5 reason the oracle has no answer at the site. Every row and reason is shown, zeros included; the reasons sum to the unaligned column.', '',
+  `| subject | repo | unaligned | ${UNALIGNED_REASONS.join(' | ')} |`, `|${'---|'.repeat(3 + UNALIGNED_REASONS.length)}`);
+for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
+  for (const x of rows) md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${x.fwd.unaligned} | ${UNALIGNED_REASONS.map((r) => x.fwd.unalignedBy[r]).join(' | ')} |`);
 }
 // Reported breakdown only (#109): call-site precision by the resolution tier a subject's snapshot edges record
 // (`resolvedBy`), per repo. Changes no average; a subject with no tier on any scored edge adds no row.

@@ -157,6 +157,27 @@ try {
     fabricate(work);
     assert.doesNotMatch(tables(work).md, /resolution tier/);
   });
+  check('unaligned call sites are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
+    fabricate(work);
+    const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    j.buckets = { ...j.buckets, 'no-scip-ref|calls|-|method>-': 4, 'scip-local-undefined|calls': 2, 'scip-name-mismatch|calls|-|function>function': 3 };
+    fs.writeFileSync(f, JSON.stringify(j));
+    const { json, md } = tables(work);
+    assert.deepEqual(json.subjects.codegraph.rows.find((x) => x.repo === repos[0]).fwd.unalignedBy,
+      { 'no-scip-ref': 4, 'outside-scip': 0, 'scip-local-undefined': 2, 'scip-name-mismatch': 3 });
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(md, /## Unaligned call sites by reason/);
+    assert.match(md, /\| subject \| repo \| unaligned \| no-scip-ref \| outside-scip \| scip-local-undefined \| scip-name-mismatch \|/);
+    assert.match(md, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| 9 \\| 4 \\| 0 \\| 2 \\| 3 \\|$`, 'm'));
+    assert.match(md, new RegExp(`^\\| code-graph-rag \\| ${esc(repos[0])} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
+    const block = md.split('## Unaligned call sites by reason')[1].split('\n## ')[0];
+    const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag) \|/.test(l));
+    assert.equal(lines.length, json.subjects.codegraph.rows.length + json.subjects['code-graph-rag'].rows.length);
+    for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
+    // The per-repo table's unaligned column is the same number.
+    const perRepo = md.split('## Per repo, with the coverage waterfall')[1].split('\n## ')[0];
+    assert.match(perRepo, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| [^|]+ \\| 19 \\| 0 / 0 \\| 9 \\| 10 \\|`, 'm'));
+  });
   check('every subject with work dirs is tabled; --subjects narrows the set', () => {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-code-review-graph'] });
     const all = tables(work);
@@ -625,6 +646,26 @@ try {
     assert.match(md, row('go', 'codebase-memory-mcp', '1: mux', 'n/a: records no site lines (SPEC §3)', 'n/a'));
     // the JSON writes n/a as null, never 0
     assert.match(JSON.stringify(json.perLanguage.callSite.go.subjects['codebase-memory-mcp']), /^\{"precision":null,"recall":null,/);
+  });
+  check('the unaligned-by-reason rows carry the per-repo labels: failed, diagnostic, and no site lines (#244 review N1, N2, G1)', () => {
+    fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp`, sites: true });
+    const { json, md } = tables(work, ['--noise', noise]);
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const block = md.split('## Unaligned call sites by reason')[1].split('\n## ')[0];
+    const perRepo = md.split('## Per repo, with the coverage waterfall')[1].split('\n## ')[0];
+    // N2: a failed row has the per-repo table's label.
+    const failed = `${repos[0]} (FAILED: scored as misses)`;
+    assert.match(perRepo, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(failed)} \\|`, 'm'));
+    assert.match(block, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(failed)} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
+    // N1: a repo in a diagnostic language is marked, as in the tier table.
+    const go = json.subjects.codegraph.rows.find((x) => x.language === 'go').repo;
+    assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(go)} \\(diagnostic\\) \\|`, 'm'));
+    assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(repos.find((r) => r !== go))} \\|`, 'm'));
+    // G1: every row of every subject is listed, codebase-memory-mcp (no site lines) included, and sums.
+    const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag|codebase-memory-mcp) \|/.test(l));
+    assert.equal(lines.length, Object.values<any>(json.subjects).reduce((a, v) => a + v.rows.length, 0));
+    assert.equal(lines.filter((l) => l.startsWith('| codebase-memory-mcp |')).length, repos.length);
+    for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
   });
   check('per language, a diagnostic language is left out on both tracks with its reason (SPEC §9, #151)', () => {
     fabricate(work, { sites: true });
