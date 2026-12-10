@@ -7,7 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, planWindows, plainFiles, readLog, takeLogged, type Repo } from './sync-history.ts';
+import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, planLanes, planWindows, plainFiles, readLog, takeLogged, type Repo } from './sync-history.ts';
 import { loadSeed, materialize, treeKey } from './sync.ts';
 import { SYNC_OUTPUT_DIRS } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -24,6 +24,8 @@ const git = (dir: string, ...a: string[]) => {
   if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
+const exportForward = (git: string, repo: string, pin: string, commits: string[], out: string) =>
+  exportWindow(git, planLanes({ repo, commits }, ['forward'], '1')[0], pin, out);
 const write = (dir: string, rel: string, s: string, mode = 0o644) => { const t = path.join(dir, rel); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, s); fs.chmodSync(t, mode); };
 
 // c1: a.py, b/c.py, run.sh (exec), link -> a.py; c2: a.py changed, b/c.py deleted, d.py added;
@@ -64,7 +66,7 @@ check('window: the same seed and name give the same window, inside the history, 
 check('export: each kept step rebuilds exactly its commit\'s plain files, modes included; links left out and counted', () => {
   const cs = firstParents(bare, pin, 10);
   const out = path.join(tmp, 'export'); fs.mkdirSync(out);
-  const w = exportWindow(bare, 'toy', pin, cs, out);
+  const w = exportForward(bare, 'toy', pin, cs, out);
   assert.deepEqual(w.commits, [cs[0], cs[1], cs[3]]); assert.deepEqual(w.dropped, [cs[2]]); assert.deepEqual(w.leftOut, ['link']);
   const seed = loadSeed(w.seedDir, SYNC_OUTPUT_DIRS);
   assert.equal(seed.steps.length, 2); assert.deepEqual(seed.steps[0].deletes, ['b/c.py']);
@@ -93,12 +95,12 @@ check('export: a path the seed format cannot hold refuses the window', () => {
   const out = path.join(tmp, 'export2'); fs.mkdirSync(out);
   const head = git(r2, 'rev-parse', 'HEAD');
   const b2 = fetchHistory({ name: 'toy2', url: `file://${r2}`, sha: head, split: 'dev' }, 10, path.join(tmp, 'bare2'));
-  assert.throws(() => exportWindow(b2, 'toy2', head, firstParents(b2, head, 10), out), /commit [0-9a-f]{7}: inside the tool's output dir \.codegraph/);
+  assert.throws(() => exportForward(b2, 'toy2', head, firstParents(b2, head, 10), out), /commit [0-9a-f]{7}: inside the tool's output dir \.codegraph/);
 });
 check('export: a window whose later commits change no plain file is refused', () => {
   const cs = firstParents(bare, pin, 10);
   const out = path.join(tmp, 'export3'); fs.mkdirSync(out);
-  assert.throws(() => exportWindow(bare, 'toy', pin, [cs[1], cs[2]], out), /no commit after the first changes a plain file/);
+  assert.throws(() => exportForward(bare, 'toy', pin, [cs[1], cs[2]], out), /no commit after the first changes a plain file/);
 });
 check('CLI: held-out and unknown repositories and bad counts are usage errors (exit 2), before any fetch', () => {
   const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync-history.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
@@ -131,7 +133,7 @@ const history = (commits: Record<string, string | null>[]) => {
  * and no directory the commit does not have. */
 const roundTrip = (h: ReturnType<typeof history>) => {
   const out = path.join(tmp, `x${nrepo}`); fs.mkdirSync(out);
-  const w = exportWindow(h.bare, `r${nrepo}`, h.head, h.commits, out);
+  const w = exportForward(h.bare, `r${nrepo}`, h.head, h.commits, out);
   const seed = loadSeed(w.seedDir, SYNC_OUTPUT_DIRS);
   const gh = path.join(tmp, `gh${nrepo}`); fs.mkdirSync(gh);
   w.commits.forEach((c, k) => {
@@ -175,7 +177,7 @@ const plumbed = (trees: [Buffer | string, string][][]) => {
   const head = git(dir, 'rev-parse', 'HEAD');
   const b = fetchHistory({ name: `p${nrepo}`, url: `file://${dir}`, sha: head, split: 'dev' }, 50, path.join(tmp, `bare${nrepo}`));
   const out = path.join(tmp, `x${nrepo}`); fs.mkdirSync(out);
-  return () => exportWindow(b, `p${nrepo}`, head, firstParents(b, head, 50), out);
+  return () => exportForward(b, `p${nrepo}`, head, firstParents(b, head, 50), out);
 };
 check('H3: a path that is not valid UTF-8 refuses the window', () => {
   const bad = (b: number) => Buffer.concat([Buffer.from([b]), Buffer.from('.py')]);
@@ -199,7 +201,7 @@ check('V10: a tree that names one path twice refuses the window', () => {
   git(dir, 'update-ref', 'refs/heads/main', c2);
   const b = fetchHistory({ name: 'dup', url: `file://${dir}`, sha: c2, split: 'dev' }, 50, path.join(tmp, `bare${nrepo}`));
   const out = path.join(tmp, `x${nrepo}`); fs.mkdirSync(out);
-  assert.throws(() => exportWindow(b, 'dup', c2, firstParents(b, c2, 50), out), /names a twice/);
+  assert.throws(() => exportForward(b, 'dup', c2, firstParents(b, c2, 50), out), /names a twice/);
 });
 check('V1: a root file or directory that folds to DELETE refuses the window', () => {
   for (const rel of ['delete', 'Delete', 'DELETE/x.py', 'delete/y.py']) assert.match(historyPathRefusal(rel, SYNC_OUTPUT_DIRS) ?? '', /DELETE/, rel);
@@ -211,7 +213,7 @@ check('V3: an export never reuses a seed directory that exists', () => {
   // an export that failed after writing s0/ leaves it behind; the next export must not merge into it
   fs.mkdirSync(path.join(out, `v3@${h.commits[0].slice(0, 7)}+1`, 's0'), { recursive: true });
   fs.writeFileSync(path.join(out, `v3@${h.commits[0].slice(0, 7)}+1`, 's0', 'stale.py'), 'x');
-  assert.throws(() => exportWindow(h.bare, 'v3', h.head, h.commits, out), /EEXIST/);
+  assert.throws(() => exportForward(h.bare, 'v3', h.head, h.commits, out), /EEXIST/);
 });
 check('H5: a process that ran host git leaves no empty HOME behind', () => {
   const own = fs.mkdtempSync(path.join(tmp, 'tmpdir-'));
@@ -253,27 +255,28 @@ check('7c W3: a history too short for distinct windows gives fewer, never a repe
   assert.ok(plan.length >= 1 && plan.length <= 2, `${plan.length} windows`);
   assert.equal(new Set(plan.map((w) => w.commits[0])).size, plan.length);
 });
+const forward = (repo: string, start: string) => planLanes({ repo, commits: [start] }, ['forward'], '1')[0];
 const ident = { subject: 'codegraph', build: '/b/codegraph.js', version: '1.6.7', adapterSha256: 'a', differentialSha256: 'd', steps: 5, depth: 200 };
 check('7c L1: the log is one JSON line per finished window, read back by name', () => {
   const f = path.join(tmp, 'l1.jsonl');
-  appendLog(f, ident, { name: 'r@c000000+5', repo: 'r', commits: ['x'], dropped: [], leftOut: [] }, { seed: 'r@c000000+5', steps: [{ step: 1, verdict: 'SAME' }] });
-  appendLog(f, ident, { name: 'r@c010000+5', repo: 'r', commits: ['y'], dropped: [], leftOut: [] }, { seed: 'r@c010000+5', steps: [{ step: 1, verdict: 'DRIFT' }] });
+  appendLog(f, ident, { ...forward('r', 'x'), name: 'r@c000000+5', commits: ['x'], dropped: [], leftOut: [] }, { seed: 'r@c000000+5', steps: [{ step: 1, verdict: 'SAME' }] });
+  appendLog(f, ident, { ...forward('r', 'y'), name: 'r@c010000+5', commits: ['y'], dropped: [], leftOut: [] }, { seed: 'r@c010000+5', steps: [{ step: 1, verdict: 'DRIFT' }] });
   assert.equal(fs.readFileSync(f, 'utf8').trim().split('\n').length, 2);
   const got = readLog(f, ident);
   assert.deepEqual([...got.values()].map((v) => v.window.name), ['r@c000000+5', 'r@c010000+5']);
-  assert.equal(takeLogged(got, { repo: 'r', commits: ['y'] }, undefined)?.result.steps[0].verdict, 'DRIFT');
+  assert.equal(takeLogged(got, forward('r', 'y'), undefined)?.result.steps[0].verdict, 'DRIFT');
   assert.equal(readLog(path.join(tmp, 'none.jsonl'), ident).size, 0, 'no log yet: nothing done');
 });
 check('7c L2: a log from another run (subject, version, hashes, steps or depth) is refused', () => {
   const f = path.join(tmp, 'l2.jsonl');
-  appendLog(f, ident, { name: 'w', repo: 'r', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] });
+  appendLog(f, ident, { ...forward('r', 'x'), name: 'w', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] });
   for (const k of Object.keys(ident)) assert.throws(() => readLog(f, { ...ident, [k]: k === 'steps' || k === 'depth' ? 7 : 'other' }), new RegExp(`another run.*${k}`), k);
   assert.throws(() => readLog(f, { ...ident, version: null }), /no version/, 'a build with no version cannot be tied to a log');
-  assert.throws(() => appendLog(path.join(tmp, 'l2b.jsonl'), { ...ident, version: null }, { name: 'w', repo: 'r', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] }), /no version/);
+  assert.throws(() => appendLog(path.join(tmp, 'l2b.jsonl'), { ...ident, version: null }, { ...forward('r', 'x'), name: 'w', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] }), /no version/);
 });
 check('7c L3: a torn last line (a crash mid-write) is dropped, so that window runs again; a torn line before it is refused', () => {
   const f = path.join(tmp, 'l3.jsonl');
-  appendLog(f, ident, { name: 'w1', repo: 'r', commits: ['c1'], dropped: [], leftOut: [] }, { seed: 'w1', steps: [] });
+  appendLog(f, ident, { ...forward('r', 'c1'), name: 'w1', commits: ['c1'], dropped: [], leftOut: [] }, { seed: 'w1', steps: [] });
   fs.appendFileSync(f, '{"name":"w2","res');
   assert.deepEqual([...readLog(f, ident).values()].map((v) => v.window.name), ['w1']);
   fs.appendFileSync(f, '\n{"name":"w3"}\n');
@@ -290,7 +293,7 @@ check('7c C1: the CLI refuses --resume without --log, a log that exists without 
 });
 
 // Review round 1 (7c), named by ledger id (.review/feat-235-sync-budget.md).
-const lw = (name: string, start = 'c000', repo = 'r') => ({ name, repo, pin: 'p', commits: [start], dropped: [], leftOut: [] });
+const lw = (name: string, start = 'c000', repo = 'r') => ({ ...forward(repo, start), name, pin: 'p', commits: [start], dropped: [], leftOut: [] });
 check('7c review B1: an append after a torn last line starts on a fresh line, so the log stays readable', () => {
   const f = path.join(tmp, 'b1.jsonl');
   appendLog(f, ident, lw('w1', 'c001'), { seed: 'w1', steps: [{ step: 1, verdict: 'SAME' }] });
@@ -321,11 +324,11 @@ check('7c review B6/S3: a logged window is found by repository and full start, a
   appendLog(f, ident, lw('r@c000aaa+0', 'c000aaaa1'), { seed: 'r@c000aaa+0', steps: [{ step: 1, verdict: 'SAME' }] });
   appendLog(f, ident, lw('r@c000aaa+0', 'c000aaaa2'), { seed: 'r@c000aaa+0', steps: [{ step: 1, verdict: 'DRIFT' }] });
   const done = readLog(f, ident);
-  assert.equal(takeLogged(done, { repo: 'r', commits: ['c000aaaa1'] }, 'p')?.result.steps[0].verdict, 'SAME');
-  assert.equal(takeLogged(done, { repo: 'r', commits: ['c000aaaa2'] }, 'p')?.result.steps[0].verdict, 'DRIFT');
-  assert.equal(takeLogged(done, { repo: 'r', commits: ['c111'] }, 'p'), null, 'not logged');
-  assert.equal(takeLogged(done, { repo: 'other', commits: ['c000aaaa1'] }, 'p'), null, 'another repository: not logged');
-  assert.throws(() => takeLogged(done, { repo: 'r', commits: ['c000aaaa1'] }, 'q'), /another history/);
+  assert.equal(takeLogged(done, forward('r', 'c000aaaa1'), 'p')?.result.steps[0].verdict, 'SAME');
+  assert.equal(takeLogged(done, forward('r', 'c000aaaa2'), 'p')?.result.steps[0].verdict, 'DRIFT');
+  assert.equal(takeLogged(done, forward('r', 'c111'), 'p'), null, 'not logged');
+  assert.equal(takeLogged(done, forward('other', 'c000aaaa1'), 'p'), null, 'another repository: not logged');
+  assert.throws(() => takeLogged(done, forward('r', 'c000aaaa1'), 'q'), /another history/);
 });
 check('7c review B9: a logged step with no known verdict is refused', () => {
   const f = path.join(tmp, 'b9.jsonl');
@@ -359,6 +362,105 @@ check('7c review S7: a window whose start is taken goes to another hashed start,
 check('7c review S7: the first W windows stay the same when --windows grows', () => {
   const r = [{ name: 'r', commits: hist(30) }];
   assert.deepEqual(planWindows(r, 20, 5, '3').slice(0, 8), planWindows(r, 8, 5, '3'));
+});
+
+check('history lanes keep the same window and name, with reproducible jumps', () => {
+  const commits = hist(10); const repo = 'r';
+  const [forward, reverse, jumps] = planLanes({ repo, commits }, ['forward', 'reverse', 'jumps'], '1');
+  assert.deepEqual(forward.order, commits);
+  assert.deepEqual(reverse.order, [...commits].reverse());
+  assert.deepEqual([forward.name, reverse.name, jumps.name], ['r@c000+9', 'r@c000+9.reverse', 'r@c000+9.jumps']);
+  assert.deepEqual([forward.start, reverse.start, jumps.start], Array(3).fill(commits[0]));
+  assert.deepEqual([...jumps.order].sort(), commits);
+  assert.deepEqual(planLanes({ repo, commits }, ['jumps'], '1'), [jumps]);
+  for (const [otherRepo, otherCommits, otherSeed] of [['s', commits, '1'], [repo, ['other', ...commits.slice(1)], '1'], [repo, commits, '2']] as const) {
+    const [other] = planLanes({ repo: otherRepo, commits: [...otherCommits] }, ['jumps'], otherSeed);
+    assert.notDeepEqual(other.order.map((c) => otherCommits.indexOf(c)), jumps.order.map((c) => commits.indexOf(c)));
+  }
+  for (let i = 0; i < 12; i++) {
+    const [short] = planLanes({ repo, commits: commits.slice(0, 3) }, ['jumps'], String(i));
+    assert.ok(short.order.some((c, j, order) => j > 0 && Math.abs(commits.indexOf(c) - commits.indexOf(order[j - 1])) > 1));
+  }
+});
+check('each lane replays the requested trees, including files restored and modes reverted', () => {
+  const commits = firstParents(bare, pin, 10);
+  const out = fs.mkdtempSync(path.join(tmp, 'lanes-'));
+  const gh = fs.mkdtempSync(path.join(tmp, 'git-home-'));
+  const plans = planLanes({ repo: 'toy', commits }, ['forward', 'reverse', 'jumps'], '1');
+  const keys = new Map<string, string>();
+  for (const p of plans) {
+    const w = exportWindow(bare, p, pin, out);
+    assert.equal(w.name, p.name);
+    assert.equal(w.lane, p.lane);
+    assert.equal(w.start, commits[0]);
+    assert.equal(w.commits.length + w.dropped.length, commits.length);
+    assert.equal(w.dropped.length, p.lane === 'jumps' && Math.abs(p.order.indexOf(commits[1]) - p.order.indexOf(commits[2])) !== 1 ? 0 : 1);
+    const seed = loadSeed(w.seedDir, SYNC_OUTPUT_DIRS);
+    w.commits.forEach((c, k) => {
+      const dir = path.join(out, `${w.lane}-${k}`);
+      materialize(seed, k, dir, gh);
+      const key = treeKey(dir);
+      const files = plainFiles(bare, c).files;
+      // The two link-only variants are the same tree and may both be visited in a nonconsecutive order.
+      const expected = JSON.stringify([...files]);
+      if (keys.has(expected)) assert.equal(key, keys.get(expected), `${w.lane} step ${k}`);
+      else keys.set(expected, key);
+    });
+  }
+});
+check('resume retrieves only the matching lane and exact jump order', () => {
+  const f = path.join(tmp, 'lanes.jsonl');
+  const planned = { repo: 'r', commits: hist(8) };
+  const plans = planLanes(planned, ['forward', 'reverse', 'jumps'], '1');
+  for (const p of plans) {
+    appendLog(f, ident, { ...p, pin: 'p', commits: p.order, dropped: [], leftOut: [] },
+      { seed: p.name, steps: [{ step: 1, verdict: p.lane === 'reverse' ? 'FAILED' : 'SAME' }] });
+  }
+  const done = readLog(f, ident);
+  assert.equal(done.size, 3);
+  for (const p of plans) assert.equal(takeLogged(done, p, 'p')?.window.lane, p.lane);
+  const [otherJump] = planLanes(planned, ['jumps'], '2');
+  assert.notDeepEqual(otherJump.order, plans[2].order);
+  assert.equal(takeLogged(done, otherJump, 'p'), null);
+  assert.equal(takeLogged(readLog(f, ident, true), plans[1], 'p'), null);
+  assert.ok(takeLogged(readLog(f, ident, true), plans[2], 'p'));
+
+  const short = planLanes({ repo: 'r', commits: hist(2) }, ['forward', 'reverse', 'jumps'], '1');
+  const shortFile = path.join(tmp, 'short-lanes.jsonl');
+  for (const p of short) appendLog(shortFile, ident, { ...p, pin: 'p', commits: p.order, dropped: [], leftOut: [] }, { seed: p.name, steps: [] });
+  assert.equal(readLog(shortFile, ident).size, 3, 'two-commit lanes keep separate entries even when they replay the same order');
+});
+check('distinct jump orders in one log retain separate completed results and retries', () => {
+  const f = path.join(tmp, 'jump-orders.jsonl');
+  const window = { repo: 'r', commits: hist(8) };
+  const [a] = planLanes(window, ['jumps'], '1');
+  const [b] = planLanes(window, ['jumps'], '2');
+  assert.notDeepEqual(a.order, b.order);
+  appendLog(f, ident, { ...a, pin: 'p', commits: a.order, dropped: [], leftOut: [] }, { seed: a.name, steps: [{ step: 1, verdict: 'SAME' }] });
+  appendLog(f, ident, { ...b, pin: 'p', commits: b.order, dropped: [], leftOut: [] }, { seed: b.name, steps: [{ step: 1, verdict: 'FAILED' }] });
+  assert.equal(takeLogged(readLog(f, ident), a, 'p')?.result.steps[0].verdict, 'SAME');
+  assert.equal(takeLogged(readLog(f, ident), b, 'p')?.result.steps[0].verdict, 'FAILED');
+  const retry = readLog(f, ident, true);
+  assert.equal(takeLogged(retry, a, 'p')?.result.steps[0].verdict, 'SAME');
+  assert.equal(takeLogged(retry, b, 'p'), null);
+});
+check('every planned jump spans multiple commits when the window has at least four', () => {
+  for (const n of [4, 5, 6, 10]) {
+    const commits = hist(n);
+    for (let i = 0; i < 12; i++) {
+      const [jump] = planLanes({ repo: 'r', commits }, ['jumps'], String(i));
+      assert.deepEqual([...jump.order].sort(), commits);
+      const positions = jump.order.map((c) => commits.indexOf(c));
+      assert.ok(positions.slice(1).every((p, j) => Math.abs(p - positions[j]) > 1), `${n} commits, seed ${i}: ${positions}`);
+    }
+  }
+});
+check('the CLI refuses an empty, unknown or repeated lane before loading a build', () => {
+  for (const value of ['', 'sideways', 'forward,', 'forward,forward']) {
+    const r = spawnSync(process.execPath, [new URL('./sync-history.ts', import.meta.url).pathname, 'default', 'dev', '--lanes', value], { encoding: 'utf8' });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--lanes expects/);
+  }
 });
 
 sandbox.remove(tmp);
