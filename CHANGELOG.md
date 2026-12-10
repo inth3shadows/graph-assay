@@ -20,9 +20,13 @@ All notable changes to this project are recorded here. The format follows
   and indexes in that environment rather than the runner image's.
 - **CI: the fixture watch no longer runs upstream codegraph on the runner** (#249). Its replay job built both commits
   and replayed every fixture on them on the runner, next to the runner process, and the report job (write token) trusts
-  its results. Each build now runs in its own `tools/ci-sandbox.sh` container and each replay offline with the builds
-  read-only; the results reach `watch/` only through `--stop` and `--take`. The job probes the sandbox first, and the
-  guard test in `lib/manifest-test.ts` covers it too.
+  its results. Each build now runs in its own `tools/ci-sandbox.sh` container, and each replay runs offline in its own,
+  with only its own commit's build (read-only) and its own output directory, so one commit cannot write the other's
+  result; the results reach `watch/` only through `--stop` and `--take`. The job probes the sandbox first, and the
+  guard test in `lib/manifest-test.ts` covers it too. The guard now also fails a host line that touches a directory
+  under `RUNNER_TEMP` (in either spelling, or through a variable or env entry assigned from it) other than to make it,
+  mount it, `--take` from it or fetch the corpus into it first: `git -C` in a build directory runs that build's own
+  `.git/config`. This tightens edgediff's jobs too.
 
 ### Added
 - **Unaligned call sites by reason** (`bench/tables.ts`, SPEC v8.5, #241, a minor step that moves no number): the tables
