@@ -73,6 +73,20 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   refuses symbolic links. Compilation itself runs in the sandbox.
 - **Corpus setup.** Dependencies install with `npm ci --ignore-scripts` / `npm install --ignore-scripts`,
   so package install scripts do not run.
+- **CI on GitHub's runners** (`.github/workflows/edgediff.yml`, `pr-watch.yml`). There bwrap and `unshare -rn`
+  are blocked (Ubuntu 24.04's AppArmor policy) and the runner user has passwordless sudo, so code run on
+  the host would be root on the VM, able to read the job's tokens from the runner process. Both workflows
+  run the code under test (a codegraph commit's npm scripts and build, every index, and the scored
+  comparison) only in a container with no capabilities, no new privileges, no docker socket, no runner
+  environment, the checkout read-only and only its own directories mounted (`tools/ci-sandbox.sh` in
+  edgediff, #199; pr-watch's `sandbox` step). Each codegraph commit builds in its own container and sees
+  only its own build directory. A container's output reaches the runner only as regular files under
+  50 MB (no symlinks), copied after it exits. Builds have the network (`npm ci`), and the edgediff job
+  indexes offline. The scored comparison keeps the network, because each repository's setup
+  (`npm ci --ignore-scripts`, `go mod download`) runs inside it, so its indexers can reach the network
+  too, from a container that holds no credentials. Each job first checks those limits on the runner
+  itself (`tools/ci-sandbox.sh --probe`), and `lib/manifest-test.ts` fails if a build, index or
+  comparison runs outside the sandbox.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model
   providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine.
   A prompt injection in a corpus file could steer a labeller to read other local files, so where

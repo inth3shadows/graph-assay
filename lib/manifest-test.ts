@@ -117,6 +117,61 @@ for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow ru
     .filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `${name}.yml's path filter leaves out: ${missing.join(', ')}`);
 });
+check('the edgediff workflow runs the code under test only in the CI sandbox, and probes it first (#199)', () => {
+  // On GitHub's runners bwrap and unshare are blocked and the runner user has passwordless sudo: a commit's build or index
+  // run on the host is root on the VM. Every build, index and scored comparison goes through tools/ci-sandbox.sh.
+  const wf = fs.readFileSync(path.join(qa, '.github/workflows/edgediff.yml'), 'utf8');
+  const jobs = Object.fromEntries(wf.slice(wf.indexOf('\njobs:\n')).split(/\n(?= {2}[a-z][\w-]*:\n)/).slice(1).map((j) => [j.trim().split(':')[0], j]));
+  const UNDER_TEST = /tools\/build-codegraph\.sh|differential\/builds\.ts(?! --fetch)|differential\/scored-builds\.ts/;
+  for (const name of ['edgediff', 'scored']) {
+    const job = jobs[name];
+    assert.ok(job, `no ${name} job`);
+    // one logical line per shell command: backslash continuations joined
+    const lines = job.replace(/\s*\\\n\s*/g, ' ').split('\n').filter((l) => !/^\s*#/.test(l));
+    const runs = lines.filter((l) => UNDER_TEST.test(l));
+    assert.ok(runs.length >= 2, `${name}: expected a build and a comparison, found ${runs.length}`);
+    for (const l of runs) {
+      const at = l.indexOf('tools/ci-sandbox.sh');
+      assert.ok(at >= 0 && l.indexOf(" -- '", at) >= 0 && l.indexOf(" -- '", at) < l.search(UNDER_TEST), `${name}: runs code under test outside the sandbox: ${l.trim()}`);
+    }
+    const probe = lines.findIndex((l) => /tools\/ci-sandbox\.sh --probe\b/.test(l));
+    assert.ok(probe >= 0 && probe < lines.findIndex((l) => UNDER_TEST.test(l)), `${name}: no sandbox probe before the first build`);
+    // only files taken out of a sandbox's directory are uploaded, never the directory itself
+    assert.doesNotMatch(job.slice(job.indexOf('actions/upload-artifact')), /RUNNER_TEMP|\/out\b/, `${name}: uploads a sandbox directory`);
+  }
+  const sh = fs.readFileSync(path.join(qa, 'tools/ci-sandbox.sh'), 'utf8');
+  const run = sh.slice(sh.indexOf('exec docker run'));
+  for (const flag of ['--cap-drop ALL', '--security-opt no-new-privileges', '--user "$(id -u):$(id -g)"', '-v "$PWD:/ga:ro"', 'GRAPH_ASSAY_ISOLATION=none'])
+    assert.ok(run.includes(flag), `ci-sandbox.sh's docker run lacks ${flag}`);
+  assert.doesNotMatch(run, /--privileged|docker\.sock|--network[ =]host|--pid[ =]host|--ipc[ =]host|--cap-add|seccomp[=:]unconfined/, 'ci-sandbox.sh loosens the container');
+});
+check('ci-sandbox.sh --take copies regular files only, and the sandbox refuses host system paths (#199)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-take-'));
+  const sh = path.join(qa, 'tools/ci-sandbox.sh');
+  try {
+    const src = path.join(tmp, 'out');
+    fs.mkdirSync(path.join(src, 'd'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'a.md'), 'a');
+    fs.writeFileSync(path.join(src, 'd', 'b.json'), 'b');
+    fs.symlinkSync('/etc/passwd', path.join(src, 'link'));
+    fs.symlinkSync('/etc', path.join(src, 'd', 'etc'));
+    let r = spawnSync(sh, ['--take', src, path.join(tmp, 'taken')], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const got = spawnSync('find', ['.', '-mindepth', '1'], { cwd: path.join(tmp, 'taken'), encoding: 'utf8' }).stdout.trim().split('\n').sort();
+    assert.deepEqual(got, ['./a.md', './d', './d/b.json']);
+    for (const p of ['taken/a.md', 'taken/d/b.json']) assert.ok(!fs.lstatSync(path.join(tmp, p)).isSymbolicLink(), p);
+    r = spawnSync(sh, ['--take', path.join(src, 'link'), path.join(tmp, 'one')], { encoding: 'utf8' });
+    assert.equal(r.status, 1); assert.ok(!fs.existsSync(path.join(tmp, 'one')), 'a symlink was taken');
+    fs.symlinkSync(src, path.join(tmp, 'dirlink'));
+    r = spawnSync(sh, ['--take', path.join(tmp, 'dirlink'), path.join(tmp, 'two')], { encoding: 'utf8' });
+    assert.equal(r.status, 1); assert.ok(!fs.existsSync(path.join(tmp, 'two')), 'a symlinked directory was taken');
+    // refused before docker runs, so this needs no docker
+    for (const m of ['/:/x', '/etc:/x', '/run:/x', `${os.homedir()}:/x`, 'rel:/x']) {
+      r = spawnSync(sh, ['--rw', m, '--', 'true'], { encoding: 'utf8', cwd: tmp });
+      assert.equal(r.status, 2, `${m}: ${r.stderr}`);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 check('the walk reads every import form, takes the nearest package.json, and refuses a dangling import', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-closure-'));
   try {

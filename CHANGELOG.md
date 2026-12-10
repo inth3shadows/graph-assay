@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **CI: the code under test no longer runs on the runner** (#199). On GitHub's runners bwrap and `unshare -rn` are
+  blocked and the runner user has passwordless sudo, so the edgediff workflow's codegraph builds (their npm scripts),
+  indexes and SCIP runs had no isolation and ran as effective root on the VM. They now run only in
+  `tools/ci-sandbox.sh`'s container (no capabilities, no new privileges, no docker socket, no runner environment, the
+  checkout read-only), each commit's build in its own; outputs leave it as regular files only. Builds keep the network
+  and the edgediff index runs offline; the scored comparison keeps the network, since each repository's setup runs
+  inside it. Each job probes those limits on the runner first, and `lib/manifest-test.ts` fails if a build, index or
+  comparison runs outside the sandbox. The container's image (`docker/ci-sandbox.Dockerfile`) is the Docker
+  reproduction's toolchain (Node 22.23.2, Python 3.12.12, Go 1.27.2, rsync, pinned in `pins.env`), so CI now builds
+  and indexes in that environment rather than the runner image's.
+
 ### Added
 - **Paired differences between tools** (`bench/tables.ts`, SPEC v8.4, #223, a minor step that moves no number): the T2
   tables now report, for each pair of subjects and each headline metric (strict precision and recall on the call-site
