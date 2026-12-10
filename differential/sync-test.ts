@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
-import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
+import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphSubject, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import * as sync from './sync.ts';
 
@@ -402,7 +402,7 @@ check('S3: index.json says fx-ts reads SAME where its upstream issue is fixed', 
 });
 check('S4: codegraph\'s output dir is one constant, used by the subject and by the seed check', () => {
   assert.equal(CODEGRAPH_OUTPUT_DIR, '.codegraph');
-  assert.match(fs.readFileSync(new URL('./sync-subjects.ts', import.meta.url), 'utf8'), /outputDir: CODEGRAPH_OUTPUT_DIR/);
+  assert.equal(codegraphSubject('/no/such/codegraph.js').outputDir, CODEGRAPH_OUTPUT_DIR);
 });
 check('S5: only a leading seed name is dropped from a load problem', () => {
   const root = fs.mkdtempSync(path.join(tmp, 'prefix-'));
@@ -436,6 +436,36 @@ check('S8: upstream must be a real GitHub owner/repo#N', () => {
 check('S9: no index entry claims a graph state no run shows', () => {
   const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
   for (const [k, v] of Object.entries(ix) as [string, { about: string }][]) assert.doesNotMatch(v.about, /stays unresolved/, k);
+});
+
+// PR 2 review round 2 (verify): T1, T3, T5, T6 (T4 is the S4 assertion above).
+check('T1: a broken index.json does not hide a seed that fails to load', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'broken-'));
+  fs.cpSync(twoStep(), path.join(root, 'gap'), { recursive: true });
+  fs.renameSync(path.join(root, 'gap', 's2'), path.join(root, 'gap', 's3'));
+  fs.writeFileSync(path.join(root, 'index.json'), '{ "gap": 1, }');
+  const problems = sync.checkSeedIndex(root, '.stub').join('\n');
+  assert.match(problems, /^index\.json: /m);
+  assert.match(problems, /^gap: steps must run/m);
+});
+check('T3: upstream owners follow GitHub\'s rules', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'owner-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  const n = (up: string) => { fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: up, about: 'x' } })); return sync.checkSeedIndex(root, '.stub').length; };
+  for (const bad of ['a-/b#1', 'a--b/c#1', `${'a'.repeat(40)}/b#1`]) assert.equal(n(bad), 1, bad);
+  for (const good of [`${'a'.repeat(39)}/b#1`, 'a-b-c/d#1', '1password/op#5']) assert.equal(n(good), 0, good);
+});
+check('T5: index.json lists the seeds in the order the runner does', () => {
+  const keys = Object.keys(JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8')));
+  assert.deepEqual(keys, [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  assert.deepEqual(keys, sync.expandSeeds(['seeds']).map((s) => path.basename(s)));
+});
+check('T6: a seed named like a word in its own load problem keeps the rest of the message', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'git-'));
+  fs.cpSync(mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y' } }), path.join(root, 'git'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'git', 's1', '.git')); fs.writeFileSync(path.join(root, 'git', 's1', '.git', 'config'), 'git: x');
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ git: { upstream: null, about: 'x' } }));
+  assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['git: s1: inside .git: .git/config']);
 });
 
 sandbox.remove(tmp);
