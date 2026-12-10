@@ -159,7 +159,8 @@ repositories are refused. Symlinks and submodules are left out of every tree, an
 is dropped; both are counted. A path that is not valid UTF-8, or two paths that differ only in case, refuse the
 window. For a longer run, `--windows W` takes W windows from each repository, `--budget MIN` starts no window after MIN
 minutes, and `--log run.jsonl` records each finished window; after a stop, the same command with `--resume` runs only
-the windows the log does not hold. Two runs at once share the fetched repositories and may fail on git's locks: run them one after another.
+the windows the log does not hold (add `--retry` to run again those with a step not evaluated, after fixing what
+failed). Two runs at once share the fetched repositories and may fail on git's locks: run them one after another.
 
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of

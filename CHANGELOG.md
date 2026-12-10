@@ -98,8 +98,8 @@ All notable changes to this project are recorded here. The format follows
   its commit's; no committed seed step writes and deletes the same path.
 - **Longer history runs** (`graph-assay sync-history --windows W --budget MIN --log file --resume`, #235 step 7c):
   several windows per repository, interleaved so a time budget reaches each; a JSON-lines log of finished windows,
-  synced as it goes, and a resume that runs only the windows the log does not hold or that did not finish evaluating
-  (a log from another tool, build, version, hash, `--steps` or `--depth` is refused).
+  synced as it goes, and a resume that runs only the windows the log does not hold, plus with `--retry` those that
+  did not finish evaluating (a log from another tool, build, version, hash, `--steps` or `--depth` is refused).
 - **Sync differential re-update and UNCHANGED** (#235 step 7b): after each step the tool updates again with nothing
   changed; a graph that moves reads UNSTABLE (a finding). A step that changes no file the tool indexes, and leaves its
   graph as it was, now reads UNCHANGED, which passes, instead of INCONCLUSIVE, which exited 2: on codegraph's first real-history run (50 steps),
