@@ -89,8 +89,8 @@ All notable changes to this project are recorded here. The format follows
   file into a directory of the same name (as `foo.py` to `foo/__init__.py` histories do) and every tree is exactly
   its commit's; no committed seed step writes and deletes the same path.
 - **Sync differential re-update and UNCHANGED** (#235 step 7b): after each step the tool updates again with nothing
-  changed; a graph that moves reads UNSTABLE (a finding). A step that changes nothing the tool indexes now reads
-  UNCHANGED, which passes, instead of INCONCLUSIVE, which exited 2: on codegraph's first real-history run (50 steps),
+  changed; a graph that moves reads UNSTABLE (a finding). A step that writes no file the tool indexes, and leaves its
+  graph as it was, now reads UNCHANGED, which passes, instead of INCONCLUSIVE, which exited 2: on codegraph's first real-history run (50 steps),
   all 14 inconclusive steps were commits touching only docs, a readme, `package.json` or a Makefile.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the

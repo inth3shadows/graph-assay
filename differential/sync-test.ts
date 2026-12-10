@@ -69,8 +69,9 @@ function graphOf(dir: string, retarget = false, dirs = false, skipDocs = false) 
 
 // quiet: like codegraph, the stub indexes no *.md file and says it synced only when its graph changed.
 // failOn: the update calls (1-based, re-updates included) that fail. againMoves / failAgain / pendingAgain:
-// an update that finds nothing changed moves the graph / fails / leaves work pending.
-type StubMode = { quiet?: boolean; failOn?: number[]; againMoves?: boolean; failAgain?: boolean; pendingAgain?: boolean; throwTruthSnapshot?: boolean; dirs?: boolean; now?: () => number; staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
+// an update that finds nothing changed moves the graph / fails / leaves work pending (on the update calls in
+// againOn only, when given).
+type StubMode = { quiet?: boolean; failOn?: number[]; againOn?: number[]; againMoves?: boolean; failAgain?: boolean; pendingAgain?: boolean; throwTruthSnapshot?: boolean; dirs?: boolean; now?: () => number; staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
 function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns: number[] } {
   let updates = 0; let flaps = 0;
   const write = (dir: string, g, state: string) => {
@@ -94,12 +95,13 @@ function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns
       if (mode.now) s.workRuns.push(mode.now());
       if (mode.failUpdate || mode.failOn?.includes(updates)) return { ok: false, status: 3, output: 'boom', ms: 1 };
       const g = graphOf(dir, mode.retarget, mode.dirs, mode.quiet);
-      const same = JSON.stringify(g) === fs.readFileSync(path.join(dir, '.stub', 'graph.json'), 'utf8');
+      const unchanged = JSON.stringify(g) === fs.readFileSync(path.join(dir, '.stub', 'graph.json'), 'utf8');
+      const same = unchanged && (!mode.againOn || mode.againOn.includes(updates));
       if (same && mode.failAgain) return { ok: false, status: 3, output: 'boom again', ms: 1 };
       let changed = false;
       if (same && mode.againMoves) write(dir, { ...g, nodes: [...g.nodes, { id: 'again', kind: 'function', name: `again${updates}`, file: g.nodes[0].file, start: 1, end: 1, language: 'stub' }] }, 'complete');
       else if (same && mode.pendingAgain) write(dir, g, 'pending');
-      else if (!mode.staleOn?.includes(updates)) { write(dir, g, mode.incompleteUpdate ? 'pending' : 'complete'); changed = !same; }
+      else if (!mode.staleOn?.includes(updates)) { write(dir, g, mode.incompleteUpdate ? 'pending' : 'complete'); changed = !unchanged; }
       if (mode.plantLink) { sandbox.remove(path.join(dir, 'pkg')); fs.symlinkSync(mode.plantLink, path.join(dir, 'pkg')); }
       return ok(mode.noSignal ? 'done' : mode.quiet && !changed ? 'up to date' : 'Synced 1 changed files');
     },
@@ -133,7 +135,8 @@ check('positive control: an update that keeps the old graph reads DRIFT', () => 
   assert.deepEqual(r.steps[0].diff.edges.map((x) => [x.a, x.b]).sort(), [[0, 1], [1, 0]], 'the edge to bar is missing, the edge to foo is stale');
 });
 check('per-step truth: a drift that a later step repairs is still reported', () => {
-  assert.deepEqual(verdicts(run(stub({ staleOn: [1] }), twoStep())), ['DRIFT', 'SAME']);
+  // update calls 1 and 2 are step 1's update and re-update: both stale, so step 2's update repairs
+  assert.deepEqual(verdicts(run(stub({ staleOn: [1, 2] }), twoStep())), ['DRIFT', 'SAME']);
 });
 check('an update that leaves work pending reads INCOMPLETE', () => {
   const r = run(stub({ incompleteUpdate: true }), twoStep());
@@ -842,6 +845,42 @@ check('7b N7: a re-update follows every step whose update ran, and none follows 
 check('7b N8: UNCHANGED holds on a later step too: the graph before each step is the one the last re-update left', () => {
   const seed = mkSeed({ s0: { 'a.txt': 'def foo\ndef bar\n', 'b.txt': 'call foo\n' }, s1: { 'b.txt': 'call bar\n' }, s2: { 'notes.md': 'x\n' }, s3: { 'notes.md': 'y\n' } });
   assert.deepEqual(verdicts(run(stub({ quiet: true }), seed)), ['SAME', 'UNCHANGED', 'UNCHANGED']);
+});
+
+// Review round 1 (7b): N9-N14.
+check('7b N9: a missed change to a file the tool indexes is not UNCHANGED, even when the graph stays the same', () => {
+  const seed = mkSeed({ s0: { 'a.txt': 'def foo\n# x\n' }, s1: { 'a.txt': 'def foo\n# y\n' }, s2: { 'gone.md': 'x\n' }, s3: { DELETE: ['gone.md'] } });
+  assert.deepEqual(verdicts(run(stub({ quiet: true }), seed)), ['INCONCLUSIVE', 'UNCHANGED', 'UNCHANGED'], 'a.txt is indexed; the docs file never is');
+  const del = mkSeed({ s0: { 'a.txt': 'def foo\n', 'b.txt': '# x\n' }, s1: { DELETE: ['b.txt'] } });
+  assert.deepEqual(verdicts(run(stub({ quiet: true, staleOn: [1, 2] }), del)), ['DRIFT'], 'a missed deletion of an indexed file moves the fresh graph: DRIFT, never UNCHANGED');
+});
+check('7b N10: a re-update that moved the graph reads UNSTABLE even when its completeness check then threw', () => {
+  const base = stub({ againMoves: true }); let calls = 0;
+  const s = { ...base, complete: (dir: string, home: string, r: Run) => { if (++calls === 3) throw new Error('status exploded'); return base.complete(dir, home, r); } };
+  const r = run(s, twoStep());
+  assert.equal(r.steps[0].verdict, 'UNSTABLE');
+  assert.match(r.steps[0].again.error, /status exploded/);
+});
+check('7b N11: every re-update that ran is recorded, with its time', () => {
+  const r = run(stub(), twoStep());
+  assert.deepEqual(r.steps.map((s: StepResult) => Object.keys(s.again ?? {})), [['ms'], ['ms']]);
+  assert.equal(run(stub({ failUpdate: true }), twoStep()).steps[0].again, undefined, 'no re-update after a failed update');
+});
+check('7b N12: the re-update decides UNCHANGED and INCONCLUSIVE steps too', () => {
+  // update call 2 is step 1's re-update (step 1, docs only, reads UNCHANGED before it)
+  assert.deepEqual(verdicts(run(stub({ quiet: true, againMoves: true, againOn: [2] }), docsStep())), ['UNSTABLE', 'SAME']);
+  assert.deepEqual(verdicts(run(stub({ quiet: true, failAgain: true, againOn: [2] }), docsStep())), ['FAILED', 'SAME']);
+  assert.deepEqual(verdicts(run(stub({ quiet: true, pendingAgain: true, againOn: [2] }), docsStep())), ['INCOMPLETE', 'SAME']);
+  assert.deepEqual(verdicts(run(stub({ noSignal: true, againMoves: true }), twoStep())), ['UNSTABLE', 'UNSTABLE']);
+});
+check('7b N13: the graph before a step is the one the re-update left, moved or not', () => {
+  const seed = mkSeed({ s0: { 'a.txt': 'def foo\ndef bar\n', 'b.txt': 'call foo\n' }, s1: { 'b.txt': 'call bar\n' }, s2: { 'notes.md': 'x\n' } });
+  // step 2's update removes the node step 1's re-update added: the graph changed, so not UNCHANGED
+  assert.deepEqual(verdicts(run(stub({ quiet: true, noSignal: true, againMoves: true, againOn: [2] }), seed)), ['UNSTABLE', 'INCONCLUSIVE']);
+});
+check('7b N14: after a re-update that left work pending, the graph before the next step is unknown', () => {
+  const seed = mkSeed({ s0: { 'a.txt': 'def foo\ndef bar\n', 'b.txt': 'call foo\n' }, s1: { 'b.txt': 'call bar\n' }, s2: { 'notes.md': 'x\n' } });
+  assert.deepEqual(verdicts(run(stub({ quiet: true, pendingAgain: true, againOn: [2] }), seed)), ['INCOMPLETE', 'INCONCLUSIVE']);
 });
 
 sandbox.remove(tmp);

@@ -12,17 +12,16 @@
 //
 // Verdicts per step (after each step's update, a re-update runs with nothing changed):
 //   SAME              the updated graph equals the fresh one, and the update ran incrementally
-//   UNCHANGED         no sign the update ran, and the graph is the fresh one and the one before the step
+//   UNCHANGED         no sign the update ran, the step wrote no listed file, and the graph never moved
 //   DRIFT             the two fresh indexes agree; the updated graph differs from them
 //   UNSTABLE          the re-update moved the graph
 //   INCOMPLETE        the update (or re-update) exited 0 but left work pending
 //   NONDETERMINISTIC  the two fresh indexes of the step's tree differ
-//   INCONCLUSIVE      the graph changed and agrees, but nothing shows the update ran incrementally
+//   INCONCLUSIVE      the graphs agree, but nothing shows the update ran incrementally (if not UNCHANGED)
 //   FAILED            the step could not be evaluated: a tool run failed, a fresh index did not finish,
 //                     or the step was unsafe to apply (it is never compared)
 // The re-update decides a step that agreed; beside a finding it is only recorded.
-// Exit 0 = every step SAME or UNCHANGED; 1 = findings (DRIFT, UNSTABLE, INCOMPLETE, NONDETERMINISTIC), all
-// evaluated;
+// Exit 0 = every step SAME or UNCHANGED; 1 = findings (DRIFT, UNSTABLE, INCOMPLETE, NONDETERMINISTIC);
 // 2 = usage, refusal, or a step not evaluated (FAILED, INCONCLUSIVE);
 // 3 = the subject is skipped (SYNC_SKIPPED): nothing compared, the reason printed and recorded.
 //
@@ -49,6 +48,8 @@ export const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)),
 const FINDINGS = new Set(['DRIFT', 'UNSTABLE', 'INCOMPLETE', 'NONDETERMINISTIC']);
 /** A step whose update agreed with the fresh index: the re-update's result decides it. */
 const AGREED = new Set(['SAME', 'UNCHANGED', 'INCONCLUSIVE']);
+/** The paths a canonical graph lists as files. */
+const listed = (c): string[] => [...c.files.keys()].map((k: string) => JSON.parse(k)[0]);
 const UNEVALUATED = new Set(['FAILED', 'INCONCLUSIVE']);
 
 type Step = { files: string[]; deletes: string[] };
@@ -307,7 +308,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
             else before = after;
           }
         } catch (e) { again.error = `re-update: ${errLine(e)}`; } finally { last = now(); }
-        if (again.error || again.why || again.diff) row.again = again;
+        row.again = again;
         const t = truth(k);
         if ('error' in t) { row.error = t.error; continue; }
         if ('diff' in t) { row.verdict = 'NONDETERMINISTIC'; row.diff = t.diff; continue; }
@@ -316,10 +317,17 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         if (!c.ok) { row.verdict = 'INCOMPLETE'; if (differs) row.diff = diff; }
         else if (differs) { row.verdict = 'DRIFT'; row.diff = diff; }
         else if (row.incremental) row.verdict = 'SAME';
-        else row.verdict = prev && !Object.keys(diffCanonical(prev, updated)).length ? 'UNCHANGED' : 'INCONCLUSIVE';
+        else {
+          // UNCHANGED only when the step wrote no file the fresh index lists: a missed edit to an indexed file
+          // that leaves the graph as it was must not pass. (A deleted listed file, or one no longer listed,
+          // moves the graph from the one before the step, so it is never UNCHANGED.)
+          const seen = new Set(listed(t.canon));
+          const untouched = prev && !seed.steps[k - 1].files.some((f) => seen.has(f));
+          row.verdict = untouched && !Object.keys(diffCanonical(prev, updated)).length ? 'UNCHANGED' : 'INCONCLUSIVE';
+        }
         if (AGREED.has(row.verdict)) {
-          if (again.error) { row.verdict = 'FAILED'; row.error = again.error; }
-          else if (again.diff) row.verdict = 'UNSTABLE';
+          if (again.diff) row.verdict = 'UNSTABLE';
+          else if (again.error) { row.verdict = 'FAILED'; row.error = again.error; }
           else if (again.why) { row.verdict = 'INCOMPLETE'; row.why = again.why; }
         }
       } catch (e) { row.verdict = 'FAILED'; row.error = errLine(e); } finally { last = Math.max(last, now()); steps.push(row); }
