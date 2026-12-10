@@ -2,8 +2,12 @@
 // subject's own incremental update, a snapshot, whether an index finished, and whether an update ran
 // incrementally. Everything goes through the subject's adapter as it is (lib/subjects/), so no adapter
 // changes for this; the adapters run the tool in lib/sandbox.ts.
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import * as crg from '../lib/subjects/code-review-graph.ts';
+import * as cgr from '../lib/subjects/code-graph-rag.ts';
+import * as sandbox from '../lib/sandbox.ts';
 import type { Snapshot } from '../lib/types.ts';
 
 export type Run = { ok: boolean; status: number | null; output: string; stdout?: string; ms: number };
@@ -113,10 +117,123 @@ export function crgSubject(build: string): SyncSubject {
   };
 }
 
+/** code-graph-rag's output dir in the indexed tree, where its adapter has it write the export. */
+export const CGR_OUTPUT_DIR = '.graph-assay';
+
+/** The adapter's own invocation (lib/subjects/code-graph-rag.ts) without `-q`. Under `-q` cgr logs errors only,
+ * which hides both its incremental counts and its warnings; how much it logs does not change the graph. A test
+ * holds this to the adapter's default, so a change there fails until it is made here too. */
+export const cgrArgs = (dir: string) => {
+  const d = path.resolve(dir);
+  return ['start', '--repo-path', d, '--update-graph', '-o', path.join(d, CGR_OUTPUT_DIR, 'export.json'),
+    '--no-start-stack', '--no-embeddings', '--exclude', CGR_OUTPUT_DIR];
+};
+
+type CgrIndex = (dir: string, home: string, args: string[]) => Run;
+
+/** One cgr run over `dir`. Given args, the adapter keeps its output dir and does not ask for the export, so the
+ * export an earlier run left is removed first and this run must write a new one. A link or special file in the
+ * output dir (the tool can write it) stops the run before anything there is removed. */
+export function cgrRun(dir: string, home: string, index: CgrIndex): Run {
+  const out = path.join(path.resolve(dir), CGR_OUTPUT_DIR);
+  const exp = path.join(out, 'export.json');
+  const bad = sandbox.vet(out);
+  if (bad) return { ok: false, status: null, output: bad, ms: 0 };
+  sandbox.remove(exp);
+  // remove() reports what it could not remove instead of throwing: an export still there would be read as this run's
+  if (fs.lstatSync(exp, { throwIfNoEntry: false })) return { ok: false, status: null, output: `[graph-assay] could not remove the last export ${exp}`, ms: 0 };
+  const r = index(dir, home, cgrArgs(dir));
+  if (!r.ok) return r;
+  if (fs.lstatSync(exp, { throwIfNoEntry: false })?.isFile()) return r;
+  return { ...r, ok: false, output: `${r.output}\n[graph-assay] code-graph-rag exited 0 but wrote no export` };
+}
+
+// cgr logs through loguru as "<time> | <LEVEL> | <module>:<function>:<line> - <message>". Unfinished work: any
+// line at WARNING or above (a file it failed to parse or ingest, a resolver or pass that failed), files it skipped
+// as unreadable (logged at INFO), and what Python or a library reports in its own form (a stdlib logging warning, a
+// `warnings` line, a traceback). None is printed on any index or update of the committed seeds, so a false alarm
+// reads INCOMPLETE, never SAME.
+const CGR_UNFINISHED = new RegExp([
+  String.raw`^[^\n|]*\| (?:WARNING|ERROR|CRITICAL) +\| [^\n]*`,
+  String.raw`^[^\n|]*\| INFO +\| \S+ - Skipped [1-9]\d* unreadable files[^\n]*`,
+  String.raw`^(?:WARNING|ERROR|CRITICAL):[^\n]*`,
+  String.raw`^[^\n]*:\d+: \w*Warning: [^\n]*`,
+  String.raw`^Traceback \(most recent call last\):`,
+].join('|'), 'gm');
+
+/** The run's output with a line break between stdout and stderr: the adapter joins them as they are, so a stdout
+ * that does not end in one would glue the first stderr line onto its last. */
+function cgrText(r: Run): string {
+  const out = r?.output ?? '';
+  return r?.stdout && out.startsWith(r.stdout) ? `${r.stdout}\n${out.slice(r.stdout.length)}` : out;
+}
+
+/** At most three reasons, then how many more. */
+const whyOf = (why: string[]) => (why.length > 3 ? `${why.slice(0, 3).join(', ')} (+${why.length - 3} more)` : why.join(', '));
+
+/** Work cgr's own state says it still owes: a marker named `.cgr-...pending...` in a checkout's state dir
+ * (`$HOME/.cgr/state/<project>/`), left by a prune, a cleanup or an embeddings pass it did not finish. The tool
+ * writes this HOME, so nothing in it is followed: `.cgr` and `state` must be plain directories, a project entry
+ * that is not one is unfinished, and so is anything that cannot be read. Only names are read. A state that names no
+ * checkout with a hash cache is not proof that nothing is owed (cgr would have moved its state), so it counts too. */
+export function cgrOwed(home: string): string[] {
+  const cgrHome = path.join(home, '.cgr');
+  const state = path.join(cgrHome, 'state');
+  try {
+    if (!fs.lstatSync(cgrHome, { throwIfNoEntry: false })?.isDirectory() || !fs.lstatSync(state, { throwIfNoEntry: false })?.isDirectory())
+      return ['no code-graph-rag state under its home'];
+    const owed: string[] = [];
+    const projects = fs.readdirSync(state, { withFileTypes: true });
+    if (!projects.length) return ['no code-graph-rag checkout state under its home'];
+    for (const p of projects) {
+      if (!p.isDirectory()) { owed.push(`${p.name} in its state is not a plain directory`); continue; }
+      const files = fs.readdirSync(path.join(state, p.name), { withFileTypes: true });
+      if (!files.some((f) => f.name === '.cgr-hash-cache.json' && f.isFile())) owed.push(`${p.name} has no .cgr-hash-cache.json`);
+      for (const f of files) if (/^\.cgr-.*pending/.test(f.name)) owed.push(`${p.name}/${f.name}`);
+    }
+    return owed;
+  } catch (e) {
+    return [`cannot read code-graph-rag state (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`];
+  }
+}
+
+/** code-graph-rag is complete when the run that made the index logged at INFO (so its log was visible: a silenced
+ * one would hide every warning), reported no unfinished work, and its state owes none. */
+export function cgrComplete(home: string, run: Run): Completeness {
+  const text = cgrText(run);
+  // the invisible log and owed work first: the cap may cut the log lines that follow
+  const why = [
+    ...(/^[^\n|]*\| INFO +\| /m.test(text) ? [] : ['code-graph-rag logged nothing at INFO: its log was not visible']),
+    ...cgrOwed(home),
+    ...(text.match(CGR_UNFINISHED) ?? []),
+  ];
+  return why.length ? { ok: false, why: whyOf(why) } : { ok: true };
+}
+
+/** An update cgr ran incrementally logs "Skipped N unchanged files" (files its hash cache matched); a run from
+ * nothing has no cache to match and never does. */
+export const cgrIncremental = (r: Run) =>
+  Number(/^[^\n|]*\| INFO +\| \S+ - Skipped (\d+) unchanged files$/m.exec(cgrText(r))?.[1] ?? 0) >= 1;
+
+export function cgrSubject(build: string): SyncSubject {
+  const index: CgrIndex = (dir, home, args) => cgr.index(dir, build, { home, args });
+  return {
+    name: cgr.name,
+    outputDir: CGR_OUTPUT_DIR,
+    fresh: (dir, home) => cgrRun(dir, home, index),
+    update: (dir, home) => cgrRun(dir, home, index),
+    snapshot: (dir) => cgr.snapshot(dir, { build }),
+    complete: (_dir, home, run) => cgrComplete(home, run),
+    incremental: cgrIncremental,
+    version: cgr.version(build),
+  };
+}
+
 /** Every subject the sync differential drives, by its adapter's name: its output dir, and how to make it. */
 export const SYNC_SUBJECTS: Record<string, { outputDir: string; make: (build: string) => SyncSubject }> = {
   [codegraph.name]: { outputDir: CODEGRAPH_OUTPUT_DIR, make: codegraphSubject },
   [crg.name]: { outputDir: CRG_OUTPUT_DIR, make: crgSubject },
+  [cgr.name]: { outputDir: CGR_OUTPUT_DIR, make: cgrSubject },
 };
 
 /** Every subject's output dir, from the registry: a committed seed must leave all of them alone. */
