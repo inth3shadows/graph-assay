@@ -16,6 +16,14 @@ All notable changes to this project are recorded here. The format follows
   on the published 2026-12 dev tables codegraph's and code-graph-rag's strict-precision intervals overlap, yet every
   drop-one difference is negative. Each pair and metric draws from a stream of its own, so every existing average and
   interval is unchanged (pinned by a hash of every cell in `bench/tables-test.ts`). Reported only: never a ranking.
+- **Sync differential** (`graph-assay sync`, `differential/sync.ts`, #235 step 1): replays an edit sequence (a
+  seed in `differential/sync-seeds/`) through a tool's incremental update and compares the graph after each step
+  with two fresh indexes of the same tree: SAME, DRIFT, INCOMPLETE, NONDETERMINISTIC, INCONCLUSIVE or FAILED. Exit 0
+  never hides an unfinished index (codegraph's `status --json` is checked), an edge moved between two nodes with the
+  same span is a difference (`canonical()` takes `names: true`), and edits that would leave the tree, touch `.git`
+  or the tool's output dir, or pass through a link are refused. Docker isolation only. codegraph only, with one seed
+  (`fx-py`), which reads DRIFT on codegraph v1.6.7: after a package `__init__.py` starts re-exporting `b`, `sync`
+  leaves the call `sub.b()` unresolved where a fresh index links it.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the
