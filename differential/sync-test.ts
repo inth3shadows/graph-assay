@@ -357,6 +357,30 @@ check('F17: a --json file that cannot be written exits 2, not 1', () => {
   assert.equal(JSON.parse(fs.readFileSync(ok, 'utf8')).subject, 'stub');
 });
 
+check('the committed seeds load, and index.json describes exactly them', () => {
+  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, '.codegraph'), []);
+  const root = fs.mkdtempSync(path.join(tmp, 'index-'));
+  for (const n of ['ok', 'gap', 'extra']) fs.cpSync(twoStep(), path.join(root, n), { recursive: true });
+  fs.renameSync(path.join(root, 'gap', 's2'), path.join(root, 'gap', 's3'));
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({
+    ok: { upstream: 'owner/repo#12', about: 'fine' },
+    gap: { upstream: null, about: 'steps skip s2' },
+    gone: { upstream: null, about: 'no such seed' },
+    bad: null,
+  }));
+  fs.mkdirSync(path.join(root, 'bad')); fs.cpSync(path.join(root, 'ok', 's0'), path.join(root, 'bad', 's0'), { recursive: true }); fs.cpSync(path.join(root, 'ok', 's1'), path.join(root, 'bad', 's1'), { recursive: true });
+  const problems = sync.checkSeedIndex(root, '.stub').join('\n');
+  assert.match(problems, /gap: steps must run/);
+  assert.match(problems, /extra: not in index\.json/);
+  assert.match(problems, /gone: in index\.json but not a seed/);
+  assert.match(problems, /bad: index\.json entry needs "upstream" \(owner\/repo#N or null\) and "about"/);
+  assert.doesNotMatch(problems, /^ok:/m);
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ ok: { upstream: 'repo#12', about: 'x' } }));
+  assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /ok: index\.json entry needs "upstream"/);
+  fs.rmSync(path.join(root, 'index.json'));
+  assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /index\.json: /);
+});
+
 sandbox.remove(tmp);
 console.log(`sync-test: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

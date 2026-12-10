@@ -144,7 +144,7 @@ replays each seed in `differential/sync-seeds/` (a starting tree, then edit step
 tool updates its index, and the result is compared with two fresh indexes of the same tree. DRIFT means the
 update ended somewhere a fresh index does not; NONDETERMINISTIC means two fresh indexes already disagree.
 It runs only in the Docker sandbox (`GRAPH_ASSAY_ISOLATION=docker`), because the host edits the tree between
-steps. codegraph only for now (#235).
+steps. codegraph only for now (#235); `differential/sync-seeds/index.json` says what each seed exercises.
 
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of
