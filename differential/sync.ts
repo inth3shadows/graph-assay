@@ -10,15 +10,19 @@
 //   afterwards. `seeds` expands to every dir under differential/sync-seeds/. --keep leaves the work
 //   dirs in place and prints where.
 //
-// Verdicts per step:
+// Verdicts per step (after each step's update, a re-update runs with nothing changed):
 //   SAME              the updated graph equals the fresh one, and the update ran incrementally
+//   UNCHANGED         no sign the update ran, and the graph is the fresh one and the one before the step
 //   DRIFT             the two fresh indexes agree; the updated graph differs from them
-//   INCOMPLETE        the update exited 0 but left work pending (the subject's completeness check)
+//   UNSTABLE          the re-update moved the graph
+//   INCOMPLETE        the update (or re-update) exited 0 but left work pending
 //   NONDETERMINISTIC  the two fresh indexes of the step's tree differ
-//   INCONCLUSIVE      the graphs agree, but nothing shows the update ran incrementally
+//   INCONCLUSIVE      the graph changed and agrees, but nothing shows the update ran incrementally
 //   FAILED            the step could not be evaluated: a tool run failed, a fresh index did not finish,
 //                     or the step was unsafe to apply (it is never compared)
-// Exit 0 = every step SAME; 1 = findings (DRIFT, INCOMPLETE, NONDETERMINISTIC) and every step evaluated;
+// The re-update decides a step that agreed; beside a finding it is only recorded.
+// Exit 0 = every step SAME or UNCHANGED; 1 = findings (DRIFT, UNSTABLE, INCOMPLETE, NONDETERMINISTIC), all
+// evaluated;
 // 2 = usage, refusal, or a step not evaluated (FAILED, INCONCLUSIVE);
 // 3 = the subject is skipped (SYNC_SKIPPED): nothing compared, the reason printed and recorded.
 //
@@ -40,9 +44,11 @@ import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import { isMain } from '../lib/main.ts';
 
-export const VERDICTS = ['SAME', 'DRIFT', 'INCOMPLETE', 'NONDETERMINISTIC', 'INCONCLUSIVE', 'FAILED'] as const;
+export const VERDICTS = ['SAME', 'UNCHANGED', 'DRIFT', 'UNSTABLE', 'INCOMPLETE', 'NONDETERMINISTIC', 'INCONCLUSIVE', 'FAILED'] as const;
 export const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sync-seeds');
-const FINDINGS = new Set(['DRIFT', 'INCOMPLETE', 'NONDETERMINISTIC']);
+const FINDINGS = new Set(['DRIFT', 'UNSTABLE', 'INCOMPLETE', 'NONDETERMINISTIC']);
+/** A step whose update agreed with the fresh index: the re-update's result decides it. */
+const AGREED = new Set(['SAME', 'UNCHANGED', 'INCONCLUSIVE']);
 const UNEVALUATED = new Set(['FAILED', 'INCONCLUSIVE']);
 
 type Step = { files: string[]; deletes: string[] };
@@ -207,7 +213,8 @@ export function waitPastSecond(last: number, now: () => number = Date.now, sleep
 
 const lastLine = (s: string) => s.trim().split('\n').slice(-3).join(' | ');
 type Truth = { error: string } | { diff: Record<string, any> } | { canon: ReturnType<typeof canonical> };
-export type StepResult = { step: number; verdict: (typeof VERDICTS)[number]; ms?: number; incremental?: boolean; why?: string; error?: string; diff?: Record<string, any> };
+export type Again = { ms?: number; error?: string; why?: string; diff?: Record<string, any> };
+export type StepResult = { step: number; verdict: (typeof VERDICTS)[number]; ms?: number; incremental?: boolean; why?: string; error?: string; diff?: Record<string, any>; again?: Again };
 export type RunOptions = { backend?: () => string; now?: () => number; sleep?: (ms: number) => void; keep?: boolean };
 
 /** Refuse unless the sandbox runs tools in Docker. */
@@ -258,6 +265,9 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
   try {
     const work = path.join(tmp, 'work'); const home = path.join(tmp, 'home');
     let last: number;
+    // The work tree's graph before the next step's update (after the first index, then after each
+    // re-update); null once a run failed, as the index is then in an unknown state.
+    let before = null;
     try {
       fs.mkdirSync(home);
       materialize(seed, 0, work, gitHome);
@@ -265,28 +275,53 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
       if (!r0.ok) { failAll(1, `first index failed (${r0.status}): ${lastLine(r0.output)}`); return done(); }
       const c0 = subj.complete(work, home, r0);
       if (!c0.ok) { failAll(1, `first index did not finish: ${c0.why}`); return done(); }
+      before = canonical(subj.snapshot(work), { names: true });
     } catch (e) { failAll(1, `first index: ${errLine(e)}`); return done(); } finally { last = now(); }
     for (let k = 1; k <= seed.steps.length; k++) {
       waitPastSecond(last, now, sleep);
       try { applyStep(work, seed, k); } catch (e) { failAll(k, `step ${k} not applied: ${errLine(e)}`); break; }
       const row: StepResult = { step: k, verdict: 'FAILED' };
+      const prev = before; before = null;
       try {
         const r = subj.update(work, home);
         row.ms = r.ms;
         if (!r.ok) { row.error = `update failed (${r.status}): ${lastLine(r.output)}`; continue; }
         row.incremental = subj.incremental(r);
-        const snap = subj.snapshot(work);
+        const updated = canonical(subj.snapshot(work), { names: true });
         const c = subj.complete(work, home, r);
         if (!c.ok) row.why = c.why;
         last = now();
+        // The re-update: nothing changed since the update, so the graph must not move.
+        const again: Again = {};
+        waitPastSecond(last, now, sleep);
+        try {
+          const r2 = subj.update(work, home);
+          again.ms = r2.ms;
+          if (!r2.ok) again.error = `re-update failed (${r2.status}): ${lastLine(r2.output)}`;
+          else {
+            const after = canonical(subj.snapshot(work), { names: true });
+            const moved = diffCanonical(updated, after);
+            if (Object.keys(moved).length) again.diff = moved;
+            const c2 = subj.complete(work, home, r2);
+            if (!c2.ok) again.why = `after re-update: ${c2.why}`;
+            else before = after;
+          }
+        } catch (e) { again.error = `re-update: ${errLine(e)}`; } finally { last = now(); }
+        if (again.error || again.why || again.diff) row.again = again;
         const t = truth(k);
         if ('error' in t) { row.error = t.error; continue; }
         if ('diff' in t) { row.verdict = 'NONDETERMINISTIC'; row.diff = t.diff; continue; }
-        const diff = diffCanonical(t.canon, canonical(snap, { names: true }));
+        const diff = diffCanonical(t.canon, updated);
         const differs = Object.keys(diff).length > 0;
         if (!c.ok) { row.verdict = 'INCOMPLETE'; if (differs) row.diff = diff; }
         else if (differs) { row.verdict = 'DRIFT'; row.diff = diff; }
-        else row.verdict = row.incremental ? 'SAME' : 'INCONCLUSIVE';
+        else if (row.incremental) row.verdict = 'SAME';
+        else row.verdict = prev && !Object.keys(diffCanonical(prev, updated)).length ? 'UNCHANGED' : 'INCONCLUSIVE';
+        if (AGREED.has(row.verdict)) {
+          if (again.error) { row.verdict = 'FAILED'; row.error = again.error; }
+          else if (again.diff) row.verdict = 'UNSTABLE';
+          else if (again.why) { row.verdict = 'INCOMPLETE'; row.why = again.why; }
+        }
       } catch (e) { row.verdict = 'FAILED'; row.error = errLine(e); } finally { last = Math.max(last, now()); steps.push(row); }
     }
     return done();
@@ -305,6 +340,12 @@ export function report(results: { seed: string; steps: StepResult[] }[], show = 
         const label = s.verdict === 'NONDETERMINISTIC' ? ['fresh a', 'fresh b'] : ['fresh', 'updated'];
         for (const x of (d as any[]).slice(0, show)) lines.push(`    ${cat}: ${label[0]} ${x.a}, ${label[1]} ${x.b}  ${x.key}`);
         if ((d as any[]).length > show) lines.push(`    ${cat}: ... ${(d as any[]).length - show} more`);
+      }
+      if (s.again?.error && s.again.error !== s.error) lines.push(`    again: ${s.again.error}`);
+      if (s.again?.why && s.again.why !== s.why) lines.push(`    again: ${s.again.why}`);
+      for (const [cat, d] of Object.entries(s.again?.diff ?? {})) {
+        for (const x of (d as any[]).slice(0, show)) lines.push(`    again ${cat}: updated ${x.a}, again ${x.b}  ${x.key}`);
+        if ((d as any[]).length > show) lines.push(`    again ${cat}: ... ${(d as any[]).length - show} more`);
       }
     }
   }

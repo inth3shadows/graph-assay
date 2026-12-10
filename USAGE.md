@@ -142,7 +142,9 @@ incremental sync) and reports every difference.
 **Check that an updated index matches a fresh one.** `graph-assay sync [--subject <tool>] <build | default> seeds`
 replays each seed in `differential/sync-seeds/` (a starting tree, then edit steps): after every step the
 tool updates its index, and the result is compared with two fresh indexes of the same tree. DRIFT means the
-update ended somewhere a fresh index does not; NONDETERMINISTIC means two fresh indexes already disagree.
+update ended somewhere a fresh index does not; NONDETERMINISTIC means two fresh indexes already disagree. After each
+step the tool updates once more with nothing changed, and UNSTABLE means that moved the graph. UNCHANGED means the step
+changed nothing the tool indexes (a commit to the readme, say) and the tool rightly did nothing; it passes, as SAME does.
 It runs only in the Docker sandbox (`GRAPH_ASSAY_ISOLATION=docker`), because the host edits the tree between
 steps. codegraph (the default), code-review-graph and code-graph-rag for now (#235); `differential/sync-seeds/index.json` says what each seed exercises.
 `--subject codebase-memory-mcp` is skipped (exit 3, the reason printed and kept in `--json`): its pinned 0.12.1 rebuilds
