@@ -318,6 +318,35 @@ export function expandSeeds(args: string[], dir = SEEDS_DIR): string[] {
   return [...new Set(out.map((s) => path.resolve(s)))];
 }
 
+// A GitHub issue reference: owner (letters, digits and hyphens, not leading), repo (not `.` or `..`), issue number from 1.
+const UPSTREAM = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?#)[A-Za-z0-9._-]+#[1-9]\d*$/;
+
+/** The seeds directory's own check (part of `graph-assay check` through sync-test.ts): it holds only seed
+ * directories and `index.json`, every seed loads, and the index describes exactly those seeds, each with the
+ * upstream issue it was made for (owner/repo#N) or null, and a line about what it does. Returns the problems,
+ * none when all is well. */
+export function checkSeedIndex(dir: string, outputDir: string): string[] {
+  const problems: string[] = [];
+  let index: Record<string, { upstream?: unknown; about?: unknown } | null>;
+  try { index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')); } catch (e) { return [`index.json: ${errLine(e)}`]; }
+  if (!index || typeof index !== 'object' || Array.isArray(index)) return ['index.json: not a JSON object'];
+  const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) if (!e.isDirectory() && !(e.name === 'index.json' && e.isFile())) problems.push(`${e.name}: not a seed directory`);
+  const seeds = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  for (const s of seeds) {
+    try { loadSeed(path.join(dir, s), outputDir); } catch (e) {
+      const m = errLine(e); problems.push(`${s}: ${m.startsWith(`${s}: `) ? m.slice(s.length + 2) : m.startsWith(`${s}/`) ? m.slice(s.length + 1) : m}`);
+    }
+    if (!Object.hasOwn(index, s)) problems.push(`${s}: not in index.json`);
+  }
+  for (const [s, v] of Object.entries(index)) {
+    if (!seeds.includes(s)) problems.push(`${s}: in index.json but not a seed`);
+    if (!(v && (v.upstream === null || (typeof v.upstream === 'string' && UPSTREAM.test(v.upstream))) && typeof v.about === 'string' && v.about.trim()))
+      problems.push(`${s}: index.json entry needs "upstream" (owner/repo#N or null) and "about"`);
+  }
+  return problems;
+}
+
 /** Write the --json file, if asked for, and give the exit code. A file that cannot be written is exit 2,
  * never 1, which would read as findings. */
 export function finish(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void = console.error): number {

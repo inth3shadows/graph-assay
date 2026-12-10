@@ -26,9 +26,14 @@ All notable changes to this project are recorded here. The format follows
   with two fresh indexes of the same tree: SAME, DRIFT, INCOMPLETE, NONDETERMINISTIC, INCONCLUSIVE or FAILED. Exit 0
   never hides an unfinished index (codegraph's `status --json` is checked), an edge moved between two nodes with the
   same span is a difference (`canonical()` takes `names: true`), and edits that would leave the tree, touch `.git`
-  or the tool's output dir, or pass through a link are refused. Docker isolation only. codegraph only, with one seed
-  (`fx-py`), which reads DRIFT on codegraph v1.6.7: after a package `__init__.py` starts re-exporting `b`, `sync`
-  leaves the call `sub.b()` unresolved where a fresh index links it.
+  or the tool's output dir, or pass through a link are refused. Docker isolation only. codegraph only, with ten seeds
+  (#235 step 2; `differential/sync-seeds/index.json` says what each does and names the upstream issue it reproduces,
+  and `graph-assay check` fails when a seed does not load or the index and the seeds differ). On codegraph v1.6.7,
+  3 of 17 steps drift, in 3 of 10 seeds: `fx-py` (after a package `__init__.py` starts re-exporting `b`, `sync`
+  leaves the call `sub.b()` unresolved where a fresh index links it), `fx-go` step 2 (once `openT` exists and
+  returns `*os.File`, `sync` keeps the earlier guess that `f.Close()` calls `db.DB::Close`, where a fresh index
+  leaves it unresolved) and `fx-dup` (the fresh index records the unresolved type reference `TW` twice, `sync`
+  once; no edge differs).
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the

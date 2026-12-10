@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
-import { CODEGRAPH_ENV, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
+import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import * as sync from './sync.ts';
 
@@ -355,6 +355,87 @@ check('F17: a --json file that cannot be written exits 2, not 1', () => {
   const ok = path.join(tmp, 'r.json');
   assert.equal(sync.finish(r, ok, { subject: 'stub' }, () => {}), 0);
   assert.equal(JSON.parse(fs.readFileSync(ok, 'utf8')).subject, 'stub');
+});
+
+check('the committed seeds load, and index.json describes exactly them', () => {
+  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, CODEGRAPH_OUTPUT_DIR), []);
+  const root = fs.mkdtempSync(path.join(tmp, 'index-'));
+  for (const n of ['ok', 'gap', 'extra']) fs.cpSync(twoStep(), path.join(root, n), { recursive: true });
+  fs.renameSync(path.join(root, 'gap', 's2'), path.join(root, 'gap', 's3'));
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({
+    ok: { upstream: 'owner/repo#12', about: 'fine' },
+    gap: { upstream: null, about: 'steps skip s2' },
+    gone: { upstream: null, about: 'no such seed' },
+    bad: null,
+  }));
+  fs.mkdirSync(path.join(root, 'bad')); fs.cpSync(path.join(root, 'ok', 's0'), path.join(root, 'bad', 's0'), { recursive: true }); fs.cpSync(path.join(root, 'ok', 's1'), path.join(root, 'bad', 's1'), { recursive: true });
+  const problems = sync.checkSeedIndex(root, '.stub').join('\n');
+  assert.match(problems, /gap: steps must run/);
+  assert.match(problems, /extra: not in index\.json/);
+  assert.match(problems, /gone: in index\.json but not a seed/);
+  assert.match(problems, /bad: index\.json entry needs "upstream" \(owner\/repo#N or null\) and "about"/);
+  assert.doesNotMatch(problems, /^ok:/m);
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ ok: { upstream: 'repo#12', about: 'x' } }));
+  assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /ok: index\.json entry needs "upstream"/);
+  fs.rmSync(path.join(root, 'index.json'));
+  assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /index\.json: /);
+});
+
+// PR 2 review round 1 (.review/feat-235-sync-seeds.md): S1-S7.
+check('S1: a seed named like an Object.prototype key still needs its own entry', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'proto-'));
+  fs.cpSync(twoStep(), path.join(root, 'constructor'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'index.json'), '{}');
+  assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /constructor: not in index\.json/);
+});
+check('S2: an index.json that is not an object is a problem, not a crash', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'shape-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  for (const body of ['null', '[]', '3', '"x"']) {
+    fs.writeFileSync(path.join(root, 'index.json'), body);
+    assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['index.json: not a JSON object'], body);
+  }
+});
+check('S3: index.json says fx-ts reads SAME where its upstream issue is fixed', () => {
+  const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
+  assert.match(ix['fx-ts'].about, /#3015 is fixed/);
+});
+check('S4: codegraph\'s output dir is one constant, used by the subject and by the seed check', () => {
+  assert.equal(CODEGRAPH_OUTPUT_DIR, '.codegraph');
+  assert.match(fs.readFileSync(new URL('./sync-subjects.ts', import.meta.url), 'utf8'), /outputDir: CODEGRAPH_OUTPUT_DIR/);
+});
+check('S5: only a leading seed name is dropped from a load problem', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'prefix-'));
+  const seed = mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y' } });
+  fs.cpSync(seed, path.join(root, 'x'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'x', 's1', '.git'), { recursive: true }); fs.writeFileSync(path.join(root, 'x', 's1', '.git', 'config'), 'x: y');
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ x: { upstream: null, about: 'x' } }));
+  assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['x: s1: inside .git: .git/config']);
+});
+check('S6: anything in the seeds dir other than seed directories and index.json is a problem', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'stray-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  fs.symlinkSync(path.join(root, 'one'), path.join(root, 'linked'));
+  fs.writeFileSync(path.join(root, 'README.md'), 'about');
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: null, about: 'x' } }));
+  assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['README.md: not a seed directory', 'linked: not a seed directory']);
+});
+check('S7: fx-go\'s description matches its call shape', () => {
+  const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
+  assert.match(ix['fx-go'].about, /assigns f from openT\(p\) and calls f\.Close\(\)/);
+  assert.match(fs.readFileSync(path.join(sync.SEEDS_DIR, 'fx-go', 's1', 'model.go'), 'utf8'), /f, err := openT\(p\)[\s\S]*f\.Close\(\)/);
+});
+
+check('S8: upstream must be a real GitHub owner/repo#N', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'up-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  const verdict = (up: string) => { fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: up, about: 'x' } })); return sync.checkSeedIndex(root, '.stub').length; };
+  for (const bad of ['a/..#1', './.#1', 'a/.#1', 'a/b#0', 'a/b#01', '-a/b#1', 'a/b#1\n', 'github.com/a/b#1']) assert.equal(verdict(bad), 1, JSON.stringify(bad));
+  for (const good of ['colbymchenry/codegraph#3015', 'inth3shadows/graph-assay#235', 'a-b/c.d_e#7']) assert.equal(verdict(good), 0, good);
+});
+check('S9: no index entry claims a graph state no run shows', () => {
+  const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
+  for (const [k, v] of Object.entries(ix) as [string, { about: string }][]) assert.doesNotMatch(v.about, /stays unresolved/, k);
 });
 
 sandbox.remove(tmp);
