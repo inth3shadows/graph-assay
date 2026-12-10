@@ -7,7 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, planWindows, plainFiles, readLog, type Repo } from './sync-history.ts';
+import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, planWindows, plainFiles, readLog, takeLogged, type Repo } from './sync-history.ts';
 import { loadSeed, materialize, treeKey } from './sync.ts';
 import { SYNC_OUTPUT_DIRS } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -253,7 +253,7 @@ check('7c W3: a history too short for distinct windows gives fewer, never a repe
   assert.ok(plan.length >= 1 && plan.length <= 2, `${plan.length} windows`);
   assert.equal(new Set(plan.map((w) => w.commits[0])).size, plan.length);
 });
-const ident = { subject: 'codegraph', version: '1.6.7', adapterSha256: 'a', differentialSha256: 'd', steps: 5, depth: 200 };
+const ident = { subject: 'codegraph', build: '/b/codegraph.js', version: '1.6.7', adapterSha256: 'a', differentialSha256: 'd', steps: 5, depth: 200 };
 check('7c L1: the log is one JSON line per finished window, read back by name', () => {
   const f = path.join(tmp, 'l1.jsonl');
   appendLog(f, ident, { name: 'r@c000000+5', repo: 'r', commits: ['x'], dropped: [], leftOut: [] }, { seed: 'r@c000000+5', steps: [{ step: 1, verdict: 'SAME' }] });
@@ -268,6 +268,8 @@ check('7c L2: a log from another run (subject, version, hashes, steps or depth) 
   const f = path.join(tmp, 'l2.jsonl');
   appendLog(f, ident, { name: 'w', repo: 'r', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] });
   for (const k of Object.keys(ident)) assert.throws(() => readLog(f, { ...ident, [k]: k === 'steps' || k === 'depth' ? 7 : 'other' }), new RegExp(`another run.*${k}`), k);
+  assert.throws(() => readLog(f, { ...ident, version: null }), /no version/, 'a build with no version cannot be tied to a log');
+  assert.throws(() => appendLog(path.join(tmp, 'l2b.jsonl'), { ...ident, version: null }, { name: 'w', repo: 'r', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] }), /no version/);
 });
 check('7c L3: a torn last line (a crash mid-write) is dropped, so that window runs again; a torn line before it is refused', () => {
   const f = path.join(tmp, 'l3.jsonl');
@@ -285,6 +287,44 @@ check('7c C1: the CLI refuses --resume without --log, a log that exists without 
   }
   const f = path.join(tmp, 'c1.jsonl'); fs.writeFileSync(f, '');
   const r = cli('--log', f); assert.equal(r.status, 2); assert.match(r.stderr, /exists: --resume to go on with it, or remove it/);
+});
+
+// Review round 1 (7c), named by ledger id (.review/feat-235-sync-budget.md).
+const lw = (name: string, start = 'c000', repo = 'r') => ({ name, repo, pin: 'p', commits: [start], dropped: [], leftOut: [] });
+check('7c review B1: an append after a torn last line starts on a fresh line, so the log stays readable', () => {
+  const f = path.join(tmp, 'b1.jsonl');
+  appendLog(f, ident, lw('w1'), { seed: 'w1', steps: [{ step: 1, verdict: 'SAME' }] });
+  fs.appendFileSync(f, '{"subject":"codegraph","vers');
+  appendLog(f, ident, lw('w2'), { seed: 'w2', steps: [{ step: 1, verdict: 'SAME' }] });
+  assert.deepEqual([...readLog(f, ident).keys()], ['w1', 'w2']);
+});
+check('7c review B2: a window logged with a step not evaluated (FAILED, INCONCLUSIVE) runs again on resume', () => {
+  const f = path.join(tmp, 'b2.jsonl');
+  appendLog(f, ident, lw('w1'), { seed: 'w1', steps: [{ step: 1, verdict: 'SAME' }, { step: 2, verdict: 'FAILED' }] });
+  appendLog(f, ident, lw('w2'), { seed: 'w2', steps: [{ step: 1, verdict: 'INCONCLUSIVE' }] });
+  assert.deepEqual([...readLog(f, ident).keys()], []);
+  appendLog(f, ident, lw('w1'), { seed: 'w1', steps: [{ step: 1, verdict: 'SAME' }, { step: 2, verdict: 'DRIFT' }] });
+  assert.deepEqual([...readLog(f, ident).keys()], ['w1'], 'the later line, fully evaluated, is the one that counts');
+});
+check('7c review B3: a repository with too short a history gets no window; the others still do', () => {
+  const plan = planWindows([{ name: 'a', commits: hist(50) }, { name: 'tiny', commits: ['only'] }], 2, 3, '1');
+  assert.deepEqual(plan.map((w) => w.repo), ['a', 'a']);
+});
+check('7c review B5: windows take every distinct start before giving up, and no more', () => {
+  assert.equal(planWindows([{ name: 'r', commits: hist(20) }], 10, 10, '1').length, 10, '10 starts, 10 windows');
+  assert.equal(planWindows([{ name: 'r', commits: hist(20) }], 12, 10, '1').length, 10, 'only 10 starts exist');
+});
+check('7c review B6: a logged window is taken only when its repository, full start and pin match the plan', () => {
+  const done = new Map([['r@c000+0', { window: lw('r@c000+0', 'c000aaaa'), result: { seed: 'r@c000+0', steps: [] } }]]);
+  assert.equal(takeLogged(done, { repo: 'r', commits: ['c000aaaa'] }, 'p', 'r@c000+0')?.window.name, 'r@c000+0');
+  assert.equal(takeLogged(done, { repo: 'r', commits: ['c111'] }, 'p', 'r@c111+0'), null, 'not logged');
+  assert.throws(() => takeLogged(done, { repo: 'r', commits: ['c000bbbb'] }, 'p', 'r@c000+0'), /another window/);
+  assert.throws(() => takeLogged(done, { repo: 'r', commits: ['c000aaaa'] }, 'q', 'r@c000+0'), /another window/);
+});
+check('7c review B9: a logged step with no known verdict is refused', () => {
+  const f = path.join(tmp, 'b9.jsonl');
+  appendLog(f, ident, lw('w1'), { seed: 'w1', steps: [{ step: 1, verdict: 'MAYBE' } as never] });
+  assert.throws(() => readLog(f, ident), /line 1: .*verdict/);
 });
 
 sandbox.remove(tmp);
