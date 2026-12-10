@@ -7,8 +7,13 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
-- **Unaligned call sites by reason** (`bench/tables.ts`, SPEC v8.5, #241, a minor step that moves no number): the tables
-  split each subject and repository's unaligned call sites by the SPEC §5 reason the oracle has no answer
+- **Skipped call edges by reason** (`bench/tables.ts`, #247, no SPEC step: SPEC §7 already requires it): `tables.md` lists
+  each subject and repository's skipped call edges by reason, guessed edges by provenance apart from the other rules
+  (`no-site-line`, `corpus-exclude`, each `skip-*` rule). Before, `tables.md` showed only "skipped (guessed / other)" and the
+  per-rule counts were only in `tables.json` (`rows[].fwd.skippedBy`), so a rule that starts firing on a held-out
+  repository was hidden in a larger "other" count (#109). No number moves.
+- **Unaligned call edges by reason** (`bench/tables.ts`, SPEC v8.5, #241, a minor step that moves no number): the tables
+  split each subject and repository's unaligned call edges by the SPEC §5 reason the oracle has no answer
   (`no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch`), every reason shown with zeros, so a
   reason that starts firing on a held-out repository is visible (#109, #58). The split sums to the per-repo unaligned
   column; `tables.json` carries it as `rows[].fwd.unalignedBy`. SPEC §7 now requires it.
