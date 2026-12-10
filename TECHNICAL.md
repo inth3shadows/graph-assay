@@ -477,14 +477,16 @@ tools/repro-remote --context box fetch <name> --out DIR    # collect a detached 
 It builds the image through the context, runs that build's image (by its ID) with no bind mount (a `-v` path
 would name a directory on the remote host) writing to `/tmp/results` inside the container, streams the log, then
 copies the results, the log and `container.json` (the container's settings: its `--cpus` and `--memory` limits,
-image and times) back with `docker cp`. Only when all three are copied does it remove the container and exit with
-the run's status; a failed copy exits 1 and leaves the container for `fetch`. `--out` is relative to where you
-run it and must be new or empty; `--out` among the reproduction's own arguments is refused. It defaults to
-`--cpus 3 --memory 6g`, and refuses to start while another `repro-remote` run is going on that context (checked
-again after the build). Ctrl-C stops only the log stream; the run keeps going and `fetch` collects it. `fetch`
-takes only a container this tool labelled, and only once it has exited. A name ends `-dirty` when the tree has
-uncommitted or untracked files (the build includes them). `tools/repro-remote-test.ts` runs it against a
-docker shim.
+image and times) back with `docker cp`. It removes the container only when all three are copied, or, for a run that
+failed before writing results, the log and settings; then it exits with the run's status. Otherwise it leaves the
+container and prints the command that collects it. Exit 75 means nothing was lost and nothing is finished (a run
+left on the host, or another run already going), 2 a usage error or an unusable `--out`. `--out` is relative to
+where you run it and must be a new or empty plain directory (checked, and made, before the build); `--out` among
+the reproduction's own arguments is refused. It defaults to `--cpus 3 --memory 6g`, and refuses to start while
+another `repro-remote` run is created or running on that context (checked before and after the build, and after
+its own create). Ctrl-C or SIGTERM stops only the log stream; the run keeps going and `fetch` collects it. `fetch`
+takes only a container this tool labelled, and only once it has exited. A name ends `-dirty` when git sees
+uncommitted or untracked files. `tools/repro-remote-test.ts` runs it against a docker shim.
 
 ## Maintenance Commands
 

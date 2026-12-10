@@ -6,17 +6,19 @@
 # streams over its connection), so nothing is copied by hand. The run writes to /tmp/results inside its container
 # (no bind mount: a -v path would name a directory on the remote host), and `docker cp` brings it back with the
 # log and the container's settings (container.json: its --cpus and --memory limits, image and times). The
-# container is removed only once all three are copied; otherwise it stays for `fetch`. Exit status is the run's
-# (1 when the copy failed, 2 for a usage error). Only one run per context at a time: a running container
-# labelled graph-assay.repro-remote blocks a second. Detached or interrupted runs keep going on the remote host;
-# `fetch` collects one once it has exited.
+# container is removed only once all three are copied, or, for a run that failed before writing results, the
+# log and settings. Only one run per context at a time: a created or running container labelled
+# graph-assay.repro-remote blocks a second. Detached or interrupted runs keep going on the remote host; `fetch`
+# collects one once it has exited.
+# Exit status: the run's; 75 when nothing is lost and nothing is finished (a run is left on the host, with the
+# command that collects it, or another run is going); 2 for a usage error or an unusable --out; 1 otherwise.
 set -euo pipefail
 here=$PWD
 cd "$(dirname "$0")/.."
-LABEL=graph-assay.repro-remote
+LABEL=graph-assay.repro-remote KEPT=75
 ctx=${REPRO_CONTEXT:-} out='' cpus=3 memory=6g detach=0 cmd=run fetch_name='' run_only=''
 usage() { sed -n '2,4p' "$0" | sed 's/^# *//' >&2; exit 2; }
-value() { [ $# -ge 2 ] && [ -n "$2" ] || { echo "repro-remote: $1 needs a value" >&2; exit 2; }; }
+value() { [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || { echo "repro-remote: $1 needs a value" >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
   case $1 in
     --context) value "$@"; ctx=$2; shift 2;;
@@ -39,22 +41,37 @@ for a in "$@"; do
 done
 case $out in ''|/*) ;; *) out=$here/$out;; esac  # the caller's directory, not the repository's
 d() { docker --context "$ctx" "$@"; }
-# A directory that already holds files would mix two runs' results.
-fresh() { if [ -e "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null || echo x)" ]; then echo "repro-remote: $1 is not empty; give a new --out" >&2; exit 2; fi; }
-kept() {  # kept NAME [OUTDIR]: say how to collect a run left on the remote host
-  local dir=${2:-} self; self=$(printf '%q' "$PWD/tools/repro-remote")
-  echo "repro-remote: $1 kept on $ctx; collect it with: $self --context $(printf '%q' "$ctx") fetch $1 --out ${dir:+$(printf '%q' "$dir")}${dir:-<a new directory>}" >&2
+# A new or empty plain directory, made now so that a bad path fails before the run, not after it. One that
+# already holds files would mix two runs' results.
+outdir() {
+  if [ -L "$1" ]; then echo "repro-remote: $1 is a symlink; give a plain directory" >&2; exit 2; fi
+  if [ -e "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null || echo x)" ]; then echo "repro-remote: $1 is not empty; give a new --out" >&2; exit 2; fi
+  if ! mkdir -p "$1" 2>/dev/null || [ ! -w "$1" ]; then echo "repro-remote: cannot write $1" >&2; exit 2; fi
+}
+kept() {  # kept NAME [OUTDIR]: the run is still on the remote host; print the command that collects it
+  local self; self=$(printf '%q' "$PWD/tools/repro-remote")
+  if [ -n "${2:-}" ]; then
+    echo "repro-remote: $1 kept on $ctx; collect it with: $self --context $(printf '%q' "$ctx") fetch $1 --out $(printf '%q' "$2")" >&2
+  else
+    echo "repro-remote: give fetch a new directory (NEW_DIR below): the one this run copied into is not empty" >&2
+    echo "repro-remote: $1 kept on $ctx; collect it with: $self --context $(printf '%q' "$ctx") fetch $1 --out NEW_DIR" >&2
+  fi
 }
 
 collect() {  # collect NAME OUTDIR: copy results, log and settings back, then remove the container; returns the run's exit code
   local name=$1 dir=$2 code ok=1
-  mkdir -p "$dir"
-  code=$(d inspect -f '{{.State.ExitCode}}' "$name")
+  code=$(d inspect -f '{{.State.ExitCode}}' "$name") || { echo "repro-remote: could not read how $name ended" >&2; kept "$name" "$dir"; return $KEPT; }
   d inspect "$name" > "$dir/container.json" || ok=0
   d logs "$name" > "$dir/run.log" 2>&1 || ok=0
-  if d cp "$name:/tmp/results/." "$dir/" 2>"$dir/cp.err"; then rm -f "$dir/cp.err"; else ok=0; echo "repro-remote: no /tmp/results copied from $name (see $dir/cp.err)" >&2; fi
-  if [ "$ok" = 0 ]; then echo "repro-remote: the copy into $dir is incomplete" >&2; kept "$name"; return 1; fi
-  d rm "$name" > /dev/null
+  if d cp "$name:/tmp/results/." "$dir/" 2>"$dir/cp.err"; then
+    rm -f "$dir/cp.err"
+  elif [ "$code" != 0 ]; then
+    echo "repro-remote: $name exited $code with no results to copy (see $dir/cp.err and $dir/run.log)" >&2
+  else
+    ok=0; echo "repro-remote: no /tmp/results copied from $name (see $dir/cp.err)" >&2
+  fi
+  if [ "$ok" = 0 ]; then echo "repro-remote: the copy into $dir is incomplete" >&2; kept "$name"; return $KEPT; fi
+  d rm "$name" > /dev/null || echo "repro-remote: could not remove $name on $ctx; its results are copied, so remove it by hand" >&2
   echo "repro-remote: $name exited $code; results in $dir" >&2
   return "$code"
 }
@@ -65,22 +82,26 @@ if [ "$cmd" = fetch ]; then
   [ -n "${info#* }" ] || { echo "repro-remote: $fetch_name is not a repro-remote run (no $LABEL label); left alone" >&2; exit 1; }
   case $status in
     exited) ;;
-    running|restarting|paused) echo "repro-remote: $fetch_name is still $status" >&2; exit 1;;
+    running|restarting|paused) echo "repro-remote: $fetch_name is still $status" >&2; exit $KEPT;;
     *) echo "repro-remote: $fetch_name is $status: it never ran to the end, so there is nothing to collect" >&2; exit 1;;
   esac
   out=${out:-$PWD/runs/remote-$fetch_name}
-  fresh "$out"
+  outdir "$out"
+  trap 'echo; kept "$fetch_name"; exit 130' INT
+  trap 'echo; kept "$fetch_name"; exit 143' TERM
   collect "$fetch_name" "$out"; exit
 fi
 
-busy() { d ps --filter "label=$LABEL" --format '{{.Names}} ({{.RunningFor}})'; }
-b=$(busy); [ -z "$b" ] || { echo "repro-remote: a run is already going on context $ctx: $b" >&2; exit 1; }
+# Created or running repro-remote containers other than $1: a created one is a run about to start.
+others() { d ps -a --filter "label=$LABEL" --filter status=created --filter status=running --format '{{.Names}}' | { grep -vxF "${1:-}" || true; }; }
+b=$(others); [ -z "$b" ] || { echo "repro-remote: a run is already going on context $ctx: $b" >&2; exit $KEPT; }
 
 sha=$(git rev-parse --short HEAD); dirty=''
-[ -z "$(git status --porcelain)" ] || dirty=-dirty  # untracked files count: the build context includes them
+# Git's view of the tree: an untracked file the build leaves out (.dockerignore) still marks the run -dirty.
+[ -z "$(git status --porcelain)" ] || dirty=-dirty
 name="repro-${sha}${dirty}-$(date +%Y%m%d-%H%M%S)"
 out=${out:-$PWD/runs/remote-$name}
-fresh "$out"
+outdir "$out"
 tools/pins-args > /dev/null
 iid=$(mktemp); trap 'rm -f "$iid"' EXIT
 echo "repro-remote: building on context $ctx at $sha$dirty" >&2
@@ -89,16 +110,23 @@ d build --platform linux/amd64 $(tools/pins-args) --iidfile "$iid" -t "graph-ass
 image=$(cat "$iid")
 # The build takes minutes: a run started meanwhile goes first. The container runs this build's image by its ID,
 # not the shared tag, which another build may have moved.
-b=$(busy); [ -z "$b" ] || { echo "repro-remote: a run started on context $ctx during this build: $b" >&2; exit 1; }
+b=$(others); [ -z "$b" ] || { echo "repro-remote: a run started on context $ctx during this build: $b" >&2; exit $KEPT; }
 d create --name "$name" --label "$LABEL=$sha$dirty" --cpus "$cpus" --memory "$memory" \
   --security-opt seccomp=unconfined "$image" --out /tmp/results "$@" > /dev/null
+b=$(others "$name")
+if [ -n "$b" ]; then
+  echo "repro-remote: a run started on context $ctx at the same moment: $b; removed $name" >&2; d rm "$name" > /dev/null || true; exit $KEPT
+fi
 if ! d start "$name" > /dev/null; then
   echo "repro-remote: $name did not start; removed it" >&2; d rm "$name" > /dev/null || true; exit 1
 fi
 echo "repro-remote: started $name on $ctx" >&2
 if [ "$detach" = 1 ]; then echo "repro-remote: detached" >&2; kept "$name" "$out"; exit 0; fi
-trap 'echo; kept "$name" "$out"; exit 130' INT TERM
+trap 'echo; kept "$name" "$out"; exit 130' INT
+trap 'echo; kept "$name" "$out"; exit 143' TERM
 d logs -f "$name" >&2 || true  # streams until the container exits; Ctrl-C stops only the stream
-d wait "$name" > /dev/null || { echo "repro-remote: lost the connection while waiting for $name" >&2; kept "$name" "$out"; exit 1; }
-trap - INT TERM
+d wait "$name" > /dev/null || { echo "repro-remote: lost the connection while waiting for $name" >&2; kept "$name" "$out"; exit $KEPT; }
+# During the copy the directory is no longer empty, so an interrupted copy is collected into a new one.
+trap 'echo; kept "$name"; exit 130' INT
+trap 'echo; kept "$name"; exit 143' TERM
 collect "$name" "$out"
