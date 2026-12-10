@@ -95,9 +95,10 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   those limits on the runner itself (`--probe`), and `lib/manifest-test.ts` fails if a line in one of
   those jobs runs code under test (a build, the built `codegraph.js`, a replay, the oracle, npm) other
   than as one sandbox call, touches a directory under `RUNNER_TEMP` on the host other than to make it,
-  mount it, copy out of it with `--take` or fetch the corpus into it first, or copies before removing the
-  containers. The test reads the workflow text: it follows `RUNNER_TEMP` in either spelling and the shell and
-  env variables assigned from it, not a path built some other way (a helper script, `eval`). pr-watch's container has neither
+  mount it, copy out of it with `--take`, fetch the corpus into it first, or keep it in a lower-case shell
+  variable (never `PATH`, `HOME`, `BASH_ENV`, `NODE_OPTIONS` or an env entry), or copies before removing the
+  containers. The test reads the workflow text: it follows `RUNNER_TEMP` in either spelling and the variables
+  assigned from it, not a path built some other way (a helper script, `eval`, `bash -c '…'`). pr-watch's container has neither
   the probe nor that test, and its copy-out checks only the last path component.
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model
   providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine.

@@ -24,9 +24,10 @@ All notable changes to this project are recorded here. The format follows
   with only its own commit's build (read-only) and its own output directory, so one commit cannot write the other's
   result; the results reach `watch/` only through `--stop` and `--take`. The job probes the sandbox first, and the
   guard test in `lib/manifest-test.ts` covers it too. The guard now also fails a host line that touches a directory
-  under `RUNNER_TEMP` (in either spelling, or through a variable or env entry assigned from it) other than to make it,
-  mount it, `--take` from it or fetch the corpus into it first: `git -C` in a build directory runs that build's own
-  `.git/config`. This tightens edgediff's jobs too.
+  under `RUNNER_TEMP` (in either spelling, or through a variable assigned from it) other than to make it, mount it,
+  `--take` from it, fetch the corpus into it first, or keep it in a lower-case shell variable: `git -C` in a build
+  directory runs that build's own `.git/config`, and `PATH`, `HOME`, `BASH_ENV` or `NODE_OPTIONS` pointed at a
+  sandbox's output runs what it planted. This tightens edgediff's jobs too.
 
 ### Added
 - **Unaligned call sites by reason** (`bench/tables.ts`, SPEC v8.5, #241, a minor step that moves no number): the tables

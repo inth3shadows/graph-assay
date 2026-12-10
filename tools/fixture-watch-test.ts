@@ -24,6 +24,13 @@ const buildSwallows = (wf: string): string[] => {
   const step = wf.slice(at, wf.indexOf('\n      - ', at + 1)).replace(/\s*\\\n\s*/g, ' ').replace(/'[^']*'/g, "''");
   const bad: string[] = [];
   if (/\bset\b[^\n;]*\+[a-z]*e|errexit/.test(step)) bad.push('turns bash -e off');
+  // #253 H4: nor for the whole step, and nothing around the loop catches its exit
+  if (/^\s*(?:continue-on-error|shell):/m.test(step)) bad.push('changes how the step fails or which shell runs it');
+  // the run block: its lines are indented past `run:`; the comments above the next step are not
+  const lines = step.slice(step.indexOf('run: |\n') + 7).split('\n');
+  const end = lines.findIndex((l) => l.trim() && !l.startsWith('          '));
+  const script = lines.slice(0, end < 0 ? lines.length : end).map((l) => l.trim()).filter(Boolean);
+  if (script[0] !== 'for side in new prev; do' || script.at(-1) !== 'done') bad.push(`the build loop is not the whole step: ${script[0]} ... ${script.at(-1)}`);
   const calls = step.split('\n').filter((l) => l.includes('tools/ci-sandbox.sh'));
   if (calls.length !== 1) bad.push(`expected one sandbox call, found ${calls.length}`);
   for (const l of calls) if (!/^\s*SHA=\$SHA tools\/ci-sandbox\.sh [^;&|]*''\s*$/.test(l)) bad.push(`catches the build's exit: ${l.trim()}`);
@@ -227,7 +234,7 @@ check('the workflow: the previous commit is replayed with today\'s checkout; rer
   const wf = fs.readFileSync(path.join(here, '..', '.github/workflows/fixture-watch.yml'), 'utf8');
   // F5: the previous commit's build is replayed with this checkout's replay.mts (in the sandbox since #249).
   // #253 G2: each replay mounts only its own commit's build, read-only, and an output directory no other replay
-  // mounts, so one commit's code cannot write (or block) the other's result; each result is taken from its own directory.
+  // mounts, so one commit's code cannot write the other's result; each result is taken from its own directory.
   const calls = [...wf.matchAll(/tools\/ci-sandbox\.sh --offline (.*?) -- \\\n\s*'node fixtures\/replay\.mts \/build\/dist\/bin\/codegraph\.js (?:"\$@" )?--json \/out\/([\w-]+)\.json'/g)];
   assert.deepEqual(calls.map((c) => c[2]).sort(), ['confirm-next', 'confirm-prev', 'next', 'prev']);
   for (const [, mounts, name] of calls) {
@@ -259,6 +266,12 @@ check('the workflow: the previous commit is replayed with today\'s checkout; rer
     wf.replace(/(exit 1; \}')\n(\s*done)/, '$1 || true\n$2'),
     wf.replace(/(exit 1; \}')\n(\s*done)/, '$1; true\n$2'),
     wf.replace('SHA=$SHA tools/ci-sandbox.sh --rw', 'if SHA=$SHA tools/ci-sandbox.sh --rw').replace(/(exit 1; \}')\n(\s*done)/, '$1; then :; fi\n$2'),
+    // #253 round 2, H4: the loop's own exit caught, or bash -e off for the whole step
+    wf.replace(/(exit 1; \}'\n\s*done)\n/, '$1 || true\n'),
+    wf.replace(/(exit 1; \}'\n\s*done)\n/, '$1 | cat\n'),
+    wf.replace(loop, '( ' + loop).replace(/(exit 1; \}'\n\s*done)\n/, '$1 ) &\n'),
+    wf.replace("      - name: Build both commits (sandboxed)\n", "      - name: Build both commits (sandboxed)\n        continue-on-error: true\n"),
+    wf.replace("      - name: Build both commits (sandboxed)\n", "      - name: Build both commits (sandboxed)\n        shell: bash {0}\n"),
   ]) { assert.notEqual(bad, wf); assert.ok(buildSwallows(bad).length > 0, `not caught:\n${bad.slice(bad.indexOf(loop), bad.indexOf(loop) + 600)}`); }
   assert.equal(wf.match(/node-version: \$\{\{ env\.NODE_VERSION \}\}/g)?.length, 2);
   assert.equal(wf.match(/(?:flips|issues) --prev watch\/prev\.json --next watch\/next\.json [^\n]*--fixtures fixtures\/oracle-candidates/g)?.length, 2); // R3-5: both reads of replay names are checked

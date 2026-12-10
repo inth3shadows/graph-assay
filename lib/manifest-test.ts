@@ -129,9 +129,12 @@ for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow ru
 const UNDER_TEST = /build-codegraph\.sh|fixtures\/replay\.mts|differential\/(?:builds|scored-builds|scored)\.ts(?! --fetch)|oracle\/|codegraph\.js|\b(?:np[mx]|pnpm|yarn)\b|\$RUNNER_TEMP\/builds\/[^\s"':]*\/(?:dist|node_modules|bin)\b|\$RUNNER_TEMP\/repos\/|\bcd\b[^;&|]*\$RUNNER_TEMP\/(?:builds|repos)\b/;
 const SANDBOX_CALL = /^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*tools\/ci-sandbox\.sh\s+(?:(?:--offline|--ro\s+\S+|--rw\s+\S+|--env\s+[A-Z_][A-Z0-9_]*)\s+)*--\s+'([^']*)'(?:\s+"[^"\s;&|]*"|\s+[^\s;&|'"]+)*(?:\s+\|\|\s+true)?\s*$/;
 // #253 G1: a path under RUNNER_TEMP (any spelling) is one a sandbox may have written. A variable or a step's env entry
-// assigned from one, or a loop over one, holds one too.
+// assigned from one, or a loop over one, holds one too, in the shell or the expression (`${{ env.X }}`) spelling.
 const TEMP = String.raw`\$\{?RUNNER_TEMP\b\}?|\$\{\{\s*runner\.temp\s*\}\}`;
-const taintRe = (vars: Set<string>) => new RegExp(vars.size ? `${TEMP}|\\$\\{?(?:${[...vars].join('|')})\\b` : TEMP);
+const taintRe = (vars: Set<string>) => {
+  const v = [...vars].join('|');
+  return new RegExp(vars.size ? `${TEMP}|\\$\\{?(?:${v})\\b|\\$\\{\\{\\s*env\\.(?:${v})\\s*\\}\\}` : TEMP);
+};
 function taintedVars(job: string): Set<string> {
   const vars = new Set<string>();
   for (let grew = true; grew;) {
@@ -144,13 +147,13 @@ function taintedVars(job: string): Set<string> {
   }
   return vars;
 }
-// What the host may do with such a path: name it (an assignment, an env entry, a loop, a test), make it, mount it
+// What the host may do with such a path: name it (a lower-case shell variable, a loop, a test), make it, mount it
 // into a sandbox, copy out of it with --take, or fetch the corpus into it before any sandbox has written there.
-// Anything else (git -C, cat, cp, node, bash, cd, an action's input) reads or runs what a sandbox left.
+// Anything else (git -C, cat, cp, node, bash, cd, an action's input, an env entry) reads or runs what a sandbox left.
+// Lower case only (#253 H1): PATH, HOME, BASH_ENV, NODE_OPTIONS, LD_* and GIT_* tell a host program what to run.
 const HOST_OK = [
   /^(?:then|do|else|fi|done|true|:|continue|break)?$/,
-  /^(?:[A-Za-z_]\w*=(?:"[^"]*"|\$\{[^}]*\}|[^\s"]*)\s*)+$/,
-  /^[A-Z_][A-Z0-9_]*:\s/,
+  /^(?:[a-z_][a-z0-9_]*=(?:"[^"]*"|\$\{[^}]*\}|[^\s"]*)\s*)+$/,
   /^mkdir -p(?:\s+(?:"[^"]*"|[^\s"]+))+$/,
   /^for [A-Za-z_]\w* in .+$/,
   /^(?:\[|test)\s/,
@@ -174,6 +177,8 @@ function sandboxViolations(wf: string, jobNames = ['edgediff', 'scored']): strin
     const vars = taintedVars(job), tainted = taintRe(vars);
     const defs = new Map([...job.matchAll(/(?:^|[\s;])([a-z_]\w*)="([^"$]*\$\{?RUNNER_TEMP\}?[^"]*)"/gm)].map((m) => [m[1], m[2]]));
     const written: string[] = [];
+    // the job's own keys (env, defaults) apply to every step: no sandbox directory there (#253 H2)
+    for (const l of job.split(/\n(?= {6}- )/)[0].split('\n')) if (tainted.test(l)) bad.push(`${name}: names a directory a sandbox may have written, outside a step: ${l.trim()}`);
     for (const step of job.split(/\n(?= {6}- )/).slice(1)) {
       // one logical line per shell command: backslash continuations joined, comments dropped
       const lines = step.replace(/\s*\\\n\s*/g, ' ').split('\n').filter((l) => !/^\s*#/.test(l));
@@ -282,8 +287,24 @@ check('the fixture watch runs upstream codegraph only in the CI sandbox, probes 
     `tools/ci-sandbox.sh --stop\n          tools/ci-sandbox.sh --probe\n          tools/ci-sandbox.sh --take "$out/next" next.json watch/next.json`,
   ]) assert.ok(sandboxViolations(add(run), ['replay']).length > 0, `not caught: ${run}`);
   // G1: a directory named through the step's env, in the expression spelling
-  const env = wf.slice(0, at) + '      - name: added\n        env:\n          B: ${{ runner.temp }}/builds\n        run: node "$B/new/dist/index.js"\n' + wf.slice(at);
-  assert.ok(sandboxViolations(env, ['replay']).length > 0, 'not caught: an env alias of the builds directory');
+  const withEnv = (env: string, run: string) => wf.slice(0, at) + `      - name: added\n        env:\n          ${env}\n        run: ${run}\n` + wf.slice(at);
+  for (const [e, run] of [
+    ['B: ${{ runner.temp }}/builds', 'node "$B/new/dist/index.js"'],
+    // #253 round 2, H1: a variable a program reads as code or a search path, pointed at a sandbox's output
+    ['BASH_ENV: ${{ runner.temp }}/watch-out/next/x.sh', 'true'],
+    ['NODE_OPTIONS: --require ${{ runner.temp }}/watch-out/next/x.js', 'node tools/fixture-watch.ts --help'],
+    ['PATH: ${{ runner.temp }}/watch-out/next:/usr/bin:/bin', 'git status'],
+    // H2: the expression spelling of a variable
+    ['d: ${{ runner.temp }}', 'node ${{ env.d }}/watch-out/next/x.mjs'],
+  ]) assert.ok(sandboxViolations(withEnv(e, run), ['replay']).length > 0, `not caught: env ${e}, run ${run}`);
+  for (const run of [
+    'PATH="$RUNNER_TEMP/watch-out/next:$PATH"\n          node tools/fixture-watch.ts --help',
+    'HOME="$RUNNER_TEMP/watch-out/next"\n          git status',
+  ]) assert.ok(sandboxViolations(add(run), ['replay']).length > 0, `not caught: ${run}`);
+  // a sandbox directory named in the job's own env, outside any step
+  const job = wf.replace(/(\n {2}replay:\n(?: {4}.*\n)*? {4}runs-on: [^\n]*\n)/, '$1    env:\n      d: ${{ runner.temp }}/watch-out/next\n');
+  assert.notEqual(job, wf);
+  assert.ok(sandboxViolations(job, ['replay']).length > 0, 'not caught: a job-level env entry');
 });
 // ci-sandbox.sh runs on GitHub's Linux runners only (GNU find, realpath; /etc is not /private/etc)
 if (process.platform === 'linux') check('ci-sandbox.sh --take copies regular files only, never through a symlink, and refuses host paths as mounts (#199)', () => {

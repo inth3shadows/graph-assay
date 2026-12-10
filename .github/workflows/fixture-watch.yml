@@ -151,7 +151,7 @@ jobs:
               'js=$(tools/build-codegraph.sh "$SHA" /build | tail -1) && [ "$js" = /build/dist/bin/codegraph.js ] && [ -f "$js" ] || { echo "build of $SHA failed" >&2; exit 1; }'
           done
       # Each replay runs offline with only its own commit's build, read-only, and an output directory no other replay
-      # mounts: one commit's code cannot write or block the other's result. replay.mts exits 1 on an ERROR row, and the
+      # mounts: one commit's code cannot write the other's result. replay.mts exits 1 on an ERROR row, and the
       # rows still count. A sandbox's output reaches watch/ only through --take (regular files, never through a
       # symlink), after --stop.
       - name: Replay both, rerun the changes on both (sandboxed, offline)
