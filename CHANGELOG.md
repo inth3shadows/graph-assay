@@ -21,6 +21,14 @@ All notable changes to this project are recorded here. The format follows
   codegraph on the runner (#249).
 
 ### Added
+- **Call-site precision beside its judged share** (`bench/tables.ts`, `lib/scores.ts`, SPEC v8.6, #257, a minor step that
+  moves no number): a new table under the call-site headline gives each subject's judged share, the share of its in-scope
+  asserted call edges the oracle could judge (unaligned edges and edges without a site line are unjudgeable; guessed and
+  out-of-scope rule skips are in neither), and the bounds of its strict precision if every unjudgeable edge disagreed or
+  agreed with the oracle. The paired call-site table gains a column with each precision difference's range under the bounds
+  and, when that range holds zero, the rate at which the leading subject's unjudgeable edges would turn the sign;
+  `tables.json` keeps the full sensitivity line. No resampling: every existing average, interval and paired difference is
+  byte-identical, checked against a frozen v8.5 hash and on the held-out and dev re-tables.
 - **Skipped call edges by reason** (`bench/tables.ts`, #247, no SPEC step: SPEC §7 already requires it): `tables.md` lists
   each subject and repository's skipped call edges by reason, guessed edges by provenance apart from the other rules
   (`no-site-line`, `corpus-exclude`, each `skip-*` rule). Before, `tables.md` showed only "skipped (guessed / other)" and the

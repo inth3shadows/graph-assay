@@ -246,6 +246,18 @@ for (const [s, v] of Object.entries<any>(result.subjects)) {
   v.noPairs = v.rows.filter((x) => !x.pairs).map((x) => x.repo);
   v.noSiteLines = v.rows.filter((x) => x.siteLines === false).map((x) => x.repo);
 }
+// SPEC §7, §9 (v8.6, #257): beside headline precision, the share of in-scope asserted edges the oracle judged, and the
+// bounds of strict agreement if every unjudgeable edge disagreed (worst) or agreed (best) with it. Over the rows and the
+// repos where headline precision has a rate, so it lies between the bounds; a repo with unjudgeable edges but no judged
+// one is listed. Outside `agg` and with no interval: reported only, and no draw moves an existing interval.
+for (const v of Object.values<any>(result.subjects)) {
+  if (!v.callSite) { v.judged = { notApplicable: NO_SITES }; continue; }
+  const rows = v.rows.filter((x) => !diagnostic.has(x.language) && !notRun.has(x.repo) && x.siteLines !== false);
+  const rated = rows.filter((x) => x.fwd.strict[1]);
+  const both = (k) => { const xs = rated.map((x) => x.fwd[k]); return { macro: macro(xs), micro: micro(xs) }; };
+  v.judged = { n: rated.length, share: both('judgedShare'), worst: both('worst'), best: both('best'),
+    noJudged: rows.filter((x) => !x.fwd.strict[1] && x.fwd.judgedShare[1]).map((x) => x.repo) };
+}
 result.repos = repos.map((r) => r.name);
 result.diagnostic = Object.fromEntries(diagnostic);
 result.noiseGate = noiseTable ? gates : null;
@@ -299,7 +311,8 @@ const pairedDifference = (a, b, metric) => {
   const pick = PAIRED[metric]; const va = result.subjects[a]; const vb = result.subjects[b];
   if (!metric.startsWith('pair')) {
     const without = [a, b].find((s) => !result.subjects[s].callSite);
-    if (without) return { a, b, n: 0, repos: [], diff: NaN, ci: [NaN, NaN], dropOne: [NaN, NaN], crossesZero: null, notApplicable: `${without} ${NO_SITES}` };
+    if (without) return { a, b, n: 0, repos: [], diff: NaN, ci: [NaN, NaN], dropOne: [NaN, NaN], crossesZero: null, notApplicable: `${without} ${NO_SITES}`,
+      ...(metric === 'precision strict' ? { sensitivity: null } : {}) };
   }
   const rateB = new Map(scoredRows(vb, metric).map((x) => [x.repo, ratio(pick(x) ?? [0, 0])]));
   const both = scoredRows(va, metric).map((x) => [x.repo, ratio(pick(x) ?? [0, 0]), rateB.get(x.repo)] as [string, number, number])
@@ -310,8 +323,31 @@ const pairedDifference = (a, b, metric) => {
   const drops = n >= PAIRED_MIN_DROP ? d.map((_, i) => snap(mean(d.filter((__, j) => j !== i)))) : [];
   const dropOne = drops.length ? [Math.min(...drops), Math.max(...drops)] : [NaN, NaN];
   return { a, b, n, repos: both.map(([r]) => r), diff, ci, dropOne, crossesZero: drops.length ? dropOne[0] <= 0 && dropOne[1] >= 0 : null,
-    ...(n && n < PAIRED_MIN_INTERVAL ? { noInterval: `under ${PAIRED_MIN_INTERVAL} repositories` } : {}) };
+    ...(n && n < PAIRED_MIN_INTERVAL ? { noInterval: `under ${PAIRED_MIN_INTERVAL} repositories` } : {}),
+    ...(metric === 'precision strict' ? { sensitivity: n ? sensitivity(a, b, both.map(([r]) => r), diff) : null } : {}) };
 };
+// SPEC §9 (v8.6, #257): how far a call-site precision difference rests on unjudgeable edges, over the pair's repos. With
+// qA and qB the rates at which each subject's unjudgeable edges agree with the oracle (one rate for all its repos), the
+// difference is D(qA, qB) = L_A − L_B + s_A·qA − s_B·qB, L the mean worst-case rate and s the mean unjudgeable share;
+// its range is [L_A − H_B, H_A − L_B]. When the range holds zero, the one-arm slice: the rate q below which the leading
+// subject's unjudgeable edges turn the sign, the other's at its judged rate (that keeps its headline). Reported only.
+function sensitivity(a: string, b: string, repoList: string[], diff: number) {
+  const coef = (s: string) => {
+    const f = new Map<string, any>(scoredRows(result.subjects[s], 'precision strict').map((x) => [x.repo, x.fwd]));
+    const xs = repoList.map((r) => f.get(r));
+    return { L: mean(xs.map((x) => x.worst[0] / x.worst[1])), s: mean(xs.map((x) => x.unjudgeable / x.worst[1])), p: mean(xs.map((x) => x.strict[0] / x.strict[1])) };
+  };
+  const A = coef(a); const B = coef(b);
+  const range = [snap(A.L - (B.L + B.s)), snap(A.L + A.s - B.L)];
+  const line = { L_A: A.L, s_A: A.s, L_B: B.L, s_B: B.s };
+  if (diff === 0) return { range, line, state: 'tie', lead: null, q: null };
+  const lead = diff > 0 ? a : b;
+  if (range[0] > 0 || range[1] < 0) return { range, line, state: 'holds', lead, q: null };
+  const [X, Y] = diff > 0 ? [A, B] : [B, A];
+  // q < 1 always: each repo's best-case rate is at least its judged rate, so the leader's best mean exceeds Y's headline.
+  const q = X.s ? (Y.p - X.L) / X.s : 0;
+  return q > 0 ? { range, line, state: 'slice', lead, q } : { range, line, state: 'slice-holds', lead, q: null };
+}
 const pairOrder = Object.keys(result.subjects).sort((x, y) => SUBJECT_NAMES.indexOf(x) - SUBJECT_NAMES.indexOf(y));
 result.pairedDifferences = Object.fromEntries(Object.keys(PAIRED).map((metric) => [metric,
   pairOrder.flatMap((a, i) => pairOrder.slice(i + 1).map((b) => pairedDifference(a, b, metric)))]));
@@ -324,12 +360,23 @@ const pairedMd = (() => {
     const drop = Number.isNaN(d.dropOne[0]) ? '' : `; drop-one ${pts(d.dropOne[0])} to ${pts(d.dropOne[1])}${d.crossesZero ? ' (reaches or crosses zero)' : ''}`;
     return `${pts(d.diff)} pts${interval}${drop}`;
   };
-  const table = (title, [p, r]) => ['', `### ${title}`, '', `| subjects (A − B) | ${p} | ${r} |`, '|---|---|---|',
-    ...result.pairedDifferences[p].map((d, i) => `| ${d.a} − ${d.b} | ${cell(d)} | ${cell(result.pairedDifferences[r][i])} |`)];
+  const bounds = (d) => {
+    const x = d.sensitivity;
+    if (!x) return d.notApplicable ? `n/a: ${d.notApplicable}` : '-';
+    const range = `range ${pts(x.range[0])} to ${pts(x.range[1])} pts`;
+    const other = x.lead === d.a ? d.b : d.a;
+    if (x.state === 'tie') return `${range}; no difference`;
+    if (x.state === 'holds') return `${range}: the sign holds in every case`;
+    if (x.state === 'slice-holds') return `${range}; with ${other}'s at its judged rate, the sign holds even if every unjudgeable edge of ${x.lead} disagrees`;
+    return `${range}; the sign holds unless ${x.lead}'s unjudgeable edges agree under ${(100 * x.q).toFixed(1)}% (${other}'s at its judged rate)`;
+  };
+  const table = (title, [p, r], withBounds = false) => ['', `### ${title}`, '', `| subjects (A − B) | ${p} | ${r} |${withBounds ? ` ${p} under the bounds |` : ''}`, `|---|---|---|${withBounds ? '---|' : ''}`,
+    ...result.pairedDifferences[p].map((d, i) => `| ${d.a} − ${d.b} | ${cell(d)} | ${cell(result.pairedDifferences[r][i])} |${withBounds ? ` ${bounds(d)} |` : ''}`)];
   if (pairOrder.length < 2) return [];
   return ['', '## T2 differences between subjects (paired)',
     '', `Reported only, never a ranking (SPEC §9): for each pair of subjects, the mean over the averaged repos where both have a rate of the per-repo difference A − B, in percentage points. It can differ from the gap between the two macro averages above where one subject has a zero denominator. Interval: 95%, resampling the same repos for both subjects (2000 resamples, seed ${seed}), from ${PAIRED_MIN_INTERVAL} repos; drop-one: the smallest and largest difference with any one repo left out, from ${PAIRED_MIN_DROP} repos. Over few repos both are optimistic.`,
-    ...table('Call-site track', ['precision strict', 'recall strict']),
+    ...table('Call-site track', ['precision strict', 'recall strict'], true),
+    '', 'Under the bounds (SPEC §9, v8.6): the range of the precision difference if every unjudgeable edge of each subject disagreed or agreed with the oracle; when it holds zero, the rate at which the leading subject\'s unjudgeable edges would have to agree, at most, for the sign to turn, the other subject\'s at its judged rate (one rate for all repositories; one slice of the sensitivity line in the JSON). Strict agreement with the oracle, not correctness; reported only, never a rank.',
     ...table('Function-pair track', ['pair precision', 'pair recall'])];
 })();
 
@@ -402,6 +449,13 @@ const perLanguageMd = (() => {
     ...table('functionPair', 'Function-pair track', ['precision (macro)', 'recall (macro)'])];
 })();
 const diagNote = [...diagnostic].map(([l, d]) => `${l} (${d.reason})`).join(', ');
+// SPEC §7, §9 (v8.6, #257): headline precision beside the share of in-scope asserted edges it rests on and its bounds,
+// in a table of its own so the headline table above stays as it was.
+const judgedMd = ['', '### Call-site precision beside its judged share', '', '| subject | precision strict (macro) | judged share (macro) | bounds (macro) |', '|---|---|---|---|',
+  ...Object.entries<any>(result.subjects).map(([s, { agg, judged }]) => (judged.notApplicable ? `| ${s} | n/a: ${judged.notApplicable} | n/a | n/a |`
+    : `| ${s} | ${pct(agg['precision strict'].macro)}${ci(agg['precision strict'].macroCI)} n=${agg['precision strict'].n} | ${pct(judged.share.macro)} n=${judged.n} | ${pct(judged.worst.macro)}–${pct(judged.best.macro)} |`)),
+  '', 'The judged share is judged ÷ (judged + unjudgeable) in-scope asserted call edges, unjudgeable being unaligned edges and edges without a site line; guessed edges and edges out of scope by a rule (`corpus-exclude`, each `skip-*`) are in neither. The bounds are the strict precision if every unjudgeable edge disagreed or agreed with the oracle: agreement with the oracle, not correctness. Both are over the repos where precision has a rate, with no interval, and reported only (SPEC §7, §9).',
+  ...Object.entries<any>(result.subjects).filter(([, v]) => v.judged.noJudged?.length).map(([s, v]) => `\n${s} has unjudgeable call edges but no judged one, so no precision and no bounds, on ${v.judged.noJudged.join(', ')}.`)];
 const zeroNotes = Object.entries<any>(result.subjects).flatMap(([s, v]) => Object.entries<any>(v.agg).filter(([, a]) => a.zeroDenominator.length).map(([k, a]) => `${s} ${k}: ${a.zeroDenominator.join(', ')}`));
 md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs the same (SPEC §9); micro pools sites. CIs: 95%, repo-cluster bootstrap (2000 resamples, seed ${seed}); n is the number of repos a cell averages over, and CIs over few repos are wide and undercover.`,
   ...(zeroNotes.length ? ['', `Left out for a zero denominator (SPEC §9): ${zeroNotes.join('; ')}.`] : []),
@@ -411,6 +465,7 @@ md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs th
   ...(result.subjects['code-review-graph'] ? ['', 'code-review-graph is set up as its core install (pinned lock, no extras) with its optional Jedi enrichment off (the adapter sets `CRG_DISABLE_ENRICHMENT=1`): Jedi re-resolves `receiver.method()` calls on a lowercase receiver other than `self`, `cls` or `super` in non-test Python files. Measured on the dev Python repos (2.4.0, Jedi 0.19.2, #109): call-site recall +0.4 points on requests and +1.0 on click, function-pair recall 59.9% to 60.2% and 45.2% to 46.4%, precision within 0.1 point.'] : []),
   ...(result.noiseNotGated.length ? ['', `Not gated by the oracle-noise rule (SPEC §9), kept in the averages: ${result.noiseNotGated.map((x) => `${x.language} (${x.reason}: recall 0, precision undefined)`).join(', ')}.`] : []),
   ...(diagnostic.size ? ['', `Diagnostic, left out of the averages (SPEC §9: stratum-weighted oracle-noise lower bound under ${pct(DIAGNOSTIC_FLOOR)}, or a stratum with at least ${pct(MIN_STRATUM_WEIGHT)} of the weight and under ${MIN_STRATUM_LABELS} labelled answers): ${diagNote}.`] : noiseFile ? [] : ['', 'No oracle-noise file given: no language is checked for diagnostic status.']),
+  ...judgedMd,
   '', '## T2 compiler agreement (function-pair track)', '', '| subject | precision (macro) | precision (micro) | recall (macro) | recall (micro) |', '|---|---|---|---|---|',
   ...Object.entries<any>(result.subjects).map(([s, { agg }]) => { const g = (k, m) => `${pct(agg[k][m])}${ci(agg[k][`${m}CI`])} n=${agg[k].n}`; return `| ${s} | ${g('pair precision', 'macro')} | ${g('pair precision', 'micro')} | ${g('pair recall', 'macro')} | ${g('pair recall', 'micro')} |`; }),
   '', 'A unit is a (caller, callee) pair, counted once however many calls carry it (SPEC §3, §6). The caller is the innermost oracle definition around the call, else the file. Precision counts a subject pair the oracle lacks only where the oracle answers for it: an oracle reference named like the callee lies inside the caller. Pairs where it is silent are unaligned, as on the call-site track. Edges left out form no pair: an endpoint the oracle never indexed (unmapped), an edge recorded at its target\'s own declaration (skipped, `skip-framework-self-site`, or a Go composite literal, `skip-composite-literal`), or a Python property read (skipped, `skip-property-read`; SPEC §3, §5, §7). Guess-only pairs are oracle pairs that only guessed edges map to, caller and callee both; the per-repo table\'s guess-only sites count call sites, so the two differ: several sites can form one pair, and a guessed edge whose caller maps to another definition (or the file) forms another pair.',
