@@ -113,36 +113,108 @@ for (const name of ['fixture-watch', 'pr-watch']) check(`the ${name} workflow ru
   const block = /\n {2}pull_request:\n {4}paths:\n((?: {6}(?:- .*|#.*)\n)+)/.exec(wf);
   assert.ok(block, `${name}.yml has no pull_request paths block`);
   const paths = new Set([...block[1].matchAll(/^ {6}- (\S+)$/gm)].map((m) => m[1]));
-  const missing = [...importClosure(['fixtures/replay.mts', 'tools/fixture-watch.ts']), 'tools/build-codegraph.sh']
+  // #253 G5: the fixture watch's sandbox, its image and the pins the image is built from (#249)
+  const sandbox = name === 'fixture-watch' ? ['tools/ci-sandbox.sh', 'docker/ci-sandbox.Dockerfile', 'tools/pins-args', 'pins.env'] : [];
+  const missing = [...importClosure(['fixtures/replay.mts', 'tools/fixture-watch.ts']), 'tools/build-codegraph.sh', ...sandbox]
     .filter((f) => !paths.has(f));
   assert.deepEqual(missing, [], `${name}.yml's path filter leaves out: ${missing.join(', ')}`);
 });
-// #199: on GitHub's runners bwrap and unshare are blocked and the runner user has passwordless sudo, so a commit's build
-// or index run on the host is root on the VM. In each edgediff job every line that runs code under test (a build, the
+// #199, #249: on GitHub's runners bwrap and unshare are blocked and the runner user has passwordless sudo, so a commit's
+// build or index run on the host is root on the VM. In each job that runs upstream code (edgediff's two, the fixture
+// watch's replay) every line that runs code under test (a build, the
 // built codegraph.js, an index, the oracle, npm) must be one tools/ci-sandbox.sh call with that code inside its quoted
-// script and nothing chained after it; a probe comes before the first; every --take follows a --stop in its step (a
-// killed step leaves its container running, and a running sandbox could swap a directory for a symlink mid-copy); and
-// no upload names a sandbox directory. Returns what breaks those rules.
-const UNDER_TEST = /build-codegraph\.sh|differential\/(?:builds|scored-builds|scored)\.ts(?! --fetch)|oracle\/|codegraph\.js|\b(?:np[mx]|pnpm|yarn)\b|\$RUNNER_TEMP\/builds\/[^\s"':]*\/(?:dist|node_modules|bin)\b|\$RUNNER_TEMP\/repos\/|\bcd\b[^;&|]*\$RUNNER_TEMP\/(?:builds|repos)\b/;
+// script and nothing chained after it; a probe comes before the first; every --take follows a --stop in its step, with
+// no sandbox run in between (a killed step leaves its container running, and a running sandbox could swap a directory
+// for a symlink mid-copy); and no upload names a sandbox directory. Returns what breaks those rules.
+const UNDER_TEST = /build-codegraph\.sh|fixtures\/replay\.mts|differential\/(?:builds|scored-builds|scored)\.ts(?! --fetch)|oracle\/|codegraph\.js|\b(?:np[mx]|pnpm|yarn)\b|\$RUNNER_TEMP\/builds\/[^\s"':]*\/(?:dist|node_modules|bin)\b|\$RUNNER_TEMP\/repos\/|\bcd\b[^;&|]*\$RUNNER_TEMP\/(?:builds|repos)\b/;
 const SANDBOX_CALL = /^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*tools\/ci-sandbox\.sh\s+(?:(?:--offline|--ro\s+\S+|--rw\s+\S+|--env\s+[A-Z_][A-Z0-9_]*)\s+)*--\s+'([^']*)'(?:\s+"[^"\s;&|]*"|\s+[^\s;&|'"]+)*(?:\s+\|\|\s+true)?\s*$/;
-function sandboxViolations(wf: string): string[] {
+// #253 G1: a path under RUNNER_TEMP (any spelling) is one a sandbox may have written. A variable or a step's env entry
+// assigned from one, or a loop over one, holds one too, in the shell or the expression (`${{ env.X }}`) spelling.
+const TEMP = String.raw`\$\{?RUNNER_TEMP\b\}?|\$\{\{\s*runner\.temp\s*\}\}`;
+const taintRe = (vars: Set<string>) => {
+  const v = [...vars].join('|');
+  return new RegExp(vars.size ? `${TEMP}|\\$\\{?(?:${v})\\b|\\$\\{\\{\\s*env\\.(?:${v})\\s*\\}\\}` : TEMP);
+};
+function taintedVars(job: string): Set<string> {
+  const vars = new Set<string>();
+  for (let grew = true; grew;) {
+    grew = false;
+    const t = taintRe(vars);
+    const add = (v: string, rhs: string) => { if (!vars.has(v) && t.test(rhs)) { vars.add(v); grew = true; } };
+    for (const m of job.matchAll(/(?:^|[\s;&|(])(?:(?:export|local|readonly|declare(?:\s+-\w+)?)\s+)?([A-Za-z_]\w*)=("[^"]*"|\$\{[^}]*\}|\S*)/gm)) add(m[1], m[2]);
+    for (const m of job.matchAll(/\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)/g)) add(m[1], m[2]);
+    for (const m of job.matchAll(/^\s+([A-Za-z_]\w*):[ \t]+(.+)$/gm)) add(m[1], m[2]);
+  }
+  return vars;
+}
+// What the host may do with such a path: name it (a lower-case shell variable, a loop, a test), make it, mount it
+// into a sandbox, copy out of it with --take, or fetch the corpus into it before any sandbox has written there.
+// Anything else (git -C, cat, cp, node, bash, cd, an action's input, an env entry) reads or runs what a sandbox left.
+// Lower case only (#253 H1): PATH, HOME, BASH_ENV, NODE_OPTIONS, LD_* and GIT_* tell a host program what to run.
+const HOST_OK = [
+  /^(?:then|do|else|fi|done|true|:|continue|break)?$/,
+  /^(?:[a-z_][a-z0-9_]*=(?:"[^"]*"|\$\{[^}]*\}|[^\s"]*)\s*)+$/,
+  /^mkdir -p(?:\s+(?:"[^"]*"|[^\s"]+))+$/,
+  /^for [A-Za-z_]\w* in .+$/,
+  /^(?:\[|test)\s/,
+  /^tools\/ci-sandbox\.sh --take(?:\s+(?:"[^"]*"|[^\s"]+)){3}$/,
+];
+// A mounted or fetched path, its variables expanded, cut at the first one still unknown (a loop variable): two paths
+// overlap when one is a prefix of the other there.
+const resolvePath = (p: string, defs: Map<string, string>) => {
+  for (let i = 0; i < 4; i++) p = p.replace(/\$\{?([a-z_]\w*)\}?/g, (m, v) => defs.get(v) ?? m);
+  p = p.replace(new RegExp(TEMP, 'g'), '$RUNNER_TEMP');
+  const cut = p.indexOf('$', 1);
+  return cut < 0 ? p.replace(/\/*$/, '/') : p.slice(0, cut);
+};
+function sandboxViolations(wf: string, jobNames = ['edgediff', 'scored']): string[] {
   const bad: string[] = [];
   const jobs = Object.fromEntries(wf.slice(wf.indexOf('\njobs:\n')).split(/\n(?= {2}[a-z][\w-]*:\n)/).slice(1).map((j) => [j.trim().split(':')[0], j]));
-  for (const name of ['edgediff', 'scored']) {
+  for (const name of jobNames) {
     const job = jobs[name];
     if (!job) { bad.push(`no ${name} job`); continue; }
     let probed = false, runs = 0;
+    const vars = taintedVars(job), tainted = taintRe(vars);
+    const defs = new Map([...job.matchAll(/(?:^|[\s;])([a-z_]\w*)="([^"$]*\$\{?RUNNER_TEMP\}?[^"]*)"/gm)].map((m) => [m[1], m[2]]));
+    const written: string[] = [];
+    // the job's own keys (env, defaults) apply to every step: no sandbox directory there (#253 H2)
+    for (const l of job.split(/\n(?= {6}- )/)[0].split('\n')) if (tainted.test(l)) bad.push(`${name}: names a directory a sandbox may have written, outside a step: ${l.trim()}`);
     for (const step of job.split(/\n(?= {6}- )/).slice(1)) {
       // one logical line per shell command: backslash continuations joined, comments dropped
       const lines = step.replace(/\s*\\\n\s*/g, ' ').split('\n').filter((l) => !/^\s*#/.test(l));
       let stopped = false;
       for (const l of lines) {
+        // #253 G1: the host touches a path a sandbox may have written only in the HOST_OK ways
+        const host = l.replace(/^\s*(?:-\s+)?run:\s*\|?\s*/, '').replace(/'[^']*'/g, "''");
+        if (tainted.test(host)) {
+          if (/\$\(|`|[<>]/.test(host)) bad.push(`${name}: a substitution or redirect next to a sandbox directory: ${l.trim()}`);
+          else for (let c of host.split(/\s*(?:;|&&|\|\||\||&)\s*/)) {
+            c = c.trim().replace(/^(?:(?:if|then|do|else|elif|while|until|!)\s+)+/, '');
+            if (!tainted.test(c) || HOST_OK.some((r) => r.test(c))) continue;
+            const call = /^(?:[A-Z_][A-Z0-9_]*=\S+\s+)*tools\/ci-sandbox\.sh\s/.exec(c);
+            if (call) {
+              const mounts = [...c.matchAll(/--(ro|rw)\s+"?([^":\s]+)[^\s]*/g)];
+              for (const [, mode, host] of mounts) if (mode === 'rw') written.push(resolvePath(host, defs));
+              if (!tainted.test(c.replace(/--(?:ro|rw)\s+\S+/g, ''))) continue;
+            }
+            const fetch = /^node differential\/builds\.ts --fetch "?([^"\s]+)"?$/.exec(c);
+            if (fetch) {
+              const into = resolvePath(fetch[1], defs);
+              if (!written.some((w) => w.startsWith(into) || into.startsWith(w))) continue;
+            }
+            bad.push(`${name}: touches a directory a sandbox may have written, on the host: ${l.trim()}`);
+          }
+        }
         if (/tools\/ci-sandbox\.sh --probe\b/.test(l)) probed = true;
+        // #253 G4: any sandbox run (a probe too) between the stop and the take needs a stop of its own
+        if (l.split('tools/ci-sandbox.sh').slice(1).some((seg) => !/^\s+--(?:stop|take)\b/.test(seg))) stopped = false;
         // the stop counts only as a line of its own: `--stop || true`, `--stop &` or a comment naming it stop nothing
         if (/^\s*tools\/ci-sandbox\.sh --stop\s*$/.test(l)) stopped = true;
         if (/tools\/ci-sandbox\.sh --take\b/.test(l) && !stopped) bad.push(`${name}: --take before --stop in its step: ${l.trim()}`);
         if (!UNDER_TEST.test(l)) continue;
         runs++;
+        // a sandbox run after a stop needs a stop of its own before the next take
+        stopped = false;
         const m = SANDBOX_CALL.exec(l);
         // the host shell runs a command substitution in the call's own arguments (round 2)
         const rest = m ? l.replace(m[1], '') : l;
@@ -154,7 +226,7 @@ function sandboxViolations(wf: string): string[] {
     if (runs < 2) bad.push(`${name}: expected a build and a comparison, found ${runs}`);
     const upload = job.indexOf('actions/upload-artifact');
     if (upload < 0) bad.push(`${name}: no upload step to check`);
-    else if (/RUNNER_TEMP|\/out\b/.test(job.slice(upload))) bad.push(`${name}: uploads a sandbox directory`);
+    else if (/\/out\b/.test(job.slice(upload)) || tainted.test(job.slice(upload))) bad.push(`${name}: uploads a sandbox directory`);
   }
   return bad;
 }
@@ -182,6 +254,8 @@ check('the edgediff workflow runs the code under test only in the CI sandbox, pr
     'tools/ci-sandbox.sh --stop || true\n          tools/ci-sandbox.sh --take "$out" scored/logs scored/logs',
     'tools/ci-sandbox.sh --stop & tools/ci-sandbox.sh --take "$out" scored/logs scored/logs',
     'tools/ci-sandbox.sh --take "$out" scored/logs scored/logs # tools/ci-sandbox.sh --stop',
+    // #253 round 1 (G1): the host fetches into a directory a sandbox already wrote
+    'node differential/builds.ts --fetch "$RUNNER_TEMP/builds"',
   ]) assert.ok(sandboxViolations(add(run)).length > 0, `not caught: ${run}`);
   assert.ok(sandboxViolations(wf.replaceAll('actions/upload-artifact', 'actions/no-upload')).some((v) => /no upload step/.test(v)), 'a job with no upload passes');
   const sh = fs.readFileSync(path.join(qa, 'tools/ci-sandbox.sh'), 'utf8');
@@ -189,6 +263,48 @@ check('the edgediff workflow runs the code under test only in the CI sandbox, pr
   for (const flag of ['--init', '--label "$LABEL"', '--memory "$mem"', '--memory-swap "$mem"', '--pids-limit', '--cap-drop ALL', '--security-opt no-new-privileges', '--user "$(id -u):$(id -g)"', '-v "$PWD:/ga:ro"', 'GRAPH_ASSAY_ISOLATION=none'])
     assert.ok(run.includes(flag), `ci-sandbox.sh's docker run lacks ${flag}`);
   assert.doesNotMatch(run, /--privileged|docker\.sock|--network[ =]host|--pid[ =]host|--ipc[ =]host|--cap-add|seccomp[=:]unconfined/, 'ci-sandbox.sh loosens the container');
+});
+check('the fixture watch runs upstream codegraph only in the CI sandbox, probes it first, and stops it before a take (#249)', () => {
+  const wf = fs.readFileSync(path.join(qa, '.github/workflows/fixture-watch.yml'), 'utf8');
+  assert.deepEqual(sandboxViolations(wf, ['replay']), []);
+  const at = wf.indexOf('      - name: Report (job summary');
+  const add = (run: string) => wf.slice(0, at) + `      - name: added\n        run: |\n          ${run}\n` + wf.slice(at);
+  for (const run of [
+    'node fixtures/replay.mts "$NEW_JS" --json watch/next.json',
+    `tools/ci-sandbox.sh --offline -- 'true'; node fixtures/replay.mts x`,
+    // a sandbox run after the step's stop, then a take with no stop of its own
+    `tools/ci-sandbox.sh --stop\n          tools/ci-sandbox.sh --offline -- 'node fixtures/replay.mts x --json /out/a.json'\n          tools/ci-sandbox.sh --take "$out" a.json watch/a.json`,
+    // #253 round 1, G1: a host line that touches a directory a sandbox wrote, in any spelling. git runs the
+    // build's own .git/config (core.fsmonitor); a copy follows symlinks the sandbox planted
+    'git -C "$RUNNER_TEMP/builds/new" status',
+    'node "${RUNNER_TEMP}/watch-out/x.mjs"',
+    'b="$RUNNER_TEMP/builds"; node "$b/new/dist/index.js"',
+    'bash "$out/setup.sh"',
+    'cat "$RUNNER_TEMP/watch-out/next/next.json" > watch/next.json',
+    'cp -r "$RUNNER_TEMP/watch-out" watch/',
+    'for f in "$out"/*.sh; do bash "$f"; done',
+    // G4: any sandbox run between the stop and the take, not only one that runs code under test
+    `tools/ci-sandbox.sh --stop\n          tools/ci-sandbox.sh --probe\n          tools/ci-sandbox.sh --take "$out/next" next.json watch/next.json`,
+  ]) assert.ok(sandboxViolations(add(run), ['replay']).length > 0, `not caught: ${run}`);
+  // G1: a directory named through the step's env, in the expression spelling
+  const withEnv = (env: string, run: string) => wf.slice(0, at) + `      - name: added\n        env:\n          ${env}\n        run: ${run}\n` + wf.slice(at);
+  for (const [e, run] of [
+    ['B: ${{ runner.temp }}/builds', 'node "$B/new/dist/index.js"'],
+    // #253 round 2, H1: a variable a program reads as code or a search path, pointed at a sandbox's output
+    ['BASH_ENV: ${{ runner.temp }}/watch-out/next/x.sh', 'true'],
+    ['NODE_OPTIONS: --require ${{ runner.temp }}/watch-out/next/x.js', 'node tools/fixture-watch.ts --help'],
+    ['PATH: ${{ runner.temp }}/watch-out/next:/usr/bin:/bin', 'git status'],
+    // H2: the expression spelling of a variable
+    ['d: ${{ runner.temp }}', 'node ${{ env.d }}/watch-out/next/x.mjs'],
+  ]) assert.ok(sandboxViolations(withEnv(e, run), ['replay']).length > 0, `not caught: env ${e}, run ${run}`);
+  for (const run of [
+    'PATH="$RUNNER_TEMP/watch-out/next:$PATH"\n          node tools/fixture-watch.ts --help',
+    'HOME="$RUNNER_TEMP/watch-out/next"\n          git status',
+  ]) assert.ok(sandboxViolations(add(run), ['replay']).length > 0, `not caught: ${run}`);
+  // a sandbox directory named in the job's own env, outside any step
+  const job = wf.replace(/(\n {2}replay:\n(?: {4}.*\n)*? {4}runs-on: [^\n]*\n)/, '$1    env:\n      d: ${{ runner.temp }}/watch-out/next\n');
+  assert.notEqual(job, wf);
+  assert.ok(sandboxViolations(job, ['replay']).length > 0, 'not caught: a job-level env entry');
 });
 // ci-sandbox.sh runs on GitHub's Linux runners only (GNU find, realpath; /etc is not /private/etc)
 if (process.platform === 'linux') check('ci-sandbox.sh --take copies regular files only, never through a symlink, and refuses host paths as mounts (#199)', () => {

@@ -27,3 +27,5 @@ paint
 KeyboardEvent
 HTMLElement
 React
+# A bash builtin the CI guard's regex names, not a call (lib/manifest-test.ts, #253).
+declare

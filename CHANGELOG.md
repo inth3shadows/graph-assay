@@ -17,8 +17,17 @@ All notable changes to this project are recorded here. The format follows
   inside it. Each job probes those limits on the runner first, and `lib/manifest-test.ts` fails if a build, index or
   comparison runs outside the sandbox. The container's image (`docker/ci-sandbox.Dockerfile`) is the Docker
   reproduction's toolchain (Node 22.23.2, Python 3.12.12, Go 1.27.2, rsync, pinned in `pins.env`), so CI now builds
-  and indexes in that environment rather than the runner image's. The fixture watch still builds and replays upstream
-  codegraph on the runner (#249).
+  and indexes in that environment rather than the runner image's.
+- **CI: the fixture watch no longer runs upstream codegraph on the runner** (#249). Its replay job built both commits
+  and replayed every fixture on them on the runner, next to the runner process, and the report job (write token) trusts
+  its results. Each build now runs in its own `tools/ci-sandbox.sh` container, and each replay runs offline in its own,
+  with only its own commit's build (read-only) and its own output directory, so one commit cannot write the other's
+  result; the results reach `watch/` only through `--stop` and `--take`. The job probes the sandbox first, and the
+  guard test in `lib/manifest-test.ts` covers it too. The guard now also fails a host line that touches a directory
+  under `RUNNER_TEMP` (in either spelling, or through a variable assigned from it) other than to make it, mount it,
+  `--take` from it, fetch the corpus into it first, or keep it in a lower-case shell variable: `git -C` in a build
+  directory runs that build's own `.git/config`, and `PATH`, `HOME`, `BASH_ENV` or `NODE_OPTIONS` pointed at a
+  sandbox's output runs what it planted. This tightens edgediff's jobs too.
 
 ### Added
 - **Skipped call edges by reason** (`bench/tables.ts`, #247, no SPEC step: SPEC §7 already requires it): `tables.md` lists

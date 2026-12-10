@@ -10,6 +10,10 @@
 #
 # Two jobs, so a write token never shares a runner with code upstream controls: `replay` builds and runs
 # upstream codegraph with a read-only token; `report` runs only this repo's own code, on the replay results.
+# In `replay`, upstream code runs only in tools/ci-sandbox.sh's container (#249, as edgediff since #199): no
+# capabilities, no new privileges, no docker socket, no runner environment, the checkout read-only. On these runners
+# the runner user has passwordless sudo, so on the host that code would be root on the VM, able to rewrite the results
+# the report job trusts.
 # Dry run (no state, no comment; the report goes to the job summary): any pull request touching the watch
 # (461a5d87 -> 73c6cff6, where issue-3447 goes BROKEN -> FIXED), or a dispatch with `old` set.
 name: fixture-watch
@@ -37,6 +41,11 @@ on:
       # (lib/manifest-test.ts pins this list to their imports).
       - .github/workflows/fixture-watch.yml
       - tools/build-codegraph.sh
+      # the sandbox the builds and replays run in, and its image's pins
+      - tools/ci-sandbox.sh
+      - docker/ci-sandbox.Dockerfile
+      - tools/pins-args
+      - pins.env
       - fixtures/replay.mts
       - lib/config.ts
       - lib/expect.ts
@@ -118,32 +127,65 @@ jobs:
           fi
           echo "new=$NEW prev=${prev:-none (baseline)} dry=$dry skip=$skip"
           { echo "new=$NEW"; echo "prev=$prev"; echo "dry=$dry"; echo "skip=$skip"; } >> "$GITHUB_OUTPUT"
-      # No build cache: each run builds both commits here (about 40 s each). A cached build could have been written by
-      # code that ran unsandboxed after it (#199), and a later run would trust it (#202).
-      - name: Build both commits, replay both, rerun the changes on both
+      - name: Build the sandbox image and check its limits on this runner
+        if: steps.shas.outputs.skip == 'false'
+        run: |
+          # the Docker reproduction's Node, Python and Go (pins.env)
+          tools/pins-args > /dev/null && docker build -q --platform linux/amd64 $(tools/pins-args) -t graph-assay-ci-sandbox:1 -f docker/ci-sandbox.Dockerfile docker
+          tools/ci-sandbox.sh --probe
+      # No build cache: each run builds both commits here (about 40 s each). A cached build could hold what code under
+      # test wrote after it (#202). Each commit builds in its own sandbox, with the network (npm ci), and sees only its
+      # own directory, so one commit's scripts can't touch the other's build.
+      - name: Build both commits (sandboxed)
         if: steps.shas.outputs.skip == 'false'
         env:
           NEW: ${{ steps.shas.outputs.new }}
           PREV: ${{ steps.shas.outputs.prev }}
+          CODEGRAPH_REPO: https://github.com/${{ env.UPSTREAM }}.git
+        run: |
+          for side in new prev; do
+            if [ "$side" = new ]; then SHA=$NEW; else SHA=$PREV; fi
+            [ -n "$SHA" ] || continue
+            mkdir -p "$RUNNER_TEMP/builds/$side"
+            SHA=$SHA tools/ci-sandbox.sh --rw "$RUNNER_TEMP/builds/$side:/build" --env SHA --env CODEGRAPH_REPO -- \
+              'js=$(tools/build-codegraph.sh "$SHA" /build | tail -1) && [ "$js" = /build/dist/bin/codegraph.js ] && [ -f "$js" ] || { echo "build of $SHA failed" >&2; exit 1; }'
+          done
+      # Each replay runs offline with only its own commit's build, read-only, and an output directory no other replay
+      # mounts: one commit's code cannot write the other's result. replay.mts exits 1 on an ERROR row, and the
+      # rows still count. A sandbox's output reaches watch/ only through --take (regular files, never through a
+      # symlink), after --stop.
+      - name: Replay both, rerun the changes on both (sandboxed, offline)
+        if: steps.shas.outputs.skip == 'false'
+        env:
+          PREV: ${{ steps.shas.outputs.prev }}
         run: |
           set -o pipefail
-          replay() { node fixtures/replay.mts "$@" || true; } # exit 1 on an ERROR row; the rows still count
-          # each assignment fails the step on its own: a failed build must not pass an empty path to replay
-          NEW_JS=$(tools/build-codegraph.sh "$NEW" ~/graph-assay-builds/"$NEW" | tail -1) && [ -f "$NEW_JS" ] || { echo "build of $NEW failed" >&2; exit 1; }
-          replay "$NEW_JS" --json watch/next.json
-          test -s watch/next.json
+          out="$RUNNER_TEMP/watch-out"; mkdir -p "$out/next" "$out/prev" "$out/confirm-next" "$out/confirm-prev"
+          tools/ci-sandbox.sh --offline --ro "$RUNNER_TEMP/builds/new:/build" --rw "$out/next:/out" -- \
+            'node fixtures/replay.mts /build/dist/bin/codegraph.js --json /out/next.json' || true
           if [ -n "$PREV" ]; then
             # The previous commit is replayed with this checkout too: both sides scored by the same code.
-            PREV_JS=$(tools/build-codegraph.sh "$PREV" ~/graph-assay-builds/"$PREV" | tail -1) && [ -f "$PREV_JS" ] || { echo "build of $PREV failed" >&2; exit 1; }
-            replay "$PREV_JS" --json watch/prev.json
+            tools/ci-sandbox.sh --offline --ro "$RUNNER_TEMP/builds/prev:/build" --rw "$out/prev:/out" -- \
+              'node fixtures/replay.mts /build/dist/bin/codegraph.js --json /out/prev.json' || true
+          fi
+          tools/ci-sandbox.sh --stop
+          tools/ci-sandbox.sh --take "$out/next" next.json watch/next.json
+          test -s watch/next.json
+          if [ -n "$PREV" ]; then
+            tools/ci-sandbox.sh --take "$out/prev" prev.json watch/prev.json
             test -s watch/prev.json
             # Written to a file first: a failing flips command must fail the step, not read as "no changes".
             node tools/fixture-watch.ts flips --prev watch/prev.json --next watch/next.json --fixtures fixtures/oracle-candidates > watch/flips.txt
             mapfile -t flips < watch/flips.txt
             if [ "${#flips[@]}" -gt 0 ]; then
-              replay "$NEW_JS" "${flips[@]}" --json watch/confirm-next.json
-              replay "$PREV_JS" "${flips[@]}" --json watch/confirm-prev.json
+              tools/ci-sandbox.sh --offline --ro "$RUNNER_TEMP/builds/new:/build" --rw "$out/confirm-next:/out" -- \
+                'node fixtures/replay.mts /build/dist/bin/codegraph.js "$@" --json /out/confirm-next.json' "${flips[@]}" || true
+              tools/ci-sandbox.sh --offline --ro "$RUNNER_TEMP/builds/prev:/build" --rw "$out/confirm-prev:/out" -- \
+                'node fixtures/replay.mts /build/dist/bin/codegraph.js "$@" --json /out/confirm-prev.json' "${flips[@]}" || true
+              tools/ci-sandbox.sh --stop
               # A rerun that wrote nothing must not let the changes through unconfirmed.
+              tools/ci-sandbox.sh --take "$out/confirm-next" confirm-next.json watch/confirm-next.json
+              tools/ci-sandbox.sh --take "$out/confirm-prev" confirm-prev.json watch/confirm-prev.json
               test -s watch/confirm-next.json
               test -s watch/confirm-prev.json
             fi
