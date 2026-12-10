@@ -12,8 +12,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KEPT = 75; // the tool's own "nothing lost, nothing finished" status
 
 // SHIM_DIR holds: calls (one line per docker call, --context dropped), state-<name> (created|running|exited),
-// nolabel-<name>, exit-code, and the switches cp-fails, logs-fail, logs-hang, wait-fails, start-fails, rm-fails,
-// inspect-code-fails, busy, busy-after-build, busy-after-create.
+// nolabel-<name>, exit-code, and the switches cp-fails (no /tmp/results), cp-drops (a lost connection), cp-hang,
+// logs-fail, logs-hang, wait-fails, start-fails, rm-fails, inspect-code-fails, build-fails, busy, busy-after-build,
+// busy-after-create, ps-hang-after-create, ps-fails-after-create. A hang touches a marker file, then waits.
 const SHIM = `#!/bin/bash
 S=$SHIM_DIR
 [ "$1" = --context ] && shift 2
@@ -21,16 +22,21 @@ echo "$*" >> "$S/calls"
 cmd=$1; shift
 case $cmd in
   build)
+    [ -e "$S/build-fails" ] && { echo "build failed" >&2; exit 1; }
     while [ $# -gt 0 ]; do [ "$1" = --iidfile ] && printf 'sha256:img%s' "$(wc -l < "$S/calls")" > "$2"; shift; done
     [ -e "$S/busy-after-build" ] && touch "$S/busy"; exit 0;;
   ps)
     [ -e "$S/busy" ] && echo other-run
-    [ -e "$S/busy-after-create" ] && grep -q '^create ' "$S/calls" && echo other-run
+    if grep -q '^create ' "$S/calls"; then
+      [ -e "$S/busy-after-create" ] && echo other-run
+      [ -e "$S/ps-fails-after-create" ] && { echo "error during connect" >&2; exit 1; }
+      [ -e "$S/ps-hang-after-create" ] && { touch "$S/checking"; sleep 2; }
+    fi
     for f in "$S"/state-*; do [ -e "$f" ] && [ "$(cat "$f")" != exited ] && echo "\${f##*/state-}"; done; exit 0;;
   create) n=''; while [ $# -gt 0 ]; do [ "$1" = --name ] && n=$2; shift; done; echo created > "$S/state-$n"; echo id;;
   start) [ -e "$S/start-fails" ] && { echo "start failed" >&2; exit 1; }; echo exited > "$S/state-$1";;
   logs)
-    if [ "$1" = -f ]; then [ -e "$S/logs-hang" ] && { touch "$S/streaming"; sleep 2; }; shift; fi
+    if [ "$1" = -f ]; then [ -e "$S/logs-hang" ] && { touch "$S/streaming"; exec sleep 30; }; shift; fi
     [ -e "$S/logs-fail" ] && { echo "logs failed" >&2; exit 1; }; echo "a log line";;
   wait) [ -e "$S/wait-fails" ] && { echo "error during connect" >&2; exit 1; }; cat "$S/exit-code";;
   inspect)
@@ -38,10 +44,15 @@ case $cmd in
     s=$(cat "$S/state-$n" 2>/dev/null) || { echo "Error: No such object: $n" >&2; exit 1; }
     case $f in
       *ExitCode*) [ -e "$S/inspect-code-fails" ] && { echo "error during connect" >&2; exit 1; }; cat "$S/exit-code";;
-      *Status*) echo "$s $([ -e "$S/nolabel-$n" ] || echo sha1)";;
+      *Labels*) echo "$s $([ -e "$S/nolabel-$n" ] || echo sha1)";;
+      *Status*) echo "$s";;
       '') echo '[{"HostConfig":{"NanoCpus":3000000000,"Memory":6442450944}}]';;
     esac;;
-  cp) [ -e "$S/cp-fails" ] && { echo "Could not find the file /tmp/results" >&2; exit 1; }; mkdir -p "$2"; echo '{}' > "$2/tables.json";;
+  cp)
+    [ -e "$S/cp-fails" ] && { echo "Error response from daemon: Could not find the file /tmp/results in container x" >&2; exit 1; }
+    [ -e "$S/cp-drops" ] && { echo "error during connect: EOF" >&2; exit 1; }
+    [ -e "$S/cp-hang" ] && { touch "$S/copying"; sleep 2; }
+    mkdir -p "$2"; echo '{}' > "$2/tables.json";;
   rm) [ -e "$S/rm-fails" ] && { echo "rm failed" >&2; exit 1; }; rm -f "$S/state-$1";;
   *) echo "shim: unexpected docker $cmd" >&2; exit 99;;
 esac
@@ -72,15 +83,16 @@ function setup() {
     return { status: r.status, err: r.stderr, calls: calls() };
   };
   // Signal the script once the shim says the log stream has started (so the trap is set), and wait for its exit.
-  const interrupt = (args: string[], signal: 'SIGINT' | 'SIGTERM') => new Promise<{ status: number | null; err: string; calls: string }>((resolve) => {
+  const interrupt = (args: string[], signal: 'SIGINT' | 'SIGTERM', marker = 'streaming') => new Promise<{ status: number | null; err: string; calls: string; ms: number }>((resolve) => {
     const child = spawn('bash', [path.join(repo, 'tools/repro-remote'), '--context', 'box', ...args], { cwd: repo, env });
     let err = '';
     child.stderr.on('data', (b) => { err += b; });
     const started = Date.now();
     const poll = setInterval(() => {
-      if (fs.existsSync(path.join(S, 'streaming')) || Date.now() - started > 60_000) { clearInterval(poll); child.kill(signal); }
+      if (fs.existsSync(path.join(S, marker)) || Date.now() - started > 60_000) { clearInterval(poll); sent = Date.now(); child.kill(signal); }
     }, 50);
-    child.on('close', (status) => { clearInterval(poll); resolve({ status, err, calls: calls() }); });
+    let sent = 0;
+    child.on('close', (status) => { clearInterval(poll); resolve({ status, err, calls: calls(), ms: Date.now() - sent }); });
   });
   const on = (flag: string, body = '') => fs.writeFileSync(path.join(S, flag), body);
   return { t, repo, S, env, run, interrupt, on, calls };
@@ -124,6 +136,14 @@ try {
     const r = run(['--out', path.join(t, 'out')]);
     assert.equal(r.status, 2, r.err);
     assert.ok(removed(r.calls) && fs.existsSync(path.join(t, 'out/run.log')), r.err);
+    assert.match(r.err, /exited 2; log and settings in /);
+    // The same failed run whose copy broke for another reason keeps its container: its partial results are there.
+    const d = setup();
+    d.on('exit-code', '2\n');
+    d.on('cp-drops');
+    const k = d.run(['--out', path.join(d.t, 'out')]);
+    assert.equal(k.status, KEPT, k.err);
+    assert.ok(!removed(k.calls), k.err);
   });
 
   check('the printed fetch command, pasted into a shell, collects the run', () => {
@@ -163,7 +183,7 @@ try {
     fs.symlinkSync(path.join(t, 'empty'), path.join(t, 'link'));
     fs.symlinkSync(path.join(t, 'nowhere'), path.join(t, 'dangling'));
     fs.writeFileSync(path.join(t, 'file'), '');
-    for (const o of [path.join(here, 'res'), path.join(t, 'link'), path.join(t, 'dangling'), path.join(t, 'file', 'o')]) {
+    for (const o of [path.join(here, 'res'), path.join(t, 'link'), `${path.join(t, 'link')}/`, path.join(t, 'dangling'), path.join(t, 'file', 'o')]) {
       const r = run(['--out', o], here);
       assert.equal(r.status, 2, `${o}: ${r.err}`);
       assert.equal(r.calls.match(/^build /gm)?.length, 1, `${o}: built again for a refused --out`);
@@ -216,12 +236,60 @@ try {
     const { t, interrupt, on } = setup();
     on('logs-hang');
     const r = await interrupt(['--out', path.join(t, 'o')], signal);
-    check(`${signal} during the log stream leaves the run going, with ${status}`, () => {
+    check(`${signal} during the log stream leaves the run going, with ${status}, at once`, () => {
+      assert.ok(r.ms < 10_000, `${signal} took ${r.ms} ms: held until the stream ended`);
       assert.equal(r.status, status, `${signal}: ${r.err}`);
       assert.match(hint(r.err), /--out \S+\/o$/, signal);
       assert.ok(!removed(r.calls), signal);
     });
   }
+
+  {
+    // A signal during the copy: the hint reaches the terminal, not the file being written.
+    const { t, interrupt, on } = setup();
+    on('cp-hang');
+    const r = await interrupt(['--out', path.join(t, 'o')], 'SIGINT', 'copying');
+    check('a signal during the copy prints the hint on stderr', () => {
+      assert.equal(r.status, 130, r.err);
+      assert.match(hint(r.err), /--out NEW_DIR$/);
+      for (const f of ['cp.err', 'run.log', 'container.json']) {
+        const p = path.join(t, 'o', f);
+        assert.ok(!fs.existsSync(p) || !/collect it with/.test(fs.readFileSync(p, 'utf8')), f);
+      }
+    });
+  }
+  {
+    // Between create and start: a signal or a failed check removes the container, so it cannot block later runs.
+    const a = setup();
+    a.on('ps-hang-after-create');
+    const r = await a.interrupt(['--out', path.join(a.t, 'o')], 'SIGINT', 'checking');
+    check('a signal or a failed check between create and start removes the created container', () => {
+      assert.equal(r.status, 130, r.err);
+      assert.match(r.calls, /^rm repro-/m);
+      assert.doesNotMatch(r.calls, /^start /m);
+      const b = setup();
+      b.on('ps-fails-after-create');
+      const f = b.run(['--out', path.join(b.t, 'o')]);
+      assert.equal(f.status, KEPT, f.err);
+      assert.match(f.calls, /^rm repro-/m);
+      assert.doesNotMatch(f.calls, /^start /m);
+    });
+  }
+
+  check('a failed build leaves no empty default directory; bad limits and --help are caught up front', () => {
+    const { repo, run, on, calls } = setup();
+    on('build-fails');
+    assert.notEqual(run([]).status, 0);
+    assert.deepEqual(fs.existsSync(path.join(repo, 'runs')) ? fs.readdirSync(path.join(repo, 'runs')) : [], []);
+    fs.rmSync(path.join(repo, '..', 'shim', 'build-fails'));
+    const builds = () => calls().match(/^build /gm)?.length ?? 0;
+    const before = builds();
+    for (const a of [['--memory', '6gb'], ['--cpus', 'three']]) assert.equal(run(a).status, 2, a.join(' '));
+    assert.equal(builds(), before, 'built for a bad limit');
+    const h = spawnSync('bash', ['./repro-remote', '--help'], { cwd: path.join(repo, 'tools'), encoding: 'utf8' });
+    assert.equal(h.status, 2);
+    assert.match(h.stderr, /fetch CONTAINER/);
+  });
 
   check('fetch collects only an exited repro-remote container, and takes only --out', () => {
     const { t, S, run } = setup();
