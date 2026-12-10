@@ -1,0 +1,55 @@
+# Routes an issue into its harm class: when an issue gets a harm:* label it becomes a sub-issue of that class's
+# parent issue (AGENTS.md, "Review leftovers"), so review leftovers gather in one issue per class instead of a new
+# grab-bag per PR. No checkout and no action: the issue's own labels decide, through the workflow's token.
+# workflow_dispatch routes one issue by number (a backfill, or a retry after a failed run).
+
+name: harm-routing
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Number of the issue to route
+        required: true
+        type: number
+
+permissions: {}
+
+concurrency:
+  group: harm-routing-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  route:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Attach the issue to its class parent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          # The class parents; AGENTS.md lists the same map (lib/manifest-test.ts keeps the two in step).
+          declare -A parent=([harm:score]=262 [harm:isolation]=263 [harm:robustness]=264 [harm:output]=265 [harm:code-health]=266)
+          gh api "repos/$REPO/issues/$ISSUE" > "$RUNNER_TEMP/issue.json"
+          mapfile -t harms < <(jq -r '.labels[].name | select(startswith("harm:"))' "$RUNNER_TEMP/issue.json")
+          if [ "${#harms[@]}" -ne 1 ]; then
+            echo "::notice::#$ISSUE has ${#harms[@]} harm:* labels (${harms[*]:-none}); it is routed only with exactly one"; exit 0
+          fi
+          label=${harms[0]}; to=${parent[$label]:-}
+          if [ -z "$to" ]; then echo "::warning::$label names no class issue; add it to the map here and in AGENTS.md"; exit 0; fi
+          for p in "${parent[@]}"; do
+            if [ "$p" = "$ISSUE" ]; then echo "::notice::#$ISSUE is a class issue itself"; exit 0; fi
+          done
+          at=$(jq -r '.parent_issue_url // "" | sub(".*/"; "")' "$RUNNER_TEMP/issue.json")
+          if [ "$at" = "$to" ]; then echo "#$ISSUE is already under #$to"; exit 0; fi
+          if [ -n "$at" ]; then echo "::notice::#$ISSUE is under #$at already; not moved to #$to"; exit 0; fi
+          gh api -X POST "repos/$REPO/issues/$to/sub_issues" -F "sub_issue_id=$(jq -r .id "$RUNNER_TEMP/issue.json")" > /dev/null
+          echo "#$ISSUE ($label) attached under #$to"

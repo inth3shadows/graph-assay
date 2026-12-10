@@ -414,4 +414,58 @@ check('without git, an unreadable fingerprinted file throws, as the git path doe
     assert.throws(() => scorers(tmp), /EACCES|permission denied/i);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+// AGENTS.md "Review leftovers": an issue labelled harm:* becomes a sub-issue of its class's issue. The workflow's
+// class map must equal the one AGENTS.md lists, and its run block (run here under a stub gh) attaches only an issue
+// with exactly one harm:* label that is not a class issue itself and has no parent yet.
+check('the harm-routing workflow routes by the class map AGENTS.md lists', () => {
+  const wf = fs.readFileSync(path.join(qa, '.github/workflows/harm-routing.yml'), 'utf8');
+  const agents = fs.readFileSync(path.join(qa, 'AGENTS.md'), 'utf8');
+  const decl = /declare -A parent=\(([^)]*)\)/.exec(wf);
+  assert.ok(decl, 'harm-routing.yml has no class map');
+  const pairs = (re: RegExp, text: string) => Object.fromEntries([...text.matchAll(re)].map((m) => [m[1], m[2]]));
+  const wfMap = pairs(/\[(harm:[\w-]+)\]=(\d+)/g, decl[1]);
+  const rule = /^- Review leftovers[\s\S]*?(?=\n- |\n\n)/m.exec(agents);
+  assert.ok(rule, 'AGENTS.md has no "Review leftovers" rule');
+  assert.equal(Object.keys(wfMap).length, 5, 'expected the five harm classes');
+  assert.deepEqual(pairs(/`(harm:[\w-]+)` #(\d+)/g, rule[0].replace(/\s+/g, ' ')), wfMap, 'AGENTS.md and the workflow name different class issues');
+  // Least privilege and no injection: no token scope at the top, no action, no expression inside the script.
+  assert.match(wf, /^permissions: \{\}$/m);
+  assert.match(wf, /\n {4}permissions:\n {6}issues: write\n {4}steps:/);
+  assert.doesNotMatch(wf, /^\s*(?:- )?uses:/m, 'harm-routing.yml uses an action');
+  const block = /\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/.exec(wf);
+  assert.ok(block, 'harm-routing.yml has no run block');
+  const script = block[1].replace(/^ {10}/gm, '');
+  assert.doesNotMatch(script, /\$\{\{/, 'an expression inside the run block');
+  const can = spawnSync('bash', ['-c', 'declare -A x=([a]=1); command -v jq'], { encoding: 'utf8' });
+  if (can.status !== 0) { console.log('note  harm-routing run block not executed here: it needs bash 4 and jq'); return; }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harm-routing-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'bin'));
+    // The stub answers `gh api repos/R/issues/N` with N.json and logs each POST's path and field.
+    fs.writeFileSync(path.join(tmp, 'bin/gh'), '#!/usr/bin/env bash\nif [ "$2" = -X ]; then echo "$3 $4 $6" >> "$STUB/posts"; exit 0; fi\ncat "$STUB/${2##*/}.json"\n', { mode: 0o755 });
+    const route = (n: number, labels: string[], parentOf: number | null) => {
+      const url = parentOf ? `https://api.github.com/repos/o/r/issues/${parentOf}` : null;
+      fs.writeFileSync(path.join(tmp, `${n}.json`), JSON.stringify({ id: 9000 + n, number: n, parent_issue_url: url, labels: labels.map((name) => ({ name })) }));
+      fs.rmSync(path.join(tmp, 'posts'), { force: true });
+      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: String(n) } });
+      assert.equal(r.status, 0, `#${n}: ${r.stderr}`);
+      const posts = fs.existsSync(path.join(tmp, 'posts')) ? fs.readFileSync(path.join(tmp, 'posts'), 'utf8').trim() : '';
+      return { out: r.stdout, posts };
+    };
+    assert.deepEqual(route(300, ['P3', 'harm:output'], null).posts, 'POST repos/o/r/issues/265/sub_issues sub_issue_id=9300');
+    assert.deepEqual(route(301, ['harm:code-health'], null).posts, 'POST repos/o/r/issues/266/sub_issues sub_issue_id=9301');
+    for (const [n, labels, parentOf, says] of [
+      [302, ['P3'], null, '0 harm:* labels'],
+      [303, ['harm:output', 'harm:score'], null, '2 harm:* labels'],
+      [263, ['harm:isolation'], null, 'is a class issue itself'],
+      [304, ['harm:output'], 265, 'already under #265'],
+      [305, ['harm:output'], 261, 'under #261 already; not moved'],
+      [306, ['harm:new'], null, 'names no class issue'],
+    ] as const) {
+      const r = route(n, [...labels], parentOf);
+      assert.equal(r.posts, '', `#${n} was attached`);
+      assert.match(r.out, new RegExp(says.replace(/[*#]/g, '\\$&')), `#${n}: ${r.out}`);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 console.log(`${n}/${n} manifest checks`);
