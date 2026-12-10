@@ -647,6 +647,26 @@ try {
     // the JSON writes n/a as null, never 0
     assert.match(JSON.stringify(json.perLanguage.callSite.go.subjects['codebase-memory-mcp']), /^\{"precision":null,"recall":null,/);
   });
+  check('the unaligned-by-reason rows carry the per-repo labels: failed, diagnostic, and no site lines (#244 review N1, N2, G1)', () => {
+    fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp`, sites: true });
+    const { json, md } = tables(work, ['--noise', noise]);
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const block = md.split('## Unaligned call sites by reason')[1].split('\n## ')[0];
+    const perRepo = md.split('## Per repo, with the coverage waterfall')[1].split('\n## ')[0];
+    // N2: a failed row has the per-repo table's label.
+    const failed = `${repos[0]} (FAILED: scored as misses)`;
+    assert.match(perRepo, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(failed)} \\|`, 'm'));
+    assert.match(block, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(failed)} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
+    // N1: a repo in a diagnostic language is marked, as in the tier table.
+    const go = json.subjects.codegraph.rows.find((x) => x.language === 'go').repo;
+    assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(go)} \\(diagnostic\\) \\|`, 'm'));
+    assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(repos.find((r) => r !== go))} \\|`, 'm'));
+    // G1: every row of every subject is listed, codebase-memory-mcp (no site lines) included, and sums.
+    const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag|codebase-memory-mcp) \|/.test(l));
+    assert.equal(lines.length, Object.values<any>(json.subjects).reduce((a, v) => a + v.rows.length, 0));
+    assert.equal(lines.filter((l) => l.startsWith('| codebase-memory-mcp |')).length, repos.length);
+    for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
+  });
   check('per language, a diagnostic language is left out on both tracks with its reason (SPEC §9, #151)', () => {
     fabricate(work, { sites: true });
     const { json, md } = tables(work, ['--noise', noise]);

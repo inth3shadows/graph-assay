@@ -434,7 +434,7 @@ md.push('', '## Unaligned call sites by reason', '',
   'SPEC §7: the unaligned call sites in the per-repo table, by the §5 reason the oracle has no answer at the site. Every row and reason is shown, zeros included; the reasons sum to the unaligned column.', '',
   `| subject | repo | unaligned | ${UNALIGNED_REASONS.join(' | ')} |`, `|${'---|'.repeat(3 + UNALIGNED_REASONS.length)}`);
 for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
-  for (const x of rows) md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED)' : ''} | ${x.fwd.unaligned} | ${UNALIGNED_REASONS.map((r) => x.fwd.unalignedBy[r]).join(' | ')} |`);
+  for (const x of rows) md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${x.fwd.unaligned} | ${UNALIGNED_REASONS.map((r) => x.fwd.unalignedBy[r]).join(' | ')} |`);
 }
 // Reported breakdown only (#109): call-site precision by the resolution tier a subject's snapshot edges record
 // (`resolvedBy`), per repo. Changes no average; a subject with no tier on any scored edge adds no row.

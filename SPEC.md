@@ -65,7 +65,7 @@ resamples from streams of their own, so every average, interval and per-reposito
 v8.3 results are scored with v8.4 ones (§12).
 
 v8.5 is a minor step (§12): the coverage waterfall (§7) also reports the unaligned forward units by §5 reason
-(`no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch`), a new reported column, so a reason that
+(`no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch`), a new reported table, so a reason that
 starts firing on a repository is visible. The stored results already record each reason; the split sums to the
 unaligned count, moves no existing number, and v8.0 to v8.4 results are scored with v8.5 ones (§12).
 
