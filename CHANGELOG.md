@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+
+- **`tools/repro-remote`: the Docker reproduction on another Docker host** (#239). Given a `docker context`, it
+  builds and runs the image there, streams the log, and copies the results, the log and the container's settings
+  back; a failed copy keeps the container for `fetch`. One run per context at a time.
 - **Review leftovers go into one issue per harm class.** AGENTS.md now says where a review's open findings go: the
   issue for their class (#262 score integrity, #263 isolation, #264 hang or crash, #265 misleading output, #266 code
   health), not a new issue per PR. A new `harm-routing` workflow makes any issue given a `harm:*` label a sub-issue of

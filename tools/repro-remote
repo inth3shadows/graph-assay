@@ -1,0 +1,172 @@
+#!/bin/bash
+# Run the Docker reproduction on another Docker host (a `docker context`) and copy the results back.
+#   tools/repro-remote --context NAME [--out DIR] [--cpus N] [--memory SIZE] [--detach] [-- REPRO_ARGS...]
+#   tools/repro-remote --context NAME fetch CONTAINER [--out DIR]
+# The context can also come from REPRO_CONTEXT. The image is built through the context (the build context
+# streams over its connection), so nothing is copied by hand. The run writes to /tmp/results inside its container
+# (no bind mount: a -v path would name a directory on the remote host), and `docker cp` brings it back with the
+# log and the container's settings (container.json: its --cpus and --memory limits, image and times). The
+# container is removed only once all three are copied, or, for a run that failed before /tmp/results existed, the
+# log and settings. Only one run per context at a time: a created or running container labelled
+# graph-assay.repro-remote blocks a second. Detached or interrupted runs keep going on the remote host; `fetch`
+# collects one once it has exited.
+# Exit status: the run's; 75 when nothing is lost and nothing is finished (a run is left on the host, with the
+# command that collects it, or another run is going); 2 for a usage error or an unusable --out; 1 otherwise.
+set -euo pipefail
+here=$PWD
+self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+cd "$(dirname "$self")/.."
+exec 3>&2  # the terminal's stderr, for traps that fire while a command's stderr goes to a file
+LABEL=graph-assay.repro-remote KEPT=75
+ctx=${REPRO_CONTEXT:-} out='' cpus=3 memory=6g detach=0 cmd=run fetch_name='' run_only=''
+usage() { sed -n '2,4p' "$self" | sed 's/^# *//' >&2; exit 2; }
+value() { [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || { echo "repro-remote: $1 needs a value" >&2; exit 2; }; }
+while [ $# -gt 0 ]; do
+  case $1 in
+    --context) value "$@"; ctx=$2; shift 2;;
+    --out) value "$@"; out=$2; shift 2;;
+    --cpus) value "$@"; cpus=$2; run_only+=" $1"; shift 2;;
+    --memory) value "$@"; memory=$2; run_only+=" $1"; shift 2;;
+    --detach) detach=1; run_only+=" $1"; shift;;
+    fetch) value "$@"; cmd=fetch; fetch_name=$2; shift 2;;
+    --) shift; break;;
+    -h|--help) usage;;
+    *) echo "repro-remote: unknown argument $1 (repro arguments go after --)" >&2; exit 2;;
+  esac
+done
+[ -n "$ctx" ] || { echo "repro-remote: --context NAME (or REPRO_CONTEXT) is required" >&2; exit 2; }
+if [ "$cmd" = fetch ] && [ -n "$run_only$*" ]; then
+  echo "repro-remote: fetch takes only --context and --out (got:$run_only${*:+ -- $*})" >&2; exit 2
+fi
+for a in "$@"; do
+  case $a in --out|--out=*) echo "repro-remote: give --out before --: it is the local directory the results go to" >&2; exit 2;; esac
+done
+# Checked here, not by docker create after a build that takes minutes.
+[[ $cpus =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "repro-remote: --cpus takes a number, not $cpus" >&2; exit 2; }
+[[ $memory =~ ^[0-9]+[bkmgBKMG]?$ ]] || { echo "repro-remote: --memory takes a size such as 6g, not $memory" >&2; exit 2; }
+case $out in ''|/*) ;; *) out=$here/$out;; esac  # the caller's directory, not the repository's
+while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do out=${out%/}; done  # link/ is still the link
+d() { docker --context "$ctx" "$@"; }
+# A new or empty plain directory, made now so that a bad path fails before the run, not after it. One that
+# already holds files would mix two runs' results.
+made_out=''
+outdir() {
+  if [ -L "$1" ]; then echo "repro-remote: $1 is a symlink; give a plain directory" >&2; exit 2; fi
+  if [ -e "$1" ] && [ ! -d "$1" ]; then echo "repro-remote: $1 is not a directory" >&2; exit 2; fi
+  if [ -e "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null || echo x)" ]; then echo "repro-remote: $1 is not empty; give a new --out" >&2; exit 2; fi
+  [ -e "$1" ] || made_out=$1
+  if ! mkdir -p "$1" 2>/dev/null || [ ! -w "$1" ]; then echo "repro-remote: cannot write $1" >&2; exit 2; fi
+}
+kept() {  # kept NAME [OUTDIR]: the run is still on the remote host; print the command that collects it
+  local cmd; cmd="$(printf '%q' "$self") --context $(printf '%q' "$ctx") fetch $1"
+  if [ -n "${2:-}" ]; then
+    echo "repro-remote: $1 kept on $ctx; collect it with: $cmd --out $(printf '%q' "$2")" >&2
+  else
+    echo "repro-remote: give fetch a new directory (NEW_DIR below): the one this run copied into is not empty" >&2
+    echo "repro-remote: $1 kept on $ctx; collect it with: $cmd --out NEW_DIR" >&2
+  fi
+}
+
+collect() {  # collect NAME OUTDIR: copy results, log and settings back, then remove the container; returns the run's exit code
+  local name=$1 dir=$2 code ok=1 what='results'
+  code=$(d inspect -f '{{.State.ExitCode}}' "$name") || { echo "repro-remote: could not read how $name ended" >&2; kept "$name" "$dir"; return $KEPT; }
+  d inspect "$name" > "$dir/container.json" || ok=0
+  d logs "$name" > "$dir/run.log" 2>&1 || ok=0
+  if d cp "$name:/tmp/results/." "$dir/" 2>"$dir/cp.err"; then
+    rm -f "$dir/cp.err"
+  elif [ "$code" != 0 ] && grep -q 'Could not find the file' "$dir/cp.err"; then
+    # The run failed before it made /tmp/results: its log and settings are all there is.
+    what='log and settings'; echo "repro-remote: $name exited $code before writing results (see $dir/run.log)" >&2
+  else
+    ok=0; echo "repro-remote: could not copy /tmp/results from $name (see $dir/cp.err)" >&2
+  fi
+  if [ "$ok" = 0 ]; then echo "repro-remote: the copy into $dir is incomplete" >&2; kept "$name"; return $KEPT; fi
+  d rm "$name" > /dev/null || echo "repro-remote: could not remove $name on $ctx; its $what are copied, so remove it by hand" >&2
+  echo "repro-remote: $name exited $code; $what in $dir" >&2
+  return "$code"
+}
+# A signal says what it leaves behind, by phase, and exits 128+signal. It prints to fd 3: it can land while a
+# command's stderr is redirected into the output directory.
+phase='' stream='' waiter=''
+on_signal() {
+  echo >&3
+  case $phase in
+    fetch) kept "$fetch_name";;
+    unstarted) unstarted;;
+    stream) for p in $stream $waiter; do kill "$p" 2>/dev/null || true; done; kept "$name" "$out";;
+    copy) kept "$name";;
+  esac 2>&3
+  exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
+if [ "$cmd" = fetch ]; then
+  info=$(d inspect -f "{{.State.Status}} {{index .Config.Labels \"$LABEL\"}}" "$fetch_name" 2>/dev/null) || { echo "repro-remote: no container $fetch_name on context $ctx" >&2; exit 1; }
+  status=${info%% *}
+  [ -n "${info#* }" ] || { echo "repro-remote: $fetch_name is not a repro-remote run (no $LABEL label); left alone" >&2; exit 1; }
+  case $status in
+    exited) ;;
+    running|restarting|paused) echo "repro-remote: $fetch_name is still $status" >&2; exit $KEPT;;
+    *) echo "repro-remote: $fetch_name is $status: it never ran to the end, so there is nothing to collect; remove it with: docker --context $(printf '%q' "$ctx") rm $fetch_name" >&2; exit 1;;
+  esac
+  out=${out:-$PWD/runs/remote-$fetch_name}
+  outdir "$out"
+  phase=fetch
+  collect "$fetch_name" "$out"; exit
+fi
+
+# Created or running repro-remote containers other than $1: a created one is a run about to start.
+others() { d ps -a --filter "label=$LABEL" --filter status=created --filter status=running --format '{{.Names}}' | { grep -vxF "${1:-}" || true; }; }
+b=$(others); [ -z "$b" ] || { echo "repro-remote: a run is already going on context $ctx: $b" >&2; exit $KEPT; }
+
+sha=$(git rev-parse --short HEAD); dirty=''
+# Git's view of the tree: an untracked file the build leaves out (.dockerignore) still marks the run -dirty.
+[ -z "$(git status --porcelain)" ] || dirty=-dirty
+name="repro-${sha}${dirty}-$(date +%Y%m%d-%H%M%S)"
+out=${out:-$PWD/runs/remote-$name}
+outdir "$out"
+tools/pins-args > /dev/null
+iid=$(mktemp) started=''
+# Until the run starts, an exit leaves no empty output directory this script made.
+trap 'rm -f "$iid"; if [ -z "$started" ] && [ -n "$made_out" ]; then rmdir "$made_out" 2>/dev/null || true; fi' EXIT
+echo "repro-remote: building on context $ctx at $sha$dirty" >&2
+# shellcheck disable=SC2046  # pins-args prints one --build-arg KEY=value per word, values are plain ASCII
+d build --platform linux/amd64 $(tools/pins-args) --iidfile "$iid" -t "graph-assay-repro:remote" . >&2
+image=$(cat "$iid")
+# The build takes minutes: a run started meanwhile goes first. The container runs this build's image by its ID,
+# not the shared tag, which another build may have moved.
+b=$(others); [ -z "$b" ] || { echo "repro-remote: a run started on context $ctx during this build: $b" >&2; exit $KEPT; }
+d create --name "$name" --label "$LABEL=$sha$dirty" --cpus "$cpus" --memory "$memory" \
+  --security-opt seccomp=unconfined "$image" --out /tmp/results "$@" > /dev/null
+# From create to start, anything that stops this script removes the created container: left behind, it would
+# count as a run going and block every later one. Once it has started, it is a run to collect instead.
+unstarted() {
+  if [ "$(d inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" = created ]; then
+    d rm "$name" > /dev/null 2>&1 || echo "repro-remote: could not remove $name; remove it with: docker --context $(printf '%q' "$ctx") rm $name" >&2
+    echo "repro-remote: removed $name, which had not started" >&2
+  else
+    kept "$name" "$out"
+  fi
+}
+phase=unstarted
+if ! b=$(others "$name"); then
+  echo "repro-remote: could not check context $ctx for other runs" >&2; unstarted; exit $KEPT
+fi
+if [ -n "$b" ]; then echo "repro-remote: a run started on context $ctx at the same moment: $b" >&2; unstarted; exit $KEPT; fi
+if ! d start "$name" > /dev/null; then echo "repro-remote: $name did not start" >&2; unstarted; exit 1; fi
+started=1
+echo "repro-remote: started $name on $ctx" >&2
+if [ "$detach" = 1 ]; then echo "repro-remote: detached" >&2; kept "$name" "$out"; exit 0; fi
+# The stream and the wait run in the background: a signal interrupts `wait` at once, where a foreground command
+# would hold it until the run ended. The trap stops both; the run keeps going. They call docker itself, not d(),
+# so that $! is the docker process the trap kills, not a subshell that would leave it running.
+phase=stream
+docker --context "$ctx" logs -f "$name" >&2 & stream=$!
+wait "$stream" || true  # streams until the container exits
+stream=''
+docker --context "$ctx" wait "$name" > /dev/null & waiter=$!
+wait "$waiter" || { echo "repro-remote: lost the connection while waiting for $name" >&2; kept "$name" "$out"; exit $KEPT; }
+# During the copy the directory is no longer empty, so an interrupted copy is collected into a new one.
+phase=copy
+collect "$name" "$out"

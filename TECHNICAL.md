@@ -462,7 +462,34 @@ is written as your user. `HOME` and the caches are under `/tmp` in the container
 the tools and the checkout under `/opt` are root-owned and read-only to the run. A build without
 the pins fails at its first `FROM`, and the build checks that every pin it took equals `pins.env`
 (`tools/pins-args --check`), so the `pins.env` a manifest hashes is the one the image was built from.
+
 Mount a host directory at `/results` (a bind mount, as above: a new named volume is root-owned and the run cannot write it); it must be writable by the run's uid, and the run says so up front if not.
+
+To run it on another Docker host, give `tools/repro-remote` a `docker context` (for example one over SSH,
+`docker context create box --docker host=ssh://box`; `REPRO_CONTEXT` works in place of `--context`):
+
+```sh
+tools/repro-remote --context box -- --split dev            # results in runs/remote-<name>/
+tools/repro-remote --context box --detach -- --split dev   # prints the fetch command
+tools/repro-remote --context box fetch <name> --out DIR    # collect a detached or interrupted run once it exits
+```
+
+It builds the image through the context, runs that build's image (by its ID) with no bind mount (a `-v` path
+would name a directory on the remote host) writing to `/tmp/results` inside the container, streams the log, then
+copies the results, the log and `container.json` (the container's settings: its `--cpus` and `--memory` limits,
+image and times) back with `docker cp`. It removes the container only when all three are copied, or, for a run that
+failed before `/tmp/results` existed (docker reports the path missing), the log and settings; then it exits with the
+run's status. Otherwise it leaves the
+container and prints the command that collects it. Exit 75 means nothing was lost and nothing is finished (a run
+left on the host, or another run already going), 2 a usage error or an unusable `--out`. `--out` is relative to
+where you run it and must be a new or empty plain directory (checked, and made, before the build); `--out` among
+the reproduction's own arguments is refused. It defaults to `--cpus 3 --memory 6g`, and refuses to start while
+another `repro-remote` run is created or running on that context (checked before and after the build, and after
+its own create). Ctrl-C or SIGTERM stops only the log stream, at once (it runs in the background); the run keeps going and `fetch`
+collects it. A signal or a failure between its create and start removes the container, so it cannot block later runs.
+`--cpus` and `--memory` are checked before the build. `fetch`
+takes only a container this tool labelled, and only once it has exited. A name ends `-dirty` when git sees
+uncommitted or untracked files. `tools/repro-remote-test.ts` runs it against a docker shim.
 
 ## Maintenance Commands
 
