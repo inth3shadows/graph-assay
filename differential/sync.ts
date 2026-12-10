@@ -3,7 +3,7 @@
 // of the same tree. A seed is a starting tree and a list of edit steps; after each step the tool
 // updates its index, and the result is compared with two fresh indexes of the tree that step produced.
 //
-// Usage: node differential/sync.ts [--subject codegraph | code-review-graph] <build | default> <seed dir | seeds ...>
+// Usage: node differential/sync.ts [--subject <name>] <build | default> <seed dir | seeds ...>
 //          [--json out] [--show N] [--keep]
 //   A seed dir holds s0/ (the starting tree) and s1/, s2/, ... (the steps, in order). A step's files
 //   are written over the tree; a DELETE file at the step's root lists paths (one per line) to remove
@@ -387,7 +387,7 @@ if (isMain(import.meta.url)) {
   const show = Number(opt('--show') ?? 5);
   const keep = flag('--keep');
   const [buildArg, ...seedArgs] = args;
-  const usage = 'usage: node differential/sync.ts [--subject codegraph | code-review-graph] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]';
+  const usage = `usage: node differential/sync.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]`;
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
   const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
   if (!make) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')})`); process.exit(2); }

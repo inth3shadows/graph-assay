@@ -488,8 +488,8 @@ check('crg: completeness from status --json and the run, incremental from the up
 });
 check('crg: its subject keeps its own output dir; every subject is listed with its output dir', () => {
   assert.equal(subjects.crgSubject('/no/such/crg').outputDir, '.code-review-graph');
-  assert.deepEqual(Object.keys(subjects.SYNC_SUBJECTS).sort(), ['code-review-graph', 'codegraph']);
-  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, ['.codegraph', '.code-review-graph']);
+  assert.deepEqual(Object.keys(subjects.SYNC_SUBJECTS).sort(), ['code-graph-rag', 'code-review-graph', 'codegraph']);
+  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, ['.codegraph', '.code-review-graph', '.graph-assay']);
 });
 check('.graph-assay, where adapters extract a snapshot, is refused for every subject', () => {
   for (const rel of ['.graph-assay/crg.db', '.Graph-Assay/x']) assert.match(checkRel(rel, '.stub') ?? '', /graph-assay's own dir/, rel);
@@ -510,7 +510,10 @@ check('completeness sees the run that made the index', () => {
 check('CLI: --subject picks the subject; an unknown one is a usage error', () => {
   const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
   const bad = cli('--subject', 'nope', 'default', 'seeds');
-  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-review-graph, codegraph\)/);
+  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-graph-rag, code-review-graph, codegraph\)/);
+  assert.match(cli('default').stderr, /usage: .*--subject code-graph-rag \| code-review-graph \| codegraph\]/);
+  const cgr = cli('--subject', 'code-graph-rag', '/no/such/build', 'seeds');
+  assert.equal(cgr.status, 2); assert.match(cgr.stderr, /no code-graph-rag build at \/no\/such\/build/);
   const crg = cli('--subject', 'code-review-graph', '/no/such/build', 'seeds');
   assert.equal(crg.status, 2); assert.match(crg.stderr, /no code-review-graph build at \/no\/such\/build/);
 });
@@ -566,6 +569,59 @@ check('D3: the reserved dirs match what the adapters write into the tree', () =>
   for (const n of ['code-review-graph', 'code-graph-rag', 'codebase-memory-mcp']) assert.match(src(n), /^const OUT = '\.graph-assay';$/m, n);
   assert.match(src('code-review-graph'), new RegExp(`^const OWN = '${subjects.CRG_OUTPUT_DIR.replace('.', '\\.')}';$`, 'm'));
   assert.equal(checkRel('.graph-assay/x', '.stub') !== null, true);
+});
+
+// PR 4: code-graph-rag (#235 step 4).
+const cgrLine = (level: string, msg: string) => `2026-12-10 05:17:16.508 | ${level.padEnd(8)} | codebase_rag.graph_updater:_log_process_counts:8037 - ${msg}`;
+const cgrHome = (...markers: string[]) => {
+  const h = fs.mkdtempSync(path.join(tmp, 'cgrh-'));
+  const st = path.join(h, '.cgr', 'state', 'w__be9c518d'); fs.mkdirSync(st, { recursive: true });
+  for (const f of ['.cgr-hash-cache.json', '.cgr-sync-lock', ...markers]) fs.writeFileSync(path.join(st, f), '');
+  return h;
+};
+check('cgr: an update is incremental only when its own count line says it skipped unchanged files', () => {
+  const r = (output: string) => ({ ok: true, status: 0, output, ms: 1 });
+  assert.equal(subjects.cgrIncremental(r(`${cgrLine('INFO', 'Skipped 2 unchanged files')}\n${cgrLine('INFO', 'Re-indexing 1 changed files')}\n`)), true);
+  assert.equal(subjects.cgrIncremental(r(`${cgrLine('INFO', 'Skipped 0 unchanged files')}\n`)), false);
+  assert.equal(subjects.cgrIncremental(r(`${cgrLine('INFO', 'Re-indexing 3 changed files')}\n`)), false);
+  assert.equal(subjects.cgrIncremental(r(`${cgrLine('INFO', 'note - Skipped 2 unchanged files')}\n`)), false);
+  assert.equal(subjects.cgrIncremental(r(`${cgrLine('WARNING', 'Skipped 2 unchanged files')}\n`)), false);
+  assert.equal(subjects.cgrIncremental(r('Skipped 2 unchanged files\n')), false);
+});
+check('cgr: complete only with no log line at WARNING or above and no work its state says is owed', () => {
+  const r = (...lines: string[]) => ({ ok: true, status: 0, output: `Updating knowledge graph for: /w\n${lines.join('\n')}\n`, ms: 1 });
+  const clean = r(cgrLine('INFO', 'Re-indexing 3 changed files'), cgrLine('SUCCESS', 'Successfully loaded python grammar.'), cgrLine('INFO', 'x - WARNING | y'));
+  assert.deepEqual(subjects.cgrComplete(cgrHome(), clean), { ok: true });
+  for (const level of ['WARNING', 'ERROR', 'CRITICAL'])
+    assert.match(subjects.cgrComplete(cgrHome(), r(cgrLine(level, 'Failed to parse or ingest /w/a.py: boom'))).why ?? '', /Failed to parse or ingest/, level);
+  for (const marker of ['.cgr-prune-pending', '.cgr-exposes-cleanup-pending', '.cgr-embeddings-pending', '.cgr-embeddings-pending-0a1b'])
+    assert.match(subjects.cgrComplete(cgrHome(marker), clean).why ?? '', new RegExp(marker.replace(/[.-]/g, '\\$&')), marker);
+  const none = fs.mkdtempSync(path.join(tmp, 'cgrh-'));
+  assert.match(subjects.cgrComplete(none, clean).why ?? '', /no code-graph-rag state/);
+  const linked = cgrHome(); fs.symlinkSync(os.tmpdir(), path.join(linked, '.cgr', 'state', 'elsewhere'));
+  assert.match(subjects.cgrComplete(linked, clean).why ?? '', /not a plain directory/);
+});
+check('cgr: its run is the adapter\'s own invocation without -q, and reads only the export this run wrote', () => {
+  const src = fs.readFileSync(new URL('../lib/subjects/code-graph-rag.ts', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  assert.ok(src.includes("const argv = args ?? ['-q', 'start', '--repo-path', '.', '--update-graph', '-o', path.join(out, 'export.json'), '--no-start-stack', '--no-embeddings', '--exclude', OUT];"), 'the adapter\'s default invocation changed: update cgrArgs');
+  assert.deepEqual(subjects.cgrArgs('/w'), ['start', '--repo-path', '/w', '--update-graph', '-o', '/w/.graph-assay/export.json', '--no-start-stack', '--no-embeddings', '--exclude', '.graph-assay']);
+  const dir = fs.mkdtempSync(path.join(tmp, 'cgrw-')); const out = path.join(dir, '.graph-assay'); fs.mkdirSync(out);
+  const ok = { ok: true, status: 0, output: '', ms: 1 };
+  fs.writeFileSync(path.join(out, 'export.json'), '{"stale":true}');
+  const silent = subjects.cgrRun(dir, '/h', () => ok);
+  assert.equal(silent.ok, false); assert.match(silent.output, /wrote no export/);
+  assert.equal(fs.existsSync(path.join(out, 'export.json')), false);
+  const wrote = subjects.cgrRun(dir, '/h', (d, h, args) => { assert.deepEqual(args, subjects.cgrArgs(d)); fs.writeFileSync(path.join(out, 'export.json'), '{}'); return ok; });
+  assert.equal(wrote.ok, true);
+  const victim = path.join(tmp, 'victim.json'); fs.writeFileSync(victim, 'keep');
+  fs.rmSync(path.join(out, 'export.json')); fs.symlinkSync(victim, path.join(out, 'export.json'));
+  const linked = subjects.cgrRun(dir, '/h', () => { throw new Error('ran the tool over a linked output dir'); });
+  assert.equal(linked.ok, false); assert.equal(fs.readFileSync(victim, 'utf8'), 'keep');
+  assert.equal(subjects.cgrRun(path.join(tmp, 'cgr-no-dir-yet'), '/h', (d) => { fs.mkdirSync(path.join(d, '.graph-assay'), { recursive: true }); fs.writeFileSync(path.join(d, '.graph-assay', 'export.json'), '{}'); return ok; }).ok, true);
+});
+check('cgr: registered, with .graph-assay as its output dir', () => {
+  assert.equal(subjects.SYNC_SUBJECTS['code-graph-rag'].outputDir, '.graph-assay');
+  assert.ok(subjects.SYNC_OUTPUT_DIRS.includes('.graph-assay'));
 });
 
 sandbox.remove(tmp);
