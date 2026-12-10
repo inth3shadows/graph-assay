@@ -75,24 +75,27 @@ export function codegraphSubject(build: string): SyncSubject {
 /** code-review-graph's marker dir in the indexed tree (its graph lives under HOME). */
 export const CRG_OUTPUT_DIR = '.code-review-graph';
 
+// What a crg run reports, and nothing else does, when it left work undone: files that failed to parse (`build`
+// prints "Errors: N", `update` "Warning: N file(s) failed to parse", keeping such a file's previous rows) and a
+// post-processing stage that failed (logged; the build state still reads complete).
+const CRG_UNFINISHED = /^Errors: [1-9]\d*.*$|\bWarning: \d+ file\(s\) failed to parse[^\n]*|\b(?:Embedding refresh|Target-resolution refresh|Call-target resolution|Signature computation|FTS index rebuild|Flow detection|Community detection) failed:[^\n]*/gm;
+
 /** code-review-graph is complete when `status --json` says `build_incomplete` false (its build-state marker:
- * no files missing, post-processing done), and the run that made the index reported no file it failed to parse
- * (crg keeps such a file's previous rows and says so only on stderr). */
+ * no files missing, post-processing done) and the run that made the index reported no unfinished work. */
 export function crgComplete(status: Run, run: Run): Completeness {
   if (!status.ok) return { ok: false, why: `status failed (${status.status}): ${tail(status.output)}` };
   let s;
   try { s = JSON.parse(tail(status.stdout ?? '')); } catch { return { ok: false, why: 'status --json printed no JSON' }; }
-  const parseFailed = /\bWarning: \d+ file\(s\) failed to parse[^\n]*/.exec(run?.output ?? '');
   const why = [
     s?.build_incomplete !== false && `build_incomplete ${s?.build_incomplete ?? 'missing'}`,
-    parseFailed && parseFailed[0],
+    ...((run?.output ?? '').match(CRG_UNFINISHED) ?? []),
   ].filter(Boolean);
   return why.length ? { ok: false, why: why.join(', ') } : { ok: true };
 }
 
 /** `code-review-graph update` reports "Incremental: N files updated"; with no usable base it prints "Full
  * rebuild" instead, which proves nothing about the incremental path. */
-export const crgIncremental = (r: Run) => Number(/\bIncremental: (\d+) files? updated\b/.exec(r.output)?.[1] ?? 0) >= 1;
+export const crgIncremental = (r: Run) => Number(/^Incremental: (\d+) files? updated\b/m.exec(r.output)?.[1] ?? 0) >= 1;
 
 export function crgSubject(build: string): SyncSubject {
   return {
@@ -107,8 +110,11 @@ export function crgSubject(build: string): SyncSubject {
   };
 }
 
-/** Every subject the sync differential drives, by its adapter's name. */
-export const SYNC_SUBJECTS: Record<string, (build: string) => SyncSubject> = { [codegraph.name]: codegraphSubject, [crg.name]: crgSubject };
+/** Every subject the sync differential drives, by its adapter's name: its output dir, and how to make it. */
+export const SYNC_SUBJECTS: Record<string, { outputDir: string; make: (build: string) => SyncSubject }> = {
+  [codegraph.name]: { outputDir: CODEGRAPH_OUTPUT_DIR, make: codegraphSubject },
+  [crg.name]: { outputDir: CRG_OUTPUT_DIR, make: crgSubject },
+};
 
-/** Every subject's output dir: a committed seed must leave all of them alone. */
-export const SYNC_OUTPUT_DIRS = [CODEGRAPH_OUTPUT_DIR, CRG_OUTPUT_DIR];
+/** Every subject's output dir, from the registry: a committed seed must leave all of them alone. */
+export const SYNC_OUTPUT_DIRS = Object.values(SYNC_SUBJECTS).map((s) => s.outputDir);

@@ -47,9 +47,10 @@ All notable changes to this project are recorded here. The format follows
   leaves the call `sub.b()` unresolved where a fresh index links it), `fx-go` step 2 (once `openT` exists and
   returns `*os.File`, `sync` keeps the earlier guess that `f.Close()` calls `db.DB::Close`, where a fresh index
   leaves it unresolved) and `fx-dup` (the fresh index records the unresolved type reference `TW` twice, `sync`
-  once; no edge differs). code-review-graph too (#235 step 3, `--subject code-review-graph`): its `update` is checked
-  by `status --json` (`build_incomplete`) and by the run's own report of files that failed to parse, and its
-  incremental signal is `Incremental: N files updated`. On code-review-graph 2.4.0 all 17 steps read SAME, each with
+  once; no edge differs). code-review-graph too (#235 step 3, `--subject code-review-graph`): an index counts as
+  finished when `status --json` says `build_incomplete` false and the run that made it reported no unfinished work
+  (files that failed to parse, `Errors: N` from a build or a warning from an update, or a post-processing stage that
+  failed), and its incremental signal is a line `Incremental: N files updated`. On code-review-graph 2.4.0 all 17 steps read SAME, each with
   the incremental signal, and each a step that changes a fresh index's graph. `.graph-assay`, where adapters extract
   a snapshot, is now refused in a seed for every subject.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`

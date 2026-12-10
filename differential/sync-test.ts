@@ -515,6 +515,34 @@ check('CLI: --subject picks the subject; an unknown one is a usage error', () =>
   assert.equal(crg.status, 2); assert.match(crg.stderr, /no code-review-graph build at \/no\/such\/build/);
 });
 
+// PR 3 review round 1 (.review/feat-235-sync-crg.md): C1-C6.
+check('C1: a fresh crg build that reports parse errors is not complete', () => {
+  const st = { ok: true, status: 0, output: '', stdout: '{"build_incomplete": false}\n', ms: 1 };
+  const run = (output: string) => ({ ok: true, status: 0, output, ms: 1 });
+  assert.match(subjects.crgComplete(st, run('Full build: 3 files, 9 nodes, 7 edges (postprocess=full)\nErrors: 1\n')).why, /Errors: 1/);
+  assert.deepEqual(subjects.crgComplete(st, run('Full build: 3 files, 9 nodes, 7 edges (postprocess=full)\n')), { ok: true });
+});
+check('C2: a crg post-processing stage that failed makes the index incomplete', () => {
+  const st = { ok: true, status: 0, output: '', stdout: '{"build_incomplete": false}\n', ms: 1 };
+  for (const stage of ['Embedding refresh', 'Target-resolution refresh', 'Call-target resolution', 'Signature computation', 'FTS index rebuild', 'Flow detection', 'Community detection'])
+    assert.match(subjects.crgComplete(st, { ok: true, status: 0, output: `Incremental: 1 files updated\nWARNING ${stage} failed: database is locked\n`, ms: 1 }).why ?? '', new RegExp(`${stage} failed`), stage);
+});
+check('C3: only a line that starts with crg\'s update report counts as incremental', () => {
+  assert.equal(subjects.crgIncremental({ ok: true, status: 0, output: 'Error parsing Incremental: 3 files updated\nFull rebuild (no usable incremental base): 3 files', ms: 1 }), false);
+  assert.equal(subjects.crgIncremental({ ok: true, status: 0, output: 'INFO: x\nIncremental: 3 files updated, 9 nodes', ms: 1 }), true);
+});
+check('C4: an upstream owner is at most 39 characters, hyphens included', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'len-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  const n = (up: string) => { fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: up, about: 'x' } })); return sync.checkSeedIndex(root, '.stub').length; };
+  assert.equal(n(`${'a-'.repeat(20)}a/b#1`), 1);
+  assert.equal(n(`${'a-'.repeat(19)}a/b#1`), 0);
+});
+check('C6: SYNC_OUTPUT_DIRS is every registered subject\'s output dir', () => {
+  for (const [name, s] of Object.entries(subjects.SYNC_SUBJECTS)) assert.equal(s.make('/no/such/build').outputDir, s.outputDir, name);
+  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, Object.values(subjects.SYNC_SUBJECTS).map((s) => s.outputDir));
+});
+
 sandbox.remove(tmp);
 console.log(`sync-test: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

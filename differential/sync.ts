@@ -3,7 +3,8 @@
 // of the same tree. A seed is a starting tree and a list of edit steps; after each step the tool
 // updates its index, and the result is compared with two fresh indexes of the tree that step produced.
 //
-// Usage: node differential/sync.ts <codegraph.js | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]
+// Usage: node differential/sync.ts [--subject codegraph | code-review-graph] <build | default> <seed dir | seeds ...>
+//          [--json out] [--show N] [--keep]
 //   A seed dir holds s0/ (the starting tree) and s1/, s2/, ... (the steps, in order). A step's files
 //   are written over the tree; a DELETE file at the step's root lists paths (one per line) to remove
 //   afterwards. `seeds` expands to every dir under differential/sync-seeds/. --keep leaves the work
@@ -325,7 +326,7 @@ export function expandSeeds(args: string[], dir = SEEDS_DIR): string[] {
 
 // A GitHub issue reference: owner as GitHub allows it (1-39 letters, digits and single inner hyphens), repo (not
 // `.` or `..`), issue number from 1.
-const UPSTREAM = /^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}\/(?!\.\.?#)[A-Za-z0-9._-]+#[1-9]\d*$/;
+const UPSTREAM = /^(?=[A-Za-z0-9-]{1,39}\/)[A-Za-z0-9](?:-?[A-Za-z0-9])*\/(?!\.\.?#)[A-Za-z0-9._-]+#[1-9]\d*$/;
 
 /** The seeds directory's own check (part of `graph-assay check` through sync-test.ts): it holds only seed
  * directories and `index.json`, every seed loads, and the index describes exactly those seeds, each with the
@@ -380,7 +381,7 @@ if (isMain(import.meta.url)) {
   const [buildArg, ...seedArgs] = args;
   const usage = 'usage: node differential/sync.ts [--subject codegraph | code-review-graph] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]';
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
-  const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName] : null;
+  const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
   if (!make) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')})`); process.exit(2); }
   const build = buildFor(subjectOf(subjectName), buildArg);
   if (!fs.existsSync(build)) { console.error(`no ${subjectName} build at ${build}`); process.exit(2); }
