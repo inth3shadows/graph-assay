@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import * as crg from '../lib/subjects/code-review-graph.ts';
 import * as cgr from '../lib/subjects/code-graph-rag.ts';
+import * as cbm from '../lib/subjects/codebase-memory-mcp.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import type { Snapshot } from '../lib/types.ts';
 
@@ -234,6 +235,16 @@ export const SYNC_SUBJECTS: Record<string, { outputDir: string; make: (build: st
   [codegraph.name]: { outputDir: CODEGRAPH_OUTPUT_DIR, make: codegraphSubject },
   [crg.name]: { outputDir: CRG_OUTPUT_DIR, make: crgSubject },
   [cgr.name]: { outputDir: CGR_OUTPUT_DIR, make: cgrSubject },
+};
+
+/**
+ * Tools the sync differential does not run, and why. Each reason was measured on the tool's pinned version,
+ * and sync-test fails when that pin moves, so the reason is measured again rather than carried forward.
+ */
+export const SYNC_SKIPPED: Record<string, { version: string; why: string }> = {
+  // 8,000 files, one changed: fresh 19.3 s, update 15.4 s and a new store (`store_meta.db_uid`); the same in
+  // fast and moderate mode and in a git repo; an unchanged tree is a no-op (plan, PR 5).
+  [cbm.name]: { version: '0.12.1', why: 'no incremental update: codebase-memory-mcp 0.12.1 rebuilds its whole store when any file changed (a one-shot index_repository with its home kept, measured 2026-12-10, #235)' },
 };
 
 /** Every subject's output dir, from the registry: a committed seed must leave all of them alone. */

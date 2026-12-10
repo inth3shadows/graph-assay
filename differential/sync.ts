@@ -19,12 +19,14 @@
 //   FAILED            the step could not be evaluated: a tool run failed, a fresh index did not finish,
 //                     or the step was unsafe to apply (it is never compared)
 // Exit 0 = every step SAME; 1 = findings (DRIFT, INCOMPLETE, NONDETERMINISTIC) and every step evaluated;
-// 2 = usage, refusal, or a step not evaluated (FAILED, INCONCLUSIVE).
+// 2 = usage, refusal, or a step not evaluated (FAILED, INCONCLUSIVE);
+// 3 = the subject is skipped (SYNC_SKIPPED): nothing compared, the reason printed and recorded.
 //
 // Isolation: Docker only. Between steps the host writes files and runs git in the tree the tool just
 // indexed; under `unshare -rn` the tool runs with the user's file permissions and could plant a link
 // or a git setting there for the host to follow (SECURITY.md, #51). The Docker sandbox mounts the tree
-// read-only apart from the tool's own output dir.
+// read-only apart from the tool's own output dir. A skipped subject (SYNC_SKIPPED) runs nothing, so it needs no
+// Docker: its build is only asked its version.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -32,7 +34,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, diffCanonical, errLine } from './modes.ts';
-import { SYNC_SUBJECTS, type SyncSubject } from './sync-subjects.ts';
+import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS, type SyncSubject } from './sync-subjects.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -365,13 +367,32 @@ export function differentialHash(): string {
   return h.digest('hex');
 }
 
+/** Write the --json record, if one was asked for; false (with the reason logged) when it cannot be written. */
+function writeRecord(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void): boolean {
+  if (!jsonOut) return true;
+  try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, differentialSha256: differentialHash(), results }, null, 1)); return true; } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return false; }
+}
+
 /** Write the --json file, if asked for, and give the exit code. A file that cannot be written is exit 2,
  * never 1, which would read as findings. */
 export function finish(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void = console.error): number {
-  if (jsonOut) {
-    try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, differentialSha256: differentialHash(), results }, null, 1)); } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return 2; }
-  }
-  return exitCode(results);
+  return writeRecord(results, jsonOut, meta, log) ? exitCode(results) : 2;
+}
+
+/** A skipped subject's exit code: not 0, which would read as every step SAME, nor 1 or 2 (pytest's "no tests ran" is 5). */
+export const SKIPPED_EXIT = 3;
+
+/** A skipped subject (SYNC_SKIPPED): no steps, the run's metadata and the reason in the record; exit 3, or 2 when
+ * the record cannot be written. */
+export function finishSkipped(meta: object, why: string, jsonOut: string | null, log: (m: string) => void = console.error): number {
+  return writeRecord([], jsonOut, { ...meta, skipped: why }, log) ? SKIPPED_EXIT : 2;
+}
+
+/** Why a skipped subject's build may not be skipped (null when it may): the reason holds only for the version it
+ * was measured on, so another version, or a build with no version, is refused rather than skipped. */
+export function skipRefusal(name: string, skip: { version: string }, info: { version: string | null; error?: string }): string | null {
+  if (info.version === skip.version) return null;
+  return `${name} ${info.version ?? `(no version: ${info.error ?? 'unknown'})`} is not the version the skip was measured on (${skip.version}): measure whether its re-index is incremental before skipping or running it (#235)`;
 }
 
 if (isMain(import.meta.url)) {
@@ -387,14 +408,28 @@ if (isMain(import.meta.url)) {
   const show = Number(opt('--show') ?? 5);
   const keep = flag('--keep');
   const [buildArg, ...seedArgs] = args;
-  const usage = `usage: node differential/sync.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]`;
+  const runnable = Object.keys(SYNC_SUBJECTS).sort().join(' | ');
+  const skipped = Object.keys(SYNC_SKIPPED).sort().join(', ');
+  const usage = `usage: node differential/sync.ts [--subject ${runnable}] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep] (skipped: ${skipped})`;
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
+  const skip = Object.hasOwn(SYNC_SKIPPED, subjectName) ? SYNC_SKIPPED[subjectName] : null;
   const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
-  if (!make) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')})`); process.exit(2); }
+  if (!make && !skip) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')}; skipped: ${skipped})`); process.exit(2); }
   const build = buildFor(subjectOf(subjectName), buildArg);
   if (!fs.existsSync(build)) { console.error(`no ${subjectName} build at ${build}`); process.exit(2); }
   let seeds: string[];
-  try { seeds = expandSeeds(seedArgs); assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
+  try { seeds = expandSeeds(seedArgs); if (!skip) assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
+  if (skip) {
+    // nothing runs, so no Docker; every seed must still load, and the build is only asked its version, as every
+    // run's record does
+    try { for (const s of seeds) loadSeed(s, SYNC_OUTPUT_DIRS); } catch (e) { console.error(errLine(e)); process.exit(2); }
+    const info = subjectOf(subjectName).versionInfo(build);
+    const refused = skipRefusal(subjectName, skip, info);
+    if (refused) { console.error(refused); process.exit(2); }
+    const code = finishSkipped({ subject: subjectName, build, version: info.version, adapterSha256: adapterHash(subjectName) }, skip.why, jsonOut);
+    if (code === SKIPPED_EXIT) console.log(`${subjectName}: skipped, ${skip.why}`);
+    process.exit(code);
+  }
   const subj = make(build);
   const results = runAll(subj, seeds, { keep });
   for (const r of results) if ('kept' in r && r.kept) console.error(`${r.seed}: kept ${r.kept}`);

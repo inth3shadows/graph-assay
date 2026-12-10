@@ -14,6 +14,7 @@ import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphSubject, codegraphComplet
 import * as subjects from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import * as sync from './sync.ts';
+import { readPins } from '../lib/pins.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-sync-test-'));
 let passed = 0; let failed = 0;
@@ -510,12 +511,88 @@ check('completeness sees the run that made the index', () => {
 check('CLI: --subject picks the subject; an unknown one is a usage error', () => {
   const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
   const bad = cli('--subject', 'nope', 'default', 'seeds');
-  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-graph-rag, code-review-graph, codegraph\)/);
+  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-graph-rag, code-review-graph, codegraph; skipped: codebase-memory-mcp\)/);
   assert.match(cli('default').stderr, /usage: .*--subject code-graph-rag \| code-review-graph \| codegraph\]/);
   const cgr = cli('--subject', 'code-graph-rag', '/no/such/build', 'seeds');
   assert.equal(cgr.status, 2); assert.match(cgr.stderr, /no code-graph-rag build at \/no\/such\/build/);
   const crg = cli('--subject', 'code-review-graph', '/no/such/build', 'seeds');
   assert.equal(crg.status, 2); assert.match(crg.stderr, /no code-review-graph build at \/no\/such\/build/);
+});
+
+// PR 5: codebase-memory-mcp is skipped, not run: its re-index rebuilds the whole store (#235).
+check('cbm: the skip names the pinned version it was measured on', () => {
+  const skip = subjects.SYNC_SKIPPED['codebase-memory-mcp'];
+  assert.ok(skip, 'codebase-memory-mcp is listed as skipped');
+  assert.equal(readPins().CBM_VERSION, skip.version,
+    'the codebase-memory-mcp pin moved: re-measure whether its re-index is incremental (plan, PR 5), then update or drop the skip');
+  assert.match(skip.why, new RegExp(`^no incremental update: codebase-memory-mcp ${skip.version.replaceAll('.', '\\.')} `));
+});
+check('cbm: a skipped subject is never also a runnable one', () => {
+  assert.ok(Object.keys(subjects.SYNC_SKIPPED).length > 0);
+  for (const k of Object.keys(subjects.SYNC_SKIPPED)) assert.ok(!Object.hasOwn(subjects.SYNC_SUBJECTS, k), k);
+});
+check('K1, K4: a skip writes its own record and exits 3, never 0; one it cannot write exits 2', () => {
+  const out = path.join(tmp, 'skip-record.json');
+  fs.writeFileSync(out, '{"stale": true}');
+  const meta = { subject: 'x-tool', build: '/b', version: '1.2.3', adapterSha256: 'a'.repeat(64) };
+  assert.equal(sync.SKIPPED_EXIT, 3);
+  assert.equal(sync.finishSkipped(meta, 'why not', out, () => {}), 3);
+  const j = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.deepEqual([j.subject, j.build, j.version, j.adapterSha256, j.skipped, j.results], ['x-tool', '/b', '1.2.3', 'a'.repeat(64), 'why not', []]);
+  assert.match(j.differentialSha256, /^[0-9a-f]{64}$/); assert.ok(!('stale' in j));
+  const logged: string[] = [];
+  assert.equal(sync.finishSkipped(meta, 'why not', path.join(tmp, 'no', 'such', 'dir', 'x.json'), (m) => logged.push(m)), 2);
+  assert.match(logged.join('\n'), /--json .*x\.json/);
+  assert.equal(sync.finishSkipped(meta, 'why not', null, () => {}), 3);
+  assert.notEqual(sync.exitCode([{ steps: [] }]), sync.SKIPPED_EXIT, 'no steps is still exit 2, not a skip');
+});
+check('K2: a skip holds only for the version it was measured on', () => {
+  const skip = { version: '0.12.1', why: 'w' };
+  assert.equal(sync.skipRefusal('t', skip, { version: '0.12.1' }), null);
+  assert.match(sync.skipRefusal('t', skip, { version: '0.13.0' }) ?? '', /^t 0\.13\.0 is not the version the skip was measured on \(0\.12\.1\)/);
+  assert.match(sync.skipRefusal('t', skip, { version: null, error: 'b --version: exit 1' }) ?? '', /^t \(no version: b --version: exit 1\) is not the version/);
+  assert.notEqual(sync.skipRefusal('t', skip, { version: '0.12.10' }), null);
+});
+check('CLI: codebase-memory-mcp at its measured version says why it is skipped and exits 3, without Docker', () => {
+  const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
+  const fake = (v: string) => { const f = path.join(tmp, `fake-cbm-${v}`); fs.writeFileSync(f, `#!/bin/sh\necho "codebase-memory-mcp ${v}"\n`, { mode: 0o755 }); return f; };
+  const measured = fake(subjects.SYNC_SKIPPED['codebase-memory-mcp'].version);
+  const out = path.join(tmp, 'cbm-skip.json');
+  fs.writeFileSync(out, '{"stale": true}');
+  const r = cli('--subject', 'codebase-memory-mcp', measured, 'seeds', '--json', out);
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stdout, /^codebase-memory-mcp: skipped, no incremental update: /m);
+  const j = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.equal(j.skipped, subjects.SYNC_SKIPPED['codebase-memory-mcp'].why);
+  assert.deepEqual([j.subject, j.build, j.version, j.results], ['codebase-memory-mcp', measured, '0.12.1', []]);
+  assert.match(j.adapterSha256, /^[0-9a-f]{64}$/); assert.ok(!('stale' in j));
+  // K2: another version, or no build, is refused rather than skipped with a reason measured elsewhere
+  const other = cli('--subject', 'codebase-memory-mcp', fake('0.13.0'), 'seeds');
+  assert.equal(other.status, 2); assert.match(other.stderr, /codebase-memory-mcp 0\.13\.0 is not the version the skip was measured on \(0\.12\.1\)/);
+  assert.doesNotMatch(other.stdout, /skipped/);
+  const none = cli('--subject', 'codebase-memory-mcp', '/no/such/build', 'seeds');
+  assert.equal(none.status, 2); assert.match(none.stderr, /no codebase-memory-mcp build at \/no\/such\/build/);
+  // K3: seeds are checked, and stray arguments fail as for any subject
+  const seed = cli('--subject', 'codebase-memory-mcp', measured, 'no-such-seed');
+  assert.equal(seed.status, 2); assert.match(seed.stderr, /no-such-seed/);
+  const twice = cli('--subject', 'codebase-memory-mcp', '--subject', 'codegraph', 'default', 'seeds');
+  assert.equal(twice.status, 2); assert.match(twice.stderr, /no codebase-memory-mcp build at --subject/);
+  // K8: a record that cannot be written prints no skip
+  const bad = cli('--subject', 'codebase-memory-mcp', measured, 'seeds', '--json', path.join(tmp, 'no', 'such', 'dir', 'y.json'));
+  assert.equal(bad.status, 2); assert.doesNotMatch(bad.stdout, /skipped/); assert.match(bad.stderr, /--json .*y\.json/);
+  assert.equal(cli('--subject', 'codebase-memory-mcp', 'default').status, 2, 'usage is still checked first');
+  // K7: the skipped subject is named where subjects are listed
+  assert.match(cli('--subject', 'nope', 'default', 'seeds').stderr, /unknown subject nope \(code-graph-rag, code-review-graph, codegraph; skipped: codebase-memory-mcp\)/);
+  assert.match(cli('default').stderr, /usage: .*\(skipped: codebase-memory-mcp\)/);
+});
+check('K5, K6, K7: the header, finish and the CLI help describe the skip', () => {
+  const src = fs.readFileSync(new URL('./sync.ts', import.meta.url), 'utf8');
+  assert.match(src.slice(0, 2000), /^\/\/ .*3 = the subject is skipped/m);
+  assert.match(src.slice(0, 3000), /^\/\/ Isolation: Docker only[\s\S]*?^\/\/ .*skipped subject[^\n]*runs nothing/m, 'V2: the header says a skip needs no Docker');
+  assert.match(src, /\*\/\nexport function finish\(/);
+  assert.doesNotMatch(src, /\*\/\n\/\*\*/, 'no doc comment stacked on another');
+  const help = spawnSync(process.execPath, [new URL('../bin/graph-assay', import.meta.url).pathname, 'help'], { encoding: 'utf8' });
+  assert.match(`${help.stdout}${help.stderr}`, /sync .*codebase-memory-mcp is skipped/);
 });
 
 // PR 3 review round 1 (.review/feat-235-sync-crg.md): C1-C6.
