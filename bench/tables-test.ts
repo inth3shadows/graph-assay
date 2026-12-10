@@ -898,7 +898,8 @@ try {
     assert.ok(Math.abs(sv.q - scan) < 1e-4, `${sv.q} vs ${scan}`); assert.ok(Math.abs(sv.q - (0.8 - 9 / 13) / (3 / 13)) < 1e-12);
     assert.ok(md.includes('| subjects (A − B) | precision strict | recall strict | precision strict under the bounds |'));
     assert.equal(sv.qOther, null); // code-graph-rag has no unjudgeable edge, so only codegraph's side can turn the sign
-    assert.ok(md.includes("range −10.8 to +12.3 pts; the sign turns only if codegraph's unjudgeable edges agree under 46.7% (code-graph-rag's at its judged rate)"));
+    // #267 round 2 G2: each slice is a condition with the other subject at its judged rate, not the only way the sign turns
+    assert.ok(md.includes("range −10.8 to +12.3 pts; with code-graph-rag's at its judged rate, the sign turns if codegraph's unjudgeable edges agree under 46.7% |"));
     // a subject without site lines: no call-site pair, so no sensitivity; other metrics carry none
     assert.equal(pair(json, 'precision strict', 'codegraph', 'codebase-memory-mcp').sensitivity, null);
     assert.equal('sensitivity' in pair(json, 'recall strict'), false);
@@ -914,16 +915,22 @@ try {
     // #267 review F5: the trailing subject's side, codegraph at its judged rate: (0.9 − 8/30) / (20/30) = 95%
     const sv = pair(out.json, 'precision strict').sensitivity;
     assert.deepEqual([sv.state, sv.lead, sv.q], ['slice', 'codegraph', null]); assert.ok(Math.abs(sv.qOther - 0.95) < 1e-12);
-    assert.ok(out.md.includes("range −3.3 to +63.3 pts; the sign turns only if code-graph-rag's unjudgeable edges agree over 95.0% (codegraph's at its judged rate)"));
+    assert.ok(out.md.includes("range −3.3 to +63.3 pts; with codegraph's at its judged rate, the sign turns if code-graph-rag's unjudgeable edges agree over 95.0% |"));
     // #267 review F3, F4: a threshold of exactly 0 (a tie, not a turn), reached exactly or with float noise, turns no sign
     for (const r of repos) { setForward(r, '', { 'ok|calls': 8, 'no-scip-ref|calls|-|method>-': 2 }); setForward(r, '-code-graph-rag', { 'ok|calls': 8, 'wrong-target|calls|-|method>method': 2 }); }
     let x = tables(work); let t = pair(x.json, 'precision strict').sensitivity;
-    assert.deepEqual([t.state, t.q, t.qOther], ['slice', null, null]);
-    assert.ok(x.md.includes("range +0.0 to +20.0 pts; neither subject's unjudgeable edges alone turn the sign, only both together"));
+    // #267 round 2 G1: a range that reaches zero only at its end holds the sign; its worst corner ties
+    assert.deepEqual([t.state, t.q, t.qOther], ['holds', null, null]);
+    assert.ok(x.md.includes('range +0.0 to +20.0 pts: the sign holds in every case, at worst a tie |'));
     const oks = [8, 6, 2, 5, 4];
     repos.forEach((r, i) => { const ok = oks[i % 5]; setForward(r, '', { 'ok|calls': ok, 'no-scip-ref|calls|-|method>-': 10 - ok }); setForward(r, '-code-graph-rag', { 'ok|calls': 5, 'wrong-target|calls|-|method>method': 5 }); });
     x = tables(work); t = pair(x.json, 'precision strict').sensitivity;
     assert.equal(t.q, null); assert.doesNotMatch(x.md, /agree under 0\.0%/);
+    // a range that crosses zero although neither subject's unjudgeable edges alone turn the sign: only both together can
+    for (const r of repos) { setForward(r, '', { 'ok|calls': 88, 'wrong-target|calls|-|method>method': 2, 'no-scip-ref|calls|-|method>-': 10 }); setForward(r, '-code-graph-rag', { 'ok|calls': 7, 'wrong-target|calls|-|method>method': 1, 'no-scip-ref|calls|-|method>-': 2 }); }
+    x = tables(work); t = pair(x.json, 'precision strict').sensitivity;
+    assert.deepEqual([t.state, t.lead, t.q, t.qOther], ['slice', 'codegraph', null, null]);
+    assert.ok(x.md.includes("range −2.0 to +28.0 pts; with either subject's at its judged rate, the other's alone cannot turn the sign; both together can |"));
     fabricate(work);
     out = tables(work);
     assert.deepEqual([pair(out.json, 'precision strict').sensitivity.state, pair(out.json, 'precision strict').sensitivity.lead], ['tie', null]);

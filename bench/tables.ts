@@ -342,10 +342,12 @@ function sensitivity(a: string, b: string, repoList: string[], diff: number) {
   const line = { L_A: A.L, s_A: A.s, L_B: B.L, s_B: B.s };
   if (diff === 0) return { range, line, state: 'tie', lead: null, q: null, qOther: null };
   const lead = diff > 0 ? a : b;
-  if (range[0] > 0 || range[1] < 0) return { range, line, state: 'holds', lead, q: null, qOther: null };
+  // The sign holds when the range does not cross zero; a range that reaches zero only at its end at worst ties (#267 G1).
+  if (diff > 0 ? range[0] >= 0 : range[1] <= 0) return { range, line, state: 'holds', lead, q: null, qOther: null };
   const [X, Y] = diff > 0 ? [A, B] : [B, A];
-  // Two one-arm slices, each with the other subject at its judged rate (its headline): q, the rate below which the leader's
-  // unjudgeable edges turn the sign, and qOther, the rate above which the trailing subject's do. A threshold at or past
+  // The range crosses zero. Two one-arm slices, each with the other subject at its judged rate (its headline): q, the rate
+  // below which the leader's unjudgeable edges turn the sign, and qOther, the rate above which the trailing subject's do.
+  // Each is a condition within its slice, not the only way the sign can turn (#267 G2). A threshold at or past
   // the end of [0, 1] turns nothing (at exactly 0 or 1 the difference only ties); both are snapped so float noise cannot
   // decide that (#267 review F3, F4, F5). q < 1 always: each repo's best-case rate is at least its judged rate.
   const q = X.s ? snap((Y.p - X.L) / X.s) : 0;
@@ -370,10 +372,11 @@ const pairedMd = (() => {
     const range = `range ${pts(x.range[0])} to ${pts(x.range[1])} pts`;
     const other = x.lead === d.a ? d.b : d.a;
     if (x.state === 'tie') return `${range}; no difference`;
-    if (x.state === 'holds') return `${range}: the sign holds in every case`;
-    const arms = [...(x.q !== null ? [`${x.lead}'s unjudgeable edges agree under ${(100 * x.q).toFixed(1)}% (${other}'s at its judged rate)`] : []),
-      ...(x.qOther !== null ? [`${other}'s unjudgeable edges agree over ${(100 * x.qOther).toFixed(1)}% (${x.lead}'s at its judged rate)`] : [])];
-    return arms.length ? `${range}; the sign turns only if ${arms.join(' or ')}` : `${range}; neither subject's unjudgeable edges alone turn the sign, only both together`;
+    if (x.state === 'holds') return `${range}: the sign holds in every case${x.range.includes(0) ? ', at worst a tie' : ''}`;
+    // Each sentence is a condition within its slice, never a claim about every way the sign can turn (#267 G2).
+    const arms = [...(x.q !== null ? [`with ${other}'s at its judged rate, the sign turns if ${x.lead}'s unjudgeable edges agree under ${(100 * x.q).toFixed(1)}%`] : []),
+      ...(x.qOther !== null ? [`with ${x.lead}'s at its judged rate, the sign turns if ${other}'s unjudgeable edges agree over ${(100 * x.qOther).toFixed(1)}%`] : [])];
+    return arms.length ? `${range}; ${arms.join('; ')}` : `${range}; with either subject's at its judged rate, the other's alone cannot turn the sign; both together can`;
   };
   const table = (title, [p, r], withBounds = false) => ['', `### ${title}`, '', `| subjects (A − B) | ${p} | ${r} |${withBounds ? ` ${p} under the bounds |` : ''}`, `|---|---|---|${withBounds ? '---|' : ''}`,
     ...result.pairedDifferences[p].map((d, i) => `| ${d.a} − ${d.b} | ${cell(d)} | ${cell(result.pairedDifferences[r][i])} |${withBounds ? ` ${bounds(d)} |` : ''}`)];
@@ -381,7 +384,7 @@ const pairedMd = (() => {
   return ['', '## T2 differences between subjects (paired)',
     '', `Reported only, never a ranking (SPEC §9): for each pair of subjects, the mean over the averaged repos where both have a rate of the per-repo difference A − B, in percentage points. It can differ from the gap between the two macro averages above where one subject has a zero denominator. Interval: 95%, resampling the same repos for both subjects (2000 resamples, seed ${seed}), from ${PAIRED_MIN_INTERVAL} repos; drop-one: the smallest and largest difference with any one repo left out, from ${PAIRED_MIN_DROP} repos. Over few repos both are optimistic.`,
     ...table('Call-site track', ['precision strict', 'recall strict'], true),
-    '', 'Under the bounds (SPEC §9, v8.6): the range of the precision difference if every unjudgeable edge of each subject disagreed or agreed with the oracle; when it holds zero, the rate below which the leading subject\'s unjudgeable edges, or above which the trailing subject\'s, would turn the sign, each with the other subject\'s at its judged rate (one rate for all of a subject\'s repositories; two slices of the sensitivity line in the JSON). Strict agreement with the oracle, not correctness; reported only, never a rank.',
+    '', 'Under the bounds (SPEC §9, v8.6): the range of the precision difference if every unjudgeable edge of each subject disagreed or agreed with the oracle; a range that reaches zero only at its end holds the sign (at worst a tie). When the range crosses zero, the rate below which the leading subject\'s unjudgeable edges, or above which the trailing subject\'s, would turn the sign, each with the other subject\'s at its judged rate: a condition within that slice, not the only way the sign can turn (one rate for all of a subject\'s repositories; the full sensitivity line is in the JSON). Strict agreement with the oracle, not correctness; reported only, never a rank.',
     ...table('Function-pair track', ['pair precision', 'pair recall'])];
 })();
 
