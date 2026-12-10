@@ -491,10 +491,12 @@ folders, is indexed through an extra project that extends that config and lists 
 - Each call-site precision difference also gets its **sensitivity** over the same repositories: with q_A and q_B the
   rates at which each subject's unjudgeable edges agree with the oracle (one rate for all of a subject's repositories),
   the difference is L_A − L_B + s_A·q_A − s_B·q_B, L a subject's mean worst-case rate and s its mean unjudgeable share.
-  Its range under the bounds is [L_A − (L_B + s_B), (L_A + s_A) − L_B]. When the range holds zero, the tables give one
-  slice of it: the rate below which the leading subject's unjudgeable edges would turn the sign, with the other subject's
-  at its judged rate (which leaves its headline unchanged). A difference of exactly zero has no leading subject. These
-  are reported only: never a rank, no interval, and no other average is computed from them.
+  Its range under the bounds is [L_A − (L_B + s_B), (L_A + s_A) − L_B]. When the range holds zero, the tables give two
+  slices of it, each with the other subject's unjudgeable edges at its judged rate (which leaves its headline unchanged):
+  the rate below which the leading subject's unjudgeable edges would turn the sign, and the rate above which the trailing
+  subject's would. A slice whose threshold lies at or outside [0, 1] turns no sign (at 0 or 1 exactly the difference only
+  ties) and is not shown. A difference of exactly zero has no leading subject. These are reported only: never a rank,
+  no interval, and no other average is computed from them.
 - Rates are computed from exact counts and shown to one decimal place.
 
 **Lead.**

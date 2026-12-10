@@ -340,13 +340,17 @@ function sensitivity(a: string, b: string, repoList: string[], diff: number) {
   const A = coef(a); const B = coef(b);
   const range = [snap(A.L - (B.L + B.s)), snap(A.L + A.s - B.L)];
   const line = { L_A: A.L, s_A: A.s, L_B: B.L, s_B: B.s };
-  if (diff === 0) return { range, line, state: 'tie', lead: null, q: null };
+  if (diff === 0) return { range, line, state: 'tie', lead: null, q: null, qOther: null };
   const lead = diff > 0 ? a : b;
-  if (range[0] > 0 || range[1] < 0) return { range, line, state: 'holds', lead, q: null };
+  if (range[0] > 0 || range[1] < 0) return { range, line, state: 'holds', lead, q: null, qOther: null };
   const [X, Y] = diff > 0 ? [A, B] : [B, A];
-  // q < 1 always: each repo's best-case rate is at least its judged rate, so the leader's best mean exceeds Y's headline.
-  const q = X.s ? (Y.p - X.L) / X.s : 0;
-  return q > 0 ? { range, line, state: 'slice', lead, q } : { range, line, state: 'slice-holds', lead, q: null };
+  // Two one-arm slices, each with the other subject at its judged rate (its headline): q, the rate below which the leader's
+  // unjudgeable edges turn the sign, and qOther, the rate above which the trailing subject's do. A threshold at or past
+  // the end of [0, 1] turns nothing (at exactly 0 or 1 the difference only ties); both are snapped so float noise cannot
+  // decide that (#267 review F3, F4, F5). q < 1 always: each repo's best-case rate is at least its judged rate.
+  const q = X.s ? snap((Y.p - X.L) / X.s) : 0;
+  const qOther = Y.s ? 1 - snap(1 - (X.p - Y.L) / Y.s) : 1;
+  return { range, line, state: 'slice', lead, q: q > 0 ? q : null, qOther: qOther < 1 ? qOther : null };
 }
 const pairOrder = Object.keys(result.subjects).sort((x, y) => SUBJECT_NAMES.indexOf(x) - SUBJECT_NAMES.indexOf(y));
 result.pairedDifferences = Object.fromEntries(Object.keys(PAIRED).map((metric) => [metric,
@@ -367,8 +371,9 @@ const pairedMd = (() => {
     const other = x.lead === d.a ? d.b : d.a;
     if (x.state === 'tie') return `${range}; no difference`;
     if (x.state === 'holds') return `${range}: the sign holds in every case`;
-    if (x.state === 'slice-holds') return `${range}; with ${other}'s at its judged rate, the sign holds even if every unjudgeable edge of ${x.lead} disagrees`;
-    return `${range}; the sign holds unless ${x.lead}'s unjudgeable edges agree under ${(100 * x.q).toFixed(1)}% (${other}'s at its judged rate)`;
+    const arms = [...(x.q !== null ? [`${x.lead}'s unjudgeable edges agree under ${(100 * x.q).toFixed(1)}% (${other}'s at its judged rate)`] : []),
+      ...(x.qOther !== null ? [`${other}'s unjudgeable edges agree over ${(100 * x.qOther).toFixed(1)}% (${x.lead}'s at its judged rate)`] : [])];
+    return arms.length ? `${range}; the sign turns only if ${arms.join(' or ')}` : `${range}; neither subject's unjudgeable edges alone turn the sign, only both together`;
   };
   const table = (title, [p, r], withBounds = false) => ['', `### ${title}`, '', `| subjects (A − B) | ${p} | ${r} |${withBounds ? ` ${p} under the bounds |` : ''}`, `|---|---|---|${withBounds ? '---|' : ''}`,
     ...result.pairedDifferences[p].map((d, i) => `| ${d.a} − ${d.b} | ${cell(d)} | ${cell(result.pairedDifferences[r][i])} |${withBounds ? ` ${bounds(d)} |` : ''}`)];
@@ -376,7 +381,7 @@ const pairedMd = (() => {
   return ['', '## T2 differences between subjects (paired)',
     '', `Reported only, never a ranking (SPEC §9): for each pair of subjects, the mean over the averaged repos where both have a rate of the per-repo difference A − B, in percentage points. It can differ from the gap between the two macro averages above where one subject has a zero denominator. Interval: 95%, resampling the same repos for both subjects (2000 resamples, seed ${seed}), from ${PAIRED_MIN_INTERVAL} repos; drop-one: the smallest and largest difference with any one repo left out, from ${PAIRED_MIN_DROP} repos. Over few repos both are optimistic.`,
     ...table('Call-site track', ['precision strict', 'recall strict'], true),
-    '', 'Under the bounds (SPEC §9, v8.6): the range of the precision difference if every unjudgeable edge of each subject disagreed or agreed with the oracle; when it holds zero, the rate at which the leading subject\'s unjudgeable edges would have to agree, at most, for the sign to turn, the other subject\'s at its judged rate (one rate for all repositories; one slice of the sensitivity line in the JSON). Strict agreement with the oracle, not correctness; reported only, never a rank.',
+    '', 'Under the bounds (SPEC §9, v8.6): the range of the precision difference if every unjudgeable edge of each subject disagreed or agreed with the oracle; when it holds zero, the rate below which the leading subject\'s unjudgeable edges, or above which the trailing subject\'s, would turn the sign, each with the other subject\'s at its judged rate (one rate for all of a subject\'s repositories; two slices of the sensitivity line in the JSON). Strict agreement with the oracle, not correctness; reported only, never a rank.',
     ...table('Function-pair track', ['pair precision', 'pair recall'])];
 })();
 
@@ -453,7 +458,7 @@ const diagNote = [...diagnostic].map(([l, d]) => `${l} (${d.reason})`).join(', '
 // in a table of its own so the headline table above stays as it was.
 const judgedMd = ['', '### Call-site precision beside its judged share', '', '| subject | precision strict (macro) | judged share (macro) | bounds (macro) |', '|---|---|---|---|',
   ...Object.entries<any>(result.subjects).map(([s, { agg, judged }]) => (judged.notApplicable ? `| ${s} | n/a: ${judged.notApplicable} | n/a | n/a |`
-    : `| ${s} | ${pct(agg['precision strict'].macro)}${ci(agg['precision strict'].macroCI)} n=${agg['precision strict'].n} | ${pct(judged.share.macro)} n=${judged.n} | ${pct(judged.worst.macro)}–${pct(judged.best.macro)} |`)),
+    : `| ${s} | ${pct(agg['precision strict'].macro)}${ci(agg['precision strict'].macroCI)} n=${agg['precision strict'].n} | ${pct(judged.share.macro)} n=${judged.n}${judged.noJudged.length ? ` (${judged.noJudged.length} with no judged edge, left out)` : ''} | ${Number.isNaN(judged.worst.macro) ? '-' : `${pct(judged.worst.macro)}–${pct(judged.best.macro)}`} |`)),
   '', 'The judged share is judged ÷ (judged + unjudgeable) in-scope asserted call edges, unjudgeable being unaligned edges and edges without a site line; guessed edges and edges out of scope by a rule (`corpus-exclude`, each `skip-*`) are in neither. The bounds are the strict precision if every unjudgeable edge disagreed or agreed with the oracle: agreement with the oracle, not correctness. Both are over the repos where precision has a rate, with no interval, and reported only (SPEC §7, §9).',
   ...Object.entries<any>(result.subjects).filter(([, v]) => v.judged.noJudged?.length).map(([s, v]) => `\n${s} has unjudgeable call edges but no judged one, so no precision and no bounds, on ${v.judged.noJudged.join(', ')}.`)];
 const zeroNotes = Object.entries<any>(result.subjects).flatMap(([s, v]) => Object.entries<any>(v.agg).filter(([, a]) => a.zeroDenominator.length).map(([k, a]) => `${s} ${k}: ${a.zeroDenominator.join(', ')}`));

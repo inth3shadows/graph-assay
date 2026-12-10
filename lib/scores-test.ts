@@ -35,6 +35,9 @@ check('forward splits skipped edges into guessed, unjudgeable and out of scope, 
   assert.deepEqual([none.judgedShare, none.worst, none.best, none.unjudgeable, none.outOfScope], [[0, 0], [0, 0], [0, 0], 0, 0]);
   const blind = forward({ buckets: { 'outside-scip|calls': 4 } });
   assert.deepEqual([blind.judgedShare, blind.worst, blind.best], [[0, 4], [0, 4], [4, 4]]);
+  // #267 review F6, F7: every skip key is classed explicitly, an unknown one throws, and the guessed count is returned
+  assert.equal(f.guessed, 5);
+  assert.throws(() => forward({ buckets: {}, skipped: { 'no-scip-file': 2 } }), /unknown forward skip no-scip-file/);
   // the existing keys come first, in their order, so a reader of the old fields sees them unchanged
   assert.deepEqual(Object.keys(f).slice(0, 9), ['match', 'tol', 'mismatch', 'noise', 'unaligned', 'unalignedBy', 'skipped', 'skippedBy', 'strict']);
 });
