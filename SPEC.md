@@ -327,7 +327,8 @@ Each step must also be published:
   `corpus-exclude`, each `skip-*` rule) and unaligned edges by §5 reason, every reason shown, zeros included.
   The subject's call edges fall into four classes: judged (match or non-match), **unjudgeable** (in scope with no oracle
   answer: unaligned, or `no-site-line`), out of scope by a rule (`corpus-exclude`, each `skip-*`) and guessed (§4).
-  The **judged share** is judged ÷ (judged + unjudgeable), per repository and averaged like headline precision (§9),
+  The **judged share** is judged ÷ (judged + unjudgeable), per repository and averaged like headline precision (§9:
+  macro and micro, but with no interval),
   over the repositories where headline precision has a rate; a repository with unjudgeable edges and no judged one is
   listed.
 - Missing: oracle call sites by verdict, skipped sites by rule, and decorator sites.

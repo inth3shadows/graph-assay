@@ -26,7 +26,7 @@ All notable changes to this project are recorded here. The format follows
   asserted call edges the oracle could judge (unaligned edges and edges without a site line are unjudgeable; guessed and
   out-of-scope rule skips are in neither), and the bounds of its strict precision if every unjudgeable edge disagreed or
   agreed with the oracle. The paired call-site table gains a column with each precision difference's range under the bounds
-  and, when that range holds zero, the rates at which either subject's unjudgeable edges alone would turn the sign;
+  and, when that range crosses zero, each subject's one-arm condition (with the other subject's at its judged rate) for turning the sign;
   `tables.json` keeps the full sensitivity line. No resampling: every existing average, interval and paired difference is
   byte-identical, checked against a frozen v8.5 hash and on the held-out and dev re-tables.
 - **Skipped call edges by reason** (`bench/tables.ts`, #247, no SPEC step: SPEC §7 already requires it): `tables.md` lists
