@@ -157,7 +157,7 @@ try {
     fabricate(work);
     assert.doesNotMatch(tables(work).md, /resolution tier/);
   });
-  check('unaligned call sites are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
+  check('unaligned call edges are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
     fabricate(work);
     const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
     j.buckets = { ...j.buckets, 'no-scip-ref|calls|-|method>-': 4, 'scip-local-undefined|calls': 2, 'scip-name-mismatch|calls|-|function>function': 3 };
@@ -166,11 +166,11 @@ try {
     assert.deepEqual(json.subjects.codegraph.rows.find((x) => x.repo === repos[0]).fwd.unalignedBy,
       { 'no-scip-ref': 4, 'outside-scip': 0, 'scip-local-undefined': 2, 'scip-name-mismatch': 3 });
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    assert.match(md, /## Unaligned call sites by reason/);
+    assert.match(md, /## Unaligned call edges by reason/);
     assert.match(md, /\| subject \| repo \| unaligned \| no-scip-ref \| outside-scip \| scip-local-undefined \| scip-name-mismatch \|/);
     assert.match(md, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| 9 \\| 4 \\| 0 \\| 2 \\| 3 \\|$`, 'm'));
     assert.match(md, new RegExp(`^\\| code-graph-rag \\| ${esc(repos[0])} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
-    const block = md.split('## Unaligned call sites by reason')[1].split('\n## ')[0];
+    const block = md.split('## Unaligned call edges by reason')[1].split('\n## ')[0];
     const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag) \|/.test(l));
     assert.equal(lines.length, json.subjects.codegraph.rows.length + json.subjects['code-graph-rag'].rows.length);
     for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
@@ -651,7 +651,7 @@ try {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp`, sites: true });
     const { json, md } = tables(work, ['--noise', noise]);
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const block = md.split('## Unaligned call sites by reason')[1].split('\n## ')[0];
+    const block = md.split('## Unaligned call edges by reason')[1].split('\n## ')[0];
     const perRepo = md.split('## Per repo, with the coverage waterfall')[1].split('\n## ')[0];
     // N2: a failed row has the per-repo table's label.
     const failed = `${repos[0]} (FAILED: scored as misses)`;
@@ -666,6 +666,51 @@ try {
     assert.equal(lines.length, Object.values<any>(json.subjects).reduce((a, v) => a + v.rows.length, 0));
     assert.equal(lines.filter((l) => l.startsWith('| codebase-memory-mcp |')).length, repos.length);
     for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
+  });
+  check('forward skipped edges are shown by reason, guessed and other apart, summing to the per-repo cell (SPEC §7, #247)', () => {
+    fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp`, sites: true });
+    const f = path.join(work, `w-pub-${repos[0]}-code-graph-rag`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    j.skipped = { 'guessed:heuristic': 3, 'skip-framework-self-site': 5, 'guessed:ambiguous': 2, 'no-site-line': 1 };
+    fs.writeFileSync(f, JSON.stringify(j));
+    const { json, md } = tables(work, ['--noise', noise]);
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(md, /## Unaligned call edges by reason/); assert.doesNotMatch(md, /Unaligned call sites by reason/);
+    assert.match(md, /## Skipped call edges by reason/);
+    const block = md.split('## Skipped call edges by reason')[1].split('\n## ')[0];
+    const perRepo = md.split('## Per repo, with the coverage waterfall')[1].split('\n## ')[0];
+    assert.match(block, /^\| subject \| repo \| skipped \| guessed \(by provenance\) \| other \(by rule\) \|$/m);
+    // reasons sorted, guessed apart from the rules, and the per-repo cell agrees
+    assert.match(block, new RegExp(`^\\| code-graph-rag \\| ${esc(repos[0])} \\| 11 \\| guessed:ambiguous 2, guessed:heuristic 3 \\| no-site-line 1, skip-framework-self-site 5 \\|$`, 'm'));
+    assert.match(perRepo, new RegExp(`^\\| code-graph-rag \\| ${esc(repos[0])} \\| [^|]+ \\| \\d+ \\| 5 / 6 \\|`, 'm'));
+    // a row with nothing skipped shows '-', failed and diagnostic labels as in the unaligned section (#244)
+    assert.match(block, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(repos[0])} \\(FAILED: scored as misses\\) \\| 0 \\| - \\| - \\|$`, 'm'));
+    const go = json.subjects.codegraph.rows.find((x) => x.language === 'go').repo;
+    assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(go)} \\(diagnostic\\) \\| 0 \\| - \\| - \\|$`, 'm'));
+    // every row of every subject is listed, and each row's two cells sum to the per-repo "guessed / other"
+    const sum = (cell) => cell.trim() === '-' ? 0 : cell.split(', ').reduce((a, x) => a + Number(x.slice(x.lastIndexOf(' ') + 1)), 0);
+    const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag|codebase-memory-mcp) \|/.test(l));
+    assert.equal(lines.length, Object.values<any>(json.subjects).reduce((a, v) => a + v.rows.length, 0));
+    for (const l of lines) {
+      const [, subj, repo, total, g, o] = l.split('|').map((x) => x.trim());
+      const pr = perRepo.split('\n').find((x) => x.startsWith(`| ${subj} | ${repo.replace(' (diagnostic)', '')} |`));
+      assert.ok(pr, l);
+      const [pg, po] = pr.split('|')[5].split('/').map((x) => Number(x.trim()));
+      assert.deepEqual([sum(g), sum(o), Number(total)], [pg, po, pg + po], l);
+    }
+  });
+  check('skipped reason keys are escaped for markdown and sorted by byte order (#250 review F1, F5)', () => {
+    fabricate(work);
+    const f = path.join(work, `w-pub-${repos[0]}-code-graph-rag`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    // A provenance is the subject's own string: it may hold '|' or a newline, and case orders by byte, not locale.
+    j.skipped = { 'guessed:a|b': 2, 'guessed:x\ny': 1, 'guessed:Zeta': 1, 'guessed:alpha': 1, 'skip-x': 1 };
+    fs.writeFileSync(f, JSON.stringify(j));
+    const { md } = tables(work);
+    const block = md.split('## Skipped call edges by reason')[1].split('\n## ')[0];
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const want = `| code-graph-rag | ${repos[0]} | 6 | guessed:Zeta 1, guessed:alpha 1, guessed:a\\|b 2, guessed:x y 1 | skip-x 1 |`;
+    assert.match(block, new RegExp(`^${esc(want)}$`, 'm'));
+    // every row keeps exactly five cells: no unescaped '|' and no line split
+    for (const l of block.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| subject'))) assert.equal((l.match(/(?<!\\)\|/g) ?? []).length, 6, l);
   });
   check('per language, a diagnostic language is left out on both tracks with its reason (SPEC §9, #151)', () => {
     fabricate(work, { sites: true });
