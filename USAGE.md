@@ -145,6 +145,8 @@ tool updates its index, and the result is compared with two fresh indexes of the
 update ended somewhere a fresh index does not; NONDETERMINISTIC means two fresh indexes already disagree.
 It runs only in the Docker sandbox (`GRAPH_ASSAY_ISOLATION=docker`), because the host edits the tree between
 steps. codegraph (the default), code-review-graph and code-graph-rag for now (#235); `differential/sync-seeds/index.json` says what each seed exercises.
+`--subject codebase-memory-mcp` is skipped (exit 0, the reason printed and kept in `--json`): its pinned 0.12.1 rebuilds
+its whole store whenever a file changed, so there is no incremental update to compare with a fresh index.
 
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of

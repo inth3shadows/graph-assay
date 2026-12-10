@@ -66,7 +66,11 @@ All notable changes to this project are recorded here. The format follows
   unfinished work (anything at WARNING or above, files skipped as unreadable, a Python warning or traceback) and its
   state under the kept home owes no work (no `.cgr-...pending` marker), and its incremental signal is its log line
   `Skipped N unchanged files`. On code-graph-rag 0.7.180, the pinned version, all 17 steps read SAME, each with the
-  incremental signal, and each a step that changes a fresh index's graph.
+  incremental signal, and each a step that changes a fresh index's graph. codebase-memory-mcp is skipped (#235 step 5,
+  `--subject codebase-memory-mcp` prints why and exits 0; `--json` records the reason): on its pinned 0.12.1 a re-index
+  with its home kept rebuilds the whole store whenever any file changed (8,000 files, one changed: fresh 19.3 s,
+  update 15.4 s, a new store; the same in fast and moderate mode and in a git repository), so there is no incremental
+  update to compare. `sync-test` fails when the pin moves, so the skip is measured again rather than carried forward.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the

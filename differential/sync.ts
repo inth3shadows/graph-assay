@@ -32,7 +32,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, diffCanonical, errLine } from './modes.ts';
-import { SYNC_SUBJECTS, type SyncSubject } from './sync-subjects.ts';
+import { SYNC_SKIPPED, SYNC_SUBJECTS, type SyncSubject } from './sync-subjects.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -367,11 +367,19 @@ export function differentialHash(): string {
 
 /** Write the --json file, if asked for, and give the exit code. A file that cannot be written is exit 2,
  * never 1, which would read as findings. */
+/** Write the --json record, if one was asked for; false (with the reason logged) when it cannot be written. */
+function writeRecord(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void): boolean {
+  if (!jsonOut) return true;
+  try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, differentialSha256: differentialHash(), results }, null, 1)); return true; } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return false; }
+}
+
 export function finish(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void = console.error): number {
-  if (jsonOut) {
-    try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, differentialSha256: differentialHash(), results }, null, 1)); } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return 2; }
-  }
-  return exitCode(results);
+  return writeRecord(results, jsonOut, meta, log) ? exitCode(results) : 2;
+}
+
+/** A skipped subject (SYNC_SKIPPED): no steps, the reason in the record, exit 0 unless the record cannot be written. */
+export function finishSkipped(subject: string, why: string, jsonOut: string | null, log: (m: string) => void = console.error): number {
+  return writeRecord([], jsonOut, { subject, skipped: why }, log) ? 0 : 2;
 }
 
 if (isMain(import.meta.url)) {
@@ -389,6 +397,11 @@ if (isMain(import.meta.url)) {
   const [buildArg, ...seedArgs] = args;
   const usage = `usage: node differential/sync.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]`;
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
+  if (Object.hasOwn(SYNC_SKIPPED, subjectName)) {
+    const { why } = SYNC_SKIPPED[subjectName];
+    console.log(`${subjectName}: skipped, ${why}`);
+    process.exit(finishSkipped(subjectName, why, jsonOut));
+  }
   const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
   if (!make) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')})`); process.exit(2); }
   const build = buildFor(subjectOf(subjectName), buildArg);
