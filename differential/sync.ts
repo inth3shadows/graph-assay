@@ -21,7 +21,8 @@
 //   FAILED            the step could not be evaluated: a tool run failed, a fresh index did not finish,
 //                     or the step was unsafe to apply (it is never compared)
 // The re-update decides a step that agreed; beside a finding it is only recorded.
-// Exit 0 = every step SAME or UNCHANGED; 1 = findings (DRIFT, UNSTABLE, INCOMPLETE, NONDETERMINISTIC);
+// Exit 0 = every step SAME or UNCHANGED; 1 = findings (DRIFT, UNSTABLE, INCOMPLETE, NONDETERMINISTIC) and
+// every step evaluated;
 // 2 = usage, refusal, or a step not evaluated (FAILED, INCONCLUSIVE);
 // 3 = the subject is skipped (SYNC_SKIPPED): nothing compared, the reason printed and recorded.
 //
@@ -158,11 +159,21 @@ function deleteFile(root: string, rel: string) {
 }
 
 /** Apply step `k` (1-based) of `seed` to `root`: its deletions (and any directory they empty), then its files, so
- * a step can turn a file into a directory of the same name or back. */
-export function applyStep(root: string, seed: Seed, k: number) {
+ * a step can turn a file into a directory of the same name or back. Returns the written files whose bytes changed
+ * (a rewrite with the same bytes, or a new mode only, changes nothing a tool indexes). */
+export function applyStep(root: string, seed: Seed, k: number): string[] {
   const step = seed.steps[k - 1];
+  const changed = [];
   for (const f of step.deletes) deleteFile(root, f);
-  for (const f of step.files) placeFile(root, f, path.join(seed.dir, `s${k}`, f));
+  for (const f of step.files) {
+    const src = path.join(seed.dir, `s${k}`, f);
+    const old = path.join(root, f);
+    // placeFile refuses anything but a plain file at the path; read the old bytes only from one
+    const same = fs.lstatSync(old, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(old).equals(fs.readFileSync(src));
+    placeFile(root, f, src);
+    if (!same) changed.push(f);
+  }
+  return changed;
 }
 
 /** git for the host's own use: its own empty HOME, no system or global config, no hooks, no fsmonitor. */
@@ -280,7 +291,8 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
     } catch (e) { failAll(1, `first index: ${errLine(e)}`); return done(); } finally { last = now(); }
     for (let k = 1; k <= seed.steps.length; k++) {
       waitPastSecond(last, now, sleep);
-      try { applyStep(work, seed, k); } catch (e) { failAll(k, `step ${k} not applied: ${errLine(e)}`); break; }
+      let written: string[];
+      try { written = applyStep(work, seed, k); } catch (e) { failAll(k, `step ${k} not applied: ${errLine(e)}`); break; }
       const row: StepResult = { step: k, verdict: 'FAILED' };
       const prev = before; before = null;
       try {
@@ -295,11 +307,15 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         // The re-update: nothing changed since the update, so the graph must not move.
         const again: Again = {};
         waitPastSecond(last, now, sleep);
+        const t0 = now();
         try {
           const r2 = subj.update(work, home);
           again.ms = r2.ms;
-          if (!r2.ok) again.error = `re-update failed (${r2.status}): ${lastLine(r2.output)}`;
-          else {
+          if (!r2.ok) {
+            again.error = `re-update failed (${r2.status}): ${lastLine(r2.output)}`;
+            // a move before the failure is still a move: look, if the index can still be read
+            try { const moved = diffCanonical(updated, canonical(subj.snapshot(work), { names: true })); if (Object.keys(moved).length) again.diff = moved; } catch { /* unreadable: FAILED says enough */ }
+          } else {
             const after = canonical(subj.snapshot(work), { names: true });
             const moved = diffCanonical(updated, after);
             if (Object.keys(moved).length) again.diff = moved;
@@ -307,7 +323,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
             if (!c2.ok) again.why = `after re-update: ${c2.why}`;
             else before = after;
           }
-        } catch (e) { again.error = `re-update: ${errLine(e)}`; } finally { last = now(); }
+        } catch (e) { again.error = `re-update: ${errLine(e)}`; } finally { last = now(); again.ms ??= last - t0; }
         row.again = again;
         const t = truth(k);
         if ('error' in t) { row.error = t.error; continue; }
@@ -318,11 +334,11 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         else if (differs) { row.verdict = 'DRIFT'; row.diff = diff; }
         else if (row.incremental) row.verdict = 'SAME';
         else {
-          // UNCHANGED only when the step wrote no file the fresh index lists: a missed edit to an indexed file
-          // that leaves the graph as it was must not pass. (A deleted listed file, or one no longer listed,
-          // moves the graph from the one before the step, so it is never UNCHANGED.)
+          // UNCHANGED only when the step changed the bytes of no file the fresh index lists: a missed edit to an
+          // indexed file that leaves the graph as it was must not pass. (A deleted listed file, or one no longer
+          // listed, moves the graph from the one before the step, so it is never UNCHANGED.)
           const seen = new Set(listed(t.canon));
-          const untouched = prev && !seed.steps[k - 1].files.some((f) => seen.has(f));
+          const untouched = prev && !written.some((f) => seen.has(f));
           row.verdict = untouched && !Object.keys(diffCanonical(prev, updated)).length ? 'UNCHANGED' : 'INCONCLUSIVE';
         }
         if (AGREED.has(row.verdict)) {
