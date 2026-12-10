@@ -3,6 +3,7 @@
 // incrementally. Everything goes through the subject's adapter as it is (lib/subjects/), so no adapter
 // changes for this; the adapters run the tool in lib/sandbox.ts.
 import * as codegraph from '../lib/subjects/codegraph.ts';
+import * as crg from '../lib/subjects/code-review-graph.ts';
 import type { Snapshot } from '../lib/types.ts';
 
 export type Run = { ok: boolean; status: number | null; output: string; stdout?: string; ms: number };
@@ -16,8 +17,9 @@ export type SyncSubject = {
   /** The tool's incremental update of `dir`, with the state `fresh` (or the last update) left in `home`. */
   update: (dir: string, home: string) => Run;
   snapshot: (dir: string) => Snapshot;
-  /** Did the index or update in `dir` finish? An exit status of 0 does not say so (#235). */
-  complete: (dir: string, home: string) => Completeness;
+  /** Did the index or update in `dir` finish? An exit status of 0 does not say so (#235). `run` is the run that
+   * made it, for a tool that reports unfinished work only in its output. */
+  complete: (dir: string, home: string, run: Run) => Completeness;
   /** Does the update's output show it ran incrementally? Without that, an unchanged graph proves nothing. */
   incremental: (r: Run) => boolean;
   version: string | null;
@@ -69,3 +71,44 @@ export function codegraphSubject(build: string): SyncSubject {
     version: codegraph.version(build),
   };
 }
+
+/** code-review-graph's marker dir in the indexed tree (its graph lives under HOME). */
+export const CRG_OUTPUT_DIR = '.code-review-graph';
+
+/** code-review-graph is complete when `status --json` says `build_incomplete` false (its build-state marker:
+ * no files missing, post-processing done), and the run that made the index reported no file it failed to parse
+ * (crg keeps such a file's previous rows and says so only on stderr). */
+export function crgComplete(status: Run, run: Run): Completeness {
+  if (!status.ok) return { ok: false, why: `status failed (${status.status}): ${tail(status.output)}` };
+  let s;
+  try { s = JSON.parse(tail(status.stdout ?? '')); } catch { return { ok: false, why: 'status --json printed no JSON' }; }
+  const parseFailed = /\bWarning: \d+ file\(s\) failed to parse[^\n]*/.exec(run?.output ?? '');
+  const why = [
+    s?.build_incomplete !== false && `build_incomplete ${s?.build_incomplete ?? 'missing'}`,
+    parseFailed && parseFailed[0],
+  ].filter(Boolean);
+  return why.length ? { ok: false, why: why.join(', ') } : { ok: true };
+}
+
+/** `code-review-graph update` reports "Incremental: N files updated"; with no usable base it prints "Full
+ * rebuild" instead, which proves nothing about the incremental path. */
+export const crgIncremental = (r: Run) => Number(/\bIncremental: (\d+) files? updated\b/.exec(r.output)?.[1] ?? 0) >= 1;
+
+export function crgSubject(build: string): SyncSubject {
+  return {
+    name: crg.name,
+    outputDir: CRG_OUTPUT_DIR,
+    fresh: (dir, home) => crg.index(dir, build, { home }),
+    update: (dir, home) => crg.index(dir, build, { home, args: ['update'] }),
+    snapshot: (dir) => crg.snapshot(dir, { build }),
+    complete: (dir, home, run) => crgComplete(crg.index(dir, build, { home, args: ['status', '--json', '--repo', dir] }), run),
+    incremental: crgIncremental,
+    version: crg.version(build),
+  };
+}
+
+/** Every subject the sync differential drives, by its adapter's name. */
+export const SYNC_SUBJECTS: Record<string, (build: string) => SyncSubject> = { [codegraph.name]: codegraphSubject, [crg.name]: crgSubject };
+
+/** Every subject's output dir: a committed seed must leave all of them alone. */
+export const SYNC_OUTPUT_DIRS = [CODEGRAPH_OUTPUT_DIR, CRG_OUTPUT_DIR];

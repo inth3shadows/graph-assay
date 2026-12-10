@@ -47,7 +47,11 @@ All notable changes to this project are recorded here. The format follows
   leaves the call `sub.b()` unresolved where a fresh index links it), `fx-go` step 2 (once `openT` exists and
   returns `*os.File`, `sync` keeps the earlier guess that `f.Close()` calls `db.DB::Close`, where a fresh index
   leaves it unresolved) and `fx-dup` (the fresh index records the unresolved type reference `TW` twice, `sync`
-  once; no edge differs).
+  once; no edge differs). code-review-graph too (#235 step 3, `--subject code-review-graph`): its `update` is checked
+  by `status --json` (`build_incomplete`) and by the run's own report of files that failed to parse, and its
+  incremental signal is `Incremental: N files updated`. On code-review-graph 2.4.0 all 17 steps read SAME, each with
+  the incremental signal, and each a step that changes a fresh index's graph. `.graph-assay`, where adapters extract
+  a snapshot, is now refused in a seed for every subject.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the

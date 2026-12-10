@@ -7,9 +7,11 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
 import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphSubject, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
+import * as subjects from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import * as sync from './sync.ts';
 
@@ -358,7 +360,7 @@ check('F17: a --json file that cannot be written exits 2, not 1', () => {
 });
 
 check('the committed seeds load, and index.json describes exactly them', () => {
-  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, CODEGRAPH_OUTPUT_DIR), []);
+  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, subjects.SYNC_OUTPUT_DIRS), []);
   const root = fs.mkdtempSync(path.join(tmp, 'index-'));
   for (const n of ['ok', 'gap', 'extra']) fs.cpSync(twoStep(), path.join(root, n), { recursive: true });
   fs.renameSync(path.join(root, 'gap', 's2'), path.join(root, 'gap', 's3'));
@@ -466,6 +468,51 @@ check('T6: a seed named like a word in its own load problem keeps the rest of th
   fs.mkdirSync(path.join(root, 'git', 's1', '.git')); fs.writeFileSync(path.join(root, 'git', 's1', '.git', 'config'), 'git: x');
   fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ git: { upstream: null, about: 'x' } }));
   assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['git: s1: inside .git: .git/config']);
+});
+
+// PR 3 (#235 step 3): code-review-graph.
+check('crg: completeness from status --json and the run, incremental from the update line', () => {
+  const st = (o, extra = '') => ({ ok: true, status: 0, output: '', stdout: `${extra}${JSON.stringify(o)}\n`, ms: 1 });
+  const run = (output = '') => ({ ok: true, status: 0, output, ms: 1 });
+  assert.deepEqual(subjects.crgComplete(st({ nodes: 3, build_incomplete: false }), run()), { ok: true });
+  assert.deepEqual(subjects.crgComplete(st({ build_incomplete: false }, 'INFO: note\n'), run()), { ok: true });
+  assert.match(subjects.crgComplete(st({ build_incomplete: true }), run()).why, /build_incomplete true/);
+  assert.match(subjects.crgComplete(st({ nodes: 3 }), run()).why, /build_incomplete missing/);
+  assert.match(subjects.crgComplete({ ok: true, status: 0, output: '', stdout: 'no json', ms: 1 }, run()).why, /no JSON/);
+  assert.match(subjects.crgComplete({ ok: false, status: 2, output: 'boom', ms: 1 }, run()).why, /status failed \(2\): boom/);
+  assert.match(subjects.crgComplete(st({ build_incomplete: false }), run('Warning: 2 file(s) failed to parse and were not updated: a.py, b.py')).why, /2 file\(s\) failed to parse/);
+  assert.equal(subjects.crgIncremental(run('Incremental: 2 files updated, 9 nodes, 7 edges (postprocess=full)')), true);
+  assert.equal(subjects.crgIncremental(run('Incremental: 1 file updated, 9 nodes')), true);
+  assert.equal(subjects.crgIncremental(run('Incremental: 0 files updated, 9 nodes')), false);
+  assert.equal(subjects.crgIncremental(run('Full rebuild (no usable incremental base): 3 files, 9 nodes, 7 edges')), false);
+});
+check('crg: its subject keeps its own output dir; every subject is listed with its output dir', () => {
+  assert.equal(subjects.crgSubject('/no/such/crg').outputDir, '.code-review-graph');
+  assert.deepEqual(Object.keys(subjects.SYNC_SUBJECTS).sort(), ['code-review-graph', 'codegraph']);
+  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, ['.codegraph', '.code-review-graph']);
+});
+check('.graph-assay, where adapters extract a snapshot, is refused for every subject', () => {
+  for (const rel of ['.graph-assay/crg.db', '.Graph-Assay/x']) assert.match(checkRel(rel, '.stub') ?? '', /graph-assay's own dir/, rel);
+  assert.equal(checkRel('src/.graph-assay/x', '.stub'), null);
+});
+check('a seed is checked against every output dir it is given', () => {
+  assert.match(checkRel('.code-review-graph/x', ['.codegraph', '.code-review-graph']) ?? '', /output dir \.code-review-graph/);
+  assert.throws(() => loadSeed(mkSeed({ s0: { '.codegraph/x': 'x' }, s1: { 'a.txt': 'y' } }), subjects.SYNC_OUTPUT_DIRS), /output dir \.codegraph/);
+});
+check('completeness sees the run that made the index', () => {
+  const base = stub();
+  const s = { ...base, update: (dir: string, home: string) => ({ ...base.update(dir, home), output: 'PARTIAL' }),
+    complete: (dir: string, home: string, r: Run) => (r?.output === 'PARTIAL' ? { ok: false, why: 'run said partial' } : base.complete(dir, home, r)) };
+  const r = run(s, twoStep());
+  assert.deepEqual(verdicts(r), ['INCOMPLETE', 'INCOMPLETE']);
+  assert.equal(r.steps[0].why, 'run said partial');
+});
+check('CLI: --subject picks the subject; an unknown one is a usage error', () => {
+  const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
+  const bad = cli('--subject', 'nope', 'default', 'seeds');
+  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-review-graph, codegraph\)/);
+  const crg = cli('--subject', 'code-review-graph', '/no/such/build', 'seeds');
+  assert.equal(crg.status, 2); assert.match(crg.stderr, /no code-review-graph build at \/no\/such\/build/);
 });
 
 sandbox.remove(tmp);

@@ -139,12 +139,12 @@ a job that times out still shows the replays that finished.
 same code under each mode the tool documents as equivalent (native or WASM parsing, worker counts,
 incremental sync) and reports every difference.
 
-**Check that an updated index matches a fresh one.** `graph-assay sync <codegraph.js | default> seeds`
+**Check that an updated index matches a fresh one.** `graph-assay sync [--subject code-review-graph] <build | default> seeds`
 replays each seed in `differential/sync-seeds/` (a starting tree, then edit steps): after every step the
 tool updates its index, and the result is compared with two fresh indexes of the same tree. DRIFT means the
 update ended somewhere a fresh index does not; NONDETERMINISTIC means two fresh indexes already disagree.
 It runs only in the Docker sandbox (`GRAPH_ASSAY_ISOLATION=docker`), because the host edits the tree between
-steps. codegraph only for now (#235); `differential/sync-seeds/index.json` says what each seed exercises.
+steps. codegraph (the default) and code-review-graph for now (#235); `differential/sync-seeds/index.json` says what each seed exercises.
 
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of
