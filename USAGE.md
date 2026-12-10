@@ -157,7 +157,9 @@ commits ending at or before its pin (the same `--seed`, `--steps`, `--depth` and
 the tool updates its index and the result is compared with two fresh indexes of that commit's files. Held-out
 repositories are refused. Symlinks and submodules are left out of every tree, and a commit that changes no other file
 is dropped; both are counted. A path that is not valid UTF-8, or two paths that differ only in case, refuse the
-window. Two runs at once share the fetched repositories and may fail on git's locks: run them one after another.
+window. For a longer run, `--windows W` takes W windows from each repository, `--budget MIN` starts no window after MIN
+minutes, and `--log run.jsonl` records each finished window; after a stop, the same command with `--resume` runs only
+the windows the log does not hold. Two runs at once share the fetched repositories and may fail on git's locks: run them one after another.
 
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of

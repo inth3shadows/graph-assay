@@ -6,9 +6,13 @@
 // result is compared with two fresh indexes of that commit's tree.
 //
 // Usage: node differential/sync-history.ts [--subject <name>] <build | default> <repo ... | dev>
-//          [--steps N] [--seed S] [--depth D] [--json out] [--show N] [--keep]
-//   --steps  commits replayed after the first (default 10); --seed picks the window (default 1);
-//   --depth  first-parent commits fetched before the pin (default 200)
+//          [--steps N] [--seed S] [--depth D] [--windows W] [--budget MIN] [--log file [--resume]]
+//          [--json out] [--show N] [--keep]
+//   --steps  commits replayed after the first (default 10); --seed picks the windows (default 1);
+//   --depth  first-parent commits fetched before the pin (default 200); --windows per repository (default 1),
+//   interleaved across repositories; --budget starts no window after MIN minutes (those not run are listed, and
+//   the run exits 2); --log appends one JSON line per finished window, synced to disk; --resume skips the
+//   windows the log already holds (a log from another subject, version, hash, --steps or --depth is refused)
 //
 // Repositories come from corpus/v1.txt's dev split only: held-out repositories stay blind (SPEC §9). Each is
 // fetched bare into the oracle cache (`sync-history/<name>`) and read from git objects only: nothing is checked
@@ -22,7 +26,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { CORPUS, readRepos } from './builds.ts';
 import { errLine } from './modes.ts';
-import { assertDocker, checkRel, finish, fold, report, runSeed, skipSubject, type StepResult } from './sync.ts';
+import { assertDocker, checkRel, differentialHash, finish, fold, report, runSeed, skipSubject, type StepResult } from './sync.ts';
 import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS } from './sync-subjects.ts';
 import { config } from '../lib/config.ts';
 import { adapterHash } from '../lib/provenance.ts';
@@ -76,11 +80,59 @@ export function firstParents(git: string, pin: string, depth: number): string[] 
 
 /** `steps` + 1 consecutive commits of `commits` (all of them when there are fewer), starting where a hash of
  * `seed` and `name` points: the same arguments always give the same window. */
-export function pickWindow(commits: string[], steps: number, seed: string, name: string): string[] {
+export function pickWindow(commits: string[], steps: number, seed: string, name: string, index = 0): string[] {
   if (commits.length < 2) throw new Error(`${name}: ${commits.length} commit(s) of history, need at least 2`);
   const n = Math.min(steps + 1, commits.length);
-  const start = createHash('sha256').update(`${seed}\0${name}`).digest().readUInt32BE(0) % (commits.length - n + 1);
+  // window 0 keeps the key a single window always had, so one --seed still picks the same commits
+  const key = index ? `${seed}\0${name}\0${index}` : `${seed}\0${name}`;
+  const start = createHash('sha256').update(key).digest().readUInt32BE(0) % (commits.length - n + 1);
   return commits.slice(start, start + n);
+}
+
+/** `windows` windows per repository, interleaved (each repository's window 0, then each one's window 1, ...) so
+ * a time budget reaches every repository. Each window starts at a commit no earlier window of that repository
+ * started at; a history with fewer such starts gives fewer windows. */
+export function planWindows(repos: { name: string; commits: string[] }[], windows: number, steps: number, seed: string): { repo: string; commits: string[] }[] {
+  const used = new Map(repos.map((r) => [r.name, new Set<string>()]));
+  const out: { repo: string; commits: string[] }[] = [];
+  for (let i = 0; i < windows; i++) {
+    for (const r of repos) {
+      for (let t = 0; t < 16; t++) {
+        const commits = pickWindow(r.commits, steps, seed, r.name, i + t * windows);
+        if (used.get(r.name).has(commits[0])) continue;
+        used.get(r.name).add(commits[0]); out.push({ repo: r.name, commits }); break;
+      }
+    }
+  }
+  return out;
+}
+
+/** What makes two runs' windows comparable: a log line from a run that differs in any of these is refused. */
+export type RunIdentity = { subject: string; version: string | null; adapterSha256: string; differentialSha256: string; steps: number; depth: number };
+type LogWindow = Omit<HistoryWindow, 'seedDir' | 'pin'> & { pin?: string };
+type LogResult = { seed: string; steps: StepResult[] };
+/** Appends one finished window to the flight log as a JSON line, synced to disk before it returns. */
+export function appendLog(file: string, id: RunIdentity, window: LogWindow, result: LogResult) {
+  const fd = fs.openSync(file, 'a');
+  try { fs.writeSync(fd, `${JSON.stringify({ ...id, window, result })}\n`); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+/** The windows a flight log already holds, by name. A last line with no line break (a crash mid-write) is
+ * dropped, so that window runs again; any other unreadable line, or a line from another run, is refused. */
+export function readLog(file: string, id: RunIdentity): Map<string, { window: LogWindow; result: LogResult }> {
+  const done = new Map<string, { window: LogWindow; result: LogResult }>();
+  if (!fs.existsSync(file)) return done;
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  lines.pop(); // '' after the last line break, or a torn line
+  lines.forEach((l, i) => {
+    let e;
+    try { e = JSON.parse(l); } catch { throw new Error(`${file} line ${i + 1}: not a complete JSON line`); }
+    for (const k of Object.keys(id) as (keyof RunIdentity)[]) {
+      if (e?.[k] !== id[k]) throw new Error(`${file} line ${i + 1} is from another run: ${k} ${JSON.stringify(e?.[k])}, this run ${JSON.stringify(id[k])}`);
+    }
+    if (typeof e.window?.name !== 'string' || !Array.isArray(e.result?.steps)) throw new Error(`${file} line ${i + 1}: no window name or steps`);
+    done.set(e.window.name, { window: e.window, result: e.result });
+  });
+  return done;
 }
 
 type Entry = { mode: string; blob: string };
@@ -190,11 +242,18 @@ if (isMain(import.meta.url)) {
   const steps = Number(opt('--steps') ?? 10);
   const depth = Number(opt('--depth') ?? 200);
   const seed = opt('--seed') ?? '1';
+  const windowsPer = Number(opt('--windows') ?? 1);
+  const budgetArg = opt('--budget');
+  const budget = budgetArg == null ? null : Number(budgetArg);
+  const logFile = opt('--log');
+  const resume = flag('--resume');
   const keep = flag('--keep');
   const [buildArg, ...repoArgs] = args;
-  const usage = `usage: node differential/sync-history.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <repo ... | dev> [--steps N] [--seed S] [--depth D] [--json out] [--show N] [--keep]`;
+  const usage = `usage: node differential/sync-history.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <repo ... | dev> [--steps N] [--seed S] [--depth D] [--windows W] [--budget MIN] [--log file [--resume]] [--json out] [--show N] [--keep]`;
   const count = (n: number) => Number.isInteger(n) && n >= 1;
-  if (!buildArg || !repoArgs.length || !Number.isInteger(show) || show < 0 || !count(steps) || !count(depth) || depth < 2) { console.error(usage); process.exit(2); }
+  if (!buildArg || !repoArgs.length || !Number.isInteger(show) || show < 0 || !count(steps) || !count(depth) || depth < 2 || !count(windowsPer)
+    || (budget != null && !(budget > 0)) || (resume && !logFile)) { console.error(usage); process.exit(2); }
+  if (logFile && !resume && fs.existsSync(logFile)) { console.error(`${logFile} exists: --resume to go on with it, or remove it`); process.exit(2); }
   const skip = Object.hasOwn(SYNC_SKIPPED, subjectName) ? SYNC_SKIPPED[subjectName] : null;
   const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
   if (!make && !skip) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')}; skipped: ${Object.keys(SYNC_SKIPPED).sort().join(', ')})`); process.exit(2); }
@@ -213,25 +272,50 @@ if (isMain(import.meta.url)) {
   if (skip) process.exit(skipSubject(subjectName, skip, build, jsonOut));
   try { assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
   const subj = make(build);
+  const id: RunIdentity = { subject: subj.name, version: subj.version, adapterSha256: adapterHash(subj.name), differentialSha256: differentialHash(), steps, depth };
+  let done: ReturnType<typeof readLog>;
+  try { done = logFile ? readLog(logFile, id) : new Map(); } catch (e) { console.error(e.message); process.exit(2); }
+  const started = Date.now();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-history-'));
-  const windows: HistoryWindow[] = [];
+  const windows: LogWindow[] = [];
   const results: { seed: string; steps: StepResult[]; kept?: string }[] = [];
+  const notRun: string[] = [];
+  let logFailed = false;
   let code = 2;
   try {
+    const gits = new Map<string, string>();
+    const histories: { name: string; commits: string[] }[] = [];
     for (const r of repos) {
+      try { const git = fetchHistory(r, depth); gits.set(r.name, git); histories.push({ name: r.name, commits: firstParents(git, r.sha, depth) }); } catch (e) { results.push({ seed: r.name, steps: [{ step: 0, verdict: 'FAILED', error: `history: ${errLine(e)}` }] }); }
+    }
+    let plan: { repo: string; commits: string[] }[] = [];
+    try { plan = planWindows(histories, windowsPer, steps, seed); } catch (e) { results.push({ seed: 'history', steps: [{ step: 0, verdict: 'FAILED', error: `history: ${errLine(e)}` }] }); }
+    for (const p of plan) {
+      const name = `${p.repo}@${p.commits[0].slice(0, 7)}+${p.commits.length - 1}`;
+      const prior = done.get(name);
+      if (prior) { windows.push(prior.window); results.push(prior.result); console.error(`${name}: from ${logFile}`); continue; }
+      if (budget != null && Date.now() - started > budget * 60_000) { notRun.push(name); continue; }
       let w: HistoryWindow;
       try {
-        const git = fetchHistory(r, depth);
-        w = exportWindow(git, r.name, r.sha, pickWindow(firstParents(git, r.sha, depth), steps, seed, r.name), tmp, SYNC_OUTPUT_DIRS);
-      } catch (e) { results.push({ seed: r.name, steps: [{ step: 0, verdict: 'FAILED', error: `history: ${errLine(e)}` }] }); continue; }
-      windows.push(w);
+        const r = repos.find((x) => x.name === p.repo);
+        w = exportWindow(gits.get(p.repo), p.repo, r.sha, p.commits, tmp, SYNC_OUTPUT_DIRS);
+      } catch (e) { results.push({ seed: name, steps: [{ step: 0, verdict: 'FAILED', error: `history: ${errLine(e)}` }] }); continue; }
+      const { seedDir, ...logged } = w;
+      windows.push(logged);
       console.error(`${w.name}: ${w.commits[0].slice(0, 7)}..${w.commits.at(-1).slice(0, 7)}, ${w.commits.length - 1} steps; ${w.dropped.length} commit(s) with no plain-file change dropped; ${w.leftOut.length} path(s) left out (links, submodules)`);
-      try { results.push(runSeed(subj, w.seedDir, { keep })); } catch (e) { results.push({ seed: w.name, steps: [{ step: 0, verdict: 'FAILED', error: errLine(e) }] }); }
+      let res: { seed: string; steps: StepResult[]; kept?: string };
+      try { res = runSeed(subj, seedDir, { keep }); } catch (e) { res = { seed: w.name, steps: [{ step: 0, verdict: 'FAILED', error: errLine(e) }] }; }
+      results.push(res);
+      if (logFile && !logFailed) {
+        try { appendLog(logFile, id, logged, { seed: res.seed, steps: res.steps }); } catch (e) { logFailed = true; console.error(`${logFile}: not written (${errLine(e)}); the run goes on, unlogged, and exits 2`); }
+      }
     }
     for (const r of results) if (r.kept) console.error(`${r.seed}: kept ${r.kept}`);
     console.log(report(results, show));
-    const history = windows.map(({ seedDir, ...w }) => ({ ...w, steps }));
-    code = finish(results, jsonOut, { subject: subj.name, build, version: subj.version, adapterSha256: adapterHash(subj.name), seed, depth, history });
+    if (notRun.length) console.log(`${notRun.length} window(s) not run, past the ${budget}-minute budget: ${notRun.join(', ')}`);
+    const history = windows.map((w) => ({ ...w, steps }));
+    code = finish(results, jsonOut, { subject: subj.name, build, version: subj.version, adapterSha256: id.adapterSha256, seed, depth, windows: windowsPer, budget, notRun, history });
+    if ((notRun.length || logFailed) && code < 2) code = 2; // windows not run are steps not evaluated; a log not written cannot be resumed
   } finally {
     // process.exit would skip this: the seeds are removed first, then the exit
     if (!keep) sandbox.remove(tmp); else console.error(`seeds kept in ${tmp}`);
