@@ -202,7 +202,8 @@ jobs:
           go-version: '1.27.2'
           cache: false
       # The oracle tools are restored, installed and saved before any upstream code runs: the build below runs a
-      # codegraph commit's npm scripts unsandboxed, so nothing is saved to a cache after it (review C1).
+      # codegraph commit's npm scripts (in the sandbox, which still shares this runner), so nothing is saved to a cache
+      # after it (review C1).
       - name: Restore oracle tools
         id: tools
         uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
@@ -250,9 +251,10 @@ jobs:
         timeout-minutes: 60
         run: |
           out="$RUNNER_TEMP/scored-out"; mkdir -p "$out"
+          tools=$(node lib/config.ts tools)
           set +e
           tools/ci-sandbox.sh --ro "$RUNNER_TEMP/builds:/builds" --rw "$RUNNER_TEMP/repos:/repos" \
-            --ro "$HOME/.local/share/graph-assay/tools:/tools" --rw "$out:/out" -- \
+            --ro "$tools:/tools" --rw "$out:/out" -- \
             'ORACLE_TOOLS=/tools node differential/scored-builds.ts /builds/old/dist/bin/codegraph.js /builds/new/dist/bin/codegraph.js /repos --out /out/scored --md /out/scored.md --json /out/scored.json'
           status=$?
           set -e

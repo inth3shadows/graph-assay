@@ -7,7 +7,7 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Security
-- **CI: the code under test no longer runs on the runner** (#199). On GitHub's runners bwrap and `unshare -rn` are
+- **CI: the edgediff workflow no longer runs the code under test on the runner** (#199). On GitHub's runners bwrap and `unshare -rn` are
   blocked and the runner user has passwordless sudo, so the edgediff workflow's codegraph builds (their npm scripts),
   indexes and SCIP runs had no isolation and ran as effective root on the VM. They now run only in
   `tools/ci-sandbox.sh`'s container (no capabilities, no new privileges, no docker socket, no runner environment, the
@@ -17,7 +17,8 @@ All notable changes to this project are recorded here. The format follows
   inside it. Each job probes those limits on the runner first, and `lib/manifest-test.ts` fails if a build, index or
   comparison runs outside the sandbox. The container's image (`docker/ci-sandbox.Dockerfile`) is the Docker
   reproduction's toolchain (Node 22.23.2, Python 3.12.12, Go 1.27.2, rsync, pinned in `pins.env`), so CI now builds
-  and indexes in that environment rather than the runner image's.
+  and indexes in that environment rather than the runner image's. The fixture watch still builds and replays upstream
+  codegraph on the runner (#249).
 
 ### Added
 - **Paired differences between tools** (`bench/tables.ts`, SPEC v8.4, #223, a minor step that moves no number): the T2

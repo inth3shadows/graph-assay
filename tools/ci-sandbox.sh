@@ -27,8 +27,7 @@ set -euo pipefail
 LABEL=graph-assay.ci-sandbox
 
 if [ "${1:-}" = --stop ]; then
-  ids=$(docker ps -aq --filter "label=$LABEL")
-  [ -z "$ids" ] || docker rm -f $ids > /dev/null
+  docker ps -aq --filter "label=$LABEL" | xargs -r docker rm -f > /dev/null
   left=$(docker ps -aq --filter "label=$LABEL")
   [ -z "$left" ] || { echo "ci-sandbox: sandbox containers still present after removal: $left" >&2; exit 1; }
   exit 0
@@ -37,18 +36,22 @@ fi
 if [ "${1:-}" = --take ]; then
   [ $# -eq 4 ] || { echo "usage: $0 --take ROOT REL DST" >&2; exit 2; }
   root=$2 rel=$3 dst=$4 max=$((50 * 1000 * 1000))
+  # first: once no sandbox runs, nothing can start one (code under test has no docker socket), so the walk below
+  # and the copy see a tree nothing else changes. With no docker there is no sandbox to race; a docker that is
+  # there must answer, and list none running.
+  if command -v docker > /dev/null; then
+    running=$(docker ps -q --filter "label=$LABEL") || { echo "ci-sandbox: not taken: docker ps failed, so a sandbox may still run" >&2; exit 1; }
+    [ -z "$running" ] || { echo "ci-sandbox: not taken: a sandbox container is still running ($running); run --stop first" >&2; exit 1; }
+  fi
   [ -d "$root" ] && [ ! -L "$root" ] || { echo "ci-sandbox: not taken: $root is not a directory" >&2; exit 1; }
   src=$(cd "$root" && pwd -P)
+  [ -n "$rel" ] || { echo "ci-sandbox: not taken: REL is empty" >&2; exit 2; }
   IFS=/ read -ra parts <<< "$rel"
   for c in "${parts[@]}"; do
     case $c in ''|.|..) echo "ci-sandbox: not taken: REL must be relative, without . or .. ($rel)" >&2; exit 2 ;; esac
     src=$src/$c
     [ ! -L "$src" ] || { echo "ci-sandbox: not taken: $rel goes through a symlink ($c)" >&2; exit 1; }
   done
-  # with no docker there is no sandbox to race; a docker that answers must list none running
-  if command -v docker > /dev/null && running=$(docker ps -q --filter "label=$LABEL" 2> /dev/null) && [ -n "$running" ]; then
-    echo "ci-sandbox: not taken: a sandbox container is still running ($running); run --stop first" >&2; exit 1
-  fi
   size() { wc -c < "$1" | tr -d ' '; }
   if [ -d "$src" ] && [ ! -L "$src" ]; then
     mkdir -p "$dst"
@@ -85,11 +88,12 @@ while [ $# -gt 0 ]; do
       [ "$real" != / ] || refuse 'the root directory'
       case $home/ in "$real"/*) refuse 'home or a directory above it' ;; esac
       # on a runner, only a directory made for this job under RUNNER_TEMP (not the runner's own _* directories, which
-      # hold the files GITHUB_ENV and GITHUB_PATH name), or the oracle tools
+      # hold the files GITHUB_ENV and GITHUB_PATH name), or the oracle tools (lib/config.ts's path)
       if [ -n "${RUNNER_TEMP:-}" ]; then
         rt=$(realpath "$RUNNER_TEMP")
+        if ! tools=$(node lib/config.ts tools) || ! tools=$(realpath -m "$tools"); then refuse 'the oracle tools path is unknown'; fi
         case $real in "$rt"/_*) refuse "the runner's own directory" ;;
-          "$rt"/?*|"$home/.local/share/graph-assay/tools") ;;
+          "$rt"/?*|"$tools") ;;
           *) refuse 'not a directory under RUNNER_TEMP' ;; esac
       fi
       if [ "$1" = --ro ]; then mounts+=(-v "$2:ro"); else mounts+=(-v "$2"); fi; shift 2 ;;
@@ -118,8 +122,13 @@ fi
 [ $# -ge 1 ] || { echo "ci-sandbox: no script given" >&2; exit 2; }
 script=$1; shift
 
-# --init: a tini PID 1 passes SIGTERM on (a bash PID 1 ignores it); the label lets --stop find what a killed client left
-exec docker run --rm --init --label "$LABEL" --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges "${net[@]}" \
+# --init: a tini PID 1 passes SIGTERM on (a bash PID 1 ignores it); the label lets --stop find what a killed client left.
+# Memory (85% of the host's, no swap beyond it) and process limits keep a runaway index or a fork bomb from taking the
+# runner agent down with it, which would lose the always-run collect and upload steps.
+mem=$(awk '/^MemTotal:/ { printf "%dk", $2 * 0.85 }' /proc/meminfo)
+[ -n "$mem" ] || { echo "ci-sandbox: cannot read the host's memory size" >&2; exit 2; }
+exec docker run --rm --init --label "$LABEL" --memory "$mem" --memory-swap "$mem" --pids-limit 8192 \
+  --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges "${net[@]}" \
   -e HOME=/tmp/home -e GRAPH_ASSAY_ISOLATION=none -e GRAPH_ASSAY_INDEX_ISOLATION=none "${envs[@]}" \
   -v "$PWD:/ga:ro" "${mounts[@]}" -w /ga \
   "$image" bash -eo pipefail -c "mkdir -p \"\$HOME\"; $script" ci-sandbox "$@"

@@ -80,7 +80,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   comparison) only in a container with no capabilities, no new privileges, no docker socket, no runner
   environment, the checkout read-only and only its own directories mounted (`tools/ci-sandbox.sh` in
   edgediff, #199; pr-watch's `sandbox` step). Each codegraph commit builds in its own container and sees
-  only its own build directory. A container's output reaches the runner only as regular files under
+  only its own build directory. In edgediff, a container also has memory and process limits (so a runaway
+  index cannot take the runner agent down), and its output reaches the runner only as regular files under
   50 MB, never through a symlink, copied after every sandbox container is removed: a step that times out
   or is cancelled kills the docker client but not the container, so each copy first removes them all
   (`tools/ci-sandbox.sh --stop`, which fails if one is left) and the copy itself refuses to run while one
@@ -91,7 +92,9 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   too, from a container that holds no credentials. In edgediff each job first checks those limits on the
   runner itself (`tools/ci-sandbox.sh --probe`), and `lib/manifest-test.ts` fails if a line in either job
   runs code under test (a build, the built `codegraph.js`, the oracle, npm) other than as one sandbox call,
-  or copies before removing the containers. pr-watch's container has neither the probe nor that test.
+  or copies before removing the containers. pr-watch's container has neither the probe nor that test,
+  and its copy-out checks only the last path component. The fixture watch (`fixture-watch.yml`) still
+  builds and replays upstream codegraph commits on the runner itself (#249).
 - **Labelling** (`labels/`, optional) sends call-site snippets and repository excerpts to the model
   providers you configure (third-party model APIs). Never label a repository whose code may not leave your machine.
   A prompt injection in a corpus file could steer a labeller to read other local files, so where
