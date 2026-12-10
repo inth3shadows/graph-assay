@@ -33,10 +33,10 @@
   },
   "fx-tsx2-p": {
     "upstream": null,
-    "about": "fx-tsx2's first two steps only: the barrel never re-exports ./clocks, so the page's Clock stays unresolved."
+    "about": "fx-tsx2's first two steps only: the barrel never re-exports ./clocks."
   },
   "fx-tsx-p": {
     "upstream": null,
-    "about": "fx-tsx's first two steps only: the barrel never re-exports ./clocks, so the page's Clock stays unresolved."
+    "about": "fx-tsx's first two steps only: the barrel never re-exports ./clocks."
   }
 }

@@ -318,6 +318,9 @@ export function expandSeeds(args: string[], dir = SEEDS_DIR): string[] {
   return [...new Set(out.map((s) => path.resolve(s)))];
 }
 
+// A GitHub issue reference: owner (letters, digits and hyphens, not leading), repo (not `.` or `..`), issue number from 1.
+const UPSTREAM = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?#)[A-Za-z0-9._-]+#[1-9]\d*$/;
+
 /** The seeds directory's own check (part of `graph-assay check` through sync-test.ts): it holds only seed
  * directories and `index.json`, every seed loads, and the index describes exactly those seeds, each with the
  * upstream issue it was made for (owner/repo#N) or null, and a line about what it does. Returns the problems,
@@ -338,7 +341,7 @@ export function checkSeedIndex(dir: string, outputDir: string): string[] {
   }
   for (const [s, v] of Object.entries(index)) {
     if (!seeds.includes(s)) problems.push(`${s}: in index.json but not a seed`);
-    if (!(v && (v.upstream === null || (typeof v.upstream === 'string' && /^[\w.-]+\/[\w.-]+#\d+$/.test(v.upstream))) && typeof v.about === 'string' && v.about.trim()))
+    if (!(v && (v.upstream === null || (typeof v.upstream === 'string' && UPSTREAM.test(v.upstream))) && typeof v.about === 'string' && v.about.trim()))
       problems.push(`${s}: index.json entry needs "upstream" (owner/repo#N or null) and "about"`);
   }
   return problems;

@@ -426,6 +426,18 @@ check('S7: fx-go\'s description matches its call shape', () => {
   assert.match(fs.readFileSync(path.join(sync.SEEDS_DIR, 'fx-go', 's1', 'model.go'), 'utf8'), /f, err := openT\(p\)[\s\S]*f\.Close\(\)/);
 });
 
+check('S8: upstream must be a real GitHub owner/repo#N', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'up-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  const verdict = (up: string) => { fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: up, about: 'x' } })); return sync.checkSeedIndex(root, '.stub').length; };
+  for (const bad of ['a/..#1', './.#1', 'a/.#1', 'a/b#0', 'a/b#01', '-a/b#1', 'a/b#1\n', 'github.com/a/b#1']) assert.equal(verdict(bad), 1, JSON.stringify(bad));
+  for (const good of ['colbymchenry/codegraph#3015', 'inth3shadows/graph-assay#235', 'a-b/c.d_e#7']) assert.equal(verdict(good), 0, good);
+});
+check('S9: no index entry claims a graph state no run shows', () => {
+  const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
+  for (const [k, v] of Object.entries(ix) as [string, { about: string }][]) assert.doesNotMatch(v.about, /stays unresolved/, k);
+});
+
 sandbox.remove(tmp);
 console.log(`sync-test: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
