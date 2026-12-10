@@ -51,13 +51,16 @@ export const codegraphIncremental = (r: Run) => {
   return Number((m?.[1] ?? '0').replace(/,/g, '')) >= 1;
 };
 
+/** codegraph's output dir in the indexed tree: an edit step may never touch it. */
+export const CODEGRAPH_OUTPUT_DIR = '.codegraph';
+
 /** codegraph prints counts with toLocaleString(): the C locale keeps them ASCII digits whatever the host's LANG. */
 export const CODEGRAPH_ENV = { LANG: 'C', LC_ALL: 'C' };
 
 export function codegraphSubject(build: string): SyncSubject {
   return {
     name: codegraph.name,
-    outputDir: '.codegraph',
+    outputDir: CODEGRAPH_OUTPUT_DIR,
     fresh: (dir, home) => codegraph.index(dir, build, { home, env: CODEGRAPH_ENV }),
     update: (dir, home) => codegraph.index(dir, build, { home, args: ['sync'], env: CODEGRAPH_ENV }),
     snapshot: (dir) => codegraph.snapshot(dir, { build }),

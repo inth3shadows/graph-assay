@@ -318,17 +318,23 @@ export function expandSeeds(args: string[], dir = SEEDS_DIR): string[] {
   return [...new Set(out.map((s) => path.resolve(s)))];
 }
 
-/** The seeds directory's own check (part of `graph-assay check` through sync-test.ts): every seed loads, and
- * `index.json` describes exactly the seeds there, each with the upstream issue it reproduces (owner/repo#N)
- * or null, and a line about what it does. Returns the problems, none when all is well. */
+/** The seeds directory's own check (part of `graph-assay check` through sync-test.ts): it holds only seed
+ * directories and `index.json`, every seed loads, and the index describes exactly those seeds, each with the
+ * upstream issue it was made for (owner/repo#N) or null, and a line about what it does. Returns the problems,
+ * none when all is well. */
 export function checkSeedIndex(dir: string, outputDir: string): string[] {
   const problems: string[] = [];
   let index: Record<string, { upstream?: unknown; about?: unknown } | null>;
   try { index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')); } catch (e) { return [`index.json: ${errLine(e)}`]; }
-  const seeds = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  if (!index || typeof index !== 'object' || Array.isArray(index)) return ['index.json: not a JSON object'];
+  const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) if (!e.isDirectory() && !(e.name === 'index.json' && e.isFile())) problems.push(`${e.name}: not a seed directory`);
+  const seeds = entries.filter((e) => e.isDirectory()).map((e) => e.name);
   for (const s of seeds) {
-    try { loadSeed(path.join(dir, s), outputDir); } catch (e) { problems.push(`${s}: ${errLine(e).replace(`${s}: `, '')}`); }
-    if (!(s in index)) problems.push(`${s}: not in index.json`);
+    try { loadSeed(path.join(dir, s), outputDir); } catch (e) {
+      const m = errLine(e); problems.push(`${s}: ${m.startsWith(`${s}: `) ? m.slice(s.length + 2) : m.startsWith(`${s}/`) ? m.slice(s.length + 1) : m}`);
+    }
+    if (!Object.hasOwn(index, s)) problems.push(`${s}: not in index.json`);
   }
   for (const [s, v] of Object.entries(index)) {
     if (!seeds.includes(s)) problems.push(`${s}: in index.json but not a seed`);

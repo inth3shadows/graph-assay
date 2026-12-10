@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
-import { CODEGRAPH_ENV, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
+import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import * as sync from './sync.ts';
 
@@ -358,7 +358,7 @@ check('F17: a --json file that cannot be written exits 2, not 1', () => {
 });
 
 check('the committed seeds load, and index.json describes exactly them', () => {
-  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, '.codegraph'), []);
+  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, CODEGRAPH_OUTPUT_DIR), []);
   const root = fs.mkdtempSync(path.join(tmp, 'index-'));
   for (const n of ['ok', 'gap', 'extra']) fs.cpSync(twoStep(), path.join(root, n), { recursive: true });
   fs.renameSync(path.join(root, 'gap', 's2'), path.join(root, 'gap', 's3'));
@@ -379,6 +379,51 @@ check('the committed seeds load, and index.json describes exactly them', () => {
   assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /ok: index\.json entry needs "upstream"/);
   fs.rmSync(path.join(root, 'index.json'));
   assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /index\.json: /);
+});
+
+// PR 2 review round 1 (.review/feat-235-sync-seeds.md): S1-S7.
+check('S1: a seed named like an Object.prototype key still needs its own entry', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'proto-'));
+  fs.cpSync(twoStep(), path.join(root, 'constructor'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'index.json'), '{}');
+  assert.match(sync.checkSeedIndex(root, '.stub').join('\n'), /constructor: not in index\.json/);
+});
+check('S2: an index.json that is not an object is a problem, not a crash', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'shape-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  for (const body of ['null', '[]', '3', '"x"']) {
+    fs.writeFileSync(path.join(root, 'index.json'), body);
+    assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['index.json: not a JSON object'], body);
+  }
+});
+check('S3: index.json says fx-ts reads SAME where its upstream issue is fixed', () => {
+  const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
+  assert.match(ix['fx-ts'].about, /#3015 is fixed/);
+});
+check('S4: codegraph\'s output dir is one constant, used by the subject and by the seed check', () => {
+  assert.equal(CODEGRAPH_OUTPUT_DIR, '.codegraph');
+  assert.match(fs.readFileSync(new URL('./sync-subjects.ts', import.meta.url), 'utf8'), /outputDir: CODEGRAPH_OUTPUT_DIR/);
+});
+check('S5: only a leading seed name is dropped from a load problem', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'prefix-'));
+  const seed = mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y' } });
+  fs.cpSync(seed, path.join(root, 'x'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'x', 's1', '.git'), { recursive: true }); fs.writeFileSync(path.join(root, 'x', 's1', '.git', 'config'), 'x: y');
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ x: { upstream: null, about: 'x' } }));
+  assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['x: s1: inside .git: .git/config']);
+});
+check('S6: anything in the seeds dir other than seed directories and index.json is a problem', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'stray-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  fs.symlinkSync(path.join(root, 'one'), path.join(root, 'linked'));
+  fs.writeFileSync(path.join(root, 'README.md'), 'about');
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: null, about: 'x' } }));
+  assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['README.md: not a seed directory', 'linked: not a seed directory']);
+});
+check('S7: fx-go\'s description matches its call shape', () => {
+  const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
+  assert.match(ix['fx-go'].about, /assigns f from openT\(p\) and calls f\.Close\(\)/);
+  assert.match(fs.readFileSync(path.join(sync.SEEDS_DIR, 'fx-go', 's1', 'model.go'), 'utf8'), /f, err := openT\(p\)[\s\S]*f\.Close\(\)/);
 });
 
 sandbox.remove(tmp);

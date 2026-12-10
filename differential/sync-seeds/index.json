@@ -5,7 +5,7 @@
   },
   "fx-go": {
     "upstream": null,
-    "about": "Go: step 1 adds model(), which calls openT(p).Close() before openT exists, while db.DB has a Close method; step 2 adds openT returning *os.File."
+    "about": "Go: step 1 adds model(), which assigns f from openT(p) and calls f.Close() before openT exists, while db.DB has a Close method; step 2 adds openT returning *os.File."
   },
   "fx-go-one": {
     "upstream": null,
@@ -21,7 +21,7 @@
   },
   "fx-ts": {
     "upstream": "colbymchenry/codegraph#3015",
-    "about": "TypeScript: a test calls __testing.bar() while the exported object __testing = { foo } has no bar; step 1 adds bar to the object."
+    "about": "TypeScript: a test calls __testing.bar() while the exported object __testing = { foo } has no bar; step 1 adds bar to the object. Reads SAME on codegraph v1.6.7, where #3015 is fixed."
   },
   "fx-tsx": {
     "upstream": null,
