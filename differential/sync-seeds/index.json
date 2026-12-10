@@ -27,6 +27,10 @@
     "upstream": null,
     "about": "TSX: a types barrel re-exports ./other; step 1 adds clocks.ts with interface Clock, step 2 a page that imports type Clock from the barrel, step 3 adds `export * from './clocks'` to the barrel."
   },
+  "fx-tsx-p": {
+    "upstream": null,
+    "about": "fx-tsx's first two steps only: the barrel never re-exports ./clocks."
+  },
   "fx-tsx2": {
     "upstream": null,
     "about": "fx-tsx with a Python class Clock elsewhere in the tree, a namesake the page's Clock must not link to."
@@ -34,9 +38,5 @@
   "fx-tsx2-p": {
     "upstream": null,
     "about": "fx-tsx2's first two steps only: the barrel never re-exports ./clocks."
-  },
-  "fx-tsx-p": {
-    "upstream": null,
-    "about": "fx-tsx's first two steps only: the barrel never re-exports ./clocks."
   }
 }

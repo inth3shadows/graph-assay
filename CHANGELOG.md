@@ -41,13 +41,19 @@ All notable changes to this project are recorded here. The format follows
   never hides an unfinished index (codegraph's `status --json` is checked), an edge moved between two nodes with the
   same span is a difference (`canonical()` takes `names: true`), and edits that would leave the tree, touch `.git`
   or the tool's output dir, or pass through a link are refused. Docker isolation only. codegraph only, with ten seeds
-  (#235 step 2; `differential/sync-seeds/index.json` says what each does and names the upstream issue it reproduces,
+  (#235 step 2; `differential/sync-seeds/index.json` says what each does and names the upstream issue it was made for,
   and `graph-assay check` fails when a seed does not load or the index and the seeds differ). On codegraph v1.6.7,
   3 of 17 steps drift, in 3 of 10 seeds: `fx-py` (after a package `__init__.py` starts re-exporting `b`, `sync`
   leaves the call `sub.b()` unresolved where a fresh index links it), `fx-go` step 2 (once `openT` exists and
   returns `*os.File`, `sync` keeps the earlier guess that `f.Close()` calls `db.DB::Close`, where a fresh index
   leaves it unresolved) and `fx-dup` (the fresh index records the unresolved type reference `TW` twice, `sync`
-  once; no edge differs).
+  once; no edge differs). code-review-graph too (#235 step 3, `--subject code-review-graph`): an index counts as
+  finished when `status --json` says `build_incomplete` false and the run that made it reported no unfinished work
+  (files that failed to parse, `Errors: N` from a build or a warning from an update, or any line crg logs at WARNING or
+  above, such as a resolver or change discovery that failed; none is logged on the committed seeds), and its incremental signal is a line `Incremental: N files updated`. On code-review-graph 2.4.0 all 17 steps read SAME, each with
+  the incremental signal, and each a step that changes a fresh index's graph. `.graph-assay`, where adapters extract
+  a snapshot, is now refused in a seed for every subject, and `--json` records `differentialSha256`, a hash of the
+  runner and the subjects' rules, beside the adapter's.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the

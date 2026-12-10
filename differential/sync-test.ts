@@ -7,9 +7,11 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
-import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
+import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphSubject, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
+import * as subjects from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import * as sync from './sync.ts';
 
@@ -358,7 +360,7 @@ check('F17: a --json file that cannot be written exits 2, not 1', () => {
 });
 
 check('the committed seeds load, and index.json describes exactly them', () => {
-  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, CODEGRAPH_OUTPUT_DIR), []);
+  assert.deepEqual(sync.checkSeedIndex(sync.SEEDS_DIR, subjects.SYNC_OUTPUT_DIRS), []);
   const root = fs.mkdtempSync(path.join(tmp, 'index-'));
   for (const n of ['ok', 'gap', 'extra']) fs.cpSync(twoStep(), path.join(root, n), { recursive: true });
   fs.renameSync(path.join(root, 'gap', 's2'), path.join(root, 'gap', 's3'));
@@ -402,7 +404,7 @@ check('S3: index.json says fx-ts reads SAME where its upstream issue is fixed', 
 });
 check('S4: codegraph\'s output dir is one constant, used by the subject and by the seed check', () => {
   assert.equal(CODEGRAPH_OUTPUT_DIR, '.codegraph');
-  assert.match(fs.readFileSync(new URL('./sync-subjects.ts', import.meta.url), 'utf8'), /outputDir: CODEGRAPH_OUTPUT_DIR/);
+  assert.equal(codegraphSubject('/no/such/codegraph.js').outputDir, CODEGRAPH_OUTPUT_DIR);
 });
 check('S5: only a leading seed name is dropped from a load problem', () => {
   const root = fs.mkdtempSync(path.join(tmp, 'prefix-'));
@@ -436,6 +438,134 @@ check('S8: upstream must be a real GitHub owner/repo#N', () => {
 check('S9: no index entry claims a graph state no run shows', () => {
   const ix = JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8'));
   for (const [k, v] of Object.entries(ix) as [string, { about: string }][]) assert.doesNotMatch(v.about, /stays unresolved/, k);
+});
+
+// PR 2 review round 2 (verify): T1, T3, T5, T6 (T4 is the S4 assertion above).
+check('T1: a broken index.json does not hide a seed that fails to load', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'broken-'));
+  fs.cpSync(twoStep(), path.join(root, 'gap'), { recursive: true });
+  fs.renameSync(path.join(root, 'gap', 's2'), path.join(root, 'gap', 's3'));
+  fs.writeFileSync(path.join(root, 'index.json'), '{ "gap": 1, }');
+  const problems = sync.checkSeedIndex(root, '.stub').join('\n');
+  assert.match(problems, /^index\.json: /m);
+  assert.match(problems, /^gap: steps must run/m);
+});
+check('T3: upstream owners follow GitHub\'s rules', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'owner-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  const n = (up: string) => { fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: up, about: 'x' } })); return sync.checkSeedIndex(root, '.stub').length; };
+  for (const bad of ['a-/b#1', 'a--b/c#1', `${'a'.repeat(40)}/b#1`]) assert.equal(n(bad), 1, bad);
+  for (const good of [`${'a'.repeat(39)}/b#1`, 'a-b-c/d#1', '1password/op#5']) assert.equal(n(good), 0, good);
+});
+check('T5: index.json lists the seeds in the order the runner does', () => {
+  const keys = Object.keys(JSON.parse(fs.readFileSync(path.join(sync.SEEDS_DIR, 'index.json'), 'utf8')));
+  assert.deepEqual(keys, [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  assert.deepEqual(keys, sync.expandSeeds(['seeds']).map((s) => path.basename(s)));
+});
+check('T6: a seed named like a word in its own load problem keeps the rest of the message', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'git-'));
+  fs.cpSync(mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y' } }), path.join(root, 'git'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'git', 's1', '.git')); fs.writeFileSync(path.join(root, 'git', 's1', '.git', 'config'), 'git: x');
+  fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ git: { upstream: null, about: 'x' } }));
+  assert.deepEqual(sync.checkSeedIndex(root, '.stub'), ['git: s1: inside .git: .git/config']);
+});
+
+// PR 3 (#235 step 3): code-review-graph.
+check('crg: completeness from status --json and the run, incremental from the update line', () => {
+  const st = (o, extra = '') => ({ ok: true, status: 0, output: '', stdout: `${extra}${JSON.stringify(o)}\n`, ms: 1 });
+  const run = (output = '') => ({ ok: true, status: 0, output, ms: 1 });
+  assert.deepEqual(subjects.crgComplete(st({ nodes: 3, build_incomplete: false }), run()), { ok: true });
+  assert.deepEqual(subjects.crgComplete(st({ build_incomplete: false }, 'INFO: note\n'), run()), { ok: true });
+  assert.match(subjects.crgComplete(st({ build_incomplete: true }), run()).why, /build_incomplete true/);
+  assert.match(subjects.crgComplete(st({ nodes: 3 }), run()).why, /build_incomplete missing/);
+  assert.match(subjects.crgComplete({ ok: true, status: 0, output: '', stdout: 'no json', ms: 1 }, run()).why, /no JSON/);
+  assert.match(subjects.crgComplete({ ok: false, status: 2, output: 'boom', ms: 1 }, run()).why, /status failed \(2\): boom/);
+  assert.match(subjects.crgComplete(st({ build_incomplete: false }), run('Warning: 2 file(s) failed to parse and were not updated: a.py, b.py')).why, /2 file\(s\) failed to parse/);
+  assert.equal(subjects.crgIncremental(run('Incremental: 2 files updated, 9 nodes, 7 edges (postprocess=full)')), true);
+  assert.equal(subjects.crgIncremental(run('Incremental: 1 file updated, 9 nodes')), true);
+  assert.equal(subjects.crgIncremental(run('Incremental: 0 files updated, 9 nodes')), false);
+  assert.equal(subjects.crgIncremental(run('Full rebuild (no usable incremental base): 3 files, 9 nodes, 7 edges')), false);
+});
+check('crg: its subject keeps its own output dir; every subject is listed with its output dir', () => {
+  assert.equal(subjects.crgSubject('/no/such/crg').outputDir, '.code-review-graph');
+  assert.deepEqual(Object.keys(subjects.SYNC_SUBJECTS).sort(), ['code-review-graph', 'codegraph']);
+  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, ['.codegraph', '.code-review-graph']);
+});
+check('.graph-assay, where adapters extract a snapshot, is refused for every subject', () => {
+  for (const rel of ['.graph-assay/crg.db', '.Graph-Assay/x']) assert.match(checkRel(rel, '.stub') ?? '', /graph-assay's own dir/, rel);
+  assert.equal(checkRel('src/.graph-assay/x', '.stub'), null);
+});
+check('a seed is checked against every output dir it is given', () => {
+  assert.match(checkRel('.code-review-graph/x', ['.codegraph', '.code-review-graph']) ?? '', /output dir \.code-review-graph/);
+  assert.throws(() => loadSeed(mkSeed({ s0: { '.codegraph/x': 'x' }, s1: { 'a.txt': 'y' } }), subjects.SYNC_OUTPUT_DIRS), /output dir \.codegraph/);
+});
+check('completeness sees the run that made the index', () => {
+  const base = stub();
+  const s = { ...base, update: (dir: string, home: string) => ({ ...base.update(dir, home), output: 'PARTIAL' }),
+    complete: (dir: string, home: string, r: Run) => (r?.output === 'PARTIAL' ? { ok: false, why: 'run said partial' } : base.complete(dir, home, r)) };
+  const r = run(s, twoStep());
+  assert.deepEqual(verdicts(r), ['INCOMPLETE', 'INCOMPLETE']);
+  assert.equal(r.steps[0].why, 'run said partial');
+});
+check('CLI: --subject picks the subject; an unknown one is a usage error', () => {
+  const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
+  const bad = cli('--subject', 'nope', 'default', 'seeds');
+  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-review-graph, codegraph\)/);
+  const crg = cli('--subject', 'code-review-graph', '/no/such/build', 'seeds');
+  assert.equal(crg.status, 2); assert.match(crg.stderr, /no code-review-graph build at \/no\/such\/build/);
+});
+
+// PR 3 review round 1 (.review/feat-235-sync-crg.md): C1-C6.
+check('C1: a fresh crg build that reports parse errors is not complete', () => {
+  const st = { ok: true, status: 0, output: '', stdout: '{"build_incomplete": false}\n', ms: 1 };
+  const run = (output: string) => ({ ok: true, status: 0, output, ms: 1 });
+  assert.match(subjects.crgComplete(st, run('Full build: 3 files, 9 nodes, 7 edges (postprocess=full)\nErrors: 1\n')).why, /Errors: 1/);
+  assert.deepEqual(subjects.crgComplete(st, run('Full build: 3 files, 9 nodes, 7 edges (postprocess=full)\n')), { ok: true });
+});
+check('C2: a crg post-processing stage that failed makes the index incomplete', () => {
+  const st = { ok: true, status: 0, output: '', stdout: '{"build_incomplete": false}\n', ms: 1 };
+  for (const stage of ['Embedding refresh', 'Target-resolution refresh', 'Call-target resolution', 'Signature computation', 'FTS index rebuild', 'Flow detection', 'Community detection'])
+    assert.match(subjects.crgComplete(st, { ok: true, status: 0, output: `Incremental: 1 files updated\nWARNING: ${stage} failed: database is locked\n`, ms: 1 }).why ?? '', new RegExp(`${stage} failed`), stage);
+});
+check('C3: only a line that starts with crg\'s update report counts as incremental', () => {
+  assert.equal(subjects.crgIncremental({ ok: true, status: 0, output: 'Error parsing Incremental: 3 files updated\nFull rebuild (no usable incremental base): 3 files', ms: 1 }), false);
+  assert.equal(subjects.crgIncremental({ ok: true, status: 0, output: 'INFO: x\nIncremental: 3 files updated, 9 nodes', ms: 1 }), true);
+});
+check('C4: an upstream owner is at most 39 characters, hyphens included', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'len-'));
+  fs.cpSync(twoStep(), path.join(root, 'one'), { recursive: true });
+  const n = (up: string) => { fs.writeFileSync(path.join(root, 'index.json'), JSON.stringify({ one: { upstream: up, about: 'x' } })); return sync.checkSeedIndex(root, '.stub').length; };
+  assert.equal(n(`${'a-'.repeat(20)}a/b#1`), 1);
+  assert.equal(n(`${'a-'.repeat(19)}a/b#1`), 0);
+});
+check('C6: SYNC_OUTPUT_DIRS is every registered subject\'s output dir', () => {
+  for (const [name, s] of Object.entries(subjects.SYNC_SUBJECTS)) assert.equal(s.make('/no/such/build').outputDir, s.outputDir, name);
+  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, Object.values(subjects.SYNC_SUBJECTS).map((s) => s.outputDir));
+});
+
+// PR 3 review round 2 (verify): D1-D3.
+check('D1: any crg log line at WARNING or above is unfinished work; INFO lines are not', () => {
+  const st = { ok: true, status: 0, output: '', stdout: '{"build_incomplete": false}\n', ms: 1 };
+  const run = (output: string) => ({ ok: true, status: 0, output: `Incremental: 1 files updated, 3 nodes, 5 edges (postprocess=full)\n${output}`, ms: 1 });
+  for (const l of ['WARNING: Python import resolver failed: x', 'WARNING: Scoped call resolver failed: x', 'WARNING: Terraform/HCL resolver failed: x',
+    'WARNING: git diff failed while discovering changed files (rc=128)', 'WARNING: git ls-files failed while discovering untracked files', 'ERROR: something', 'CRITICAL: something'])
+    assert.equal(subjects.crgComplete(st, run(`INFO: Progress: 2/2 files parsed\n${l}\n`)).ok, false, l);
+  for (const l of ['INFO: Migration v12: added nodes_fts_state index mirror', 'INFO: Resolved 1 evidence-backed bare CALLS targets', 'INFO: FTS index delta: 3 entries removed, 3 indexed'])
+    assert.deepEqual(subjects.crgComplete(st, run(`${l}\n`)), { ok: true }, l);
+});
+check('D2: --json records a hash of the code that decides each verdict', () => {
+  const h = sync.differentialHash();
+  assert.match(h, /^[0-9a-f]{64}$/);
+  const r = [{ seed: 'x', steps: [{ step: 1, verdict: 'SAME' as const }] }];
+  const out = path.join(tmp, 'd2.json');
+  sync.finish(r, out, { subject: 'stub' }, () => {});
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).differentialSha256, h);
+});
+check('D3: the reserved dirs match what the adapters write into the tree', () => {
+  const src = (n: string) => fs.readFileSync(new URL(`../lib/subjects/${n}.ts`, import.meta.url), 'utf8');
+  for (const n of ['code-review-graph', 'code-graph-rag', 'codebase-memory-mcp']) assert.match(src(n), /^const OUT = '\.graph-assay';$/m, n);
+  assert.match(src('code-review-graph'), new RegExp(`^const OWN = '${subjects.CRG_OUTPUT_DIR.replace('.', '\\.')}';$`, 'm'));
+  assert.equal(checkRel('.graph-assay/x', '.stub') !== null, true);
 });
 
 sandbox.remove(tmp);

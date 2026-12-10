@@ -3,7 +3,8 @@
 // of the same tree. A seed is a starting tree and a list of edit steps; after each step the tool
 // updates its index, and the result is compared with two fresh indexes of the tree that step produced.
 //
-// Usage: node differential/sync.ts <codegraph.js | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]
+// Usage: node differential/sync.ts [--subject codegraph | code-review-graph] <build | default> <seed dir | seeds ...>
+//          [--json out] [--show N] [--keep]
 //   A seed dir holds s0/ (the starting tree) and s1/, s2/, ... (the steps, in order). A step's files
 //   are written over the tree; a DELETE file at the step's root lists paths (one per line) to remove
 //   afterwards. `seeds` expands to every dir under differential/sync-seeds/. --keep leaves the work
@@ -31,7 +32,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, diffCanonical, errLine } from './modes.ts';
-import { codegraphSubject, type SyncSubject } from './sync-subjects.ts';
+import { SYNC_SUBJECTS, type SyncSubject } from './sync-subjects.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -49,13 +50,18 @@ export type Seed = { dir: string; name: string; base: string[]; steps: Step[] };
 // code points HFS+ ignores dropped (the same set git refuses in `.git`, CVE-2014-9390).
 const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
 
-/** Null when `rel` is a plain relative path an edit may touch; else why not. */
-export function checkRel(rel: string, outputDir: string): string | null {
+// Where the adapters (code-review-graph, code-graph-rag, codebase-memory-mcp) extract a snapshot in the tree.
+const GRAPH_ASSAY_DIR = '.graph-assay';
+
+/** Null when `rel` is a plain relative path an edit may touch; else why not. `outputDir` is the tool's output
+ * dir, or several (a committed seed must suit every subject). */
+export function checkRel(rel: string, outputDir: string | string[]): string | null {
   if (!rel || path.isAbsolute(rel) || /[\\\0]/.test(rel)) return `not a plain relative path: ${JSON.stringify(rel)}`;
   const parts = rel.split('/');
   if (parts.some((p) => p === '' || p === '.' || p === '..')) return `not a plain relative path: ${JSON.stringify(rel)}`;
   if (parts.some((p) => fold(p) === '.git')) return `inside .git: ${rel}`;
-  if (fold(parts[0]) === fold(outputDir)) return `inside the tool's output dir ${outputDir}: ${rel}`;
+  if (fold(parts[0]) === fold(GRAPH_ASSAY_DIR)) return `inside graph-assay's own dir ${GRAPH_ASSAY_DIR}: ${rel}`;
+  for (const o of [outputDir].flat()) if (fold(parts[0]) === fold(o)) return `inside the tool's output dir ${o}: ${rel}`;
   return null;
 }
 
@@ -75,7 +81,7 @@ function filesUnder(root: string): string[] {
 }
 
 /** Read and check a seed: s0/ and s1..sN/ with no gaps, plain files only, every path allowed. */
-export function loadSeed(dir: string, outputDir: string): Seed {
+export function loadSeed(dir: string, outputDir: string | string[]): Seed {
   dir = path.resolve(dir);
   const name = path.basename(dir);
   // Only s0/ and s1/, s2/, ... and each a real directory (a link is not followed): a mistyped step
@@ -226,7 +232,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         const r = subj.fresh(dir, home);
         if (!r.ok) return fail(`fresh index ${side} failed (${r.status}): ${lastLine(r.output)}`);
         const snap = subj.snapshot(dir);
-        const c = subj.complete(dir, home);
+        const c = subj.complete(dir, home, r);
         if (!c.ok) return fail(`fresh index ${side} did not finish: ${c.why}`);
         canon.push(canonical(snap, { names: true }));
       } catch (e) { return fail(`fresh index ${side}: ${errLine(e)}`); } finally { if (!keep) { sandbox.remove(dir); sandbox.remove(home); } }
@@ -245,7 +251,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
       materialize(seed, 0, work, gitHome);
       const r0 = subj.fresh(work, home);
       if (!r0.ok) { failAll(1, `first index failed (${r0.status}): ${lastLine(r0.output)}`); return done(); }
-      const c0 = subj.complete(work, home);
+      const c0 = subj.complete(work, home, r0);
       if (!c0.ok) { failAll(1, `first index did not finish: ${c0.why}`); return done(); }
     } catch (e) { failAll(1, `first index: ${errLine(e)}`); return done(); } finally { last = now(); }
     for (let k = 1; k <= seed.steps.length; k++) {
@@ -258,7 +264,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         if (!r.ok) { row.error = `update failed (${r.status}): ${lastLine(r.output)}`; continue; }
         row.incremental = subj.incremental(r);
         const snap = subj.snapshot(work);
-        const c = subj.complete(work, home);
+        const c = subj.complete(work, home, r);
         if (!c.ok) row.why = c.why;
         last = now();
         const t = truth(k);
@@ -318,18 +324,22 @@ export function expandSeeds(args: string[], dir = SEEDS_DIR): string[] {
   return [...new Set(out.map((s) => path.resolve(s)))];
 }
 
-// A GitHub issue reference: owner (letters, digits and hyphens, not leading), repo (not `.` or `..`), issue number from 1.
-const UPSTREAM = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?#)[A-Za-z0-9._-]+#[1-9]\d*$/;
+// A GitHub issue reference: owner as GitHub allows it (1-39 letters, digits and single inner hyphens), repo (not
+// `.` or `..`), issue number from 1.
+const UPSTREAM = /^(?=[A-Za-z0-9-]{1,39}\/)[A-Za-z0-9](?:-?[A-Za-z0-9])*\/(?!\.\.?#)[A-Za-z0-9._-]+#[1-9]\d*$/;
 
 /** The seeds directory's own check (part of `graph-assay check` through sync-test.ts): it holds only seed
  * directories and `index.json`, every seed loads, and the index describes exactly those seeds, each with the
  * upstream issue it was made for (owner/repo#N) or null, and a line about what it does. Returns the problems,
  * none when all is well. */
-export function checkSeedIndex(dir: string, outputDir: string): string[] {
+export function checkSeedIndex(dir: string, outputDir: string | string[]): string[] {
   const problems: string[] = [];
-  let index: Record<string, { upstream?: unknown; about?: unknown } | null>;
-  try { index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')); } catch (e) { return [`index.json: ${errLine(e)}`]; }
-  if (!index || typeof index !== 'object' || Array.isArray(index)) return ['index.json: not a JSON object'];
+  // An unreadable index is one problem; the seeds are still checked, so it hides none of theirs.
+  let index: Record<string, { upstream?: unknown; about?: unknown } | null> | null = null;
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
+    if (v && typeof v === 'object' && !Array.isArray(v)) index = v; else problems.push('index.json: not a JSON object');
+  } catch (e) { problems.push(`index.json: ${errLine(e)}`); }
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const e of entries) if (!e.isDirectory() && !(e.name === 'index.json' && e.isFile())) problems.push(`${e.name}: not a seed directory`);
   const seeds = entries.filter((e) => e.isDirectory()).map((e) => e.name);
@@ -337,9 +347,9 @@ export function checkSeedIndex(dir: string, outputDir: string): string[] {
     try { loadSeed(path.join(dir, s), outputDir); } catch (e) {
       const m = errLine(e); problems.push(`${s}: ${m.startsWith(`${s}: `) ? m.slice(s.length + 2) : m.startsWith(`${s}/`) ? m.slice(s.length + 1) : m}`);
     }
-    if (!Object.hasOwn(index, s)) problems.push(`${s}: not in index.json`);
+    if (index && !Object.hasOwn(index, s)) problems.push(`${s}: not in index.json`);
   }
-  for (const [s, v] of Object.entries(index)) {
+  for (const [s, v] of Object.entries(index ?? {})) {
     if (!seeds.includes(s)) problems.push(`${s}: in index.json but not a seed`);
     if (!(v && (v.upstream === null || (typeof v.upstream === 'string' && UPSTREAM.test(v.upstream))) && typeof v.about === 'string' && v.about.trim()))
       problems.push(`${s}: index.json entry needs "upstream" (owner/repo#N or null) and "about"`);
@@ -347,11 +357,19 @@ export function checkSeedIndex(dir: string, outputDir: string): string[] {
   return problems;
 }
 
+/** sha256 of the code that decides a verdict beyond the adapter (this runner and the subjects' completeness and
+ * incremental rules), recorded beside the adapter's hash so two runs under different rules never look alike. */
+export function differentialHash(): string {
+  const h = createHash('sha256');
+  for (const f of ['sync.ts', 'sync-subjects.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
+  return h.digest('hex');
+}
+
 /** Write the --json file, if asked for, and give the exit code. A file that cannot be written is exit 2,
  * never 1, which would read as findings. */
 export function finish(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void = console.error): number {
   if (jsonOut) {
-    try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, results }, null, 1)); } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return 2; }
+    try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, differentialSha256: differentialHash(), results }, null, 1)); } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return 2; }
   }
   return exitCode(results);
 }
@@ -365,16 +383,19 @@ if (isMain(import.meta.url)) {
   };
   const flag = (k) => { const i = args.indexOf(k); if (i < 0) return false; args.splice(i, 1); return true; };
   const jsonOut = opt('--json');
+  const subjectName = opt('--subject') ?? 'codegraph';
   const show = Number(opt('--show') ?? 5);
   const keep = flag('--keep');
   const [buildArg, ...seedArgs] = args;
-  const usage = 'usage: node differential/sync.ts <codegraph.js | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]';
+  const usage = 'usage: node differential/sync.ts [--subject codegraph | code-review-graph] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep]';
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
-  const build = buildFor(subjectOf('codegraph'), buildArg);
-  if (!fs.existsSync(build)) { console.error(`no codegraph build at ${build}`); process.exit(2); }
+  const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
+  if (!make) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')})`); process.exit(2); }
+  const build = buildFor(subjectOf(subjectName), buildArg);
+  if (!fs.existsSync(build)) { console.error(`no ${subjectName} build at ${build}`); process.exit(2); }
   let seeds: string[];
   try { seeds = expandSeeds(seedArgs); assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
-  const subj = codegraphSubject(build);
+  const subj = make(build);
   const results = runAll(subj, seeds, { keep });
   for (const r of results) if ('kept' in r && r.kept) console.error(`${r.seed}: kept ${r.kept}`);
   console.log(report(results, show));
