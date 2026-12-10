@@ -76,9 +76,11 @@ export function codegraphSubject(build: string): SyncSubject {
 export const CRG_OUTPUT_DIR = '.code-review-graph';
 
 // What a crg run reports, and nothing else does, when it left work undone: files that failed to parse (`build`
-// prints "Errors: N", `update` "Warning: N file(s) failed to parse", keeping such a file's previous rows) and a
-// post-processing stage that failed (logged; the build state still reads complete).
-const CRG_UNFINISHED = /^Errors: [1-9]\d*.*$|\bWarning: \d+ file\(s\) failed to parse[^\n]*|\b(?:Embedding refresh|Target-resolution refresh|Call-target resolution|Signature computation|FTS index rebuild|Flow detection|Community detection) failed:[^\n]*/gm;
+// prints "Errors: N", `update` "Warning: N file(s) failed to parse", keeping such a file's previous rows), and any
+// line crg logs at WARNING or above (its build and update log as "LEVEL: message"). The logged ones are many and
+// grow with crg: a stage or resolver that failed, change discovery that failed and went on with a partial list.
+// None is logged on any build or update of the committed seeds, so a false alarm reads INCOMPLETE, never SAME.
+const CRG_UNFINISHED = /^Errors: [1-9]\d*.*$|\bWarning: \d+ file\(s\) failed to parse[^\n]*|^(?:WARNING|ERROR|CRITICAL): [^\n]*/gm;
 
 /** code-review-graph is complete when `status --json` says `build_incomplete` false (its build-state marker:
  * no files missing, post-processing done) and the run that made the index reported no unfinished work. */
@@ -94,7 +96,8 @@ export function crgComplete(status: Run, run: Run): Completeness {
 }
 
 /** `code-review-graph update` reports "Incremental: N files updated"; with no usable base it prints "Full
- * rebuild" instead, which proves nothing about the incremental path. */
+ * rebuild" instead, which proves nothing about the incremental path. Known limit: crg's C++ identity fallback
+ * rebuilds in full yet still prints "Incremental"; only C++ trees reach it, and no seed has C++. */
 export const crgIncremental = (r: Run) => Number(/^Incremental: (\d+) files? updated\b/m.exec(r.output)?.[1] ?? 0) >= 1;
 
 export function crgSubject(build: string): SyncSubject {

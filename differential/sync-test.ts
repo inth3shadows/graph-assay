@@ -525,7 +525,7 @@ check('C1: a fresh crg build that reports parse errors is not complete', () => {
 check('C2: a crg post-processing stage that failed makes the index incomplete', () => {
   const st = { ok: true, status: 0, output: '', stdout: '{"build_incomplete": false}\n', ms: 1 };
   for (const stage of ['Embedding refresh', 'Target-resolution refresh', 'Call-target resolution', 'Signature computation', 'FTS index rebuild', 'Flow detection', 'Community detection'])
-    assert.match(subjects.crgComplete(st, { ok: true, status: 0, output: `Incremental: 1 files updated\nWARNING ${stage} failed: database is locked\n`, ms: 1 }).why ?? '', new RegExp(`${stage} failed`), stage);
+    assert.match(subjects.crgComplete(st, { ok: true, status: 0, output: `Incremental: 1 files updated\nWARNING: ${stage} failed: database is locked\n`, ms: 1 }).why ?? '', new RegExp(`${stage} failed`), stage);
 });
 check('C3: only a line that starts with crg\'s update report counts as incremental', () => {
   assert.equal(subjects.crgIncremental({ ok: true, status: 0, output: 'Error parsing Incremental: 3 files updated\nFull rebuild (no usable incremental base): 3 files', ms: 1 }), false);
@@ -541,6 +541,31 @@ check('C4: an upstream owner is at most 39 characters, hyphens included', () => 
 check('C6: SYNC_OUTPUT_DIRS is every registered subject\'s output dir', () => {
   for (const [name, s] of Object.entries(subjects.SYNC_SUBJECTS)) assert.equal(s.make('/no/such/build').outputDir, s.outputDir, name);
   assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, Object.values(subjects.SYNC_SUBJECTS).map((s) => s.outputDir));
+});
+
+// PR 3 review round 2 (verify): D1-D3.
+check('D1: any crg log line at WARNING or above is unfinished work; INFO lines are not', () => {
+  const st = { ok: true, status: 0, output: '', stdout: '{"build_incomplete": false}\n', ms: 1 };
+  const run = (output: string) => ({ ok: true, status: 0, output: `Incremental: 1 files updated, 3 nodes, 5 edges (postprocess=full)\n${output}`, ms: 1 });
+  for (const l of ['WARNING: Python import resolver failed: x', 'WARNING: Scoped call resolver failed: x', 'WARNING: Terraform/HCL resolver failed: x',
+    'WARNING: git diff failed while discovering changed files (rc=128)', 'WARNING: git ls-files failed while discovering untracked files', 'ERROR: something', 'CRITICAL: something'])
+    assert.equal(subjects.crgComplete(st, run(`INFO: Progress: 2/2 files parsed\n${l}\n`)).ok, false, l);
+  for (const l of ['INFO: Migration v12: added nodes_fts_state index mirror', 'INFO: Resolved 1 evidence-backed bare CALLS targets', 'INFO: FTS index delta: 3 entries removed, 3 indexed'])
+    assert.deepEqual(subjects.crgComplete(st, run(`${l}\n`)), { ok: true }, l);
+});
+check('D2: --json records a hash of the code that decides each verdict', () => {
+  const h = sync.differentialHash();
+  assert.match(h, /^[0-9a-f]{64}$/);
+  const r = [{ seed: 'x', steps: [{ step: 1, verdict: 'SAME' as const }] }];
+  const out = path.join(tmp, 'd2.json');
+  sync.finish(r, out, { subject: 'stub' }, () => {});
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).differentialSha256, h);
+});
+check('D3: the reserved dirs match what the adapters write into the tree', () => {
+  const src = (n: string) => fs.readFileSync(new URL(`../lib/subjects/${n}.ts`, import.meta.url), 'utf8');
+  for (const n of ['code-review-graph', 'code-graph-rag', 'codebase-memory-mcp']) assert.match(src(n), /^const OUT = '\.graph-assay';$/m, n);
+  assert.match(src('code-review-graph'), new RegExp(`^const OWN = '${subjects.CRG_OUTPUT_DIR.replace('.', '\\.')}';$`, 'm'));
+  assert.equal(checkRel('.graph-assay/x', '.stub') !== null, true);
 });
 
 sandbox.remove(tmp);

@@ -357,11 +357,19 @@ export function checkSeedIndex(dir: string, outputDir: string | string[]): strin
   return problems;
 }
 
+/** sha256 of the code that decides a verdict beyond the adapter (this runner and the subjects' completeness and
+ * incremental rules), recorded beside the adapter's hash so two runs under different rules never look alike. */
+export function differentialHash(): string {
+  const h = createHash('sha256');
+  for (const f of ['sync.ts', 'sync-subjects.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
+  return h.digest('hex');
+}
+
 /** Write the --json file, if asked for, and give the exit code. A file that cannot be written is exit 2,
  * never 1, which would read as findings. */
 export function finish(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void = console.error): number {
   if (jsonOut) {
-    try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, results }, null, 1)); } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return 2; }
+    try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, differentialSha256: differentialHash(), results }, null, 1)); } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return 2; }
   }
   return exitCode(results);
 }
