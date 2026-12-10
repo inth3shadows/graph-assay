@@ -44,8 +44,10 @@ Read [README.md](README.md) for what graph-assay is and [TECHNICAL.md](TECHNICAL
   class, as items under a `From #<PR>` heading, never into a new issue per PR: `harm:score` #262, `harm:isolation`
   #263, `harm:robustness` #264, `harm:output` #265, `harm:code-health` #266. A finding gets its own issue only when
   it is one bug with a repro; give it its class's `harm:*` label and `.github/workflows/harm-routing.yml` makes it
-  a sub-issue of that class's issue (changing it to another class's label moves it). A run that cannot attach fails
-  with GitHub's reason and the class issue's sub-issue count; only when that reason is a full class issue (GitHub
-  caps the sub-issues of one issue), open a new issue for that class and change its number here and in the workflow. A new kind of check or subject is an `idea`: a sub-issue of #261.
+  a sub-issue of that class's issue (changing it to another class's label moves it; removing it detaches it). A new
+  kind of check or subject is an idea, not a finding: `idea` #261, the roadmap, routed the same way. Label case does
+  not matter. A run that cannot attach fails with GitHub's reason and the class issue's sub-issue count, and a closed
+  class issue fails the run; when a class issue is closed or full (GitHub caps the sub-issues of one issue), open a
+  new issue for that class and change its number here and in the workflow.
 - Indexing runs in a sandbox (temp HOME, telemetry off); see [SECURITY.md](SECURITY.md) before
   running anything on an untrusted repository.

@@ -11,6 +11,9 @@ All notable changes to this project are recorded here. The format follows
   issue for their class (#262 score integrity, #263 isolation, #264 hang or crash, #265 misleading output, #266 code
   health), not a new issue per PR. A new `harm-routing` workflow makes any issue given a `harm:*` label a sub-issue of
   its class's issue, and moves it when that label changes to another class's.
+- **Harm routing: ideas, label case, removed labels and closed class issues** (follow-up to #268). An `idea` label
+  routes the issue under the roadmap (#261) the same way; labels match in any letter case; removing an issue's last
+  class label detaches it from its class issue; a closed class issue fails the run instead of taking new items.
 
 ### Security
 - **CI: the edgediff workflow no longer runs the code under test on the runner** (#199). On GitHub's runners bwrap and `unshare -rn` are
