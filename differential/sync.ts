@@ -363,7 +363,7 @@ export function checkSeedIndex(dir: string, outputDir: string | string[]): strin
  * incremental rules), recorded beside the adapter's hash so two runs under different rules never look alike. */
 export function differentialHash(): string {
   const h = createHash('sha256');
-  for (const f of ['sync.ts', 'sync-subjects.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
+  for (const f of ['sync.ts', 'sync-subjects.ts', 'sync-history.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
   return h.digest('hex');
 }
 
@@ -386,6 +386,17 @@ export const SKIPPED_EXIT = 3;
  * the record cannot be written. */
 export function finishSkipped(meta: object, why: string, jsonOut: string | null, log: (m: string) => void = console.error): number {
   return writeRecord([], jsonOut, { ...meta, skipped: why }, log) ? SKIPPED_EXIT : 2;
+}
+
+/** Skip `name` (in SYNC_SKIPPED) with `build`: refused (2) unless the build reports the version the skip was
+ * measured on; else the record is written and, once it is, the reason printed (3). */
+export function skipSubject(name: string, skip: { version: string; why: string }, build: string, jsonOut: string | null): number {
+  const info = subjectOf(name).versionInfo(build);
+  const refused = skipRefusal(name, skip, info);
+  if (refused) { console.error(refused); return 2; }
+  const code = finishSkipped({ subject: name, build, version: info.version, adapterSha256: adapterHash(name) }, skip.why, jsonOut);
+  if (code === SKIPPED_EXIT) console.log(`${name}: skipped, ${skip.why}`);
+  return code;
 }
 
 /** Why a skipped subject's build may not be skipped (null when it may): the reason holds only for the version it
@@ -423,12 +434,7 @@ if (isMain(import.meta.url)) {
     // nothing runs, so no Docker; every seed must still load, and the build is only asked its version, as every
     // run's record does
     try { for (const s of seeds) loadSeed(s, SYNC_OUTPUT_DIRS); } catch (e) { console.error(errLine(e)); process.exit(2); }
-    const info = subjectOf(subjectName).versionInfo(build);
-    const refused = skipRefusal(subjectName, skip, info);
-    if (refused) { console.error(refused); process.exit(2); }
-    const code = finishSkipped({ subject: subjectName, build, version: info.version, adapterSha256: adapterHash(subjectName) }, skip.why, jsonOut);
-    if (code === SKIPPED_EXIT) console.log(`${subjectName}: skipped, ${skip.why}`);
-    process.exit(code);
+    process.exit(skipSubject(subjectName, skip, build, jsonOut));
   }
   const subj = make(build);
   const results = runAll(subj, seeds, { keep });
