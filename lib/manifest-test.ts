@@ -416,7 +416,8 @@ check('without git, an unreadable fingerprinted file throws, as the git path doe
 });
 // AGENTS.md "Review leftovers": an issue labelled harm:* becomes a sub-issue of its class's issue. The workflow's
 // class map must equal the one AGENTS.md lists, and its run block (run here under a stub gh) attaches only an issue
-// with exactly one harm:* label that is not a class issue itself and has no parent yet.
+// with exactly one harm:* label that is not a class issue itself, when it has no parent or sits under another class
+// issue (then it is moved).
 check('the harm-routing workflow routes by the class map AGENTS.md lists', () => {
   const wf = fs.readFileSync(path.join(qa, '.github/workflows/harm-routing.yml'), 'utf8');
   const agents = fs.readFileSync(path.join(qa, 'AGENTS.md'), 'utf8');
@@ -436,8 +437,9 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
   assert.ok(wf.includes(`\non:\n  issues:\n    types: [labeled, unlabeled]\n  workflow_dispatch:\n    inputs:\n      issue:
         description: Number of the issue to route\n        required: true\n        type: number\n\npermissions: {}\n\njobs:\n  route:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
-    # On the job, not the workflow: a run skipped by the if (a label that is not harm:*) must not take the group's
-    # one pending slot, or it would cancel a pending routing run.
+    # On the job, not the workflow, so a run skipped by the if (a label that is not harm:*) does not take the group's
+    # one pending slot and cancel a pending routing run. GitHub's concurrency docs do not say how a skipped job is
+    # treated; a lost run is retried with workflow_dispatch.
     concurrency:\n      group: harm-routing-\${{ github.event.issue.number || inputs.issue }}\n      cancel-in-progress: false\n    runs-on: ubuntu-24.04
     timeout-minutes: 5\n    permissions:\n      issues: write\n    steps:\n      - name: Attach the issue to its class issue\n        env:
           GH_TOKEN: \${{ github.token }}\n          REPO: \${{ github.repository }}\n          ISSUE: \${{ github.event.issue.number || inputs.issue }}
@@ -495,7 +497,9 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
       assert.ok(r.out.includes(says), `#${n}: ${r.out}`);
     }
     // An ISSUE that is not a plain number (a REST dispatch can send any string) stops before any call or annotation.
-    // Under a UTF-8 locale where one exists: there a [0-9] range in bash also matches '٣' (Arabic-Indic three).
+    // '٣' (Arabic-Indic three) tests something only where en_US.UTF-8 exists: there a [0-9] range in bash matches it.
+    const wide = spawnSync('bash', ['-c', '[[ ٣ == [0-9] ]]'], { env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }).status === 0;
+    if (!wide) console.log('note  no locale here where [0-9] matches other digits; the ٣ case tests nothing');
     for (const bad of ['12\n::warning::forged', '406/..', '', '٣', '012']) {
       const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8', PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, STUB: tmp, RUNNER_TEMP: tmp, REPO: 'o/r', ISSUE: bad } });
       assert.equal(r.status, 1, `ISSUE ${JSON.stringify(bad)}: ${r.stdout}${r.stderr}`);
@@ -506,7 +510,9 @@ check('the harm-routing workflow routes by the class map AGENTS.md lists', () =>
     // A refused POST fails the run with the class issue's sub-issue count, not a bare API error.
     fs.writeFileSync(path.join(tmp, '265.json'), JSON.stringify({ id: 9265, number: 265, sub_issues_summary: { total: 100 } }));
     fs.writeFileSync(path.join(tmp, 'fail'), '');
-    assert.ok(route(311, ['harm:output'], null, {}, 1).out.includes('::error::could not attach #311 under #265, which has 100 sub-issues: HTTP 422'));
+    assert.ok(route(311, ['harm:output'], null, {}, 1).out.includes('::error::could not attach #311 under #265 (it has 100 sub-issues): HTTP 422'));
+    fs.writeFileSync(path.join(tmp, '265.json'), JSON.stringify({ id: 9265, number: 265 }));
+    assert.ok(route(313, ['harm:output'], null, {}, 1).out.includes('(it has an unknown number of sub-issues)'));
     fs.rmSync(path.join(tmp, 'fail'));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

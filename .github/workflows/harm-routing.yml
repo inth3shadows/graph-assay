@@ -20,8 +20,9 @@ permissions: {}
 jobs:
   route:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
-    # On the job, not the workflow: a run skipped by the if (a label that is not harm:*) must not take the group's
-    # one pending slot, or it would cancel a pending routing run.
+    # On the job, not the workflow, so a run skipped by the if (a label that is not harm:*) does not take the group's
+    # one pending slot and cancel a pending routing run. GitHub's concurrency docs do not say how a skipped job is
+    # treated; a lost run is retried with workflow_dispatch.
     concurrency:
       group: harm-routing-${{ github.event.issue.number || inputs.issue }}
       cancel-in-progress: false
@@ -68,6 +69,6 @@ jobs:
           move=(); if [ -n "$at" ]; then move=(-F replace_parent=true); fi
           if ! gh api -X POST "repos/$REPO/issues/$to/sub_issues" -F "sub_issue_id=$(jq -r .id "$RUNNER_TEMP/issue.json")" "${move[@]}" > /dev/null 2> "$RUNNER_TEMP/post.err"; then
             n=$(gh api "repos/$REPO/issues/$to" --jq '.sub_issues_summary.total // "an unknown number of"' || echo "an unknown number of")
-            echo "::error::could not attach #$ISSUE under #$to, which has $n sub-issues: $(tr '\n' ' ' < "$RUNNER_TEMP/post.err")"; exit 1
+            echo "::error::could not attach #$ISSUE under #$to (it has $n sub-issues): $(tr '\n' ' ' < "$RUNNER_TEMP/post.err")"; exit 1
           fi
           echo "#$ISSUE ($label) attached under #$to${at:+, moved from #$at}"
