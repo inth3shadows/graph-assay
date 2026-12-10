@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { canonical, diffCanonical } from './modes.ts';
-import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
+import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, treeKey, waitPastSecond, type StepResult } from './sync.ts';
 import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphSubject, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
 import * as subjects from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -201,7 +201,8 @@ check('refused: a step whose write would pass through a link the tool left in th
   assert.deepEqual(fs.readdirSync(outside), [], 'nothing was written through the link');
 });
 check('applyStep refuses to delete through a link or a missing file', () => {
-  const seed = loadSeed(mkSeed({ s0: { 'd/a.txt': 'x' }, s1: { DELETE: ['d/a.txt'] }, s2: { DELETE: ['d/nope.txt'] } }), '.stub');
+  // d/b.txt keeps d/ after s1 (a deletion that empties a directory removes it, H10)
+  const seed = loadSeed(mkSeed({ s0: { 'd/a.txt': 'x', 'd/b.txt': 'y' }, s1: { DELETE: ['d/a.txt'] }, s2: { DELETE: ['d/nope.txt'] } }), '.stub');
   const dir = path.join(tmp, 'apply'); materialize(seed, 0, dir, fs.mkdtempSync(path.join(tmp, 'gh-')));
   applyStep(dir, seed, 1);
   assert.throws(() => applyStep(dir, seed, 2), /DELETE d\/nope\.txt: no such file/);
@@ -247,11 +248,18 @@ check('F1: "Synced 0 changed files" is no sign the update took the step in', () 
   assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 0 changed files ●', ms: 1 }), false);
   assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 2 changed files ●', ms: 1 }), true);
 });
+check('V2: a step that both writes and deletes one path is refused (deletions run first, so its meaning is unclear)', () => {
+  assert.throws(() => loadSeed(mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y', DELETE: ['a.txt'] } }), '.stub'), /s1: both writes and deletes a\.txt/);
+});
 check('F2: trees that differ only in empty directories are separate fresh indexes', () => {
+  const a = fs.mkdtempSync(path.join(tmp, 'f2-')); fs.writeFileSync(path.join(a, 'a.txt'), 'x');
+  const b = fs.mkdtempSync(path.join(tmp, 'f2-')); fs.writeFileSync(path.join(b, 'a.txt'), 'x'); fs.mkdirSync(path.join(b, 'new'));
+  assert.notEqual(treeKey(a), treeKey(b));
+  // H10: a deletion removes the directory it empties, as git keeps none, so s2 and s4 are s0's tree again
   const s = stub({ dirs: true });
   const seed = mkSeed({ s0: { 'a.txt': 'def foo\n' }, s1: { 'new/f.txt': 'x\n' }, s2: { DELETE: ['new/f.txt'] }, s3: { 'z/g.txt': 'y\n' }, s4: { DELETE: ['z/g.txt'] } });
   assert.deepEqual(verdicts(run(s, seed)), ['SAME', 'SAME', 'SAME', 'SAME']);
-  assert.equal(s.freshCalls, 9, 'the work tree once, then two fresh indexes for each of four distinct trees');
+  assert.equal(s.freshCalls, 7, 'the work tree once, then two fresh indexes for each of three distinct trees');
 });
 check('F3: a seed entry that is not s0/ or a step dir is refused', () => {
   for (const extra of ['s01', 'S2', 's2_x']) {

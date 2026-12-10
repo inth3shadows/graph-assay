@@ -50,7 +50,7 @@ export type Seed = { dir: string; name: string; base: string[]; steps: Step[] };
 
 // A name as a case-insensitive filesystem (APFS, NTFS) or HFS+ would see it: case folded, and the
 // code points HFS+ ignores dropped (the same set git refuses in `.git`, CVE-2014-9390).
-const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
+export const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase().replace(/\u03c2/g, '\u03c3'); // final sigma folds as σ
 
 // Where the adapters (code-review-graph, code-graph-rag, codebase-memory-mcp) extract a snapshot in the tree.
 const GRAPH_ASSAY_DIR = '.graph-assay';
@@ -108,6 +108,8 @@ export function loadSeed(dir: string, outputDir: string | string[]): Seed {
       ? fs.readFileSync(path.join(dir, d, 'DELETE'), 'utf8').split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '') : [];
     for (const l of deletes) if (l !== l.trim()) throw new Error(`${name}/${d}/DELETE: spaces around ${JSON.stringify(l)}`);
     check(files, d); check(deletes, `${d}/DELETE`);
+    // deletions run before files (applyStep), so a path in both would be written, not removed: say which is meant
+    for (const f of files) if (deletes.includes(f)) throw new Error(`${name}/${d}: both writes and deletes ${f}`);
     return { files, deletes };
   });
   return { dir, name, base, steps };
@@ -139,13 +141,21 @@ function deleteFile(root: string, rel: string) {
   if (!st) throw new Error(`DELETE ${rel}: no such file`);
   if (!st.isFile()) throw new Error(`DELETE ${rel}: not a plain file`);
   fs.unlinkSync(t);
+  // a directory the deletion left empty goes too, as git keeps none: a later step may put a file of that name there
+  const parts = rel.split('/').slice(0, -1);
+  for (let i = parts.length; i > 0; i--) {
+    const d = path.join(root, ...parts.slice(0, i));
+    if (fs.readdirSync(d).length) break;
+    fs.rmdirSync(d);
+  }
 }
 
-/** Apply step `k` (1-based) of `seed` to `root`: its files, then its deletions. */
+/** Apply step `k` (1-based) of `seed` to `root`: its deletions (and any directory they empty), then its files, so
+ * a step can turn a file into a directory of the same name or back. */
 export function applyStep(root: string, seed: Seed, k: number) {
   const step = seed.steps[k - 1];
-  for (const f of step.files) placeFile(root, f, path.join(seed.dir, `s${k}`, f));
   for (const f of step.deletes) deleteFile(root, f);
+  for (const f of step.files) placeFile(root, f, path.join(seed.dir, `s${k}`, f));
 }
 
 /** git for the host's own use: its own empty HOME, no system or global config, no hooks, no fsmonitor. */
@@ -363,7 +373,7 @@ export function checkSeedIndex(dir: string, outputDir: string | string[]): strin
  * incremental rules), recorded beside the adapter's hash so two runs under different rules never look alike. */
 export function differentialHash(): string {
   const h = createHash('sha256');
-  for (const f of ['sync.ts', 'sync-subjects.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
+  for (const f of ['sync.ts', 'sync-subjects.ts', 'sync-history.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
   return h.digest('hex');
 }
 
@@ -386,6 +396,17 @@ export const SKIPPED_EXIT = 3;
  * the record cannot be written. */
 export function finishSkipped(meta: object, why: string, jsonOut: string | null, log: (m: string) => void = console.error): number {
   return writeRecord([], jsonOut, { ...meta, skipped: why }, log) ? SKIPPED_EXIT : 2;
+}
+
+/** Skip `name` (in SYNC_SKIPPED) with `build`: refused (2) unless the build reports the version the skip was
+ * measured on; else the record is written and, once it is, the reason printed (3). */
+export function skipSubject(name: string, skip: { version: string; why: string }, build: string, jsonOut: string | null): number {
+  const info = subjectOf(name).versionInfo(build);
+  const refused = skipRefusal(name, skip, info);
+  if (refused) { console.error(refused); return 2; }
+  const code = finishSkipped({ subject: name, build, version: info.version, adapterSha256: adapterHash(name) }, skip.why, jsonOut);
+  if (code === SKIPPED_EXIT) console.log(`${name}: skipped, ${skip.why}`);
+  return code;
 }
 
 /** Why a skipped subject's build may not be skipped (null when it may): the reason holds only for the version it
@@ -423,12 +444,7 @@ if (isMain(import.meta.url)) {
     // nothing runs, so no Docker; every seed must still load, and the build is only asked its version, as every
     // run's record does
     try { for (const s of seeds) loadSeed(s, SYNC_OUTPUT_DIRS); } catch (e) { console.error(errLine(e)); process.exit(2); }
-    const info = subjectOf(subjectName).versionInfo(build);
-    const refused = skipRefusal(subjectName, skip, info);
-    if (refused) { console.error(refused); process.exit(2); }
-    const code = finishSkipped({ subject: subjectName, build, version: info.version, adapterSha256: adapterHash(subjectName) }, skip.why, jsonOut);
-    if (code === SKIPPED_EXIT) console.log(`${subjectName}: skipped, ${skip.why}`);
-    process.exit(code);
+    process.exit(skipSubject(subjectName, skip, build, jsonOut));
   }
   const subj = make(build);
   const results = runAll(subj, seeds, { keep });

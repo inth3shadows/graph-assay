@@ -149,6 +149,14 @@ steps. codegraph (the default), code-review-graph and code-graph-rag for now (#2
 its whole store whenever a file changed, so there is no incremental update to compare with a fresh index. A build
 that reports another version is refused (exit 2) until it is measured.
 
+**The same on a real repository's history.** `graph-assay sync-history [--subject <tool>] <build | default> <repo ... | dev> [--steps N] [--seed S]`
+fetches each dev repository of `corpus/v1.txt` with its history (into the oracle cache), picks `N` + 1 consecutive
+commits ending at or before its pin (the same `--seed`, `--steps`, `--depth` and repository always pick the same ones), and replays them as a seed: after each commit
+the tool updates its index and the result is compared with two fresh indexes of that commit's files. Held-out
+repositories are refused. Symlinks and submodules are left out of every tree, and a commit that changes no other file
+is dropped; both are counted. A path that is not valid UTF-8, or two paths that differ only in case, refuse the
+window. Two runs at once share the fetched repositories and may fail on git's locks: run them one after another.
+
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of
 every input. The exact commands are in the Technical Reference under "Docker reproduction".
