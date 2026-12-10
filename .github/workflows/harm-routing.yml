@@ -1,0 +1,74 @@
+# Routes an issue into its harm class: when an issue's harm:* labels change it becomes a sub-issue of its class's
+# issue (AGENTS.md, "Review leftovers"), so review leftovers gather in one issue per class instead of a new
+# grab-bag per PR. No checkout and no action: the issue's labels at run time decide, through the workflow's token.
+# workflow_dispatch routes one issue by number (a backfill, or a retry after a failed run).
+
+name: harm-routing
+
+on:
+  issues:
+    types: [labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Number of the issue to route
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  route:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'harm:')
+    # On the job, not the workflow, so a run skipped by the if (a label that is not harm:*) does not take the group's
+    # one pending slot and cancel a pending routing run. GitHub's concurrency docs do not say how a skipped job is
+    # treated; a lost run is retried with workflow_dispatch.
+    concurrency:
+      group: harm-routing-${{ github.event.issue.number || inputs.issue }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Attach the issue to its class issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          # A REST dispatch can send any string as the number: stop before it reaches a path or an annotation.
+          # Digits spelled out: a [0-9] range also matches other scripts' digits in some locales.
+          case "$ISSUE" in ''|0*|*[!0123456789]*) echo "::error::the issue to route is not an issue number"; exit 1 ;; esac
+          # The class issues; AGENTS.md lists the same map (lib/manifest-test.ts keeps the two in step).
+          declare -A parent=([harm:score]=262 [harm:isolation]=263 [harm:robustness]=264 [harm:output]=265 [harm:code-health]=266)
+          gh api "repos/$REPO/issues/$ISSUE" > "$RUNNER_TEMP/issue.json"
+          if jq -e .pull_request "$RUNNER_TEMP/issue.json" > /dev/null; then echo "::notice::#$ISSUE is a pull request; only issues are routed"; exit 0; fi
+          for p in "${parent[@]}"; do
+            if [ "$p" = "$ISSUE" ]; then echo "::notice::#$ISSUE is a class issue itself"; exit 0; fi
+          done
+          # Its parent now, as a number when that parent is one of this repository's class issues.
+          url=$(jq -r '.parent_issue_url // ""' "$RUNNER_TEMP/issue.json"); at=""
+          for p in "${parent[@]}"; do
+            if [ "$url" = "https://api.github.com/repos/$REPO/issues/$p" ]; then at=$p; fi
+          done
+          # Read first, so set -e sees a jq failure (inside < <(...) it would read as no labels).
+          names=$(jq -r '.labels[].name | select(startswith("harm:"))' "$RUNNER_TEMP/issue.json")
+          harms=(); if [ -n "$names" ]; then mapfile -t harms <<< "$names"; fi
+          if [ "${#harms[@]}" -ne 1 ]; then
+            if [ -n "$at" ]; then echo "::warning::#$ISSUE has ${#harms[@]} harm:* labels and stays under class issue #$at; give it exactly one"; exit 0; fi
+            echo "::notice::#$ISSUE has ${#harms[@]} harm:* labels (${harms[*]:-none}); it is routed only with exactly one"; exit 0
+          fi
+          label=${harms[0]}; to=${parent[$label]:-}
+          if [ -z "$to" ]; then echo "::warning::$label names no class issue; add it to the map here and in AGENTS.md"; exit 0; fi
+          if [ "$at" = "$to" ]; then echo "#$ISSUE is already under #$to"; exit 0; fi
+          if [ -n "$url" ] && [ -z "$at" ]; then echo "::notice::#$ISSUE has a parent outside the class issues ($url); not moved to #$to"; exit 0; fi
+          # Under another class issue (relabelled to one other class): moved. With no or several harm:* labels it stays
+          # where it is, with the warning above.
+          move=(); if [ -n "$at" ]; then move=(-F replace_parent=true); fi
+          if ! gh api -X POST "repos/$REPO/issues/$to/sub_issues" -F "sub_issue_id=$(jq -r .id "$RUNNER_TEMP/issue.json")" "${move[@]}" > /dev/null 2> "$RUNNER_TEMP/post.err"; then
+            n=$(gh api "repos/$REPO/issues/$to" --jq '.sub_issues_summary.total // "an unknown number of"' || echo "an unknown number of")
+            echo "::error::could not attach #$ISSUE under #$to (it has $n sub-issues): $(tr '\n' ' ' < "$RUNNER_TEMP/post.err")"; exit 1
+          fi
+          echo "#$ISSUE ($label) attached under #$to${at:+, moved from #$at}"

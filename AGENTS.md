@@ -40,5 +40,12 @@ Read [README.md](README.md) for what graph-assay is and [TECHNICAL.md](TECHNICAL
   decoys out: a decoy is never linked upstream by hand; it reaches the PR it guards only through a PR-watch draft
   when the PR's head makes the guess it guards against (#216).
 - Every path comes from `lib/config.ts`; no hard-coded home paths.
+- Review leftovers (findings a review leaves open after its PR merges) go into the open issue for their harm
+  class, as items under a `From #<PR>` heading, never into a new issue per PR: `harm:score` #262, `harm:isolation`
+  #263, `harm:robustness` #264, `harm:output` #265, `harm:code-health` #266. A finding gets its own issue only when
+  it is one bug with a repro; give it its class's `harm:*` label and `.github/workflows/harm-routing.yml` makes it
+  a sub-issue of that class's issue (changing it to another class's label moves it). A run that cannot attach fails
+  with GitHub's reason and the class issue's sub-issue count; only when that reason is a full class issue (GitHub
+  caps the sub-issues of one issue), open a new issue for that class and change its number here and in the workflow. A new kind of check or subject is an `idea`: a sub-issue of #261.
 - Indexing runs in a sandbox (temp HOME, telemetry off); see [SECURITY.md](SECURITY.md) before
   running anything on an untrusted repository.
