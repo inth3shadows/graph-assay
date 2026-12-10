@@ -35,7 +35,7 @@ export type Repo = { name: string; url: string; sha: string; split: string };
 export type HistoryWindow = { name: string; repo: string; pin: string; seedDir: string; commits: string[]; dropped: string[]; leftOut: string[] };
 
 let emptyHome: string | null = null;
-/** Why git failed, in one line: its stderr's first line, else the spawn error, else the signal or status. */
+/** Why git failed, in one line: the spawn error, else its stderr's first non-blank line, else the signal or status. */
 export function gitError(args: string[], r: { status: number | null; signal?: string | null; stderr?: Buffer | null; error?: Error }): string {
   // a spawn error (ENOBUFS, ETIMEDOUT) is the cause even when git printed a warning first
   const err = r.error?.message || r.stderr?.toString().trim().split('\n')[0] || (r.signal ? `killed by ${r.signal}` : `status ${r.status}`);
