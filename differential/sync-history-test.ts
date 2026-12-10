@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { exportWindow, fetchHistory, firstParents, historyPathRefusal, pickWindow, plainFiles, type Repo } from './sync-history.ts';
+import { exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, plainFiles, type Repo } from './sync-history.ts';
 import { loadSeed, materialize, treeKey } from './sync.ts';
 import { SYNC_OUTPUT_DIRS } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -107,6 +107,90 @@ check('CLI: held-out and unknown repositories and bad counts are usage errors (e
   for (const bad of [['--steps', '0'], ['--depth', '1'], ['--steps', 'x']]) assert.equal(cli(fake, 'dev', ...bad).status, 2, bad.join(' '));
   const docker = cli(fake, 'dev'); assert.equal(docker.status, 2); assert.match(docker.stderr, /runs only under Docker isolation/);
   assert.match(cli('default').stderr, /usage: .*sync-history\.ts \[--subject code-graph-rag \| code-review-graph \| codegraph\]/);
+});
+
+// Review round 1 (.review/feat-235-sync-history.md): H1-H7, H10.
+let nrepo = 0;
+/** A repository from `commits` (each a map of path -> content, or null to delete; '' as a key with value '' makes an
+ * empty commit), fetched bare; returns the bare dir, its first-parent commits and the source dir. */
+const history = (commits: Record<string, string | null>[]) => {
+  const dir = path.join(tmp, `r${++nrepo}`); fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main');
+  for (const [i, c] of commits.entries()) {
+    for (const [rel, s] of Object.entries(c)) {
+      if (rel === '') continue;
+      if (s === null) fs.rmSync(path.join(dir, rel), { recursive: true }); else { fs.rmSync(path.join(dir, rel), { recursive: true, force: true }); write(dir, rel, s); }
+    }
+    git(dir, 'add', '-A'); git(dir, 'commit', '-q', '--allow-empty', '-m', `c${i + 1}`);
+  }
+  const head = git(dir, 'rev-parse', 'HEAD');
+  const b = fetchHistory({ name: `r${nrepo}`, url: `file://${dir}`, sha: head, split: 'dev' }, 50, path.join(tmp, `bare${nrepo}`));
+  return { bare: b, head, src: dir, commits: firstParents(b, head, 50) };
+};
+/** Export all of `h`'s commits and check that every kept step rebuilds exactly its commit: plain files, modes, bytes,
+ * and no directory the commit does not have. */
+const roundTrip = (h: ReturnType<typeof history>) => {
+  const out = path.join(tmp, `x${nrepo}`); fs.mkdirSync(out);
+  const w = exportWindow(h.bare, `r${nrepo}`, h.head, h.commits, out);
+  const seed = loadSeed(w.seedDir, SYNC_OUTPUT_DIRS);
+  const gh = path.join(tmp, `gh${nrepo}`); fs.mkdirSync(gh);
+  w.commits.forEach((c, k) => {
+    const dir = path.join(out, `m${k}`); materialize(seed, k, dir, gh);
+    const want = plainFiles(h.bare, c).files;
+    const files = new Map<string, string>(); const dirs: string[] = [];
+    const walk = (rel: string) => { for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) { const r = rel ? `${rel}/${e.name}` : e.name; if (r === '.git') continue; if (e.isDirectory()) { dirs.push(r); walk(r); } else files.set(r, (fs.statSync(path.join(dir, r)).mode & 0o111) ? '100755' : '100644'); } };
+    walk('');
+    assert.deepEqual([...files.keys()].sort(), [...want.keys()].sort(), `files at step ${k}`);
+    const wantDirs = new Set([...want.keys()].flatMap((f) => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))));
+    assert.deepEqual(dirs.sort(), [...wantDirs].sort(), `directories at step ${k}`);
+    for (const [f, e] of want) assert.deepEqual(fs.readFileSync(path.join(dir, f)), spawnSync('git', ['cat-file', 'blob', e.blob], { cwd: h.src, env }).stdout, `${f} at step ${k}`);
+  });
+  return w;
+};
+check('H1: a path that turns from file to directory, and back, replays exactly', () => {
+  roundTrip(history([{ a: 'x\n', 'k.py': '1\n' }, { a: null, 'a/b.py': 'y\n' }, { 'a/b.py': null, a: 'z\n' }]));
+  roundTrip(history([{ 'p/q/r.py': '1\n', 's.py': '2\n' }, { p: '3\n' }]));
+});
+check('H10: a directory a step empties is gone, as in the commit', () => {
+  roundTrip(history([{ 'b/c.py': '1\n', 'b/d/e.py': '2\n', 'a.py': '0\n' }, { b: null }]));
+});
+check('H2: a first commit with no plain files exports an empty s0/', () => {
+  const w = roundTrip(history([{ '': '' }, { 'a.py': '1\n' }]));
+  assert.equal(loadSeed(w.seedDir, SYNC_OUTPUT_DIRS).base.length, 0);
+});
+check('H3: a path that is not valid UTF-8 refuses the window', () => {
+  const h = (() => {
+    const dir = path.join(tmp, `r${++nrepo}`); fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main');
+    write(dir, 'a.py', '1\n'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'c1');
+    for (const [b, s] of [[0xff, 'one'], [0xfe, 'two']] as const) fs.writeFileSync(Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([b]), Buffer.from('.py')]), s);
+    git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'c2');
+    const head = git(dir, 'rev-parse', 'HEAD');
+    const b = fetchHistory({ name: 'u', url: `file://${dir}`, sha: head, split: 'dev' }, 50, path.join(tmp, `bare${nrepo}`));
+    return { b, head };
+  })();
+  const out = path.join(tmp, `x${nrepo}`); fs.mkdirSync(out);
+  assert.throws(() => exportWindow(h.b, 'u', h.head, firstParents(h.b, h.head, 50), out), /not valid UTF-8/);
+});
+check('H4: two paths equal after case folding refuse the window; a case-only rename replays', () => {
+  const h = history([{ 'a.py': '1\n' }, { Makefile: 'x\n', makefile: 'y\n' }]);
+  const out = path.join(tmp, `y${nrepo}`); fs.mkdirSync(out);
+  assert.throws(() => exportWindow(h.bare, 'c', h.head, h.commits, out), /Makefile and makefile differ only in case/);
+  roundTrip(history([{ 'Foo.py': '1\n', 'a.py': '0\n' }, { 'Foo.py': null, 'foo.py': '1\n' }]));
+});
+check('H5: a process that ran host git leaves no empty HOME behind', () => {
+  const count = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('cgqa-history-git-')).length;
+  const before = count();
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(new URL('./sync-history.ts', import.meta.url).href)}); m.hostGit(${JSON.stringify(tmp)}, ['--version']);`], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(count(), before);
+});
+check('H6: a git failure with no stderr still names its cause', () => {
+  assert.match(gitError(['cat-file'], { status: null, stderr: Buffer.alloc(0), error: Object.assign(new Error('spawnSync git ENOBUFS'), { code: 'ENOBUFS' }) }), /git cat-file failed: spawnSync git ENOBUFS/);
+  assert.match(gitError(['fetch'], { status: null, signal: 'SIGKILL', stderr: Buffer.alloc(0) }), /git fetch failed: killed by SIGKILL/);
+  assert.match(gitError(['fetch'], { status: 128, stderr: Buffer.from('fatal: no\nmore\n') }), /git fetch failed: fatal: no$/);
+});
+check('H7: the fetched pin is kept by a ref, so git does not prune its objects', () => {
+  const r = spawnSync('git', ['for-each-ref', '--format=%(refname) %(objectname)'], { cwd: bare, env, encoding: 'utf8' });
+  assert.match(r.stdout, new RegExp(`^refs/graph-assay/pin ${pin}$`, 'm'));
 });
 
 sandbox.remove(tmp);

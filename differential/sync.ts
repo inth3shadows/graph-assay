@@ -50,7 +50,7 @@ export type Seed = { dir: string; name: string; base: string[]; steps: Step[] };
 
 // A name as a case-insensitive filesystem (APFS, NTFS) or HFS+ would see it: case folded, and the
 // code points HFS+ ignores dropped (the same set git refuses in `.git`, CVE-2014-9390).
-const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
+export const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
 
 // Where the adapters (code-review-graph, code-graph-rag, codebase-memory-mcp) extract a snapshot in the tree.
 const GRAPH_ASSAY_DIR = '.graph-assay';
@@ -139,13 +139,21 @@ function deleteFile(root: string, rel: string) {
   if (!st) throw new Error(`DELETE ${rel}: no such file`);
   if (!st.isFile()) throw new Error(`DELETE ${rel}: not a plain file`);
   fs.unlinkSync(t);
+  // a directory the deletion left empty goes too, as git keeps none: a later step may put a file of that name there
+  const parts = rel.split('/').slice(0, -1);
+  for (let i = parts.length; i > 0; i--) {
+    const d = path.join(root, ...parts.slice(0, i));
+    if (fs.readdirSync(d).length) break;
+    fs.rmdirSync(d);
+  }
 }
 
-/** Apply step `k` (1-based) of `seed` to `root`: its files, then its deletions. */
+/** Apply step `k` (1-based) of `seed` to `root`: its deletions (and any directory they empty), then its files, so
+ * a step can turn a file into a directory of the same name or back. */
 export function applyStep(root: string, seed: Seed, k: number) {
   const step = seed.steps[k - 1];
-  for (const f of step.files) placeFile(root, f, path.join(seed.dir, `s${k}`, f));
   for (const f of step.deletes) deleteFile(root, f);
+  for (const f of step.files) placeFile(root, f, path.join(seed.dir, `s${k}`, f));
 }
 
 /** git for the host's own use: its own empty HOME, no system or global config, no hooks, no fsmonitor. */

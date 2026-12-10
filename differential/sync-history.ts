@@ -22,7 +22,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { CORPUS, readRepos } from './builds.ts';
 import { errLine } from './modes.ts';
-import { assertDocker, checkRel, finish, report, runSeed, skipSubject, type StepResult } from './sync.ts';
+import { assertDocker, checkRel, finish, fold, report, runSeed, skipSubject, type StepResult } from './sync.ts';
 import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS } from './sync-subjects.ts';
 import { config } from '../lib/config.ts';
 import { adapterHash } from '../lib/provenance.ts';
@@ -35,14 +35,24 @@ export type Repo = { name: string; url: string; sha: string; split: string };
 export type HistoryWindow = { name: string; repo: string; pin: string; seedDir: string; commits: string[]; dropped: string[]; leftOut: string[] };
 
 let emptyHome: string | null = null;
+/** Why git failed, in one line: its stderr's first line, else the spawn error, else the signal or status. */
+export function gitError(args: string[], r: { status: number | null; signal?: string | null; stderr?: Buffer | null; error?: Error }): string {
+  const err = r.stderr?.length ? r.stderr.toString().trim().split('\n')[0] : r.error?.message ?? (r.signal ? `killed by ${r.signal}` : `status ${r.status}`);
+  return `git ${args[0]} failed: ${err}`;
+}
+
 /** git on a fetched repository: an empty HOME, no system or global config, no hooks or fsmonitor, no prompt,
- * https and file transports only. Returns stdout as bytes; throws with git's first line of stderr. */
+ * https and file transports only. Returns stdout as bytes; throws with gitError. */
 export function hostGit(dir: string, args: string[], input?: Buffer): Buffer {
-  emptyHome ??= fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-history-git-'));
+  if (!emptyHome) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-history-git-'));
+    emptyHome = home;
+    process.once('exit', () => fs.rmSync(home, { recursive: true, force: true }));
+  }
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: emptyHome, LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
   const safe = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.file.allow=always'];
   const r = spawnSync('git', [...safe, ...args], { cwd: dir, env, input, maxBuffer: 2 ** 31 - 1 });
-  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${String(r.stderr || r.error?.message || `status ${r.status}`).trim().split('\n')[0]}`);
+  if (r.status !== 0) throw new Error(gitError(args, r));
   return r.stdout;
 }
 
@@ -53,6 +63,8 @@ export function fetchHistory(repo: Repo, depth: number, dest = path.join(HISTORY
   if (!fs.existsSync(path.join(dest, 'HEAD'))) { fs.mkdirSync(dest, { recursive: true }); hostGit(dest, ['init', '-q', '--bare']); }
   hostGit(dest, ['fetch', '-q', '--depth', String(depth), repo.url, repo.sha]);
   hostGit(dest, ['cat-file', '-e', `${repo.sha}^{commit}`]);
+  // a ref keeps the pin's history reachable, so git's automatic gc never prunes it from the cache
+  hostGit(dest, ['update-ref', 'refs/graph-assay/pin', repo.sha]);
   return dest;
 }
 
@@ -71,11 +83,16 @@ export function pickWindow(commits: string[], steps: number, seed: string, name:
 }
 
 type Entry = { mode: string; blob: string };
-/** The plain files of `commit` (modes 100644 and 100755) and the paths left out (symlinks, submodules). */
+/** The plain files of `commit` (modes 100644 and 100755) and the paths left out (symlinks, submodules). A path
+ * that is not valid UTF-8 throws: decoding it would change it, and could merge two paths into one. */
 export function plainFiles(git: string, commit: string): { files: Map<string, Entry>; leftOut: string[] } {
   const files = new Map<string, Entry>(); const leftOut: string[] = [];
-  for (const rec of hostGit(git, ['ls-tree', '-r', '-z', '--full-tree', commit]).toString('utf8').split('\0').filter(Boolean)) {
-    const tab = rec.indexOf('\t'); const [mode, type, blob] = rec.slice(0, tab).split(' '); const p = rec.slice(tab + 1);
+  const out = hostGit(git, ['ls-tree', '-r', '-z', '--full-tree', commit]);
+  for (let i = 0; i < out.length;) {
+    const end = out.indexOf(0, i); const rec = out.subarray(i, end < 0 ? out.length : end); i = end < 0 ? out.length : end + 1;
+    const tab = rec.indexOf(0x09); const [mode, type, blob] = rec.subarray(0, tab).toString('latin1').split(' ');
+    const raw = rec.subarray(tab + 1); const p = raw.toString('utf8');
+    if (!Buffer.from(p, 'utf8').equals(raw)) throw new Error(`commit ${commit.slice(0, 7)}: a path that is not valid UTF-8: ${JSON.stringify(raw.toString('latin1'))}`);
     if (type === 'blob' && (mode === '100644' || mode === '100755')) files.set(p, { mode, blob }); else leftOut.push(p);
   }
   return { files, leftOut };
@@ -123,10 +140,19 @@ export function exportWindow(git: string, repo: string, pin: string, commits: st
   const tree = (c: string) => {
     const t = plainFiles(git, c);
     for (const p of t.leftOut) leftOut.add(p);
-    for (const p of t.files.keys()) { const bad = historyPathRefusal(p, outputDirs); if (bad) throw new Error(`${name}: commit ${c.slice(0, 7)}: ${bad}`); }
+    const folded = new Map<string, string>();
+    for (const p of t.files.keys()) {
+      const bad = historyPathRefusal(p, outputDirs); if (bad) throw new Error(`${name}: commit ${c.slice(0, 7)}: ${bad}`);
+      // every path and every directory above it: two equal once folded would be one on a case-insensitive filesystem
+      for (const q of p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))) {
+        const seen = folded.get(fold(q));
+        if (seen !== undefined && seen !== q) throw new Error(`${name}: commit ${c.slice(0, 7)}: ${seen} and ${q} differ only in case (or Unicode form), which a case-insensitive filesystem cannot hold apart`);
+        folded.set(fold(q), q);
+      }
+    }
     return t.files;
   };
-  fs.mkdirSync(seedDir);
+  fs.mkdirSync(path.join(seedDir, 's0'), { recursive: true }); // s0/ even when the first commit has no plain file
   let prev = tree(commits[0]);
   write(path.join(seedDir, 's0'), [...prev]);
   const kept = [commits[0]]; const dropped: string[] = [];
