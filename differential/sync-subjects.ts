@@ -140,6 +140,8 @@ export function cgrRun(dir: string, home: string, index: CgrIndex): Run {
   const bad = sandbox.vet(out);
   if (bad) return { ok: false, status: null, output: bad, ms: 0 };
   sandbox.remove(exp);
+  // remove() reports what it could not remove instead of throwing: an export still there would be read as this run's
+  if (fs.lstatSync(exp, { throwIfNoEntry: false })) return { ok: false, status: null, output: `[graph-assay] could not remove the last export ${exp}`, ms: 0 };
   const r = index(dir, home, cgrArgs(dir));
   if (!r.ok) return r;
   if (fs.lstatSync(exp, { throwIfNoEntry: false })?.isFile()) return r;
@@ -172,7 +174,8 @@ const whyOf = (why: string[]) => (why.length > 3 ? `${why.slice(0, 3).join(', ')
 /** Work cgr's own state says it still owes: a marker named `.cgr-...pending...` in a checkout's state dir
  * (`$HOME/.cgr/state/<project>/`), left by a prune, a cleanup or an embeddings pass it did not finish. The tool
  * writes this HOME, so nothing in it is followed: `.cgr` and `state` must be plain directories, a project entry
- * that is not one is unfinished, and so is anything that cannot be read. Only names are read. */
+ * that is not one is unfinished, and so is anything that cannot be read. Only names are read. A state that names no
+ * checkout with a hash cache is not proof that nothing is owed (cgr would have moved its state), so it counts too. */
 export function cgrOwed(home: string): string[] {
   const cgrHome = path.join(home, '.cgr');
   const state = path.join(cgrHome, 'state');
@@ -180,10 +183,13 @@ export function cgrOwed(home: string): string[] {
     if (!fs.lstatSync(cgrHome, { throwIfNoEntry: false })?.isDirectory() || !fs.lstatSync(state, { throwIfNoEntry: false })?.isDirectory())
       return ['no code-graph-rag state under its home'];
     const owed: string[] = [];
-    for (const p of fs.readdirSync(state, { withFileTypes: true })) {
+    const projects = fs.readdirSync(state, { withFileTypes: true });
+    if (!projects.length) return ['no code-graph-rag checkout state under its home'];
+    for (const p of projects) {
       if (!p.isDirectory()) { owed.push(`${p.name} in its state is not a plain directory`); continue; }
-      for (const f of fs.readdirSync(path.join(state, p.name), { withFileTypes: true }))
-        if (/^\.cgr-.*pending/.test(f.name)) owed.push(`${p.name}/${f.name}`);
+      const files = fs.readdirSync(path.join(state, p.name), { withFileTypes: true });
+      if (!files.some((f) => f.name === '.cgr-hash-cache.json' && f.isFile())) owed.push(`${p.name} has no .cgr-hash-cache.json`);
+      for (const f of files) if (/^\.cgr-.*pending/.test(f.name)) owed.push(`${p.name}/${f.name}`);
     }
     return owed;
   } catch (e) {
@@ -195,10 +201,11 @@ export function cgrOwed(home: string): string[] {
  * one would hide every warning), reported no unfinished work, and its state owes none. */
 export function cgrComplete(home: string, run: Run): Completeness {
   const text = cgrText(run);
+  // the invisible log and owed work first: the cap may cut the log lines that follow
   const why = [
     ...(/^[^\n|]*\| INFO +\| /m.test(text) ? [] : ['code-graph-rag logged nothing at INFO: its log was not visible']),
-    ...(text.match(CGR_UNFINISHED) ?? []),
     ...cgrOwed(home),
+    ...(text.match(CGR_UNFINISHED) ?? []),
   ];
   return why.length ? { ok: false, why: whyOf(why) } : { ok: true };
 }

@@ -633,8 +633,10 @@ check('K1: cgr 0.7.180 stamps its log lines with a UTC offset; both forms are re
 });
 check('K2/A2: cgr state that cannot be read, or reached through a link, reads unfinished and never throws', () => {
   const clean = cgrRunOf();
-  const locked = cgrHome(); const proj = path.join(locked, '.cgr', 'state', 'w__be9c518d'); fs.chmodSync(proj, 0);
-  try { assert.match(subjects.cgrComplete(locked, clean).why ?? '', /cannot read/); } finally { fs.chmodSync(proj, 0o755); }
+  if (process.getuid?.() !== 0) { // root reads a mode-000 dir
+    const locked = cgrHome(); const proj = path.join(locked, '.cgr', 'state', 'w__be9c518d'); fs.chmodSync(proj, 0);
+    try { assert.match(subjects.cgrComplete(locked, clean).why ?? '', /cannot read/); } finally { fs.chmodSync(proj, 0o755); }
+  }
   const fileHome = fs.mkdtempSync(path.join(tmp, 'cgrh-')); fs.writeFileSync(path.join(fileHome, '.cgr'), '');
   assert.match(subjects.cgrComplete(fileHome, clean).why ?? '', /no code-graph-rag state/);
   const outside = fs.mkdtempSync(path.join(tmp, 'host-')); fs.mkdirSync(path.join(outside, 'state', 'secret-project'), { recursive: true });
@@ -669,6 +671,33 @@ check('A1: a run whose log cannot be seen is not complete (a silenced log would 
 check('A4: files cgr skipped as unreadable are unfinished work', () => {
   assert.match(subjects.cgrComplete(cgrHome(), cgrRunOf(cgrLine('INFO', 'Skipped 1 unreadable files (removed or not readable)'))).why ?? '', /unreadable/);
   assert.deepEqual(subjects.cgrComplete(cgrHome(), cgrRunOf(cgrLine('INFO', 'Skipped 2 unchanged files'))), { ok: true });
+});
+
+// PR 4 verify round (.review/feat-235-sync-cgr.md): V1-V4, W1.
+check('V2: an earlier export that cannot be removed stops the run (it would be read as this run\'s)', () => {
+  if (process.getuid?.() === 0) return; // root removes it anyway
+  const dir = fs.mkdtempSync(path.join(tmp, 'cgrw-')); const out = path.join(dir, '.graph-assay'); fs.mkdirSync(out);
+  fs.writeFileSync(path.join(out, 'export.json'), '{"stale":true}'); fs.chmodSync(out, 0o555);
+  try {
+    const r = subjects.cgrRun(dir, '/h', () => { throw new Error('ran the tool over an export it could not remove'); });
+    assert.equal(r.ok, false); assert.match(r.output, /could not remove/);
+  } finally { fs.chmodSync(out, 0o755); }
+});
+check('V4: state that names no checkout cgr indexed is not proof that nothing is owed', () => {
+  const clean = cgrRunOf();
+  const empty = fs.mkdtempSync(path.join(tmp, 'cgrh-')); fs.mkdirSync(path.join(empty, '.cgr', 'state'), { recursive: true });
+  assert.match(subjects.cgrComplete(empty, clean).why ?? '', /no code-graph-rag checkout state/);
+  const noCache = fs.mkdtempSync(path.join(tmp, 'cgrh-')); fs.mkdirSync(path.join(noCache, '.cgr', 'state', 'w__1'), { recursive: true });
+  assert.match(subjects.cgrComplete(noCache, clean).why ?? '', /w__1 has no \.cgr-hash-cache\.json/);
+  assert.deepEqual(subjects.cgrComplete(cgrHome(), clean), { ok: true });
+});
+check('W1: owed work and an invisible log are named before the log lines a cap may cut', () => {
+  const why = subjects.cgrComplete(cgrHome('.cgr-prune-pending'), cgrRunOf(...Array.from({ length: 5 }, (_, i) => cgrLine('ERROR', `e${i}`)))).why ?? '';
+  assert.match(why, /^w__be9c518d\/\.cgr-prune-pending, /);
+});
+check('V3: graph-assay help names every sync subject', () => {
+  const help = fs.readFileSync(new URL('../bin/graph-assay', import.meta.url), 'utf8');
+  for (const name of Object.keys(subjects.SYNC_SUBJECTS)) assert.match(help, new RegExp(`sync: \\[[^\\n]*--subject [^\\n]*\\b${name}\\b`), name);
 });
 
 sandbox.remove(tmp);
