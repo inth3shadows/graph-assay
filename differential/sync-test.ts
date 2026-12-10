@@ -11,6 +11,7 @@ import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
 import { codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
+import * as sync from './sync.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-sync-test-'));
 let passed = 0; let failed = 0;
@@ -34,13 +35,13 @@ function mkSeed(spec: Record<string, Record<string, string | string[]>>) {
 // The stub tool's graph of a tree: a file node per file; `def NAME` and `twin A B` (two functions on
 // one line, the same span) define nodes; `call NAME` is an edge from the file to the first node named NAME,
 // or an unresolved ref when there is none.
-function graphOf(dir: string, retarget = false) {
+function graphOf(dir: string, retarget = false, dirs = false) {
   const nodes = []; const edges = []; const unresolved = []; const calls = [];
   const walk = (rel: string) => {
     for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.name === '.git' || e.name === '.stub') continue;
-      if (e.isDirectory()) { walk(r); continue; }
+      if (e.isDirectory()) { if (dirs) nodes.push({ id: `n${nodes.length}`, kind: 'dir', name: r, file: r, start: 0, end: 0, language: 'stub' }); walk(r); continue; }
       const lines = fs.readFileSync(path.join(dir, r), 'utf8').split('\n');
       const fileId = `n${nodes.length}`;
       nodes.push({ id: fileId, kind: 'file', name: r, file: r, start: 1, end: lines.length, language: 'stub' });
@@ -63,8 +64,8 @@ function graphOf(dir: string, retarget = false) {
   return { schema: 'snapshot.v1', subject: { name: 'stub' }, capabilities: {}, files: nodes.filter((n) => n.kind === 'file').map((n) => ({ path: n.file, language: 'stub' })), nodes, edges, unresolved };
 }
 
-type StubMode = { staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
-function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number } {
+type StubMode = { dirs?: boolean; now?: () => number; staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
+function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns: number[] } {
   let updates = 0; let flaps = 0;
   const write = (dir: string, g, state: string) => {
     fs.mkdirSync(path.join(dir, '.stub'), { recursive: true });
@@ -73,18 +74,20 @@ function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number } {
   };
   const ok = (output: string): Run => ({ ok: true, status: 0, output, stdout: output, ms: 1 });
   const s = {
-    name: 'stub', outputDir: '.stub', version: null, freshCalls: 0,
+    name: 'stub', outputDir: '.stub', version: null, freshCalls: 0, workRuns: [] as number[],
     fresh(dir: string) {
       s.freshCalls++;
-      const g = graphOf(dir);
+      if (mode.now && !dir.includes('truth-')) s.workRuns.push(mode.now());
+      const g = graphOf(dir, false, mode.dirs);
       if (mode.flap) g.nodes.push({ id: 'flap', kind: 'function', name: `flap${flaps++}`, file: g.nodes[0].file, start: 1, end: 1, language: 'stub' });
       write(dir, g, mode.incompleteTruth && dir.includes('truth-') ? 'pending' : 'complete');
       return ok('indexed');
     },
     update(dir: string) {
       updates++;
+      if (mode.now) s.workRuns.push(mode.now());
       if (mode.failUpdate) return { ok: false, status: 3, output: 'boom', ms: 1 };
-      if (!mode.staleOn?.includes(updates)) write(dir, graphOf(dir, mode.retarget), mode.incompleteUpdate ? 'pending' : 'complete');
+      if (!mode.staleOn?.includes(updates)) write(dir, graphOf(dir, mode.retarget, mode.dirs), mode.incompleteUpdate ? 'pending' : 'complete');
       if (mode.plantLink) { sandbox.remove(path.join(dir, 'pkg')); fs.symlinkSync(mode.plantLink, path.join(dir, 'pkg')); }
       return ok(mode.noSignal ? 'done' : 'Synced 1 changed files');
     },
@@ -231,6 +234,86 @@ check('codegraph: completeness from status --json, incremental from the sync lin
   assert.match((codegraphComplete({ ok: false, status: 1, output: 'unknown command', ms: 1 }) as any).why, /status failed \(1\): unknown command/);
   assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 1 changed files ●  Modified: 1', ms: 1 }), true);
   assert.equal(codegraphIncremental({ ok: true, status: 0, output: 'Indexed 4 files', ms: 1 }), false);
+});
+
+// Review round 1 (.review/feat-235-sync-runner.md): one check per finding.
+check('F1: "Synced 0 changed files" is no sign the update took the step in', () => {
+  assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 0 changed files ●', ms: 1 }), false);
+  assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 2 changed files ●', ms: 1 }), true);
+});
+check('F2: trees that differ only in empty directories are separate fresh indexes', () => {
+  const s = stub({ dirs: true });
+  const seed = mkSeed({ s0: { 'a.txt': 'def foo\n' }, s1: { 'new/f.txt': 'x\n' }, s2: { DELETE: ['new/f.txt'] }, s3: { 'z/g.txt': 'y\n' }, s4: { DELETE: ['z/g.txt'] } });
+  assert.deepEqual(verdicts(run(s, seed)), ['SAME', 'SAME', 'SAME', 'SAME']);
+  assert.equal(s.freshCalls, 9, 'the work tree once, then two fresh indexes for each of four distinct trees');
+});
+check('F3: a seed entry that is not s0/ or a step dir is refused', () => {
+  for (const extra of ['s01', 'S2', 's2_x']) {
+    const seed = mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y' }, [extra]: { 'a.txt': 'z' } });
+    assert.throws(() => loadSeed(seed, '.stub'), new RegExp(`unexpected entry ${extra}`), extra);
+  }
+  const fileStep = mkSeed({ s0: { 'a.txt': 'x' }, s1: { 'a.txt': 'y' } }); fs.writeFileSync(path.join(fileStep, 's2'), 'not a dir');
+  assert.throws(() => loadSeed(fileStep, '.stub'), /unexpected entry s2/);
+});
+check('F4: a step dir that is a link is refused', () => {
+  const outside = fs.mkdtempSync(path.join(tmp, 'outside-')); fs.writeFileSync(path.join(outside, 'x.txt'), 'secret');
+  const seed = mkSeed({ s0: { 'a.txt': 'x' } }); fs.symlinkSync(outside, path.join(seed, 's1'));
+  assert.throws(() => loadSeed(seed, '.stub'), /unexpected entry s1/);
+});
+check('F5: a DELETE line is taken as written (CRLF allowed), and refused when spaces surround it', () => {
+  assert.throws(() => loadSeed(mkSeed({ s0: { 'a.txt': 'x', 'b.txt': 'y' }, s1: { DELETE: [' b.txt '] } }), '.stub'), /DELETE: spaces around " b\.txt "/);
+  const crlf = mkSeed({ s0: { 'a.txt': 'def foo\n', 'b.txt': 'call foo\n' }, s1: { DELETE: ['a.txt\r', ''] } });
+  assert.deepEqual(loadSeed(crlf, '.stub').steps[0].deletes, ['a.txt']);
+});
+check('F6: .git and the output dir are matched without regard to case or ignorable characters', () => {
+  assert.match(checkRel('.GIT/config', '.stub') ?? '', /inside \.git/);
+  assert.match(checkRel('sub/.Git/HEAD', '.stub') ?? '', /inside \.git/);
+  assert.match(checkRel('.g‌it/config', '.stub') ?? '', /inside \.git/);
+  assert.match(checkRel('.STUB/graph.json', '.stub') ?? '', /output dir/);
+});
+check('F7: one bad seed is reported as FAILED and the other seeds still run', () => {
+  const good = twoStep(); const bad = mkSeed({ s0: { 'a.txt': 'x' } });
+  const r = sync.runAll(stub(), [good, bad], { backend: () => 'docker', ...clock() });
+  assert.deepEqual(r.map((x) => x.steps.map((s) => s.verdict)), [['SAME', 'SAME'], ['FAILED']]);
+  assert.match(r[1].steps[0].error, /no steps/);
+  assert.equal(sync.exitCode(r), 2);
+  const kept = runSeed(stub({ failUpdate: true }), twoStep(), { backend: () => 'docker', ...clock(), keep: true });
+  assert.ok(kept.kept && fs.existsSync(kept.kept), 'a kept run says where'); sandbox.remove(kept.kept);
+  const failedFirst = { ...stub(), fresh: () => ({ ok: false, status: 9, output: 'no', ms: 1 }) };
+  const k2 = runSeed(failedFirst, twoStep(), { backend: () => 'docker', ...clock(), keep: true });
+  assert.ok(k2.kept && fs.existsSync(k2.kept), 'kept is reported when the first index fails too'); sandbox.remove(k2.kept);
+  const throwsFirst = { ...stub(), complete: () => { throw new Error('status exploded'); } };
+  const r3 = runSeed(throwsFirst, twoStep(), { backend: () => 'docker', ...clock() });
+  assert.deepEqual(verdicts(r3), ['FAILED', 'FAILED']); assert.match(r3.steps[0].error, /status exploded/);
+});
+check('F8: a fresh index that failed is not run again for the same tree', () => {
+  const s = stub({ incompleteTruth: true });
+  const seed = mkSeed({ s0: { 'a.txt': 'def foo\n', 'b.txt': 'call foo\n' }, s1: { 'b.txt': 'call foo\n\n' }, s2: { 'b.txt': 'call foo\n\n' } });
+  assert.deepEqual(verdicts(run(s, seed)), ['FAILED', 'FAILED']);
+  assert.equal(s.freshCalls, 2, 'the work tree once, then one fresh index that did not finish, reused for step 2');
+});
+check('F9: an incomplete update is recorded even when the step cannot be judged', () => {
+  const r = run(stub({ flap: true, incompleteUpdate: true }), twoStep());
+  assert.equal(r.steps[0].verdict, 'NONDETERMINISTIC');
+  assert.equal(r.steps[0].why, 'stub pending');
+});
+check('F10: `seeds` takes seed dirs only, and no steps at all is not a pass', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'seeds-'));
+  fs.mkdirSync(path.join(root, 'one')); fs.writeFileSync(path.join(root, 'README.md'), 'about the seeds');
+  assert.deepEqual(sync.expandSeeds(['seeds'], root), [path.join(root, 'one')]);
+  assert.throws(() => sync.expandSeeds(['seeds'], fs.mkdtempSync(path.join(tmp, 'empty-'))), /no seeds/);
+  assert.equal(sync.exitCode([]), 2);
+  assert.equal(sync.exitCode([{ steps: [] }]), 2);
+});
+check('F11: an empty s0/ is a valid start', () => {
+  const seed = mkSeed({ s1: { 'a.txt': 'def foo\n' } }); fs.mkdirSync(path.join(seed, 's0'));
+  assert.deepEqual(verdicts(run(stub(), seed)), ['SAME']);
+});
+check('C1: every update runs past the whole second after the previous run on the work tree', () => {
+  const c = clock(); const s = stub({ now: c.now });
+  runSeed(s, mkSeed({ s0: { 'a.txt': 'def foo\n' }, s1: { 'a.txt': 'def bar\n' }, s2: { 'a.txt': 'def baz\n' }, s3: { 'a.txt': 'def qux\n' } }), { backend: () => 'docker', ...c });
+  assert.equal(s.workRuns.length, 4);
+  for (let i = 1; i < s.workRuns.length; i++) assert.ok(s.workRuns[i] >= (Math.floor(s.workRuns[i - 1] / 1000) + 1) * 1000, `run ${i} at ${s.workRuns[i]} after ${s.workRuns[i - 1]}`);
 });
 
 sandbox.remove(tmp);

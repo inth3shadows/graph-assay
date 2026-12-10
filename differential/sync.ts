@@ -45,13 +45,17 @@ const UNEVALUATED = new Set(['FAILED', 'INCONCLUSIVE']);
 type Step = { files: string[]; deletes: string[] };
 export type Seed = { dir: string; name: string; base: string[]; steps: Step[] };
 
+// A name as a case-insensitive filesystem (APFS, NTFS) or HFS+ would see it: case folded, and the
+// code points HFS+ ignores dropped (the same set git refuses in `.git`, CVE-2014-9390).
+const fold = (s: string) => s.normalize('NFC').replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
+
 /** Null when `rel` is a plain relative path an edit may touch; else why not. */
 export function checkRel(rel: string, outputDir: string): string | null {
   if (!rel || path.isAbsolute(rel) || /[\\\0]/.test(rel)) return `not a plain relative path: ${JSON.stringify(rel)}`;
   const parts = rel.split('/');
   if (parts.some((p) => p === '' || p === '.' || p === '..')) return `not a plain relative path: ${JSON.stringify(rel)}`;
-  if (parts.includes('.git')) return `inside .git: ${rel}`;
-  if (parts[0] === outputDir) return `inside the tool's output dir ${outputDir}: ${rel}`;
+  if (parts.some((p) => fold(p) === '.git')) return `inside .git: ${rel}`;
+  if (fold(parts[0]) === fold(outputDir)) return `inside the tool's output dir ${outputDir}: ${rel}`;
   return null;
 }
 
@@ -74,9 +78,12 @@ function filesUnder(root: string): string[] {
 export function loadSeed(dir: string, outputDir: string): Seed {
   dir = path.resolve(dir);
   const name = path.basename(dir);
-  const st = fs.lstatSync(path.join(dir, 's0'), { throwIfNoEntry: false });
-  if (!st?.isDirectory()) throw new Error(`${name}: no s0/ directory`);
-  const stepNames = fs.readdirSync(dir).filter((d) => /^s[1-9]\d*$/.test(d)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  // Only s0/ and s1/, s2/, ... and each a real directory (a link is not followed): a mistyped step
+  // must not be skipped silently, which would test less than the seed says.
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const e of entries) if (!(e.isDirectory() && /^s(0|[1-9]\d*)$/.test(e.name))) throw new Error(`${name}: unexpected entry ${e.name} (a seed holds only s0/ and s1/, s2/, ... directories)`);
+  if (!entries.some((e) => e.name === 's0')) throw new Error(`${name}: no s0/ directory`);
+  const stepNames = entries.map((e) => e.name).filter((d) => d !== 's0').sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   if (!stepNames.length) throw new Error(`${name}: no steps (s1/, s2/, ...)`);
   stepNames.forEach((d, i) => { if (d !== `s${i + 1}`) throw new Error(`${name}: steps must run s1..s${stepNames.length} with no gap (found ${d})`); });
   const check = (rels: string[], where: string) => {
@@ -87,8 +94,11 @@ export function loadSeed(dir: string, outputDir: string): Seed {
   const steps = stepNames.map((d) => {
     const all = filesUnder(path.join(dir, d));
     const files = all.filter((f) => f !== 'DELETE');
+    // One path per line, as written: only a CRLF's \r is dropped. Spaces around a path are refused
+    // rather than trimmed, since trimming would delete a different file.
     const deletes = all.includes('DELETE')
-      ? fs.readFileSync(path.join(dir, d, 'DELETE'), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean) : [];
+      ? fs.readFileSync(path.join(dir, d, 'DELETE'), 'utf8').split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '') : [];
+    for (const l of deletes) if (l !== l.trim()) throw new Error(`${name}/${d}/DELETE: spaces around ${JSON.stringify(l)}`);
     check(files, d); check(deletes, `${d}/DELETE`);
     return { files, deletes };
   });
@@ -138,7 +148,7 @@ function git(dir: string, gitHome: string, args: string[]) {
     GIT_COMMITTER_NAME: 'graph-assay', GIT_COMMITTER_EMAIL: 'sync@graph-assay.invalid', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
   };
   const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { cwd: dir, env, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.error?.message || '').trim().split('\n')[0]}`);
+  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout || r.error?.message || `status ${r.status}`).trim().split('\n')[0]}`);
 }
 
 /** The tree after step `k` (0 = s0), built from the seed alone in `dst`: s0 committed, steps on top uncommitted. */
@@ -147,19 +157,25 @@ export function materialize(seed: Seed, k: number, dst: string, gitHome: string)
   for (const f of seed.base) placeFile(dst, f, path.join(seed.dir, 's0', f));
   git(dst, gitHome, ['init', '-q', '-b', 'main']);
   git(dst, gitHome, ['add', '-A']);
-  git(dst, gitHome, ['commit', '-q', '-m', 's0']);
+  git(dst, gitHome, ['commit', '-q', '--allow-empty', '-m', 's0']);
   for (let i = 1; i <= k; i++) applyStep(dst, seed, i);
 }
 
-/** Content hash of the tree after step `k`, from the seed's files: what a fresh index is keyed by. */
-function treeHash(seed: Seed, k: number): string {
-  const files = new Map(seed.base.map((f) => [f, path.join(seed.dir, 's0', f)]));
-  for (let i = 1; i <= k; i++) {
-    for (const f of seed.steps[i - 1].files) files.set(f, path.join(seed.dir, `s${i}`, f));
-    for (const f of seed.steps[i - 1].deletes) files.delete(f);
-  }
+/** Hash of a built tree (not its .git): every directory, empty ones included, and every file with its
+ * mode and content. Fresh indexes are keyed by it, so two trees share one only when a tool could not tell
+ * them apart from the files. */
+export function treeKey(root: string): string {
   const h = createHash('sha256');
-  for (const [f, src] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) h.update(`${f}\0${createHash('sha256').update(fs.readFileSync(src)).digest('hex')}\0`);
+  const walk = (rel: string) => {
+    for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (!rel && e.name === '.git') continue;
+      const st = fs.lstatSync(path.join(root, r));
+      if (e.isDirectory()) { h.update(`d\0${r}\0${st.mode & 0o7777}\0`); walk(r); }
+      else h.update(`f\0${r}\0${st.mode & 0o7777}\0${createHash('sha256').update(fs.readFileSync(path.join(root, r))).digest('hex')}\0`);
+    }
+  };
+  walk('');
   return h.digest('hex');
 }
 
@@ -193,20 +209,23 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
   const truths = new Map<string, Truth>();
   let n = 0;
   // Two fresh indexes of the tree after step k, each in its own copy with its own HOME.
+  // Keyed by the tree as built; a result that failed is kept too, so a tree is never indexed fresh twice.
   const truth = (k: number): Truth => {
-    const key = treeHash(seed, k);
-    if (truths.has(key)) return truths.get(key);
+    const id = ++n;
+    let key: string | null = null;
     const canon = [];
+    const fail = (error: string): Truth => { const t = { error }; if (key) truths.set(key, t); return t; };
     for (const side of ['a', 'b']) {
-      const dir = path.join(tmp, `truth-${++n}-${side}`); const home = `${dir}-home`;
-      fs.mkdirSync(home);
+      const dir = path.join(tmp, `truth-${id}-${side}`); const home = `${dir}-home`;
       try {
         materialize(seed, k, dir, gitHome);
+        if (side === 'a') { key = treeKey(dir); if (truths.has(key)) return truths.get(key); }
+        fs.mkdirSync(home);
         const r = subj.fresh(dir, home);
-        if (!r.ok) return { error: `fresh index ${side} of step ${k} failed (${r.status}): ${lastLine(r.output)}` };
+        if (!r.ok) return fail(`fresh index ${side} of step ${k} failed (${r.status}): ${lastLine(r.output)}`);
         const snap = subj.snapshot(dir);
         const c = subj.complete(dir, home);
-        if (!c.ok) return { error: `fresh index ${side} of step ${k} did not finish: ${c.why}` };
+        if (!c.ok) return fail(`fresh index ${side} of step ${k} did not finish: ${c.why}`);
         canon.push(canonical(snap, { names: true }));
       } finally { if (!keep) { sandbox.remove(dir); sandbox.remove(home); } }
     }
@@ -215,15 +234,18 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
     truths.set(key, t);
     return t;
   };
+  const done = () => ({ seed: seed.name, steps, ...(keep ? { kept: tmp } : {}) });
   try {
     const work = path.join(tmp, 'work'); const home = path.join(tmp, 'home');
-    fs.mkdirSync(home);
-    materialize(seed, 0, work, gitHome);
-    const r0 = subj.fresh(work, home);
-    if (!r0.ok) { failAll(1, `first index failed (${r0.status}): ${lastLine(r0.output)}`); return { seed: seed.name, steps }; }
-    const c0 = subj.complete(work, home);
-    if (!c0.ok) { failAll(1, `first index did not finish: ${c0.why}`); return { seed: seed.name, steps }; }
-    let last = now();
+    let last: number;
+    try {
+      fs.mkdirSync(home);
+      materialize(seed, 0, work, gitHome);
+      const r0 = subj.fresh(work, home);
+      if (!r0.ok) { failAll(1, `first index failed (${r0.status}): ${lastLine(r0.output)}`); return done(); }
+      const c0 = subj.complete(work, home);
+      if (!c0.ok) { failAll(1, `first index did not finish: ${c0.why}`); return done(); }
+    } catch (e) { failAll(1, `first index: ${errLine(e)}`); return done(); } finally { last = now(); }
     for (let k = 1; k <= seed.steps.length; k++) {
       waitPastSecond(last, now, sleep);
       try { applyStep(work, seed, k); } catch (e) { failAll(k, `step ${k} not applied: ${errLine(e)}`); break; }
@@ -235,18 +257,19 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         row.incremental = subj.incremental(r);
         const snap = subj.snapshot(work);
         const c = subj.complete(work, home);
+        if (!c.ok) row.why = c.why;
         last = now();
         const t = truth(k);
         if ('error' in t) { row.error = t.error; continue; }
         if ('diff' in t) { row.verdict = 'NONDETERMINISTIC'; row.diff = t.diff; continue; }
         const diff = diffCanonical(t.canon, canonical(snap, { names: true }));
         const differs = Object.keys(diff).length > 0;
-        if (!c.ok) { row.verdict = 'INCOMPLETE'; row.why = c.why; if (differs) row.diff = diff; }
+        if (!c.ok) { row.verdict = 'INCOMPLETE'; if (differs) row.diff = diff; }
         else if (differs) { row.verdict = 'DRIFT'; row.diff = diff; }
         else row.verdict = row.incremental ? 'SAME' : 'INCONCLUSIVE';
       } catch (e) { row.verdict = 'FAILED'; row.error = errLine(e); } finally { last = Math.max(last, now()); steps.push(row); }
     }
-    return { seed: seed.name, steps, ...(keep ? { kept: tmp } : {}) };
+    return done();
   } finally {
     if (!keep) sandbox.remove(tmp);
   }
@@ -274,8 +297,23 @@ export function report(results: { seed: string; steps: StepResult[] }[], show = 
 
 export function exitCode(results: { steps: StepResult[] }[]): number {
   const all = results.flatMap((r) => r.steps);
-  if (all.some((s) => UNEVALUATED.has(s.verdict))) return 2;
+  if (!all.length || all.some((s) => UNEVALUATED.has(s.verdict))) return 2;
   return all.some((s) => FINDINGS.has(s.verdict)) ? 1 : 0;
+}
+
+/** Every seed in turn; a seed that cannot be loaded or run is one FAILED row (step 0), and the rest still run. */
+export function runAll(subj: SyncSubject, seeds: string[], opts: RunOptions = {}) {
+  return seeds.map((s) => {
+    try { return runSeed(subj, s, opts); } catch (e) { return { seed: path.basename(s), steps: [{ step: 0, verdict: 'FAILED' as const, error: errLine(e) }] }; }
+  });
+}
+
+/** Seed arguments: `seeds` is every directory under `dir` (other files there are not seeds); none is an error. */
+export function expandSeeds(args: string[], dir = SEEDS_DIR): string[] {
+  const out = args.flatMap((s) => (s === 'seeds'
+    ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name)).sort() : [s]));
+  if (!out.length) throw new Error(`no seeds in ${dir}`);
+  return out;
 }
 
 if (isMain(import.meta.url)) {
@@ -294,14 +332,11 @@ if (isMain(import.meta.url)) {
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
   const build = buildFor(subjectOf('codegraph'), buildArg);
   if (!fs.existsSync(build)) { console.error(`no codegraph build at ${build}`); process.exit(2); }
-  const seeds = seedArgs.flatMap((s) => (s === 'seeds' ? fs.readdirSync(SEEDS_DIR).sort().map((d) => path.join(SEEDS_DIR, d)) : [s]));
-  try { assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
+  let seeds: string[];
+  try { seeds = expandSeeds(seedArgs); assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
   const subj = codegraphSubject(build);
-  const results = [];
-  for (const s of seeds) {
-    try { results.push(runSeed(subj, s, { keep })); } catch (e) { console.error(`${path.basename(s)}: ${errLine(e)}`); process.exit(2); }
-    const kept = results.at(-1).kept; if (kept) console.error(`${path.basename(s)}: kept ${kept}`);
-  }
+  const results = runAll(subj, seeds, { keep });
+  for (const r of results) if ('kept' in r && r.kept) console.error(`${r.seed}: kept ${r.kept}`);
   console.log(report(results, show));
   if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ subject: subj.name, build, version: subj.version, adapterSha256: adapterHash(subj.name), results }, null, 1));
   process.exit(exitCode(results));

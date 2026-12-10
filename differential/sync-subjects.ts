@@ -40,8 +40,8 @@ export function codegraphComplete(r: Run): Completeness {
   return why.length ? { ok: false, why: why.join(', ') } : { ok: true };
 }
 
-/** `codegraph sync` reports the files it took in: "Synced 1 changed files". */
-export const codegraphIncremental = (r: Run) => /\bSynced \d+ changed files?\b/.test(r.output);
+/** `codegraph sync` reports the files it took in: "Synced 1 changed files". "Synced 0" took in nothing. */
+export const codegraphIncremental = (r: Run) => Number(/\bSynced (\d+) changed files?\b/.exec(r.output)?.[1] ?? 0) >= 1;
 
 export function codegraphSubject(build: string): SyncSubject {
   return {
