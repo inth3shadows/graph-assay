@@ -31,26 +31,37 @@ export function codegraphComplete(r: Run): Completeness {
   let s;
   try { s = JSON.parse((r.stdout ?? '').trim()); } catch { return { ok: false, why: 'status --json printed no JSON' }; }
   const ix = s?.index ?? {}; const pc = s?.pendingChanges ?? {};
+  // The same conditions as codegraph's own `status --strict`, read from the JSON (#235).
+  const ul = s?.unparsedLanguages;
   const why = [
     ix.state !== 'complete' && `index.state ${ix.state ?? 'missing'}`,
     ix.pendingRefs !== 0 && `pendingRefs ${ix.pendingRefs ?? 'missing'}`,
     s?.rebuildInProgress !== false && `rebuildInProgress ${s?.rebuildInProgress ?? 'missing'}`,
     !(pc.added === 0 && pc.modified === 0 && pc.removed === 0) && `pendingChanges ${JSON.stringify(s?.pendingChanges ?? null)}`,
+    ix.filesNeedingReindex !== 0 && `filesNeedingReindex ${ix.filesNeedingReindex ?? 'missing'}`,
+    !(Array.isArray(ul) && ul.length === 0) && `unparsedLanguages ${ul === undefined ? 'missing' : JSON.stringify(ul)}`,
   ].filter(Boolean);
   return why.length ? { ok: false, why: why.join(', ') } : { ok: true };
 }
 
-/** `codegraph sync` reports the files it took in: "Synced 1 changed files". "Synced 0" took in nothing. */
-export const codegraphIncremental = (r: Run) => Number(/\bSynced (\d+) changed files?\b/.exec(r.output)?.[1] ?? 0) >= 1;
+/** `codegraph sync` reports the files it took in: "Synced 1 changed files" ("1,234" past a thousand).
+ * "Synced 0" took in nothing. Colour codes are dropped first. */
+export const codegraphIncremental = (r: Run) => {
+  const m = /\bSynced ([\d,]+) changed files?\b/.exec(r.output.replace(/\x1b\[[0-9;]*m/g, ''));
+  return Number((m?.[1] ?? '0').replace(/,/g, '')) >= 1;
+};
+
+/** codegraph prints counts with toLocaleString(): the C locale keeps them ASCII digits whatever the host's LANG. */
+export const CODEGRAPH_ENV = { LANG: 'C', LC_ALL: 'C' };
 
 export function codegraphSubject(build: string): SyncSubject {
   return {
     name: codegraph.name,
     outputDir: '.codegraph',
-    fresh: (dir, home) => codegraph.index(dir, build, { home }),
-    update: (dir, home) => codegraph.index(dir, build, { home, args: ['sync'] }),
+    fresh: (dir, home) => codegraph.index(dir, build, { home, env: CODEGRAPH_ENV }),
+    update: (dir, home) => codegraph.index(dir, build, { home, args: ['sync'], env: CODEGRAPH_ENV }),
     snapshot: (dir) => codegraph.snapshot(dir, { build }),
-    complete: (dir, home) => codegraphComplete(codegraph.index(dir, build, { home, args: ['status', '--json'] })),
+    complete: (dir, home) => codegraphComplete(codegraph.index(dir, build, { home, args: ['status', '--json'], env: CODEGRAPH_ENV })),
     incremental: codegraphIncremental,
     version: codegraph.version(build),
   };

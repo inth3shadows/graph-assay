@@ -217,17 +217,19 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
     const fail = (error: string): Truth => { const t = { error }; if (key) truths.set(key, t); return t; };
     for (const side of ['a', 'b']) {
       const dir = path.join(tmp, `truth-${id}-${side}`); const home = `${dir}-home`;
+      // A failure is cached whether it was returned or thrown, and names no step: a later step with the
+      // same tree reuses it. Before the key exists (side a's tree not yet built) nothing is cached.
       try {
         materialize(seed, k, dir, gitHome);
         if (side === 'a') { key = treeKey(dir); if (truths.has(key)) return truths.get(key); }
         fs.mkdirSync(home);
         const r = subj.fresh(dir, home);
-        if (!r.ok) return fail(`fresh index ${side} of step ${k} failed (${r.status}): ${lastLine(r.output)}`);
+        if (!r.ok) return fail(`fresh index ${side} failed (${r.status}): ${lastLine(r.output)}`);
         const snap = subj.snapshot(dir);
         const c = subj.complete(dir, home);
-        if (!c.ok) return fail(`fresh index ${side} of step ${k} did not finish: ${c.why}`);
+        if (!c.ok) return fail(`fresh index ${side} did not finish: ${c.why}`);
         canon.push(canonical(snap, { names: true }));
-      } finally { if (!keep) { sandbox.remove(dir); sandbox.remove(home); } }
+      } catch (e) { return fail(`fresh index ${side}: ${errLine(e)}`); } finally { if (!keep) { sandbox.remove(dir); sandbox.remove(home); } }
     }
     const diff = diffCanonical(canon[0], canon[1]);
     const t: Truth = Object.keys(diff).length ? { diff } : { canon: canon[0] };
@@ -313,7 +315,16 @@ export function expandSeeds(args: string[], dir = SEEDS_DIR): string[] {
   const out = args.flatMap((s) => (s === 'seeds'
     ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name)).sort() : [s]));
   if (!out.length) throw new Error(`no seeds in ${dir}`);
-  return out;
+  return [...new Set(out.map((s) => path.resolve(s)))];
+}
+
+/** Write the --json file, if asked for, and give the exit code. A file that cannot be written is exit 2,
+ * never 1, which would read as findings. */
+export function finish(results: { steps: StepResult[] }[], jsonOut: string | null, meta: object, log: (m: string) => void = console.error): number {
+  if (jsonOut) {
+    try { fs.writeFileSync(jsonOut, JSON.stringify({ ...meta, results }, null, 1)); } catch (e) { log(`--json ${jsonOut}: ${errLine(e)}`); return 2; }
+  }
+  return exitCode(results);
 }
 
 if (isMain(import.meta.url)) {
@@ -338,6 +349,5 @@ if (isMain(import.meta.url)) {
   const results = runAll(subj, seeds, { keep });
   for (const r of results) if ('kept' in r && r.kept) console.error(`${r.seed}: kept ${r.kept}`);
   console.log(report(results, show));
-  if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ subject: subj.name, build, version: subj.version, adapterSha256: adapterHash(subj.name), results }, null, 1));
-  process.exit(exitCode(results));
+  process.exit(finish(results, jsonOut, { subject: subj.name, build, version: subj.version, adapterSha256: adapterHash(subj.name) }));
 }

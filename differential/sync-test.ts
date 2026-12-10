@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, waitPastSecond, type StepResult } from './sync.ts';
-import { codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
+import { CODEGRAPH_ENV, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import * as sync from './sync.ts';
 
@@ -64,7 +64,7 @@ function graphOf(dir: string, retarget = false, dirs = false) {
   return { schema: 'snapshot.v1', subject: { name: 'stub' }, capabilities: {}, files: nodes.filter((n) => n.kind === 'file').map((n) => ({ path: n.file, language: 'stub' })), nodes, edges, unresolved };
 }
 
-type StubMode = { dirs?: boolean; now?: () => number; staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
+type StubMode = { throwTruthSnapshot?: boolean; dirs?: boolean; now?: () => number; staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
 function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns: number[] } {
   let updates = 0; let flaps = 0;
   const write = (dir: string, g, state: string) => {
@@ -91,7 +91,10 @@ function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns
       if (mode.plantLink) { sandbox.remove(path.join(dir, 'pkg')); fs.symlinkSync(mode.plantLink, path.join(dir, 'pkg')); }
       return ok(mode.noSignal ? 'done' : 'Synced 1 changed files');
     },
-    snapshot: (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, '.stub', 'graph.json'), 'utf8')),
+    snapshot: (dir: string) => {
+      if (mode.throwTruthSnapshot && dir.includes('truth-')) throw new Error('snapshot exploded');
+      return JSON.parse(fs.readFileSync(path.join(dir, '.stub', 'graph.json'), 'utf8'));
+    },
     complete: (dir: string) => (fs.readFileSync(path.join(dir, '.stub', 'state'), 'utf8') === 'complete' ? { ok: true } : { ok: false, why: 'stub pending' }),
     incremental: (r: Run) => r.output.includes('Synced'),
   };
@@ -225,7 +228,7 @@ check('report and exit code: findings exit 1, an unevaluated step exits 2', () =
 });
 check('codegraph: completeness from status --json, incremental from the sync line', () => {
   const st = (o) => ({ ok: true, status: 0, output: '', stdout: JSON.stringify(o), ms: 1 });
-  const good = { index: { state: 'complete', pendingRefs: 0 }, rebuildInProgress: false, pendingChanges: { added: 0, modified: 0, removed: 0 } };
+  const good = { index: { state: 'complete', pendingRefs: 0, filesNeedingReindex: 0 }, unparsedLanguages: [], rebuildInProgress: false, pendingChanges: { added: 0, modified: 0, removed: 0 } };
   assert.deepEqual(codegraphComplete(st(good)), { ok: true });
   assert.match((codegraphComplete(st({ ...good, index: { state: 'indexing', pendingRefs: 3 } })) as any).why, /index\.state indexing, pendingRefs 3/);
   assert.match((codegraphComplete(st({ ...good, pendingChanges: { added: 0, modified: 1, removed: 0 } })) as any).why, /pendingChanges/);
@@ -314,6 +317,44 @@ check('C1: every update runs past the whole second after the previous run on the
   runSeed(s, mkSeed({ s0: { 'a.txt': 'def foo\n' }, s1: { 'a.txt': 'def bar\n' }, s2: { 'a.txt': 'def baz\n' }, s3: { 'a.txt': 'def qux\n' } }), { backend: () => 'docker', ...c });
   assert.equal(s.workRuns.length, 4);
   for (let i = 1; i < s.workRuns.length; i++) assert.ok(s.workRuns[i] >= (Math.floor(s.workRuns[i - 1] / 1000) + 1) * 1000, `run ${i} at ${s.workRuns[i]} after ${s.workRuns[i - 1]}`);
+});
+
+// Review round 2 (verify): F12-F17.
+check('F12: a fresh index that threw is cached too, and a reused failure does not name another step', () => {
+  const s = stub({ throwTruthSnapshot: true });
+  const seed = mkSeed({ s0: { 'a.txt': 'def foo\n' }, s1: { 'b.txt': 'x\n' }, s2: { 'b.txt': 'y\n' }, s3: { 'b.txt': 'x\n' } });
+  const r = run(s, seed);
+  assert.deepEqual(verdicts(r), ['FAILED', 'FAILED', 'FAILED']);
+  assert.equal(s.freshCalls, 3, 'the work tree once, one fresh index each for the trees of steps 1 and 2, none for step 3');
+  assert.match(r.steps[2].error, /snapshot exploded/);
+  assert.doesNotMatch(r.steps[2].error, /step 1/);
+});
+check('F13: a seed named twice runs once', () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'seeds-'));
+  fs.mkdirSync(path.join(root, 'one'));
+  assert.deepEqual(sync.expandSeeds(['seeds', path.join(root, 'one'), 'seeds'], root), [path.join(root, 'one')]);
+});
+check('F14: the sync count is read with thousands separators and through colour codes', () => {
+  assert.equal(codegraphIncremental({ ok: true, status: 0, output: '◆  Synced 1,234 changed files ●', ms: 1 }), true);
+  assert.equal(codegraphIncremental({ ok: true, status: 0, output: '\x1b[32m◆\x1b[0m  Synced \x1b[1m2\x1b[0m changed files', ms: 1 }), true);
+  assert.equal(codegraphIncremental({ ok: true, status: 0, output: 'Synced 0 changed files', ms: 1 }), false);
+});
+check('F15: an index with files stored without symbols, or a language that yielded none, is not finished', () => {
+  const st = (o) => ({ ok: true, status: 0, output: '', stdout: JSON.stringify(o), ms: 1 });
+  const good = { index: { state: 'complete', pendingRefs: 0, filesNeedingReindex: 0 }, unparsedLanguages: [], rebuildInProgress: false, pendingChanges: { added: 0, modified: 0, removed: 0 } };
+  assert.match((codegraphComplete(st({ ...good, index: { ...good.index, filesNeedingReindex: 1 } })) as any).why, /filesNeedingReindex 1/);
+  assert.match((codegraphComplete(st({ ...good, unparsedLanguages: ['python'] })) as any).why, /unparsedLanguages \["python"\]/);
+  assert.match((codegraphComplete(st({ ...good, index: { state: 'complete', pendingRefs: 0 }, unparsedLanguages: undefined })) as any).why, /filesNeedingReindex missing, unparsedLanguages missing/);
+});
+check('F16: codegraph runs in the C locale, so its counts are ASCII digits', () => {
+  assert.deepEqual(CODEGRAPH_ENV, { LANG: 'C', LC_ALL: 'C' });
+});
+check('F17: a --json file that cannot be written exits 2, not 1', () => {
+  const r = [{ seed: 'x', steps: [{ step: 1, verdict: 'SAME' as const }] }];
+  assert.equal(sync.finish(r, path.join(tmp, 'no', 'such', 'dir', 'r.json'), {}, () => {}), 2);
+  const ok = path.join(tmp, 'r.json');
+  assert.equal(sync.finish(r, ok, { subject: 'stub' }, () => {}), 0);
+  assert.equal(JSON.parse(fs.readFileSync(ok, 'utf8')).subject, 'stub');
 });
 
 sandbox.remove(tmp);
