@@ -117,6 +117,9 @@ All notable changes to this project are recorded here. The format follows
   changed; a graph that moves reads UNSTABLE (a finding). A step that changes no file the tool indexes, and leaves its
   graph as it was, now reads UNCHANGED, which passes, instead of INCONCLUSIVE, which exited 2: on codegraph's first real-history run (50 steps),
   all 14 inconclusive steps were commits touching only docs, a readme, `package.json` or a Makefile.
+- **Reverse and jump history lanes** (`graph-assay sync-history --lanes forward,reverse,jumps`, #235 step 8).
+  Replay the same window in chronological, reverse, or seeded shuffled order. Lanes with the same initial Git commit share fresh-index
+  comparisons within a window. The report counts evaluated steps per lane, and resume matches the lane and its replay order.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the

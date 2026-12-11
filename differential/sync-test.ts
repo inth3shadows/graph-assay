@@ -38,13 +38,14 @@ function mkSeed(spec: Record<string, Record<string, string | string[]>>) {
 // The stub tool's graph of a tree: a file node per file; `def NAME` and `twin A B` (two functions on
 // one line, the same span) define nodes; `call NAME` is an edge from the file to the first node named NAME,
 // or an unresolved ref when there is none.
-function graphOf(dir: string, retarget = false, dirs = false, skipDocs = false) {
+function graphOf(dir: string, retarget = false, dirs = false, skipDocs = false, visible?: Set<string>) {
   const nodes = []; const edges = []; const unresolved = []; const calls = [];
   const walk = (rel: string) => {
     for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.name === '.git' || e.name === '.stub' || (skipDocs && e.name.endsWith('.md'))) continue;
       if (e.isDirectory()) { if (dirs) nodes.push({ id: `n${nodes.length}`, kind: 'dir', name: r, file: r, start: 0, end: 0, language: 'stub' }); walk(r); continue; }
+      if (visible && !visible.has(r)) continue;
       const lines = fs.readFileSync(path.join(dir, r), 'utf8').split('\n');
       const fileId = `n${nodes.length}`;
       nodes.push({ id: fileId, kind: 'file', name: r, file: r, start: 1, end: lines.length, language: 'stub' });
@@ -71,7 +72,7 @@ function graphOf(dir: string, retarget = false, dirs = false, skipDocs = false) 
 // failOn: the update calls (1-based, re-updates included) that fail. againMoves / failAgain / pendingAgain:
 // an update that finds nothing changed moves the graph / fails / leaves work pending (on the update calls in
 // againOn only, when given).
-type StubMode = { quiet?: boolean; failOn?: number[]; againOn?: number[]; againMoves?: boolean; failAgain?: boolean; pendingAgain?: boolean; throwTruthSnapshot?: boolean; dirs?: boolean; now?: () => number; staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
+type StubMode = { quiet?: boolean; gitScope?: boolean; failOn?: number[]; againOn?: number[]; againMoves?: boolean; failAgain?: boolean; pendingAgain?: boolean; throwTruthSnapshot?: boolean; dirs?: boolean; now?: () => number; staleOn?: number[]; flap?: boolean; incompleteUpdate?: boolean; incompleteTruth?: boolean; noSignal?: boolean; failUpdate?: boolean; retarget?: boolean; plantLink?: string };
 function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns: number[] } {
   let updates = 0; let flaps = 0;
   const write = (dir: string, g, state: string) => {
@@ -80,12 +81,21 @@ function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns
     fs.writeFileSync(path.join(dir, '.stub', 'state'), state);
   };
   const ok = (output: string): Run => ({ ok: true, status: 0, output, stdout: output, ms: 1 });
+  const graph = (dir: string, retarget = false) => {
+    let visible: Set<string> | undefined;
+    if (mode.gitScope) {
+      const r = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: dir, encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(`git ls-files failed: ${r.stderr}`);
+      visible = new Set(r.stdout.split('\0'));
+    }
+    return graphOf(dir, retarget, mode.dirs, mode.quiet, visible);
+  };
   const s = {
     name: 'stub', outputDir: '.stub', version: null, freshCalls: 0, workRuns: [] as number[],
     fresh(dir: string) {
       s.freshCalls++;
       if (mode.now && !dir.includes('truth-')) s.workRuns.push(mode.now());
-      const g = graphOf(dir, false, mode.dirs, mode.quiet);
+      const g = graph(dir);
       if (mode.flap) g.nodes.push({ id: 'flap', kind: 'function', name: `flap${flaps++}`, file: g.nodes[0].file, start: 1, end: 1, language: 'stub' });
       write(dir, g, mode.incompleteTruth && dir.includes('truth-') ? 'pending' : 'complete');
       return ok('indexed');
@@ -94,7 +104,7 @@ function stub(mode: StubMode = {}): SyncSubject & { freshCalls: number; workRuns
       updates++;
       if (mode.now) s.workRuns.push(mode.now());
       if (mode.failUpdate || mode.failOn?.includes(updates)) return { ok: false, status: 3, output: 'boom', ms: 1 };
-      const g = graphOf(dir, mode.retarget, mode.dirs, mode.quiet);
+      const g = graph(dir, mode.retarget);
       const unchanged = JSON.stringify(g) === fs.readFileSync(path.join(dir, '.stub', 'graph.json'), 'utf8');
       const same = unchanged && (!mode.againOn || mode.againOn.includes(updates));
       const moved = (): void => write(dir, { ...g, nodes: [...g.nodes, { id: 'again', kind: 'function', name: `again${updates}`, file: g.nodes[0].file, start: 1, end: 1, language: 'stub' }] }, 'complete');
@@ -174,6 +184,43 @@ check('a tree is indexed fresh once per distinct content', () => {
   const seed = mkSeed({ s0: { 'a.txt': 'def foo\n', 'b.txt': 'call foo\n' }, s1: { 'b.txt': 'call foo\n\n' }, s2: { 'b.txt': 'call foo\n\n' } });
   assert.deepEqual(verdicts(run(s, seed)), ['SAME', 'SAME']);
   assert.equal(s.freshCalls, 3, 'the work tree once, then two fresh indexes for the one distinct tree after s1 and s2');
+});
+check('two seeds reuse their shared truth pair and build their own initial indexes', () => {
+  const s = stub();
+  const truths = new Map();
+  const first = mkSeed({ s0: { 'a.txt': 'def first\n' }, s1: { 'a.txt': 'def shared\n' } });
+  const second = mkSeed({ s0: { 'a.txt': 'def first\n' }, s1: { 'a.txt': 'def shared\n' }, s2: { 'a.txt': 'def third\n' } });
+  assert.deepEqual(verdicts(run(s, first, { truths })), ['SAME']);
+  assert.equal(s.freshCalls, 3);
+  assert.deepEqual(verdicts(run(s, second, { truths })), ['SAME', 'SAME']);
+  assert.equal(s.freshCalls, 6, 'one additional initial index and a pair for the new tree');
+});
+check('a transient fresh-index failure in one seed cannot hide drift in another', () => {
+  const makeSeed = () => mkSeed({ s0: { 'a.txt': 'def first\n' }, s1: { 'a.txt': 'def shared\n' } });
+  const s = stub({ staleOn: [3, 4] });
+  const fresh = s.fresh;
+  let failed = false;
+  s.fresh = (dir, home) => {
+    if (!failed && path.basename(dir) === 'truth-1-b') {
+      failed = true;
+      return { ok: false, status: 24, output: 'transient failure', ms: 1 };
+    }
+    return fresh(dir, home);
+  };
+  const truths = new Map();
+  const first = run(s, makeSeed(), { truths });
+  assert.deepEqual(verdicts(first), ['FAILED']);
+  assert.match(first.steps[0].error, /fresh index b failed \(24\)/);
+  assert.deepEqual(verdicts(run(s, makeSeed(), { truths })), ['DRIFT']);
+});
+check('fresh comparisons do not cross Git baselines with different tracked files', () => {
+  const s = stub({ gitScope: true });
+  const truths = new Map();
+  const forward = mkSeed({ s0: { 'a.py': 'def a\n' }, s1: { '.gitignore': 'a.py\n' } });
+  const reverse = mkSeed({ s0: { '.gitignore': 'a.py\n' }, s1: { 'a.py': 'def a\n' } });
+  assert.deepEqual(verdicts(run(s, forward, { truths })), ['SAME']);
+  assert.deepEqual(verdicts(run(s, reverse)), ['SAME']);
+  assert.deepEqual(verdicts(run(s, reverse, { truths })), ['SAME']);
 });
 check('DELETE removes files after the step writes its own', () => {
   const seed = mkSeed({ s0: { 'a.txt': 'def foo\n', 'b.txt': 'call foo\n' }, s1: { 'c.txt': 'call foo\n', DELETE: ['a.txt'] } });

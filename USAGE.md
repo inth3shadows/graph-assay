@@ -157,10 +157,17 @@ commits ending at or before its pin (the same `--seed`, `--steps`, `--depth` and
 the tool updates its index and the result is compared with two fresh indexes of that commit's files. Held-out
 repositories are refused. Symlinks and submodules are left out of every tree, and a commit that changes no other file
 is dropped; both are counted. A path that is not valid UTF-8, or two paths that differ only in case, refuse the
-window. For a longer run, `--windows W` takes W windows from each repository, `--budget MIN` starts no window after MIN
-minutes, and `--log run.jsonl` records each finished window; after a stop, the same command with `--resume` runs only
-the windows the log does not hold (add `--retry` to run again those with a step not evaluated, after fixing what
-failed). Two runs at once share the fetched repositories and may fail on git's locks: run them one after another.
+window. `--lanes forward,reverse,jumps` replays each window oldest first, newest first, and in a seeded shuffle.
+The default is `forward`. With four or more commits, every planned jump spans multiple commits. A three-commit
+window has one nonadjacent move, and a two-commit window only has a single adjacent move.
+The report gives evaluated and total replay steps for each lane, with separate counts for windows deferred by the
+budget or failed before replay. Lanes of the same window can reuse completed fresh comparisons when the initial
+Git commit and tree match. Fresh-index failures stay within the lane that encountered them.
+
+For a longer run, `--windows W` takes W windows from each repository and `--budget MIN` starts no lane after MIN
+minutes. `--log run.jsonl` records each finished lane. After a stop, the same command with `--resume` runs any lane
+the log lacks for that window and commit order. Add `--retry` to rerun lanes with an unevaluated step. Run one
+history command at a time to avoid git locks in the shared cache.
 
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of
