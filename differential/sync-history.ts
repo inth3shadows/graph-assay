@@ -6,12 +6,13 @@
 // result is compared with two fresh indexes of that commit's tree.
 //
 // Usage: node differential/sync-history.ts [--subject <name>] <build | default> <repo ... | dev>
-//          [--steps N] [--seed S] [--depth D] [--windows W] [--lanes forward,reverse,jumps]
+//          [--steps N] [--seed S] [--depth D] [--windows W] [--lanes forward,reverse,jumps,filewise]
 //          [--budget MIN] [--log file [--resume [--retry]]]
 //          [--json out] [--show N] [--keep]
 //   --steps  commits replayed after the first (default 10); --seed picks the windows (default 1);
 //   --depth  first-parent commits fetched before the pin (default 200); --windows per repository (default 1),
-//   interleaved across repositories; --lanes picks replay orders within each window (default forward);
+//   interleaved across repositories; --lanes picks replay orders within each window (default forward;
+//   filewise splits each commit into one change per step, at most 8);
 //   --budget starts no lane after MIN minutes (those not run are listed, and
 //   the run exits 2); --log appends one JSON line per finished window, synced to disk; --resume skips the
 //   windows the log already holds (a log from another subject, build, version, hash, --steps or --depth is refused);
@@ -39,12 +40,14 @@ import { isMain } from '../lib/main.ts';
 
 export const HISTORY_CACHE = path.join(config.oracleCache, 'sync-history');
 export type Repo = { name: string; url: string; sha: string; split: string };
-const LANES = ['forward', 'reverse', 'jumps'] as const;
+const LANES = ['forward', 'reverse', 'jumps', 'filewise'] as const;
 type Lane = (typeof LANES)[number];
 const isLane = (value: unknown): value is Lane => (LANES as readonly unknown[]).includes(value);
 type PlannedWindow = { repo: string; commits: string[] };
-type PlannedLane = { name: string; repo: string; start: string; lane: Lane; order: string[] };
-export type HistoryWindow = PlannedLane & { pin: string; seedDir: string; commits: string[]; dropped: string[]; leftOut: string[] };
+/** `fileSeed` (filewise only) orders each commit's changes, so it is part of the window's identity. */
+type PlannedLane = { name: string; repo: string; start: string; lane: Lane; order: string[]; fileSeed?: string };
+/** `stepCommits` (filewise only): the commit whose changes each step applies, step 0 the first commit. */
+export type HistoryWindow = PlannedLane & { pin: string; seedDir: string; commits: string[]; dropped: string[]; leftOut: string[]; stepCommits?: string[] };
 
 let emptyHome: string | null = null;
 /** Why git failed, in one line: the spawn error, else its stderr's first non-blank line, else the signal or status. */
@@ -146,6 +149,7 @@ export function planLanes({ repo, commits }: PlannedWindow, lanes: readonly Lane
   return lanes.map((lane) => ({
     repo, start, lane, name: lane === 'forward' ? name : `${name}.${lane}`,
     order: lane === 'jumps' ? jumpOrder(commits, `${seed}\0${repo}\0${start}`) : lane === 'reverse' ? [...commits].reverse() : [...commits],
+    ...(lane === 'filewise' ? { fileSeed: seed } : {}),
   }));
 }
 
@@ -155,8 +159,8 @@ const noVersion = (id: RunIdentity) => { if (id.version == null) throw new Error
 type LogWindow = Omit<HistoryWindow, 'seedDir' | 'pin'> & { pin?: string };
 type LogResult = { seed: string; steps: StepResult[] };
 type LaneResult = LogResult & { kept?: string; lane?: Lane };
-/** Another seed can pick the same window but generate a distinct jump order. Keep a log entry for each order. */
-const logKey = ({ repo, start, lane, order }: PlannedLane) => JSON.stringify([repo, start, lane, order]);
+/** Another seed can pick the same window but generate a distinct jump or filewise order. Keep a log entry for each order. */
+const logKey = ({ repo, start, lane, order, fileSeed }: PlannedLane) => JSON.stringify(fileSeed == null ? [repo, start, lane, order] : [repo, start, lane, order, fileSeed]);
 /** The logged window for a planned one, or null. One logged under another pin is from another history: refused. */
 export function takeLogged(done: ReturnType<typeof readLog>, p: PlannedLane, pin: string) {
   const prior = done.get(logKey(p));
@@ -197,8 +201,9 @@ export function readLog(file: string, id: RunIdentity, retry = false): Map<strin
     const w = e.window;
     if (typeof w?.name !== 'string' || typeof w.repo !== 'string' || typeof w.start !== 'string' || !isLane(w.lane)
       || !Array.isArray(w.order) || !w.order.includes(w.start) || w.order.some((c) => typeof c !== 'string')
-      || typeof w.commits?.[0] !== 'string' || !Array.isArray(e.result?.steps)) {
-      throw new Error(`${file} line ${i + 1}: invalid window name, repository, start, lane, order, commits or steps`);
+      || typeof w.commits?.[0] !== 'string' || !Array.isArray(e.result?.steps)
+      || (w.lane === 'filewise' ? typeof w.fileSeed !== 'string' : w.fileSeed !== undefined)) {
+      throw new Error(`${file} line ${i + 1}: invalid window name, repository, start, lane, order, file seed, commits or steps`);
     }
     const bad = e.result.steps.findIndex((s) => !(s && typeof s === 'object' && (VERDICTS as readonly string[]).includes(s.verdict)));
     if (bad >= 0) throw new Error(`${file} line ${i + 1}: a step with no known verdict (step ${bad + 1}: ${JSON.stringify(e.result.steps[bad])})`);
@@ -253,6 +258,31 @@ export function historyPathRefusal(rel: string, outputDirs: string[]): string | 
   return checkRel(rel, outputDirs);
 }
 
+/** Filewise steps: one commit's changes (a file written or deleted) in a seeded order, at most FILE_STEPS groups.
+ * A deletion that clashes with a write goes first, so no step builds a tree that puts a file under a file or holds
+ * two names a case-insensitive filesystem merges. A clash is a path or directory of one that folds equal to one of
+ * the other's but is spelled differently, or one path under the other. */
+const FILE_STEPS = 8;
+function fileGroups(changed: [string, Entry][], deleted: string[], key: string) {
+  const prefixes = (p: string) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'));
+  // every written path and directory above it, folded once: linear in the changes, not writes x deletions
+  const written = new Map<string, { raw: string; file: boolean }>();
+  for (const [w] of changed) prefixes(w).forEach((q, i, a) => written.set(fold(q), { raw: q, file: i === a.length - 1 }));
+  const clash = (d: string) => prefixes(d).some((q, i, a) => { const e = written.get(fold(q)); return !!e && (e.raw !== q || e.file || i === a.length - 1); });
+  const rank = (p: string) => createHash('sha256').update(`${key}\0${p}`).digest('hex');
+  type Change = { path: string; write?: [string, Entry]; first: boolean };
+  const changes: Change[] = [
+    ...changed.map(([p, e]): Change => ({ path: p, write: [p, e], first: false })),
+    ...deleted.map((p): Change => ({ path: p, first: clash(p) })),
+  ].map((ch) => ({ ch, r: rank(`${ch.write ? 'w' : 'd'}\0${ch.path}`) }))
+    .sort((x, y) => Number(y.ch.first) - Number(x.ch.first) || (x.r < y.r ? -1 : x.r > y.r ? 1 : 0)).map((x) => x.ch);
+  const n = Math.min(FILE_STEPS, changes.length);
+  return Array.from({ length: n }, (_, g) => {
+    const part = changes.slice(Math.floor((g * changes.length) / n), Math.floor(((g + 1) * changes.length) / n));
+    return { changed: part.flatMap((ch) => (ch.write ? [ch.write] : [])), deleted: part.filter((ch) => !ch.write).map((ch) => ch.path) };
+  });
+}
+
 /** Export the lane's commits in replay order from `git` as a seed in `outDir/<name>`. A commit that changes no plain file
  * is dropped; a path the seed format cannot hold throws. */
 export function exportWindow(git: string, lane: PlannedLane, pin: string, outDir: string, outputDirs: string[] = SYNC_OUTPUT_DIRS): HistoryWindow {
@@ -286,20 +316,24 @@ export function exportWindow(git: string, lane: PlannedLane, pin: string, outDir
   fs.mkdirSync(path.join(seedDir, 's0')); // s0/ even when the first commit has no plain file
   let prev = tree(order[0]);
   write(path.join(seedDir, 's0'), [...prev]);
-  const kept = [order[0]]; const dropped: string[] = [];
+  const kept = [order[0]]; const dropped: string[] = []; const stepCommits = [order[0]];
   for (const c of order.slice(1)) {
     const cur = tree(c);
     const changed = [...cur].filter(([p, e]) => prev.get(p)?.blob !== e.blob || prev.get(p)?.mode !== e.mode);
     const deleted = [...prev.keys()].filter((p) => !cur.has(p));
     if (!changed.length && !deleted.length) { dropped.push(c); continue; }
-    const dir = path.join(seedDir, `s${kept.length}`);
-    fs.mkdirSync(dir);
-    write(dir, changed);
-    if (deleted.length) fs.writeFileSync(path.join(dir, 'DELETE'), `${deleted.join('\n')}\n`);
+    const groups = lane.fileSeed == null ? [{ changed, deleted }] : fileGroups(changed, deleted, `${lane.fileSeed}\0${lane.repo}\0${lane.start}\0${c}`);
+    for (const g of groups) {
+      const dir = path.join(seedDir, `s${stepCommits.length}`);
+      fs.mkdirSync(dir);
+      write(dir, g.changed);
+      if (g.deleted.length) fs.writeFileSync(path.join(dir, 'DELETE'), `${g.deleted.join('\n')}\n`);
+      stepCommits.push(c);
+    }
     kept.push(c); prev = cur;
   }
   if (kept.length < 2) throw new Error(`${name}: no commit after the first changes a plain file`);
-  return { ...lane, pin, seedDir, commits: kept, dropped, leftOut: [...leftOut].sort() };
+  return { ...lane, pin, seedDir, commits: kept, dropped, leftOut: [...leftOut].sort(), ...(lane.fileSeed == null ? {} : { stepCommits }) };
 }
 
 /** Count replay steps separately from diagnostics and work deferred by the budget. */
@@ -341,7 +375,7 @@ if (isMain(import.meta.url)) {
   const retry = flag('--retry');
   const keep = flag('--keep');
   const [buildArg, ...repoArgs] = args;
-  const usage = `usage: node differential/sync-history.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <repo ... | dev> [--steps N] [--seed S] [--depth D] [--windows W] [--lanes forward,reverse,jumps] [--budget MIN] [--log file [--resume [--retry]]] [--json out] [--show N] [--keep]`;
+  const usage = `usage: node differential/sync-history.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <repo ... | dev> [--steps N] [--seed S] [--depth D] [--windows W] [--lanes forward,reverse,jumps,filewise] [--budget MIN] [--log file [--resume [--retry]]] [--json out] [--show N] [--keep]`;
   const count = (n: number) => Number.isInteger(n) && n >= 1;
   if (!buildArg || !repoArgs.length || !Number.isInteger(show) || show < 0 || !count(steps) || !count(depth) || depth < 2 || !count(windowsPer)
     || (budget != null && !(budget > 0)) || (resume && !logFile) || (retry && !resume)) { console.error(usage); process.exit(2); }
@@ -407,7 +441,7 @@ if (isMain(import.meta.url)) {
       } catch (e) { results.push({ seed: name, lane, steps: [{ step: 0, verdict: 'FAILED', error: `history: ${errLine(e)}` }] }); return; }
       const { seedDir, ...logged } = w;
       windows.push(logged);
-      console.error(`${w.name}: ${w.commits[0].slice(0, 7)}..${w.commits.at(-1).slice(0, 7)}, ${w.commits.length - 1} steps; ${w.dropped.length} commit(s) with no plain-file change dropped; ${w.leftOut.length} path(s) left out (links, submodules)`);
+      console.error(`${w.name}: ${w.commits[0].slice(0, 7)}..${w.commits.at(-1).slice(0, 7)}, ${(w.stepCommits ?? w.commits).length - 1} steps; ${w.dropped.length} commit(s) with no plain-file change dropped; ${w.leftOut.length} path(s) left out (links, submodules)`);
       let res: { seed: string; steps: StepResult[]; kept?: string };
       try { res = runSeed(subj, seedDir, { keep, truths }); } catch (e) { res = { seed: w.name, steps: [{ step: 0, verdict: 'FAILED', error: errLine(e) }] }; }
       results.push({ ...res, lane });
