@@ -157,9 +157,11 @@ commits ending at or before its pin (the same `--seed`, `--steps`, `--depth` and
 the tool updates its index and the result is compared with two fresh indexes of that commit's files. Held-out
 repositories are refused. Symlinks and submodules are left out of every tree, and a commit that changes no other file
 is dropped; both are counted. A path that is not valid UTF-8, or two paths that differ only in case, refuse the
-window. `--lanes forward,reverse,jumps` replays each window oldest first, newest first, and in a seeded shuffle.
+window. `--lanes forward,reverse,jumps,filewise`: the first three replay each window oldest first, newest first, and in a seeded shuffle.
 The default is `forward`. With four or more commits, every planned jump spans multiple commits. A three-commit
 window has one nonadjacent move, and a two-commit window only has a single adjacent move.
+`filewise` replays the window forward, one changed or deleted file per step, in an order the seed shuffles. A commit with more than 8
+changes takes 8 steps. Every step compares a mid-commit tree with fresh indexes.
 The report gives evaluated and total replay steps for each lane, with separate counts for windows deferred by the
 budget or failed before replay. Lanes of the same window can reuse completed fresh comparisons when the initial
 Git commit and tree match. Fresh-index failures stay within the lane that encountered them.

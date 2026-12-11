@@ -8,7 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, laneCoverage, pickWindow, planLanes, planWindows, plainFiles, readLog, takeLogged, type Repo } from './sync-history.ts';
-import { loadSeed, materialize, treeKey, type StepResult } from './sync.ts';
+import { fold, loadSeed, materialize, treeKey, type StepResult } from './sync.ts';
 import { SYNC_OUTPUT_DIRS } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 
@@ -453,6 +453,84 @@ check('every planned jump spans multiple commits when the window has at least fo
       const positions = jump.order.map((c) => commits.indexOf(c));
       assert.ok(positions.slice(1).every((p, j) => Math.abs(p - positions[j]) > 1), `${n} commits, seed ${i}: ${positions}`);
     }
+  }
+});
+check('filewise replays each commit one change at a time and reaches every commit tree', () => {
+  const commits = firstParents(bare, pin, 10);
+  const out = fs.mkdtempSync(path.join(tmp, 'filewise-'));
+  const gh = fs.mkdtempSync(path.join(tmp, 'git-home-'));
+  const [forward, filewise] = planLanes({ repo: 'toy', commits }, ['forward', 'filewise'], '1');
+  assert.equal(filewise.name, `${forward.name}.filewise`);
+  assert.deepEqual(filewise.order, commits);
+  const fw = exportWindow(bare, forward, pin, out);
+  const w = exportWindow(bare, filewise, pin, out);
+  assert.deepEqual(w.commits, fw.commits);
+  assert.deepEqual(w.dropped, fw.dropped);
+  // c2: a.py changed, b/c.py deleted, d.py added; c4: run.sh's mode, e.py added
+  assert.deepEqual(w.stepCommits, [commits[0], commits[1], commits[1], commits[1], commits[3], commits[3]]);
+  const seed = loadSeed(w.seedDir, SYNC_OUTPUT_DIRS);
+  const fwSeed = loadSeed(fw.seedDir, SYNC_OUTPUT_DIRS);
+  for (const s of seed.steps) assert.equal(s.files.length + s.deletes.length, 1);
+  w.stepCommits.forEach((c, k) => {
+    if (k && w.stepCommits[k + 1] === c) return;
+    const a = path.join(out, `fw-${k}`); const b = path.join(out, `fwd-${k}`);
+    materialize(seed, k, a, gh); materialize(fwSeed, fw.commits.indexOf(c), b, gh);
+    assert.equal(treeKey(a), treeKey(b), `filewise step ${k} ends commit ${c.slice(0, 7)}`);
+  });
+});
+
+// c1: x (a file), Foo.py, src/Docs/x.md; c2: x becomes x/y.py, Foo.py becomes foo.py, src/Docs/x.md becomes src/docs/y.md,
+// 20 files added; c3: x/y.py becomes x again
+const big = path.join(tmp, 'big'); fs.mkdirSync(big); git(big, 'init', '-q', '-b', 'main');
+write(big, 'x', 'file\n'); write(big, 'Foo.py', 'F = 1\n'); write(big, 'src/Docs/x.md', 'x\n'); git(big, 'add', '-A'); git(big, 'commit', '-q', '-m', 'b1');
+fs.rmSync(path.join(big, 'x')); write(big, 'x/y.py', 'y = 1\n'); fs.rmSync(path.join(big, 'Foo.py')); write(big, 'foo.py', 'F = 2\n');
+fs.rmSync(path.join(big, 'src'), { recursive: true }); write(big, 'src/docs/y.md', 'y\n');
+for (let i = 0; i < 20; i++) write(big, `f${String(i).padStart(2, '0')}.py`, `v = ${i}\n`);
+git(big, 'add', '-A'); git(big, 'commit', '-q', '-m', 'b2');
+fs.rmSync(path.join(big, 'x'), { recursive: true }); write(big, 'x', 'file again\n'); git(big, 'add', '-A'); git(big, 'commit', '-q', '-m', 'b3');
+const bigPin = git(big, 'rev-parse', 'HEAD');
+const bigBare = fetchHistory({ name: 'big', url: `file://${big}`, sha: bigPin, split: 'dev' }, 10, path.join(tmp, 'big-bare'));
+
+check('filewise caps a large commit at 8 steps, orders by seed, and never builds a tree a filesystem cannot hold', () => {
+  const commits = firstParents(bigBare, bigPin, 10);
+  const gh = fs.mkdtempSync(path.join(tmp, 'git-home-'));
+  const orders = new Set<string>();
+  for (const s of ['1', '2', '3', '4', '5', '6', '7', '8']) {
+    const out = fs.mkdtempSync(path.join(tmp, `big-${s}-`));
+    const [p] = planLanes({ repo: 'big', commits }, ['filewise'], s);
+    const w = exportWindow(bigBare, p, bigPin, out);
+    assert.deepEqual(w.stepCommits, [commits[0], ...Array(8).fill(commits[1]), commits[2], commits[2]], `seed ${s}`);
+    const seed = loadSeed(w.seedDir, SYNC_OUTPUT_DIRS);
+    orders.add(JSON.stringify(seed.steps.map((st) => [st.files, st.deletes])));
+    for (let k = 0; k <= seed.steps.length; k++) {
+      const dir = path.join(out, `t${k}`);
+      materialize(seed, k, dir, gh); // throws when a write lands under a file still there, or the reverse
+      const walk = (rel: string) => {
+        const names = fs.readdirSync(path.join(dir, rel)).filter((n) => rel || n !== '.git');
+        assert.equal(new Set(names.map(fold)).size, names.length, `seed ${s} step ${k}: names equal once folded in /${rel}: ${names}`);
+        for (const n of names) if (fs.statSync(path.join(dir, rel, n)).isDirectory()) walk(rel ? `${rel}/${n}` : n);
+      };
+      walk('');
+    }
+  }
+  assert.ok(orders.size > 1, 'the seed changes the filewise order');
+});
+check('resume keeps a separate entry for each filewise seed and leaves the other lanes\' keys alone', () => {
+  const f = path.join(tmp, 'filewise.jsonl');
+  const window = { repo: 'r', commits: hist(4) };
+  const [a] = planLanes(window, ['filewise'], '1');
+  const [b] = planLanes(window, ['filewise'], '2');
+  appendLog(f, ident, { ...a, pin: 'p', commits: a.order, dropped: [], leftOut: [] }, { seed: a.name, steps: [{ step: 1, verdict: 'SAME' }] });
+  assert.ok(takeLogged(readLog(f, ident), a, 'p'));
+  assert.equal(takeLogged(readLog(f, ident), b, 'p'), null);
+  const [fwd] = planLanes(window, ['forward'], '1');
+  assert.deepEqual(Object.keys(fwd).sort(), ['lane', 'name', 'order', 'repo', 'start']);
+  // a filewise line without its seed would be keyed like no planned window and silently run again
+  const { fileSeed, ...unseeded } = a;
+  for (const [w, why] of [[unseeded, 'filewise with no seed'], [{ ...a, fileSeed: 1 }, 'a numeric seed'], [{ ...fwd, fileSeed: '1' }, 'forward with a seed']] as const) {
+    const g = path.join(tmp, `filewise-bad-${why.replace(/ /g, '-')}.jsonl`);
+    appendLog(g, ident, { ...(w as typeof a), pin: 'p', commits: w.order, dropped: [], leftOut: [] }, { seed: w.name, steps: [] });
+    assert.throws(() => readLog(g, ident), /invalid window/, why);
   }
 });
 check('the CLI refuses an empty, unknown or repeated lane before loading a build', () => {

@@ -117,6 +117,7 @@ All notable changes to this project are recorded here. The format follows
   changed; a graph that moves reads UNSTABLE (a finding). A step that changes no file the tool indexes, and leaves its
   graph as it was, now reads UNCHANGED, which passes, instead of INCONCLUSIVE, which exited 2: on codegraph's first real-history run (50 steps),
   all 14 inconclusive steps were commits touching only docs, a readme, `package.json` or a Makefile.
+- **Filewise history lane** (`graph-assay sync-history --lanes filewise`, #235 step 9). This lane replays each commit of a window one change at a time: a file written or deleted is one change. The order is shuffled by the seed. A commit with more than 8 changes is split into 8 steps. Every step is a mid-commit tree, checked against fresh indexes. A deletion that clashes with a write in the same commit runs first, so no step builds a tree a filesystem cannot hold.
 - **Reverse and jump history lanes** (`graph-assay sync-history --lanes forward,reverse,jumps`, #235 step 8).
   Replay the same window in chronological, reverse, or seeded shuffled order. Lanes with the same initial Git commit share fresh-index
   comparisons within a window. The report counts evaluated steps per lane, and resume matches the lane and its replay order.
