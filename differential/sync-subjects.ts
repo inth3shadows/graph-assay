@@ -22,6 +22,9 @@ export type SyncSubject = {
   /** The tool's incremental update of `dir`, with the state `fresh` (or the last update) left in `home`. */
   update: (dir: string, home: string) => Run;
   snapshot: (dir: string) => Snapshot;
+  /** If the update writes an export, defer it until both concurrent updates stop. */
+  updateConcurrent?: SyncSubject['update'];
+  snapshotConcurrent?: (dir: string, home: string) => Snapshot;
   /** Did the index or update in `dir` finish? An exit status of 0 does not say so (#235). `run` is the run that
    * made it, for a tool that reports unfinished work only in its output. */
   complete: (dir: string, home: string, run: Run) => Completeness;
@@ -64,7 +67,7 @@ export const CODEGRAPH_OUTPUT_DIR = '.codegraph';
 /** codegraph prints counts with toLocaleString(): the C locale keeps them ASCII digits whatever the host's LANG. */
 export const CODEGRAPH_ENV = { LANG: 'C', LC_ALL: 'C' };
 
-export function codegraphSubject(build: string): SyncSubject {
+export function codegraphSubject(build: string, version = codegraph.version(build)): SyncSubject {
   return {
     name: codegraph.name,
     outputDir: CODEGRAPH_OUTPUT_DIR,
@@ -73,7 +76,7 @@ export function codegraphSubject(build: string): SyncSubject {
     snapshot: (dir) => codegraph.snapshot(dir, { build }),
     complete: (dir, home) => codegraphComplete(codegraph.index(dir, build, { home, args: ['status', '--json'], env: CODEGRAPH_ENV })),
     incremental: codegraphIncremental,
-    version: codegraph.version(build),
+    version,
   };
 }
 
@@ -105,7 +108,7 @@ export function crgComplete(status: Run, run: Run): Completeness {
  * rebuilds in full yet still prints "Incremental"; only C++ trees reach it, and no seed has C++. */
 export const crgIncremental = (r: Run) => Number(/^Incremental: (\d+) files? updated\b/m.exec(r.output)?.[1] ?? 0) >= 1;
 
-export function crgSubject(build: string): SyncSubject {
+export function crgSubject(build: string, version = crg.version(build)): SyncSubject {
   return {
     name: crg.name,
     outputDir: CRG_OUTPUT_DIR,
@@ -114,7 +117,7 @@ export function crgSubject(build: string): SyncSubject {
     snapshot: (dir) => crg.snapshot(dir, { build }),
     complete: (dir, home, run) => crgComplete(crg.index(dir, build, { home, args: ['status', '--json', '--repo', dir] }), run),
     incremental: crgIncremental,
-    version: crg.version(build),
+    version,
   };
 }
 
@@ -135,7 +138,7 @@ type CgrIndex = (dir: string, home: string, args: string[]) => Run;
 /** One cgr run over `dir`. Given args, the adapter keeps its output dir and does not ask for the export, so the
  * export an earlier run left is removed first and this run must write a new one. A link or special file in the
  * output dir (the tool can write it) stops the run before anything there is removed. */
-export function cgrRun(dir: string, home: string, index: CgrIndex): Run {
+export function cgrRun(dir: string, home: string, index: CgrIndex, args = cgrArgs(dir)): Run {
   const out = path.join(path.resolve(dir), CGR_OUTPUT_DIR);
   const exp = path.join(out, 'export.json');
   const bad = sandbox.vet(out);
@@ -143,7 +146,7 @@ export function cgrRun(dir: string, home: string, index: CgrIndex): Run {
   sandbox.remove(exp);
   // remove() reports what it could not remove instead of throwing: an export still there would be read as this run's
   if (fs.lstatSync(exp, { throwIfNoEntry: false })) return { ok: false, status: null, output: `[graph-assay] could not remove the last export ${exp}`, ms: 0 };
-  const r = index(dir, home, cgrArgs(dir));
+  const r = index(dir, home, args);
   if (!r.ok) return r;
   if (fs.lstatSync(exp, { throwIfNoEntry: false })?.isFile()) return r;
   return { ...r, ok: false, output: `${r.output}\n[graph-assay] code-graph-rag exited 0 but wrote no export` };
@@ -216,7 +219,14 @@ export function cgrComplete(home: string, run: Run): Completeness {
 export const cgrIncremental = (r: Run) =>
   Number(/^[^\n|]*\| INFO +\| \S+ - Skipped (\d+) unchanged files$/m.exec(cgrText(r))?.[1] ?? 0) >= 1;
 
-export function cgrSubject(build: string): SyncSubject {
+/** Run only the shared graph update. The replay exports the store after both writers stop. */
+function cgrConcurrentArgs(dir: string) {
+  const args = cgrArgs(dir);
+  args.splice(args.indexOf('-o'), 2);
+  return args;
+}
+
+export function cgrSubject(build: string, version = cgr.version(build)): SyncSubject {
   const index: CgrIndex = (dir, home, args) => cgr.index(dir, build, { home, args });
   return {
     name: cgr.name,
@@ -224,14 +234,21 @@ export function cgrSubject(build: string): SyncSubject {
     fresh: (dir, home) => cgrRun(dir, home, index),
     update: (dir, home) => cgrRun(dir, home, index),
     snapshot: (dir) => cgr.snapshot(dir, { build }),
+    updateConcurrent: (dir, home) => index(dir, home, cgrConcurrentArgs(dir)),
+    snapshotConcurrent: (dir, home) => {
+      const args = ['export', '--repo-path', dir, '-o', path.join(dir, CGR_OUTPUT_DIR, 'export.json')];
+      const r = cgrRun(dir, home, index, args);
+      if (!r.ok) throw new Error(`export after concurrent updates failed (${r.status}): ${tail(r.output)}`);
+      return cgr.snapshot(dir, { build });
+    },
     complete: (_dir, home, run) => cgrComplete(home, run),
     incremental: cgrIncremental,
-    version: cgr.version(build),
+    version,
   };
 }
 
 /** Every subject the sync differential drives, by its adapter's name: its output dir, and how to make it. */
-export const SYNC_SUBJECTS: Record<string, { outputDir: string; make: (build: string) => SyncSubject }> = {
+export const SYNC_SUBJECTS: Record<string, { outputDir: string; make: (build: string, version?: string | null) => SyncSubject }> = {
   [codegraph.name]: { outputDir: CODEGRAPH_OUTPUT_DIR, make: codegraphSubject },
   [crg.name]: { outputDir: CRG_OUTPUT_DIR, make: crgSubject },
   [cgr.name]: { outputDir: CGR_OUTPUT_DIR, make: cgrSubject },

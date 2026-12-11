@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // Sync differential (#235): a tool's incremental update must end with the same graph as a fresh index
-// of the same tree. A seed is a starting tree and a list of edit steps; after each step the tool
-// updates its index, and the result is compared with two fresh indexes of the tree that step produced.
+// of the same tree. The tool updates after each seed edit and is compared with two fresh indexes.
 //
 // Usage: node differential/sync.ts [--subject <name>] <build | default> <seed dir | seeds ...>
-//          [--json out] [--show N] [--keep]
+//          [--disturb crash|concurrent] [--json out] [--show N] [--keep]
 //   A seed dir holds s0/ (the starting tree) and s1/, s2/, ... (the steps, in order). A step's files
 //   are written over the tree; a DELETE file at the step's root lists paths (one per line) to remove
 //   afterwards. `seeds` expands to every dir under differential/sync-seeds/. --keep leaves the work
@@ -38,7 +37,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, diffCanonical, errLine } from './modes.ts';
-import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS, type SyncSubject } from './sync-subjects.ts';
+import { crashDelay, disturbUpdate, isDisturbance, type Concurrent, type Crash, type Disturbance } from './sync-disturb.ts';
+import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS, type Run, type SyncSubject } from './sync-subjects.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -227,10 +227,11 @@ const lastLine = (s: string) => s.trim().split('\n').slice(-3).join(' | ');
 type Truth = { diff: Record<string, any> } | { canon: ReturnType<typeof canonical> };
 type TruthFailure = { error: string };
 export type Again = { ms?: number; error?: string; why?: string; diff?: Record<string, any> };
-export type StepResult = { step: number; verdict: (typeof VERDICTS)[number]; ms?: number; incremental?: boolean; why?: string; error?: string; diff?: Record<string, any>; again?: Again };
+export type StepResult = { step: number; verdict: (typeof VERDICTS)[number]; ms?: number; incremental?: boolean; why?: string; error?: string; diff?: Record<string, any>; again?: Again; crash?: Crash; concurrent?: Concurrent; comparisonVerdict?: (typeof VERDICTS)[number] };
 /** Completed fresh-index comparisons for one subject and build. */
 export type TruthCache = Map<string, Truth>;
-export type RunOptions = { backend?: () => string; now?: () => number; sleep?: (ms: number) => void; keep?: boolean; truths?: TruthCache };
+export type DisturbedReplay = { mode: Disturbance; build: string; run?: typeof disturbUpdate };
+export type RunOptions = { disturb?: DisturbedReplay; backend?: () => string; now?: () => number; sleep?: (ms: number) => void; keep?: boolean; truths?: TruthCache };
 
 /** Refuse unless the sandbox runs tools in Docker. */
 export function assertDocker(backend: () => string = sandbox.backend) {
@@ -239,13 +240,14 @@ export function assertDocker(backend: () => string = sandbox.backend) {
 }
 
 /** Run one seed through `subj`. Returns one result per step; the work dirs are removed unless `keep`. */
-export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.backend, now = Date.now, sleep = realSleep, keep = false, truths = new Map() }: RunOptions = {}) {
+export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.backend, now = Date.now, sleep = realSleep, keep = false, truths = new Map(), disturb }: RunOptions = {}) {
   assertDocker(backend);
   const seed = loadSeed(seedDir, subj.outputDir);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-sync-'));
   const gitHome = path.join(tmp, 'git-home'); fs.mkdirSync(gitHome);
   const steps: StepResult[] = [];
   const failures = new Map<string, TruthFailure>();
+  let unsafe = false;
   const failAll = (from: number, error: string) => { for (let k = from; k <= seed.steps.length; k++) steps.push({ step: k, verdict: 'FAILED', error }); };
   let n = 0;
   let baseline: string;
@@ -282,10 +284,11 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
     truths.set(key, t);
     return t;
   };
-  const done = () => ({ seed: seed.name, steps, ...(keep ? { kept: tmp } : {}) });
+  const done = () => ({ seed: seed.name, steps, ...(keep || unsafe ? { kept: tmp } : {}) });
   try {
     const work = path.join(tmp, 'work'); const home = path.join(tmp, 'home');
     let last: number;
+    let previousMs = 0;
     // The work tree's graph before the next step's update (after the first index, then after each
     // re-update); null once a run failed, as the index is then in an unknown state.
     let before = null;
@@ -294,6 +297,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
       materialize(seed, 0, work, gitHome);
       baseline = git(work, gitHome, ['rev-parse', 'HEAD']).trim();
       const r0 = subj.fresh(work, home);
+      previousMs = r0.ms;
       if (!r0.ok) { failAll(1, `first index failed (${r0.status}): ${lastLine(r0.output)}`); return done(); }
       const c0 = subj.complete(work, home, r0);
       if (!c0.ok) { failAll(1, `first index did not finish: ${c0.why}`); return done(); }
@@ -305,13 +309,45 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
       try { written = applyStep(work, seed, k); } catch (e) { failAll(k, `step ${k} not applied: ${errLine(e)}`); break; }
       const row: StepResult = { step: k, verdict: 'FAILED' };
       const prev = before; before = null;
+      let missed: string | undefined;
       try {
-        const r = subj.update(work, home);
-        row.ms = r.ms;
-        if (!r.ok) { row.error = `update failed (${r.status}): ${lastLine(r.output)}`; continue; }
-        row.incremental = subj.incremental(r);
-        const updated = canonical(subj.snapshot(work), { names: true });
-        const c = subj.complete(work, home, r);
+        let runs: Run[];
+        if (disturb) {
+          const afterMs = disturb.mode === 'crash' ? crashDelay(seed.name, k, previousMs) : 0;
+          const { run, observation } = (disturb.run ?? disturbUpdate)({ mode: disturb.mode, subject: subj.name, work, afterMs }, disturb.build, home);
+          if (disturb.mode === 'crash') row.crash = { afterMs, landed: observation.landed };
+          else {
+            row.concurrent = { overlap: observation.overlap, runs: observation.pair?.map(({ ok, status, ms }) => ({ ok, status, ms })) ?? [] };
+          }
+          unsafe = observation.unsafe === true;
+          if (observation.error || unsafe) throw new Error(observation.error ?? 'sandbox shutdown could not be confirmed');
+          if (disturb.mode === 'crash') {
+            const recovery = subj.update(work, home);
+            previousMs = recovery.ms;
+            if (!observation.landed && !run.ok) throw new Error(`crash attempt failed (${run.status}): ${lastLine(run.output)}`);
+            if (!observation.landed) missed = 'SIGKILL did not land';
+            runs = [recovery];
+          } else {
+            if (!observation.pair) throw new Error('no sandbox pair observed');
+            runs = observation.pair;
+            if (!run.ok && runs.some((attempt) => attempt.ok)) {
+              throw new Error(`concurrent adapter failed (${run.status}): ${lastLine(run.output)}`);
+            }
+            if (!observation.overlap) missed = 'Docker did not observe both updates running together';
+          }
+        } else runs = [subj.update(work, home)];
+        row.ms = runs[0].ms;
+        const failures = runs.flatMap((r, i) => {
+          const label = row.concurrent ? `update ${i + 1}` : row.crash ? 'recovery update' : 'update';
+          return r.ok ? [] : [`${label} failed (${r.status}): ${lastLine(r.output)}`];
+        });
+        if (failures.length) row.error = failures.join(' | ');
+        const successful = runs.filter((r) => r.ok);
+        if (!successful.length) continue;
+        row.incremental = successful.some((run) => subj.incremental(run));
+        const snapshot = row.concurrent && subj.snapshotConcurrent ? subj.snapshotConcurrent(work, home) : subj.snapshot(work);
+        const updated = canonical(snapshot, { names: true });
+        const c = successful.map((run) => subj.complete(work, home, run)).find((c) => !c.ok) ?? { ok: true };
         if (!c.ok) row.why = c.why;
         last = now();
         // The re-update: nothing changed since the update, so the graph must not move.
@@ -336,7 +372,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         } catch (e) { again.error = `re-update: ${errLine(e)}`; } finally { last = now(); again.ms ??= last - t0; }
         row.again = again;
         const t = truth(k);
-        if ('error' in t) { row.error = t.error; continue; }
+        if ('error' in t) { row.error = [row.error, t.error].filter(Boolean).join(' | '); continue; }
         if ('diff' in t) { row.verdict = 'NONDETERMINISTIC'; row.diff = t.diff; continue; }
         const diff = diffCanonical(t.canon, updated);
         const differs = Object.keys(diff).length > 0;
@@ -353,25 +389,40 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         }
         if (AGREED.has(row.verdict)) {
           if (again.diff) row.verdict = 'UNSTABLE';
-          else if (again.error) { row.verdict = 'FAILED'; row.error = again.error; }
+          else if (again.error) { row.verdict = 'FAILED'; row.error = [row.error, again.error].filter(Boolean).join(' | '); }
           else if (again.why) { row.verdict = 'INCOMPLETE'; row.why = again.why; }
         }
-      } catch (e) { row.verdict = 'FAILED'; row.error = errLine(e); } finally { last = Math.max(last, now()); steps.push(row); }
+      } catch (e) {
+        row.verdict = 'FAILED';
+        row.error = [row.error, errLine(e)].filter(Boolean).join(' | ');
+      } finally {
+        if (row.verdict !== 'FAILED' && (row.error || missed)) {
+          row.comparisonVerdict = row.verdict;
+          row.verdict = row.error ? 'FAILED' : 'INCONCLUSIVE';
+        }
+        if (missed) row.why = [missed, row.why].filter(Boolean).join(' | ');
+        last = Math.max(last, now());
+        steps.push(row);
+      }
+      if (unsafe) { failAll(k + 1, 'sandbox shutdown could not be confirmed'); break; }
     }
     return done();
   } finally {
-    if (!keep) sandbox.remove(tmp);
+    if (!keep && !unsafe) sandbox.remove(tmp);
   }
 }
 
 /** One line per step, and up to `show` differing entries per category. */
-export function report(results: { seed: string; steps: StepResult[] }[], show = 5): string {
+export function report(results: { seed: string; steps: StepResult[] }[], show = 5, disturb?: Disturbance): string {
   const lines = [];
   for (const { seed, steps } of results) {
     for (const s of steps) {
       lines.push(`${seed.padEnd(20)} step ${String(s.step).padEnd(3)} ${s.verdict}${s.why ? `: ${s.why}` : ''}${s.error ? `: ${s.error}` : ''}`);
+      if (s.crash) lines.push(`    crash: SIGKILL ${s.crash.landed ? 'landed' : 'missed'} (delay ${s.crash.afterMs} ms)`);
+      if (s.concurrent) lines.push(`    concurrent: overlap ${s.concurrent.overlap ? 'observed' : 'unobserved'}, exits ${s.concurrent.runs.map((r) => r.status ?? 'unknown').join(', ')}`);
+      if (s.comparisonVerdict && s.comparisonVerdict !== s.verdict) lines.push(`    graph comparison: ${s.comparisonVerdict}`);
       for (const [cat, d] of Object.entries(s.diff ?? {})) {
-        const label = s.verdict === 'NONDETERMINISTIC' ? ['fresh a', 'fresh b'] : ['fresh', 'updated'];
+        const label = (s.comparisonVerdict ?? s.verdict) === 'NONDETERMINISTIC' ? ['fresh a', 'fresh b'] : ['fresh', 'updated'];
         for (const x of (d as any[]).slice(0, show)) lines.push(`    ${cat}: ${label[0]} ${x.a}, ${label[1]} ${x.b}  ${x.key}`);
         if ((d as any[]).length > show) lines.push(`    ${cat}: ... ${(d as any[]).length - show} more`);
       }
@@ -387,7 +438,20 @@ export function report(results: { seed: string; steps: StepResult[] }[], show = 
   const count = (v) => all.filter((s) => s.verdict === v).length;
   const evaluated = all.filter((s) => !UNEVALUATED.has(s.verdict)).length;
   lines.push(`${all.length} steps: ${VERDICTS.map((v) => `${v} ${count(v)}`).join(', ')}; evaluated ${evaluated}/${all.length}`);
+  if (disturb) {
+    const totals = disturbanceCoverage(all, disturb);
+    const label = disturb === 'crash' ? 'SIGKILL landed' : 'overlaps observed';
+    lines.push(`${disturb}: ${label} in ${totals.observed}/${totals.attempts} attempts (${all.filter((s) => s.step > 0).length} replay steps)`);
+  }
   return lines.join('\n');
+}
+
+export function disturbanceCoverage(steps: readonly StepResult[], mode: Disturbance) {
+  const attempts = steps.filter((s) => mode === 'crash' ? s.crash : s.concurrent);
+  return {
+    attempts: attempts.length,
+    observed: attempts.filter((s) => mode === 'crash' ? s.crash?.landed : s.concurrent?.overlap).length,
+  };
 }
 
 export function exitCode(results: { steps: StepResult[] }[]): number {
@@ -448,7 +512,7 @@ export function checkSeedIndex(dir: string, outputDir: string | string[]): strin
  * incremental rules), recorded beside the adapter's hash so two runs under different rules never look alike. */
 export function differentialHash(): string {
   const h = createHash('sha256');
-  for (const f of ['sync.ts', 'sync-subjects.ts', 'sync-history.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
+  for (const f of ['sync.ts', 'sync-subjects.ts', 'sync-history.ts', 'sync-disturb.ts']) h.update(`${f}\0`).update(fs.readFileSync(new URL(`./${f}`, import.meta.url))).update('\0');
   return h.digest('hex');
 }
 
@@ -475,11 +539,11 @@ export function finishSkipped(meta: object, why: string, jsonOut: string | null,
 
 /** Skip `name` (in SYNC_SKIPPED) with `build`: refused (2) unless the build reports the version the skip was
  * measured on; else the record is written and, once it is, the reason printed (3). */
-export function skipSubject(name: string, skip: { version: string; why: string }, build: string, jsonOut: string | null): number {
+export function skipSubject(name: string, skip: { version: string; why: string }, build: string, jsonOut: string | null, disturb?: Disturbance): number {
   const info = subjectOf(name).versionInfo(build);
   const refused = skipRefusal(name, skip, info);
   if (refused) { console.error(refused); return 2; }
-  const code = finishSkipped({ subject: name, build, version: info.version, adapterSha256: adapterHash(name) }, skip.why, jsonOut);
+  const code = finishSkipped({ subject: name, build, version: info.version, adapterSha256: adapterHash(name), ...(disturb ? { disturb } : {}) }, skip.why, jsonOut);
   if (code === SKIPPED_EXIT) console.log(`${name}: skipped, ${skip.why}`);
   return code;
 }
@@ -500,13 +564,16 @@ if (isMain(import.meta.url)) {
   };
   const flag = (k) => { const i = args.indexOf(k); if (i < 0) return false; args.splice(i, 1); return true; };
   const jsonOut = opt('--json');
+  const disturbArg = opt('--disturb');
+  const disturb = isDisturbance(disturbArg) ? disturbArg : null;
+  if (disturbArg !== null && !disturb) { console.error('--disturb expects crash or concurrent'); process.exit(2); }
   const subjectName = opt('--subject') ?? 'codegraph';
   const show = Number(opt('--show') ?? 5);
   const keep = flag('--keep');
   const [buildArg, ...seedArgs] = args;
   const runnable = Object.keys(SYNC_SUBJECTS).sort().join(' | ');
   const skipped = Object.keys(SYNC_SKIPPED).sort().join(', ');
-  const usage = `usage: node differential/sync.ts [--subject ${runnable}] <build | default> <seed dir | seeds ...> [--json out] [--show N] [--keep] (skipped: ${skipped})`;
+  const usage = `usage: node differential/sync.ts [--subject ${runnable}] <build | default> <seed dir | seeds ...> [--disturb crash|concurrent] [--json out] [--show N] [--keep] (skipped: ${skipped})`;
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
   const skip = Object.hasOwn(SYNC_SKIPPED, subjectName) ? SYNC_SKIPPED[subjectName] : null;
   const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
@@ -519,11 +586,12 @@ if (isMain(import.meta.url)) {
     // nothing runs, so no Docker; every seed must still load, and the build is only asked its version, as every
     // run's record does
     try { for (const s of seeds) loadSeed(s, SYNC_OUTPUT_DIRS); } catch (e) { console.error(errLine(e)); process.exit(2); }
-    process.exit(skipSubject(subjectName, skip, build, jsonOut));
+    process.exit(skipSubject(subjectName, skip, build, jsonOut, disturb));
   }
   const subj = make(build);
-  const results = runAll(subj, seeds, { keep });
+  const results = runAll(subj, seeds, { keep, disturb: disturb ? { mode: disturb, build } : undefined });
   for (const r of results) if ('kept' in r && r.kept) console.error(`${r.seed}: kept ${r.kept}`);
-  console.log(report(results, show));
-  process.exit(finish(results, jsonOut, { subject: subj.name, build, version: subj.version, adapterSha256: adapterHash(subj.name) }));
+  console.log(report(results, show, disturb));
+  process.exit(finish(results, jsonOut, { subject: subj.name, build, version: subj.version, adapterSha256: adapterHash(subj.name),
+    ...(disturb ? { disturb, disturbanceCoverage: disturbanceCoverage(results.flatMap((r) => r.steps), disturb) } : {}) }));
 }

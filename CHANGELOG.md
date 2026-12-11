@@ -121,6 +121,9 @@ All notable changes to this project are recorded here. The format follows
 - **Reverse and jump history lanes** (`graph-assay sync-history --lanes forward,reverse,jumps`, #235 step 8).
   Replay the same window in chronological, reverse, or seeded shuffled order. Lanes with the same initial Git commit share fresh-index
   comparisons within a window. The report counts evaluated steps per lane, and resume matches the lane and its replay order.
+- **Interrupted and concurrent sync updates** (`sync` and `sync-history --disturb crash|concurrent`, #235 step 11).
+  Recover after a confirmed Docker SIGKILL, or run two updates against a shared index before the usual
+  comparison. The report counts confirmed kills and observed overlaps.
 - **Fixture reducer** (`tools/reduce.ts`, #189 phase B): shrinks a fixture candidate while `tools/shrink.ts --check`
   still accepts it: ddmin over files, then top-level blocks, then lines, until a pass removes nothing. Files the
   expectation names are never removed whole, and project files (`go.mod`, `__init__.py`, ...) are kept as they are; the
