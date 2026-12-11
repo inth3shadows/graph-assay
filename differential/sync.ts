@@ -224,10 +224,11 @@ export function waitPastSecond(last: number, now: () => number = Date.now, sleep
 }
 
 const lastLine = (s: string) => s.trim().split('\n').slice(-3).join(' | ');
-type Truth = { error: string } | { diff: Record<string, any> } | { canon: ReturnType<typeof canonical> };
+type Truth = { diff: Record<string, any> } | { canon: ReturnType<typeof canonical> };
+type TruthFailure = { error: string };
 export type Again = { ms?: number; error?: string; why?: string; diff?: Record<string, any> };
 export type StepResult = { step: number; verdict: (typeof VERDICTS)[number]; ms?: number; incremental?: boolean; why?: string; error?: string; diff?: Record<string, any>; again?: Again };
-/** Fresh-index comparisons for one subject and build. */
+/** Completed fresh-index comparisons for one subject and build. */
 export type TruthCache = Map<string, Truth>;
 export type RunOptions = { backend?: () => string; now?: () => number; sleep?: (ms: number) => void; keep?: boolean; truths?: TruthCache };
 
@@ -244,24 +245,29 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-sync-'));
   const gitHome = path.join(tmp, 'git-home'); fs.mkdirSync(gitHome);
   const steps: StepResult[] = [];
+  const failures = new Map<string, TruthFailure>();
   const failAll = (from: number, error: string) => { for (let k = from; k <= seed.steps.length; k++) steps.push({ step: k, verdict: 'FAILED', error }); };
   let n = 0;
   let baseline: string;
   // Two fresh indexes of the tree after step k, each in its own copy with its own HOME.
   // The same files under different Git baselines can have different tracked/ignored paths.
-  // Cache both successes and failures by baseline and on-disk tree.
-  const truth = (k: number): Truth => {
+  // Completed comparisons can be shared. Failures are reused only within this seed.
+  const truth = (k: number): Truth | TruthFailure => {
     const id = ++n;
     let key: string | null = null;
     const canon = [];
-    const fail = (error: string): Truth => { const t = { error }; if (key) truths.set(key, t); return t; };
+    const fail = (error: string): TruthFailure => { const t = { error }; if (key) failures.set(key, t); return t; };
     for (const side of ['a', 'b']) {
       const dir = path.join(tmp, `truth-${id}-${side}`); const home = `${dir}-home`;
       // A failure is cached whether it was returned or thrown, and names no step: a later step with the
       // same tree reuses it. Before the key exists (side a's tree not yet built) nothing is cached.
       try {
         materialize(seed, k, dir, gitHome);
-        if (side === 'a') { key = `${baseline}\0${treeKey(dir)}`; if (truths.has(key)) return truths.get(key); }
+        if (side === 'a') {
+          key = `${baseline}\0${treeKey(dir)}`;
+          const cached = failures.get(key) ?? truths.get(key);
+          if (cached) return cached;
+        }
         fs.mkdirSync(home);
         const r = subj.fresh(dir, home);
         if (!r.ok) return fail(`fresh index ${side} failed (${r.status}): ${lastLine(r.output)}`);

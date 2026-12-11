@@ -7,8 +7,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, pickWindow, planLanes, planWindows, plainFiles, readLog, takeLogged, type Repo } from './sync-history.ts';
-import { loadSeed, materialize, treeKey } from './sync.ts';
+import { appendLog, exportWindow, fetchHistory, firstParents, gitError, historyPathRefusal, laneCoverage, pickWindow, planLanes, planWindows, plainFiles, readLog, takeLogged, type Repo } from './sync-history.ts';
+import { loadSeed, materialize, treeKey, type StepResult } from './sync.ts';
 import { SYNC_OUTPUT_DIRS } from './sync-subjects.ts';
 import * as sandbox from '../lib/sandbox.ts';
 
@@ -461,6 +461,18 @@ check('the CLI refuses an empty, unknown or repeated lane before loading a build
     assert.equal(r.status, 2);
     assert.match(r.stderr, /--lanes expects/);
   }
+});
+check('lane coverage separates replayed steps, budget deferrals, and failures before replay', () => {
+  const results: { lane?: 'forward' | 'reverse' | 'jumps'; steps: StepResult[] }[] = [
+    { lane: 'reverse', steps: [{ step: 1, verdict: 'SAME' }, { step: 2, verdict: 'DRIFT' }] },
+    { lane: 'reverse', steps: [{ step: 0, verdict: 'FAILED', error: 'export failed' }] },
+    { lane: 'jumps', steps: [{ step: 1, verdict: 'FAILED' }, { step: 2, verdict: 'INCONCLUSIVE' }] },
+    { steps: [{ step: 0, verdict: 'FAILED', error: 'repository fetch failed' }] },
+  ];
+  const deferred = [{ lane: 'reverse' }, { lane: 'forward' }] as const;
+  assert.deepEqual(laneCoverage('reverse', results, deferred), { evaluated: 2, steps: 2, deferred: 1, failedBeforeReplay: 1 });
+  assert.deepEqual(laneCoverage('forward', results, deferred), { evaluated: 0, steps: 0, deferred: 1, failedBeforeReplay: 0 });
+  assert.deepEqual(laneCoverage('jumps', results, deferred), { evaluated: 0, steps: 2, deferred: 0, failedBeforeReplay: 0 });
 });
 
 sandbox.remove(tmp);

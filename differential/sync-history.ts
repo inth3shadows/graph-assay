@@ -154,6 +154,7 @@ export type RunIdentity = { subject: string; build: string; version: string | nu
 const noVersion = (id: RunIdentity) => { if (id.version == null) throw new Error(`${id.build} reports no version, so a log cannot tell its runs from another build's`); };
 type LogWindow = Omit<HistoryWindow, 'seedDir' | 'pin'> & { pin?: string };
 type LogResult = { seed: string; steps: StepResult[] };
+type LaneResult = LogResult & { kept?: string; lane?: Lane };
 /** Another seed can pick the same window but generate a distinct jump order. Keep a log entry for each order. */
 const logKey = ({ repo, start, lane, order }: PlannedLane) => JSON.stringify([repo, start, lane, order]);
 /** The logged window for a planned one, or null. One logged under another pin is from another history: refused. */
@@ -301,6 +302,18 @@ export function exportWindow(git: string, lane: PlannedLane, pin: string, outDir
   return { ...lane, pin, seedDir, commits: kept, dropped, leftOut: [...leftOut].sort() };
 }
 
+/** Count replay steps separately from diagnostics and work deferred by the budget. */
+export function laneCoverage(lane: Lane, results: readonly Pick<LaneResult, 'lane' | 'steps'>[], deferred: readonly Pick<PlannedLane, 'lane'>[]) {
+  const replays = results.filter((r) => r.lane === lane);
+  const steps = replays.flatMap((r) => r.steps).filter((s) => s.step > 0);
+  return {
+    evaluated: steps.filter((s) => !UNEVALUATED.has(s.verdict)).length,
+    steps: steps.length,
+    deferred: deferred.filter((p) => p.lane === lane).length,
+    failedBeforeReplay: replays.filter((r) => r.steps.some((s) => s.step === 0 && s.verdict === 'FAILED')).length,
+  };
+}
+
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (k: string) => {
@@ -357,8 +370,8 @@ if (isMain(import.meta.url)) {
   const started = Date.now();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-history-'));
   const windows: LogWindow[] = [];
-  const results: { seed: string; steps: StepResult[]; kept?: string; lane?: Lane }[] = [];
-  const notRun: string[] = [];
+  const results: LaneResult[] = [];
+  const deferred: PlannedLane[] = [];
   let logFailed = false;
   let code = 2;
   try {
@@ -387,7 +400,7 @@ if (isMain(import.meta.url)) {
       let prior: ReturnType<typeof takeLogged>;
       try { prior = takeLogged(done, p, pin); } catch (e) { results.push({ seed: name, lane, steps: [{ step: 0, verdict: 'FAILED', error: `log: ${errLine(e)}` }] }); return; }
       if (prior) { windows.push(prior.window); results.push({ ...prior.result, lane }); console.error(`${name}: from ${logFile}`); return; }
-      if (budget != null && Date.now() - started > budget * 60_000) { notRun.push(name); return; }
+      if (budget != null && Date.now() - started > budget * 60_000) { deferred.push(p); return; }
       let w: HistoryWindow;
       try {
         w = exportWindow(gits.get(p.repo), p, pin, tmp);
@@ -409,11 +422,11 @@ if (isMain(import.meta.url)) {
     for (const r of results) if (r.kept) console.error(`${r.seed}: kept ${r.kept}`);
     console.log(report(results, show));
     const coverage = Object.fromEntries(lanes.map((lane) => {
-      const rows = results.filter((r) => r.lane === lane).flatMap((r) => r.steps);
-      const evaluated = rows.filter((s) => !UNEVALUATED.has(s.verdict)).length;
-      console.log(`${lane}: evaluated ${evaluated}/${rows.length} steps`);
-      return [lane, { evaluated, steps: rows.length }];
+      const totals = laneCoverage(lane, results, deferred);
+      console.log(`${lane}: ${totals.evaluated}/${totals.steps} steps evaluated, ${totals.deferred} window(s) deferred, ${totals.failedBeforeReplay} window(s) failed before replay`);
+      return [lane, totals];
     }));
+    const notRun = deferred.map((p) => p.name);
     if (short.length) console.log(`fewer windows than --windows ${windowsPer}, as many distinct starts as the history holds: ${short.join(', ')}`);
     if (notRun.length) console.log(`${notRun.length} window(s) not run, past the ${budget}-minute budget: ${notRun.join(', ')}`);
     const history = windows.map((w) => ({ ...w, steps }));

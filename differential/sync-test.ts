@@ -195,6 +195,24 @@ check('two seeds reuse their shared truth pair and build their own initial index
   assert.deepEqual(verdicts(run(s, second, { truths })), ['SAME', 'SAME']);
   assert.equal(s.freshCalls, 6, 'one additional initial index and a pair for the new tree');
 });
+check('a transient fresh-index failure in one seed cannot hide drift in another', () => {
+  const makeSeed = () => mkSeed({ s0: { 'a.txt': 'def first\n' }, s1: { 'a.txt': 'def shared\n' } });
+  const s = stub({ staleOn: [3, 4] });
+  const fresh = s.fresh;
+  let failed = false;
+  s.fresh = (dir, home) => {
+    if (!failed && path.basename(dir) === 'truth-1-b') {
+      failed = true;
+      return { ok: false, status: 24, output: 'transient failure', ms: 1 };
+    }
+    return fresh(dir, home);
+  };
+  const truths = new Map();
+  const first = run(s, makeSeed(), { truths });
+  assert.deepEqual(verdicts(first), ['FAILED']);
+  assert.match(first.steps[0].error, /fresh index b failed \(24\)/);
+  assert.deepEqual(verdicts(run(s, makeSeed(), { truths })), ['DRIFT']);
+});
 check('fresh comparisons do not cross Git baselines with different tracked files', () => {
   const s = stub({ gitScope: true });
   const truths = new Map();
