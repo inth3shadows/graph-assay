@@ -1,7 +1,8 @@
 // Disturb one incremental update through the existing Docker sandbox (#235).
-import { execFile, spawnSync } from 'node:child_process';
+import childProcess, { execFile, spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -21,9 +22,9 @@ const SCRIPT = import.meta.filename;
 const LABEL = 'graph-assay.sandbox=1';
 const DOCKER_TIMEOUT = 570_000; // leave time for cleanup before the adapter's 600 s timeout
 const CONTROL_TIMEOUT = 5_000;
+const UNCONFIRMED_SHUTDOWN = 'Docker supervisor returned before sandbox shutdown was confirmed';
 const MAX_OUTPUT = 256 << 20;
 const TOOL_NODE_OPTIONS = 'GRAPH_ASSAY_DISTURB_NODE_OPTIONS';
-const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
 const oneLine = (text: string) => text.trim().split('\n').at(-1) || 'no output';
 
 export function crashDelay(seed: string, step: number, previousMs: number): number {
@@ -31,24 +32,12 @@ export function crashDelay(seed: string, step: number, previousMs: number): numb
   return Math.round(previousMs * (0.1 + 0.8 * draw));
 }
 
-/** The child runs the normal adapter. Its private Docker shim touches only this update's invocation. */
+/** Run the adapter in a dedicated process with its Docker call guarded against early return. */
 export function disturbUpdate(update: Update, build: string, home: string): Result {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-disturb-'));
   try {
-    const originalPath = dockerEnv().PATH;
     fs.writeFileSync(path.join(temp, 'request.json'), JSON.stringify(update));
-    const launcher = [process.execPath, SCRIPT, 'docker', temp, originalPath].map(quote).join(' ');
-    // Keep preloads for the container, but never let host Node load one from the indexed CWD.
-    const shim = `#!/bin/sh
-unset ${TOOL_NODE_OPTIONS}
-if [ "\${NODE_OPTIONS+x}" = x ]; then
-  export ${TOOL_NODE_OPTIONS}="$NODE_OPTIONS"
-fi
-unset NODE_OPTIONS
-exec ${launcher} "$@"
-`;
-    fs.writeFileSync(path.join(temp, 'docker'), shim, { mode: 0o700 });
-    const env: NodeJS.ProcessEnv = { ...process.env, GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${temp}:${originalPath}` };
+    const env: NodeJS.ProcessEnv = { ...process.env, GRAPH_ASSAY_ISOLATION: 'docker' };
     env[TOOL_NODE_OPTIONS] = env.NODE_OPTIONS;
     delete env.NODE_OPTIONS;
     const driver = spawnSync(process.execPath, [SCRIPT, 'driver', temp, build, home], {
@@ -59,8 +48,14 @@ exec ${launcher} "$@"
     const unsafe = fs.existsSync(path.join(temp, 'active'));
     const file = path.join(temp, 'observation.json');
     if (unsafe) {
-      let observation: Observation = { landed: false, overlap: false, error: driverError };
-      try { observation = read(temp, 'observation.json'); } catch { /* a missing or torn report cannot clear the active marker */ }
+      let observation: Observation = { landed: false, overlap: false, error: UNCONFIRMED_SHUTDOWN };
+      try { observation = read(temp, 'observation.json'); }
+      catch {
+        // A supervisor that died before cleanup may have left owned containers running.
+        // Keep the unsafe result even when emergency cleanup succeeds.
+        const errors = stopInterrupted(temp);
+        if (errors.length) observation.error = [observation.error, ...errors].join(' | ');
+      }
       return { run: { ok: false, status: null, output: driverError, ms: 0 }, observation: { ...observation, unsafe } };
     }
     if (driver.status !== 0) throw new Error(driverError);
@@ -73,6 +68,45 @@ exec ${launcher} "$@"
 }
 
 function read(dir: string, file: string) { return JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); }
+
+/** Guard the sandbox's Docker spawn in the disposable driver. An unsafe exit throws before the
+ * adapter can inspect writable output, even if the supervisor was killed. */
+function guardDockerRun(temp: string) {
+  const original = childProcess.spawnSync;
+  childProcess.spawnSync = ((cmd: string, args?: string[] | SpawnSyncOptions, options?: SpawnSyncOptions) => {
+    if (!Array.isArray(args)) return original(cmd, args);
+    if (cmd !== 'docker' || args[0] !== 'run') return original(cmd, args, options);
+    const env = { ...options?.env };
+    env[TOOL_NODE_OPTIONS] = env.NODE_OPTIONS;
+    delete env.NODE_OPTIONS;
+    const result = original(process.execPath, [SCRIPT, 'docker', temp, ...args], { ...options, env });
+    if (fs.existsSync(path.join(temp, 'active'))) {
+      throw new Error(UNCONFIRMED_SHUTDOWN);
+    }
+    return result;
+  }) as typeof spawnSync;
+  syncBuiltinESMExports();
+}
+
+function readCid(file: string): string {
+  try { return fs.readFileSync(file, 'utf8').trim(); }
+  catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
+}
+
+function stopInterrupted(temp: string): string[] {
+  let names: string[];
+  try { names = fs.readFileSync(path.join(temp, 'active'), 'utf8').split('\n'); }
+  catch (e) { return [`could not read planned containers: ${e.message}`]; }
+  return names.flatMap((name, i) => {
+    let id: string;
+    try { id = readCid(path.join(temp, `container-${i}`)); }
+    catch (e) { return [`could not read container ID for ${name}: ${e.message}`]; }
+    if (!/^[a-f0-9]{64}$/.test(id)) return [`no container ID recorded for ${name}`];
+    const r = spawnSync('docker', ['rm', '-f', '--', id], { env: dockerEnv(), encoding: 'utf8', timeout: CONTROL_TIMEOUT, killSignal: 'SIGKILL' });
+    return r.status === 0 || /No such container/i.test(r.stderr ?? '') ? []
+      : [`could not stop ${name}: ${r.error?.message ?? oneLine(r.stderr ?? '')}`];
+  });
+}
 
 function docker(args: string[], timeout: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv) {
   const started = performance.now();
@@ -108,17 +142,13 @@ async function supervise(temp: string, request: Update, args: string[], toolNode
   const active = path.join(temp, 'active');
   const report = path.join(temp, 'observation.json');
   const cidFiles = names.map((_, i) => path.join(temp, `container-${i}`));
-  const driver = process.ppid;
   fs.writeFileSync(active, names.join('\n'));
   let finished = false;
   const env = { ...process.env, NODE_OPTIONS: toolNodeOptions };
   const runs = Promise.all(calls.map((call, i) => docker(
     ['run', '--cidfile', cidFiles[i], ...call.slice(1)], DOCKER_TIMEOUT, stop.signal, env,
   ))).finally(() => { finished = true; });
-  const ownId = (i: number) => {
-    try { return fs.readFileSync(cidFiles[i], 'utf8').trim(); }
-    catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
-  };
+  const ownId = (i: number) => readCid(cidFiles[i]);
   const observation: Observation = { landed: false, overlap: false };
   let killSent = false;
   let killAt: number | undefined;
@@ -200,12 +230,7 @@ async function supervise(temp: string, request: Update, args: string[], toolNode
     return selected.status ?? 1;
   } catch (e) {
     observation.error = e.message;
-    try { fs.writeFileSync(report, JSON.stringify(observation)); }
-    finally {
-      // The adapter vets and may read the tool's output immediately after Docker returns. Stop it
-      // before it does that if the daemon cannot confirm that all sandboxes have stopped.
-      if (fs.existsSync(active) && process.ppid === driver) process.kill(driver, 'SIGKILL');
-    }
+    fs.writeFileSync(report, JSON.stringify(observation));
     return 1;
   } finally {
     process.removeListener('SIGINT', cancel);
@@ -221,8 +246,9 @@ if (isMain(import.meta.url)) {
   try {
     if (command === 'driver') {
       if (toolNodeOptions !== undefined) process.env.NODE_OPTIONS = toolNodeOptions;
-      // The shim inherits the Docker invocation's environment, including the tool's writable HOME.
-      // Load the adapter registry (which reads host config) only in the driver.
+      guardDockerRun(temp);
+      // The supervisor receives the Docker invocation's environment, including the tool's writable
+      // HOME. Load the adapter registry (which reads host config) only in the driver.
       const { SYNC_SUBJECTS } = await import('./sync-subjects.ts');
       const [build, home] = args;
       const subj = SYNC_SUBJECTS[request.subject].make(build, null);
@@ -230,9 +256,7 @@ if (isMain(import.meta.url)) {
       const run = update(request.work, home);
       fs.writeFileSync(path.join(temp, 'run.json'), JSON.stringify(run));
     } else if (command === 'docker') {
-      const [originalPath, ...dockerArgs] = args;
-      process.env.PATH = originalPath;
-      process.exitCode = await supervise(temp, request, dockerArgs, toolNodeOptions);
+      process.exitCode = await supervise(temp, request, args, toolNodeOptions);
     }
   } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

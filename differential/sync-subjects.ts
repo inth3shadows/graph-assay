@@ -30,6 +30,8 @@ export type SyncSubject = {
   complete: (dir: string, home: string, run: Run) => Completeness;
   /** Does the update's output show it ran incrementally? Without that, an unchanged graph proves nothing. */
   incremental: (r: Run) => boolean;
+  /** A reported full rebuild can replace a peer's incremental graph during concurrent replay. */
+  rebuilt?: (r: Run) => boolean;
   version: string | null;
 };
 
@@ -108,6 +110,8 @@ export function crgComplete(status: Run, run: Run): Completeness {
  * rebuilds in full yet still prints "Incremental"; only C++ trees reach it, and no seed has C++. */
 export const crgIncremental = (r: Run) => Number(/^Incremental: (\d+) files? updated\b/m.exec(r.output)?.[1] ?? 0) >= 1;
 
+export const crgRebuilt = (r: Run) => /^Full rebuild\b/m.test(r.output);
+
 export function crgSubject(build: string, version = crg.version(build)): SyncSubject {
   return {
     name: crg.name,
@@ -117,6 +121,7 @@ export function crgSubject(build: string, version = crg.version(build)): SyncSub
     snapshot: (dir) => crg.snapshot(dir, { build }),
     complete: (dir, home, run) => crgComplete(crg.index(dir, build, { home, args: ['status', '--json', '--repo', dir] }), run),
     incremental: crgIncremental,
+    rebuilt: crgRebuilt,
     version,
   };
 }

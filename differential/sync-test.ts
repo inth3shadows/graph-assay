@@ -184,6 +184,26 @@ check('concurrent uses the pair as the update, requires evidence of overlap and 
   assert.deepEqual(verdicts(m), ['INCONCLUSIVE', 'INCONCLUSIVE']);
   assert.match(report([m], 0, 'concurrent'), /overlaps observed in 0\/2 attempts/);
 });
+check('an explicit concurrent full rebuild cannot earn credit for a stale incremental update', () => {
+  const normal = stub({ staleOn: [1] });
+  const subj = { ...normal, incremental: subjects.crgIncremental, rebuilt: subjects.crgRebuilt };
+  const seed = mkSeed({ s0: { 'a.txt': 'def old\n' }, s1: { 'a.txt': 'def new\n' } });
+  assert.deepEqual(verdicts(run(stub({ staleOn: [1] }), seed)), ['DRIFT']);
+  const r = run(subj, seed, { disturb: {
+    mode: 'concurrent', build: '/stub',
+    run: ({ work }, _build: string, home: string) => {
+      const stale = { ...subj.update(work, home), output: 'Incremental: 1 files updated' };
+      const repaired = { ...subj.update(work, home), output: 'Full rebuild (no usable incremental base): 1 files' };
+      return { run: stale, observation: { landed: false, overlap: true, pair: [stale, repaired] } };
+    },
+  } });
+  assert.deepEqual(verdicts(r), ['INCONCLUSIVE']);
+  assert.equal(r.steps[0].incremental, false);
+  assert.match(r.steps[0].why ?? '', /reported a full rebuild/);
+  assert.ok(r.steps[0].again);
+  assert.equal(sync.exitCode([r]), 2);
+});
+
 check('unobserved overlap keeps drift diagnostics and remains retryable', () => {
   const subj = stub({ staleOn: [1, 2] });
   const r = run(subj, twoStep(), { disturb: {

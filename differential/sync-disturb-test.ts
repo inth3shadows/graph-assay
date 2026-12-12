@@ -38,9 +38,14 @@ try {
       const cidfile = args[args.indexOf('--cidfile') + 1];
       fs.writeFileSync(cidfile, id);
       const first = cidfile.endsWith('container-0');
+      const supervisor = process.ppid;
       if (mode === 'orphaned') { console.error('lost Docker client'); process.exit(125); }
-      const deadline = Date.now() + (mode === 'kill-race' ? 400 : 1000);
+      const deadline = Date.now() + (mode === 'abrupt' ? 5000 : mode === 'kill-race' ? 400 : 1000);
       const wait = setInterval(() => {
+        if (mode === 'abrupt' && !first && process.ppid === supervisor
+          && fs.existsSync(path.join(path.dirname(cidfile), 'container-0'))) {
+          process.kill(supervisor, 'SIGKILL');
+        }
         const hit = fs.existsSync(file + '.killed');
         if (!hit && Date.now() < deadline) return;
         clearInterval(wait);
@@ -66,10 +71,12 @@ try {
       fs.appendFileSync(killed, fs.readFileSync(file, 'utf8') + '\n');
       if (mode === 'kill-race') { console.error('container already stopped'); process.exit(1); }
       fs.writeFileSync(file + '.killed', '');
-    } else if (cmd === 'rm' && mode === 'orphaned') {
-      fs.appendFileSync(cleanupCalls, args.at(-1) + '\n');
-      console.error('daemon unavailable');
-      process.exit(1);
+    } else if (cmd === 'rm' && (mode === 'orphaned' || mode === 'abrupt')) {
+      const id = args.at(-1);
+      fs.appendFileSync(cleanupCalls, id + '\n');
+      if (mode === 'orphaned') { console.error('daemon unavailable'); process.exit(1); }
+      if (!fs.existsSync(path.join(states, id))) { console.error('unexpected container'); process.exit(1); }
+      fs.writeFileSync(path.join(states, id + '.killed'), '');
     } else { console.error('unexpected docker command', cmd); process.exit(2); }
   `;
   fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh
@@ -108,6 +115,14 @@ exec "${process.execPath}" "${path.join(bin, 'docker.cjs')}" "$@"
   assert.equal(partial.run.ok, true);
   assert.deepEqual(partial.observation.pair?.map((r) => r.status), [1, 0]);
 
+  const abrupt = disturbance('concurrent', 'abrupt');
+  assert.equal(abrupt.observation.unsafe, true);
+  assert.match(abrupt.observation.error ?? '', /Docker supervisor returned before sandbox shutdown was confirmed/);
+  const removed = fs.readFileSync(cleanupCalls, 'utf8').trim().split('\n');
+  assert.equal(new Set(removed).size, 2, 'the outer driver removes both of the supervisor’s recorded IDs');
+  assert.ok(removed.every((id) => /^[a-f0-9]{64}$/.test(id)), 'cleanup uses container IDs');
+  fs.unlinkSync(cleanupCalls);
+
   const orphaned = disturbance('concurrent', 'orphaned');
   assert.equal(orphaned.observation.unsafe, true);
   assert.match(orphaned.observation.error ?? '', /could not stop .*daemon unavailable/);
@@ -128,7 +143,7 @@ exec "${process.execPath}" "${path.join(bin, 'docker.cjs')}" "$@"
   fs.mkdirSync(path.join(configHome, 'graph-assay'), { recursive: true });
   fs.writeFileSync(path.join(configHome, 'graph-assay', 'config.json'), '{invalid');
   fs.writeFileSync(path.join(control, 'request.json'), '{}');
-  const probe = spawnSync(process.execPath, [path.join(import.meta.dirname, 'sync-disturb.ts'), 'docker', control, originalPath, 'invalid'], {
+  const probe = spawnSync(process.execPath, [path.join(import.meta.dirname, 'sync-disturb.ts'), 'docker', control, 'invalid'], {
     encoding: 'utf8', env: { ...process.env, XDG_CONFIG_HOME: configHome },
   });
   assert.equal(probe.status, 1);

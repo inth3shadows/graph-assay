@@ -344,7 +344,8 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         if (failures.length) row.error = failures.join(' | ');
         const successful = runs.filter((r) => r.ok);
         if (!successful.length) continue;
-        row.incremental = successful.some((run) => subj.incremental(run));
+        const rebuilt = row.concurrent && successful.some((run) => subj.rebuilt?.(run));
+        row.incremental = !rebuilt && successful.some((run) => subj.incremental(run));
         const snapshot = row.concurrent && subj.snapshotConcurrent ? subj.snapshotConcurrent(work, home) : subj.snapshot(work);
         const updated = canonical(snapshot, { names: true });
         const c = successful.map((run) => subj.complete(work, home, run)).find((c) => !c.ok) ?? { ok: true };
@@ -378,6 +379,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         const differs = Object.keys(diff).length > 0;
         if (!c.ok) { row.verdict = 'INCOMPLETE'; if (differs) row.diff = diff; }
         else if (differs) { row.verdict = 'DRIFT'; row.diff = diff; }
+        else if (rebuilt) { row.verdict = 'INCONCLUSIVE'; row.why = 'a concurrent update reported a full rebuild'; }
         else if (row.incremental) row.verdict = 'SAME';
         else {
           // UNCHANGED only when the step changed the bytes of no file the fresh index lists: a missed edit to an
