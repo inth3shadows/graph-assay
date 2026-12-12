@@ -8,6 +8,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **The maintainer Action's summary names its isolation** (#243). A new `isolation` line says whether the fixtures were
+  indexed without network (`unshare`, `docker`) or with it (`none`, as on GitHub's Ubuntu 24.04 runners). Before, a
+  replay without isolation left no trace in the log or the summary. `fixtures/replay.mts --json` records it too.
 - **`tools/repro-remote`: the Docker reproduction on another Docker host** (#239). Given a `docker context`, it
   builds and runs the image there, streams the log, and copies the results, the log and the container's settings
   back; a failed copy keeps the container for `fetch`. One run per context at a time.

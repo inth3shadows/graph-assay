@@ -224,6 +224,27 @@ db.close();`);
     assert.match(ex, /actions\/setup-node@/);
   });
 
+  check('#243: the summary says which isolation the replays ran under, once', () => {
+    const none = go(baseB, headB, 'none'); // go() forces GRAPH_ASSAY_ISOLATION=none
+    assert.equal(none.status, 0, none.stderr);
+    assert.equal((none.md.match(/^- isolation: /gm) ?? []).length, 1, none.md);
+    assert.match(none.md, /^- isolation: none, the fixtures were indexed with network access/m);
+    assert.ok(none.md.indexOf('- isolation:') < none.md.indexOf('- replayed the merge base'), 'written once the first replay ends, so a later timeout leaves it');
+  });
+
+  check('#243: a bad GRAPH_ASSAY_ISOLATION still reaches the table as each fixture\'s error', () => {
+    const r = go(baseB, headB, 'none', [], { GRAPH_ASSAY_ISOLATION: 'bogus' });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.md, /^- isolation: not recorded$/m);
+    assert.match(r.md, /the merge base failed to index every fixture/);
+    const out = path.join(tmp, 'bogus.json');
+    const p = spawnSync(process.execPath, [path.join(fake, 'fixtures/replay.mts'), '--root', path.join(fake, 'fixtures/tiny'), baseB, 'ok', '--json', out], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'bogus' } });
+    assert.equal(p.status, 1, p.stderr);
+    const j = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.equal(j.isolation, null);
+    assert.match(j.results[0].detail, /GRAPH_ASSAY_ISOLATION must be one of/);
+  });
+
   // The stub replay: a copy of the checkout whose fixtures/replay.mts reads plan.json beside the build. A plan
   // maps a fixture to its verdicts, one letter per replay of that build (F FIXED, B BROKEN, G GUESSED, C CHANGED,
   // E ERROR; the last repeats; unlisted: F), or to { seq, detail }; `drop` leaves a fixture out, `exit` exits.
@@ -251,7 +272,7 @@ const results = names.map((name) => {
   return { name, verdict, detail };
 });
 fs.writeFileSync(countFile, JSON.stringify(count));
-fs.writeFileSync(out, JSON.stringify({ results }));
+fs.writeFileSync(out, JSON.stringify({ results, isolation: plan.isolation }));
 console.log('stub replay');
 process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
 `);
@@ -265,6 +286,16 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
   };
   const ALL_E = { reg: 'E', fix: 'E', same: 'E', ok: 'E' };
   const ALL_EF = { reg: 'EF', fix: 'EF', same: 'EF', ok: 'EF' };
+
+  check('#243: an isolation that differs between replays, or that a replay did not name, is shown as such', () => {
+    const r = sgo({ isolation: 'docker' }, { isolation: 'none' }, 'none');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.md, /^- isolation: docker, no network$[\s\S]*^- isolation: none, /m);
+    const same = sgo({ isolation: 'unshare' }, { isolation: 'unshare' }, 'none');
+    assert.deepEqual(same.md.match(/^- isolation: .*$/gm), ['- isolation: unshare, no network']);
+    const odd = sgo({ isolation: '<b>x</b>' }, { isolation: 'toString' }, 'none');
+    assert.deepEqual(odd.md.match(/^- isolation: .*$/gm), ['- isolation: not recorded']);
+  });
 
   check('F11/F2: a merge base that errors on every fixture twice is exit 2 (could not compare), reason printed once', () => {
     for (const failOn of ['none', 'regressions']) {
