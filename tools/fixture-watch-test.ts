@@ -277,6 +277,83 @@ check('the workflow: the previous commit is replayed with today\'s checkout; rer
   assert.equal(wf.match(/(?:flips|issues) --prev watch\/prev\.json --next watch\/next\.json [^\n]*--fixtures fixtures\/oracle-candidates/g)?.length, 2); // R3-5: both reads of replay names are checked
   assert.equal(wf.match(/if \[ -f watch\/stored\.json \]; then args\+=\(--state watch\/stored\.json\); fi/g)?.length, 2); // R3-3
 });
+if (process.platform === 'linux') check('the fixture-watch build, replay and confirmation steps respect the sandbox handoffs (#259)', () => {
+  const wf = fs.readFileSync(path.join(here, '..', '.github/workflows/fixture-watch.yml'), 'utf8');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-watch-workflow-'));
+  const runner = path.join(tmp, 'runner');
+  const bin = path.join(tmp, 'bin');
+  const trace = path.join(tmp, 'trace');
+  const repo = 'https://example.invalid/codegraph.git';
+  try {
+    for (const dir of ['bin', 'tools', 'watch']) fs.mkdirSync(path.join(tmp, dir));
+    const [bash, mkdir, cp] = execFileSync('bash', ['-ec', 'printf "%s\\n" "$BASH"; type -P mkdir; type -P cp'],
+      { encoding: 'utf8' }).trimEnd().split('\n');
+    fs.symlinkSync(mkdir, path.join(bin, 'mkdir'));
+    fs.symlinkSync(cp, path.join(bin, 'cp'));
+    // Observe the expanded arguments without running the container scripts or contacting upstream.
+    fs.writeFileSync(path.join(tmp, 'tools/ci-sandbox.sh'), `#!/bin/sh
+set -eu
+case "$1" in
+  --rw)
+    [ "$#" -eq 8 ] && [ "$3 $4 $5 $6 $7" = '--env SHA --env CODEGRAPH_REPO --' ] && [ -n "$8" ] || exit 2
+    printf 'build %s %s %s\n' "$SHA" "$CODEGRAPH_REPO" "$2" >> "$TRACE"
+    ;;
+  --offline)
+    [ "$2 $4 $6" = '--ro --rw --' ] && [ -n "$7" ] || exit 2
+    printf 'replay %s %s' "$3" "$5" >> "$TRACE"
+    out=\${5%:/out}
+    shift 7
+    for fixture do printf ' <%s>' "$fixture" >> "$TRACE"; done
+    printf '\n' >> "$TRACE"
+    printf '%s\n' "\${out##*/}" > "$out/\${out##*/}.json"
+    ;;
+  --stop)
+    printf 'stop\n' >> "$TRACE"
+    ;;
+  --take)
+    printf 'take %s %s %s\n' "$2" "$3" "$4" >> "$TRACE"
+    cp "$2/$3" "$4"
+    ;;
+  *)
+    printf 'unexpected sandbox command %s\n' "$*" >> "$TRACE"
+    exit 2
+    ;;
+esac
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh
+set -eu
+[ "$1" = tools/fixture-watch.ts ] && [ "$2" = flips ] || exit 2
+printf 'flips\n' >> "$TRACE"
+printf '%s\n' 'issue-1' 'issue-2'
+`, { mode: 0o755 });
+    const run = (name: string) => {
+      const step = wf.split('\n      - ').find((item) => item.startsWith(`name: ${name}\n`));
+      const script = step?.match(/\n {8}run: \|\n((?: {10}[^\n]*(?:\n|$)|\n)+)/)?.[1];
+      assert.ok(script, `no run block for ${name}`);
+      const result = spawnSync(bash, ['-e', '-o', 'pipefail', '-s'], {
+        cwd: tmp, input: script.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 10_000,
+        env: { HOME: tmp, PATH: bin, RUNNER_TEMP: runner, TRACE: trace, NEW: B, PREV: A, CODEGRAPH_REPO: repo },
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    };
+    run('Build both commits (sandboxed)');
+    run('Replay both, rerun the changes on both (sandboxed, offline)');
+
+    const replay = (side: string, name: string, fixtures = '') =>
+      `replay ${runner}/builds/${side}:/build ${runner}/watch-out/${name}:/out${fixtures}`;
+    const take = (name: string) => `take ${runner}/watch-out/${name} ${name}.json watch/${name}.json`;
+    const selected = ' <issue-1> <issue-2>';
+    assert.deepEqual(fs.readFileSync(trace, 'utf8').trimEnd().split('\n'), [
+      `build ${B} ${repo} ${runner}/builds/new:/build`, `build ${A} ${repo} ${runner}/builds/prev:/build`,
+      replay('new', 'next'), replay('prev', 'prev'), 'stop', take('next'), take('prev'), 'flips',
+      replay('new', 'confirm-next', selected), replay('prev', 'confirm-prev', selected), 'stop',
+      take('confirm-next'), take('confirm-prev'),
+    ]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 // ---- PR watch: open upstream PRs, before merge (plan graph-assay-pr-watch.md) ----
 const pctx = { prev: A, next: B, graphAssay: G, date: '2026-11-24', states: { 3447: 'open' } as Record<string, string> };
 check('PR watch: a review draft for a PR that fixes a fixture, in the review-comment shape, pinned and lint-shaped', () => {
