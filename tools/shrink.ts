@@ -17,6 +17,7 @@ import type { Expectation, Snapshot } from '../lib/types.ts';
 
 const qa = path.resolve(import.meta.dirname, '..');
 const usage = 'usage: node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go> [--build <codegraph.js>] [--json <file>] [--against <input dir>]';
+const JS_SOURCE = /\.(?:[cm]?js|jsx|xsjs|xsjslib)$/i;
 export type Language = 'ts' | 'python' | 'go';
 /** problems: for Python, every diagnostic the check found, valid or not (the baseline a reduction compares against). */
 export type Condition = { ok: boolean; detail: string; error?: boolean; problems?: string[] };
@@ -48,11 +49,15 @@ export function parseArgs(argv: string[]) {
 /** The chain after the final namespace descriptor. TS uses a file namespace, Python a module,
  * Go a package. The *definition document*, not that namespace, supplies the target's file.
  * Parse quoted descriptors too (a literal dot in a name is not a chain separator). Locals and
- * unknown descriptor encodings are deliberately unconfirmed rather than matched by last name. */
+ * unknown descriptor encodings are deliberately unconfirmed rather than matched by last name.
+ * scip-typescript puts a `typeLiteralN:` descriptor between a type alias and its members, which no
+ * subject names, so it is left out: `type C = { get(): void }` has C::get (#208). Only there, and for a
+ * member's own literal inside it: `make().typeLiteral0:k` is a member of what make returns, not make::k. */
 export function symbolChain(symbol: string): string | null {
   const rest = /^\S+ \S+ \S+ \S+ (.+)$/.exec(symbol)?.[1];
   if (!rest) return null;
   let i = 0; let names: string[] = [];
+  let owner = ''; let inAlias = false; // the previous descriptor's suffix, and whether an alias's literal is open
   while (i < rest.length) {
     let name = '';
     if (rest[i] === '`') {
@@ -69,6 +74,10 @@ export function symbolChain(symbol: string): string | null {
       name = m[0]; i += name.length;
     }
     const suffix = rest[i++];
+    const literal = suffix === ':' && /^typeLiteral\d+$/.test(name) && symbol.startsWith('scip-typescript ')
+      && (owner === '#' || (inAlias && owner === '.'));
+    owner = suffix;
+    if (literal) { inAlias = true; continue; }
     if (suffix === '/') names = [];
     else if (suffix === '#' || suffix === '.' || suffix === ':') names.push(name);
     else if (suffix === '(') {
@@ -92,21 +101,60 @@ function requireCheckable(expect: Expectation) {
  * wrong-edge, unresolved-ref, ...). Use subject node spans for callers: SCIP occurrence ranges
  * name only the definition token, and enclosing_range is not written by all three indexers.
  * Sites and spans are line-granular, so a site confirms a caller only when the caller is the one
- * innermost callable on that line: a nested function or a second function on the line rejects. */
-export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Oracle): Condition {
+ * innermost callable on that line: a nested function or a second function on the line rejects.
+ * A function-local target has no chain in SCIP, only a number per document: it confirms the one subject
+ * node with the called name that starts on the local's definition line (#208). `source` reads an indexed
+ * file, to see that the line declares this local as a function: in `function cb(cb) { cb(); }` the call is
+ * to the parameter. Without it no local confirms. */
+export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Oracle, source?: (file: string) => string): Condition {
   requireCheckable(expect);
   const defined = definedNames(snapshot);
   const defs = new Map<string, { file: string; line: number; chain: string }[]>();
+  const locals = new Map<string, { file: string; range: number[] }[]>();
+  // Locals the compiler names at one reference together with another symbol: a function declared twice in
+  // JavaScript. The index does not say which one runs.
+  const shared = new Set<string>();
+  for (const doc of oracle.index.documents ?? []) {
+    const at = new Map<string, Set<string>>();
+    for (const o of doc.occurrences ?? []) if (!(o.symbol_roles & 1)) { const k = rangeOf(o).join(); at.set(k, (at.get(k) ?? new Set()).add(o.symbol)); }
+    for (const symbols of at.values()) if (symbols.size > 1) for (const s of symbols) shared.add(`${doc.relative_path}#${s}`);
+  }
   for (const doc of oracle.index.documents ?? []) for (const o of doc.occurrences ?? []) {
     if (!(o.symbol_roles & 1) || typeof o.symbol !== 'string') continue;
+    const range = rangeOf(o);
+    if (/^local \S+$/.test(o.symbol)) { // sites name it `<document>#local N`
+      const key = `${doc.relative_path}#${o.symbol}`;
+      locals.set(key, [...(locals.get(key) ?? []), { file: doc.relative_path, range }]);
+      continue;
+    }
     const chain = symbolChain(o.symbol); if (!chain) continue;
     if (!defs.has(o.symbol)) defs.set(o.symbol, []);
-    defs.get(o.symbol).push({ file: doc.relative_path, line: rangeOf(o)[0] + 1, chain });
+    defs.get(o.symbol).push({ file: doc.relative_path, line: range[0] + 1, chain });
   }
+  /** Whether the line at `range` begins by declaring `name` as a function: `function`, `def`, or a const that is
+   * directly an arrow function. Any other variable's value need not be the function the subject has on that line
+   * (`const run = wrap(function run() {})`), and in JavaScript a `function` can be bound again (`inner = ...`) where
+   * the index still names the function. TypeScript reports a reassignment error in the compile condition.
+   * Columns are UTF-16 units or bytes by indexer, the same here: only whitespace and a keyword may come before the name. */
+  const declares = (file: string, range: number[], name: string) => {
+    const text = source?.(file)?.split('\n')[range[0]];
+    if (text === undefined || text.slice(range[1], range[2]) !== name) return false;
+    const before = text.slice(0, range[1]);
+    return (!JS_SOURCE.test(file) && /^\s*(?:async\s+)?(?:function\s*\*\s*|(?:function|def)\s+)$/.test(before))
+      || (/^\s*const\s+$/.test(before) && /^\s*=\s*(?:async\b\s*)?(?:\([^()]*\)\s*(?::[^=()]*)?|[\w$]+\s*)=>/.test(text.slice(range[2])));
+  };
   const records = [...oracle.forward.sites.filter((r) => /^ok(?:$|[-|])/.test(r.key)),
     ...oracle.missing.sites.filter((r) => r.key.startsWith('missing|'))];
   const absent = expect.right.filter((edge) => {
     const cut = edge.to.indexOf(':'); const file = edge.to.slice(0, cut); const chain = edge.to.slice(cut + 1);
+    const targets = snapshot.nodes.filter((n) => n.file === file && n.kind !== 'file' && chainMatch(n.qname ?? n.name, chain, defined(file), { file }));
+    const isLocal = (r: { name?: string; scip?: string }) => {
+      const [d, again] = locals.get(r.scip) ?? [];
+      if (!d || again || shared.has(r.scip)) return false; // declared more than once
+      const line = d.range[0] + 1;
+      const here = snapshot.nodes.filter((n) => n.file === d.file && n.start === line && n.name === r.name);
+      return here.length === 1 && targets.includes(here[0]) && (!edge.toLine || edge.toLine === line) && declares(d.file, d.range, r.name);
+    };
     const callers = snapshot.nodes.filter((n) => (!edge.fromFile || n.file === edge.fromFile)
       && chainMatch(n.qname ?? n.name, edge.from, defined(n.file), { file: n.file }));
     const innermost = (file: string, line: number) => {
@@ -119,7 +167,7 @@ export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Or
       const site = /^(.*):(\d+)$/.exec(r.site); if (!site) return false;
       const inner = innermost(site[1], Number(site[2]));
       return inner.length === 1 && callers.includes(inner[0])
-        && (defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && (!edge.toLine || edge.toLine === d.line));
+        && ((defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && (!edge.toLine || edge.toLine === d.line)) || isLocal(r));
     });
   });
   return { ok: !absent.length, detail: absent.length ? `unconfirmed right edge(s): ${absent.map((e) => `${e.from} -> ${e.to}`).join('; ')}` : `confirmed ${expect.right.length} right edge(s)` };
@@ -245,7 +293,7 @@ export const runners: Runners = {
       // seed: copyFixture places only the root node_modules.fixture, and codegraph indexes the rest.
       const scripts = fs.readdirSync(dir, { recursive: true }).map(String)
         .filter((f) => !f.split(path.sep).some((p) => ['node_modules', '.git', '.codegraph'].includes(p))
-          && /\.(?:[cm]?js|jsx|xsjs|xsjslib)$/i.test(f) && fs.statSync(path.join(dir, f)).isFile());
+          && JS_SOURCE.test(f) && fs.statSync(path.join(dir, f)).isFile());
       if (!sources.length && !scripts.length) throw new Error('candidate has no TypeScript or JavaScript sources');
       const project = path.join(dir, 'tsconfig.json');
       if (fs.existsSync(project)) {
@@ -409,7 +457,7 @@ export function checkCandidate(dir: string, expect: Expectation, lang: Language,
       requireCheckable(expect); // before the costly oracle run, and even when the subject failed
       if (!snapshot) return { ok: false, error: true, detail: 'caller spans unavailable: subject failed' };
       const copy = path.join(work, 'source'); copyFixture(dir, copy);
-      return confirmRight(snapshot, expect, runWith.oracle(copy, lang, build, work));
+      return confirmRight(snapshot, expect, runWith.oracle(copy, lang, build, work), (f) => fs.readFileSync(path.join(copy, f), 'utf8'));
     });
     attempt('compile', () => {
       const copy = path.join(work, 'compile'); copyFixture(dir, copy);

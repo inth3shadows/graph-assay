@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **`shrink --check` confirms two kinds of right edge it wrongly rejected** (#208): a member of a TypeScript type alias
+  (`type Client = { get(): void }`) and a function inside another function, declared with `function` (TypeScript only)
+  or as a `const` arrow (TypeScript and JavaScript). Same-named definitions are still told apart by line. On the 112
+  TypeScript, Python and Go fixtures, 91 now pass the oracle and compile conditions, up from 85.
+
 ### Added
 
 - **The maintainer Action's summary names its isolation** (#243). A new `isolation` line says whether the fixtures were
