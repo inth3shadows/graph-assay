@@ -256,7 +256,7 @@ check('7c W3: a history too short for distinct windows gives fewer, never a repe
   assert.equal(new Set(plan.map((w) => w.commits[0])).size, plan.length);
 });
 const forward = (repo: string, start: string) => planLanes({ repo, commits: [start] }, ['forward'], '1')[0];
-const ident = { subject: 'codegraph', build: '/b/codegraph.js', version: '1.6.7', adapterSha256: 'a', differentialSha256: 'd', steps: 5, depth: 200 };
+const ident = { subject: 'codegraph', build: '/b/codegraph.js', version: '1.6.7', adapterSha256: 'a', differentialSha256: 'd', steps: 5, depth: 200, disturb: null };
 check('7c L1: the log is one JSON line per finished window, read back by name', () => {
   const f = path.join(tmp, 'l1.jsonl');
   appendLog(f, ident, { ...forward('r', 'x'), name: 'r@c000000+5', commits: ['x'], dropped: [], leftOut: [] }, { seed: 'r@c000000+5', steps: [{ step: 1, verdict: 'SAME' }] });
@@ -267,12 +267,23 @@ check('7c L1: the log is one JSON line per finished window, read back by name', 
   assert.equal(takeLogged(got, forward('r', 'y'), undefined)?.result.steps[0].verdict, 'DRIFT');
   assert.equal(readLog(path.join(tmp, 'none.jsonl'), ident).size, 0, 'no log yet: nothing done');
 });
-check('7c L2: a log from another run (subject, version, hashes, steps or depth) is refused', () => {
+check('7c L2: a log from another run (subject, version, hashes, steps, depth or disturbance) is refused', () => {
   const f = path.join(tmp, 'l2.jsonl');
   appendLog(f, ident, { ...forward('r', 'x'), name: 'w', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] });
   for (const k of Object.keys(ident)) assert.throws(() => readLog(f, { ...ident, [k]: k === 'steps' || k === 'depth' ? 7 : 'other' }), new RegExp(`another run.*${k}`), k);
   assert.throws(() => readLog(f, { ...ident, version: null }), /no version/, 'a build with no version cannot be tied to a log');
   assert.throws(() => appendLog(path.join(tmp, 'l2b.jsonl'), { ...ident, version: null }, { ...forward('r', 'x'), name: 'w', commits: [], dropped: [], leftOut: [] }, { seed: 'w', steps: [] }), /no version/);
+});
+check('logs from a crash run are refused by regular and concurrent replay', () => {
+  const f = path.join(tmp, 'disturbed.jsonl');
+  const crash = { ...ident, disturb: 'crash' as const };
+  const window = { ...forward('r', 'x'), name: 'w', commits: ['x'], dropped: [], leftOut: [] };
+  const result = { seed: 'w', steps: [{ step: 1, verdict: 'INCONCLUSIVE' as const, crash: { afterMs: 80, landed: false } }] };
+  appendLog(f, crash, window, result);
+  assert.deepEqual([...readLog(f, crash).values()][0].result, result);
+  assert.equal(readLog(f, crash, true).size, 0);
+  assert.throws(() => readLog(f, ident), /another run: disturb/);
+  assert.throws(() => readLog(f, { ...ident, disturb: 'concurrent' }), /another run: disturb/);
 });
 check('7c L3: a torn last line (a crash mid-write) is dropped, so that window runs again; a torn line before it is refused', () => {
   const f = path.join(tmp, 'l3.jsonl');

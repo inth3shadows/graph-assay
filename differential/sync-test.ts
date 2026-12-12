@@ -140,6 +140,103 @@ const twoStep = () => mkSeed({
 check('a correct update reads SAME at every step', () => {
   assert.deepEqual(verdicts(run(stub(), twoStep())), ['SAME', 'SAME']);
 });
+check('crash runs recovery and re-update, but a missed SIGKILL cannot pass', () => {
+  const subj = stub();
+  let calls = 0;
+  const r = run(subj, twoStep(), { disturb: {
+    mode: 'crash', build: '/stub',
+    run: () => {
+      const landed = ++calls === 1;
+      return { run: { ok: !landed, status: landed ? 137 : 0, output: '', ms: 1 }, observation: { landed, overlap: false } };
+    },
+  } });
+  assert.deepEqual(verdicts(r), ['SAME', 'INCONCLUSIVE']);
+  assert.ok(r.steps.every((step) => step.again));
+  assert.equal(sync.exitCode([r]), 2);
+  assert.match(report([r], 0, 'crash'), /SIGKILL landed in 1\/2 attempts/);
+});
+
+check('concurrent uses the pair as the update, requires evidence of overlap and keeps failed-run diagnostics', () => {
+  const subj = stub();
+  let calls = 0;
+  const r = run(subj, twoStep(), { disturb: {
+    mode: 'concurrent', build: '/stub',
+    run: ({ work }, _build: string, home: string) => {
+      const first = subj.update(work, home);
+      const failed = ++calls === 2;
+      const second = failed ? { ok: false, status: 4, output: 'database busy', ms: 2 } : { ...first, output: 'up to date' };
+      return { run: first, observation: { landed: false, overlap: true, pair: [first, second] } };
+    },
+  } });
+  assert.deepEqual(verdicts(r), ['SAME', 'FAILED']);
+  assert.match(r.steps[1].error, /update 2 failed \(4\): database busy/);
+  assert.ok(r.steps[1].again, 'the surviving graph is checked even when one update exits nonzero');
+  assert.deepEqual(r.steps[1].concurrent.runs.map((x) => x.status), [0, 4]);
+
+  const missed = stub();
+  const m = run(missed, twoStep(), { disturb: {
+    mode: 'concurrent', build: '/stub',
+    run: ({ work }, _build: string, home: string) => {
+      const first = missed.update(work, home);
+      return { run: first, observation: { landed: false, overlap: false, pair: [first, first] } };
+    },
+  } });
+  assert.deepEqual(verdicts(m), ['INCONCLUSIVE', 'INCONCLUSIVE']);
+  assert.match(report([m], 0, 'concurrent'), /overlaps observed in 0\/2 attempts/);
+});
+check('an explicit concurrent full rebuild cannot earn credit for a stale incremental update', () => {
+  const normal = stub({ staleOn: [1] });
+  const subj = { ...normal, incremental: subjects.crgIncremental, rebuilt: subjects.crgRebuilt };
+  const seed = mkSeed({ s0: { 'a.txt': 'def old\n' }, s1: { 'a.txt': 'def new\n' } });
+  assert.deepEqual(verdicts(run(stub({ staleOn: [1] }), seed)), ['DRIFT']);
+  const r = run(subj, seed, { disturb: {
+    mode: 'concurrent', build: '/stub',
+    run: ({ work }, _build: string, home: string) => {
+      const stale = { ...subj.update(work, home), output: 'Incremental: 1 files updated' };
+      const repaired = { ...subj.update(work, home), output: 'Full rebuild (no usable incremental base): 1 files' };
+      return { run: stale, observation: { landed: false, overlap: true, pair: [stale, repaired] } };
+    },
+  } });
+  assert.deepEqual(verdicts(r), ['INCONCLUSIVE']);
+  assert.equal(r.steps[0].incremental, false);
+  assert.match(r.steps[0].why ?? '', /reported a full rebuild/);
+  assert.ok(r.steps[0].again);
+  assert.equal(sync.exitCode([r]), 2);
+});
+
+check('unobserved overlap keeps drift diagnostics and remains retryable', () => {
+  const subj = stub({ staleOn: [1, 2] });
+  const r = run(subj, twoStep(), { disturb: {
+    mode: 'concurrent', build: '/stub',
+    run: ({ work }, _build: string, home: string) => {
+      const first = subj.update(work, home);
+      return { run: first, observation: { landed: false, overlap: false, pair: [first, first] } };
+    },
+  } });
+  assert.equal(r.steps[0].verdict, 'INCONCLUSIVE');
+  assert.equal(r.steps[0].comparisonVerdict, 'DRIFT');
+  assert.ok(r.steps[0].diff?.edges.length);
+  assert.equal(sync.exitCode([r]), 2);
+});
+
+check('unconfirmed container cleanup halts replay before recovery and retains the work tree', () => {
+  const subj = stub({ failUpdate: true });
+  const r = run(subj, twoStep(), { disturb: {
+    mode: 'crash', build: '/stub',
+    run: () => ({
+      run: { ok: false, status: null, output: '', ms: 0 },
+      observation: { landed: false, overlap: false, unsafe: true, error: 'cannot stop sandbox' },
+    }),
+  } });
+  try {
+    assert.deepEqual(verdicts(r), ['FAILED', 'FAILED']);
+    assert.equal(r.steps[0].error, 'cannot stop sandbox');
+    assert.equal(r.steps[1].error, 'sandbox shutdown could not be confirmed');
+    assert.ok(fs.existsSync(r.kept));
+    assert.equal(fs.readFileSync(path.join(r.kept, 'work', 'b.txt'), 'utf8'), 'call bar\n');
+  } finally { if (r.kept) sandbox.remove(r.kept); }
+});
+
 check('positive control: an update that keeps the old graph reads DRIFT', () => {
   const r = run(stub({ staleOn: [1] }), mkSeed({ s0: { 'a.txt': 'def foo\ndef bar\n', 'b.txt': 'call foo\n' }, s1: { 'b.txt': 'call bar\n' } }));
   assert.deepEqual(verdicts(r), ['DRIFT']);

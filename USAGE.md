@@ -171,6 +171,13 @@ minutes. `--log run.jsonl` records each finished lane. After a stop, the same co
 the log lacks for that window and commit order. Add `--retry` to rerun lanes with an unevaluated step. Run one
 history command at a time to avoid git locks in the shared cache.
 
+**Test interrupted or overlapping updates.** Both `sync` and `sync-history` take
+`--disturb crash` or `--disturb concurrent`. Crash mode starts an update, waits a seeded fraction of the previous
+update's duration, sends SIGKILL to its Docker container, then runs the recovery update with the same state.
+Concurrent mode starts two updates against the same tree and index. The report and JSON count confirmed kills
+and observed overlaps. If Docker did not confirm the kill or observe both containers running at once, the step is INCONCLUSIVE unless an update or comparison failed. The record keeps the graph comparison when available. Very short updates can finish between observations. Keep separate history
+logs for each disturbance mode.
+
 **Reproduce the benchmark tables.** The Docker reproduction builds a sealed environment, fetches the
 public corpus at its pinned commits, measures both tools, and writes the tables with a manifest of
 every input. The exact commands are in the Technical Reference under "Docker reproduction".

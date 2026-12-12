@@ -7,7 +7,7 @@
 //
 // Usage: node differential/sync-history.ts [--subject <name>] <build | default> <repo ... | dev>
 //          [--steps N] [--seed S] [--depth D] [--windows W] [--lanes forward,reverse,jumps,filewise]
-//          [--budget MIN] [--log file [--resume [--retry]]]
+//          [--disturb crash|concurrent] [--budget MIN] [--log file [--resume [--retry]]]
 //          [--json out] [--show N] [--keep]
 //   --steps  commits replayed after the first (default 10); --seed picks the windows (default 1);
 //   --depth  first-parent commits fetched before the pin (default 200); --windows per repository (default 1),
@@ -15,7 +15,7 @@
 //   filewise splits each commit into one change per step, at most 8);
 //   --budget starts no lane after MIN minutes (those not run are listed, and
 //   the run exits 2); --log appends one JSON line per finished window, synced to disk; --resume skips the
-//   windows the log already holds (a log from another subject, build, version, hash, --steps or --depth is refused);
+//   windows the log already holds (a log from another subject, build, version, hash, --steps, --depth or --disturb is refused);
 //   --retry also runs again the logged windows with a step not evaluated (FAILED, INCONCLUSIVE)
 //
 // Repositories come from corpus/v1.txt's dev split only: held-out repositories stay blind (SPEC §9). Each is
@@ -30,7 +30,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { CORPUS, readRepos } from './builds.ts';
 import { errLine } from './modes.ts';
-import { assertDocker, checkRel, differentialHash, finish, fold, report, runSeed, skipSubject, UNEVALUATED, VERDICTS, type StepResult, type TruthCache } from './sync.ts';
+import { assertDocker, checkRel, differentialHash, disturbanceCoverage, finish, fold, report, runSeed, skipSubject, UNEVALUATED, VERDICTS, type StepResult, type TruthCache } from './sync.ts';
+import { isDisturbance, type Disturbance } from './sync-disturb.ts';
 import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS } from './sync-subjects.ts';
 import { config } from '../lib/config.ts';
 import { adapterHash } from '../lib/provenance.ts';
@@ -154,7 +155,7 @@ export function planLanes({ repo, commits }: PlannedWindow, lanes: readonly Lane
 }
 
 /** What makes two runs' windows comparable: a log line from a run that differs in any of these is refused. */
-export type RunIdentity = { subject: string; build: string; version: string | null; adapterSha256: string; differentialSha256: string; steps: number; depth: number };
+export type RunIdentity = { subject: string; build: string; version: string | null; adapterSha256: string; differentialSha256: string; steps: number; depth: number; disturb: Disturbance | null };
 const noVersion = (id: RunIdentity) => { if (id.version == null) throw new Error(`${id.build} reports no version, so a log cannot tell its runs from another build's`); };
 type LogWindow = Omit<HistoryWindow, 'seedDir' | 'pin'> & { pin?: string };
 type LogResult = { seed: string; steps: StepResult[] };
@@ -357,6 +358,9 @@ if (isMain(import.meta.url)) {
   };
   const flag = (k: string) => { const i = args.indexOf(k); if (i < 0) return false; args.splice(i, 1); return true; };
   const jsonOut = opt('--json');
+  const disturbArg = opt('--disturb');
+  const disturb = isDisturbance(disturbArg) ? disturbArg : null;
+  if (disturbArg !== null && !disturb) { console.error('--disturb expects crash or concurrent'); process.exit(2); }
   const subjectName = opt('--subject') ?? 'codegraph';
   const show = Number(opt('--show') ?? 5);
   const steps = Number(opt('--steps') ?? 10);
@@ -375,7 +379,7 @@ if (isMain(import.meta.url)) {
   const retry = flag('--retry');
   const keep = flag('--keep');
   const [buildArg, ...repoArgs] = args;
-  const usage = `usage: node differential/sync-history.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <repo ... | dev> [--steps N] [--seed S] [--depth D] [--windows W] [--lanes forward,reverse,jumps,filewise] [--budget MIN] [--log file [--resume [--retry]]] [--json out] [--show N] [--keep]`;
+  const usage = `usage: node differential/sync-history.ts [--subject ${Object.keys(SYNC_SUBJECTS).sort().join(' | ')}] <build | default> <repo ... | dev> [--steps N] [--seed S] [--depth D] [--windows W] [--lanes forward,reverse,jumps,filewise] [--disturb crash|concurrent] [--budget MIN] [--log file [--resume [--retry]]] [--json out] [--show N] [--keep]`;
   const count = (n: number) => Number.isInteger(n) && n >= 1;
   if (!buildArg || !repoArgs.length || !Number.isInteger(show) || show < 0 || !count(steps) || !count(depth) || depth < 2 || !count(windowsPer)
     || (budget != null && !(budget > 0)) || (resume && !logFile) || (retry && !resume)) { console.error(usage); process.exit(2); }
@@ -395,10 +399,10 @@ if (isMain(import.meta.url)) {
       if (!repos.includes(r)) repos.push(r);
     }
   }
-  if (skip) process.exit(skipSubject(subjectName, skip, build, jsonOut));
+  if (skip) process.exit(skipSubject(subjectName, skip, build, jsonOut, disturb));
   try { assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
   const subj = make(build);
-  const id: RunIdentity = { subject: subj.name, build: path.resolve(build), version: subj.version, adapterSha256: adapterHash(subj.name), differentialSha256: differentialHash(), steps, depth };
+  const id: RunIdentity = { subject: subj.name, build: path.resolve(build), version: subj.version, adapterSha256: adapterHash(subj.name), differentialSha256: differentialHash(), steps, depth, disturb };
   let done: ReturnType<typeof readLog>;
   try { done = logFile ? readLog(logFile, id, retry) : new Map(); } catch (e) { console.error(e.message); process.exit(2); }
   const started = Date.now();
@@ -443,7 +447,7 @@ if (isMain(import.meta.url)) {
       windows.push(logged);
       console.error(`${w.name}: ${w.commits[0].slice(0, 7)}..${w.commits.at(-1).slice(0, 7)}, ${(w.stepCommits ?? w.commits).length - 1} steps; ${w.dropped.length} commit(s) with no plain-file change dropped; ${w.leftOut.length} path(s) left out (links, submodules)`);
       let res: { seed: string; steps: StepResult[]; kept?: string };
-      try { res = runSeed(subj, seedDir, { keep, truths }); } catch (e) { res = { seed: w.name, steps: [{ step: 0, verdict: 'FAILED', error: errLine(e) }] }; }
+      try { res = runSeed(subj, seedDir, { keep, truths, disturb: disturb ? { mode: disturb, build } : undefined }); } catch (e) { res = { seed: w.name, steps: [{ step: 0, verdict: 'FAILED', error: errLine(e) }] }; }
       results.push({ ...res, lane });
       if (logFile && !logFailed) {
         try { appendLog(logFile, id, logged, { seed: res.seed, steps: res.steps }); } catch (e) { logFailed = true; console.error(`${logFile}: not written (${errLine(e)}); the run goes on, unlogged, and exits 2`); }
@@ -454,7 +458,7 @@ if (isMain(import.meta.url)) {
       for (const p of group) runLane(p, truths);
     }
     for (const r of results) if (r.kept) console.error(`${r.seed}: kept ${r.kept}`);
-    console.log(report(results, show));
+    console.log(report(results, show, disturb));
     const coverage = Object.fromEntries(lanes.map((lane) => {
       const totals = laneCoverage(lane, results, deferred);
       console.log(`${lane}: ${totals.evaluated}/${totals.steps} steps evaluated, ${totals.deferred} window(s) deferred, ${totals.failedBeforeReplay} window(s) failed before replay`);
@@ -464,7 +468,8 @@ if (isMain(import.meta.url)) {
     if (short.length) console.log(`fewer windows than --windows ${windowsPer}, as many distinct starts as the history holds: ${short.join(', ')}`);
     if (notRun.length) console.log(`${notRun.length} window(s) not run, past the ${budget}-minute budget: ${notRun.join(', ')}`);
     const history = windows.map((w) => ({ ...w, steps }));
-    code = finish(results, jsonOut, { subject: subj.name, build, version: subj.version, adapterSha256: id.adapterSha256, seed, depth, windows: windowsPer, planned, lanes, coverage, budget, notRun, history });
+    code = finish(results, jsonOut, { subject: subj.name, build, version: subj.version, adapterSha256: id.adapterSha256, seed, depth, windows: windowsPer, planned, lanes, coverage, budget, notRun, history,
+      ...(disturb ? { disturb, disturbanceCoverage: disturbanceCoverage(results.flatMap((r) => r.steps), disturb) } : {}) });
     if ((notRun.length || logFailed) && code < 2) code = 2; // windows not run are steps not evaluated; a log not written cannot be resumed
   } finally {
     // process.exit would skip this: the seeds are removed first, then the exit
