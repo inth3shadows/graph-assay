@@ -78,8 +78,9 @@ workflow already ran them to build them, so it adds no container; the replay its
 in a throwaway HOME with telemetry off, an environment with nothing of the runner's but `PATH`, `HOME`,
 locale, `TZ`, `TMPDIR`, `TERM`, `NODE_OPTIONS`, `NODE_NO_WARNINGS`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `DOCKER_*`
 and graph-assay's or the tool's own variables, less any name like a token, password, key or credential and any
-value with URL credentials (any userinfo on a non-`ssh` scheme, or a password on `ssh://`; `ssh://user@host` is kept; `NODE_OPTIONS` reaches the build's Node), and, where the
-runner allows `unshare -rn`, no network. Pin to a full commit sha, not a tag or branch, as for any action:
+value with URL credentials (any userinfo on a non-`ssh` scheme, or a password on `ssh://`; `ssh://user@host` is kept; `NODE_OPTIONS` reaches the build's Node). Where the runner allows `unshare -rn`
+there is no network; GitHub's Ubuntu 24.04 runners refuse it, so there the fixtures are indexed with network
+access, and the job summary's `isolation` line says which you got. Pin to a full commit sha, not a tag or branch, as for any action:
 
 ```yaml
 name: graph-assay

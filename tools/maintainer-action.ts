@@ -20,6 +20,7 @@ import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DECOY_RELINKED } from '../lib/fixture.ts';
+import type { Backend } from '../lib/sandbox.ts';
 import { code, decoyHit, diff, rerunNames, rows, withIssues, type Change, type Row } from './fixture-watch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -210,13 +211,22 @@ function opt(args: string[], k: string): string | undefined {
   return v;
 }
 
+/** What the summary says about the isolation a replay ran under (lib/sandbox.ts `backend`, which the replay records, #243). */
+const ISOLATION = new Map<unknown, string>(Object.entries({
+  unshare: 'unshare, no network',
+  docker: 'docker, no network',
+  none: 'none, the fixtures were indexed with network access and this user\'s file permissions',
+} satisfies Record<Backend, string>));
+
 /** One replay of `build` over `set`, through fixtures/replay.mts: the rows it scored. Exit 1 (some ERROR) is a result; 2 or no file is not. */
-function replay(subject: string, setDir: string, build: string, out: string, names: string[] = []): Row[] {
+function replay(subject: string, setDir: string, build: string, out: string, names: string[], isolated: (how: string) => void): Row[] {
   const r = spawnSync(process.execPath, [path.join(qa, 'fixtures/replay.mts'), '--subject', subject, '--root', setDir, build, ...names, '--json', out], { encoding: 'utf8', env: replayEnv(process.env), stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
   // The replay's output is the PR build's: inline code only in the summary, as a detail is (F8).
   if (r.status === null || r.status > 1 || !fs.existsSync(out)) throw new Error(`replay of ${build} failed (exit ${r.status ?? r.signal}): ${code((r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | '))}`);
   console.error(`replayed ${build}: ${r.stdout.trim().split('\n').pop()}`);
-  return rows(JSON.parse(fs.readFileSync(out, 'utf8')));
+  const result = JSON.parse(fs.readFileSync(out, 'utf8'));
+  isolated(ISOLATION.get(result.isolation) ?? 'not recorded');
+  return rows(result);
 }
 
 /** Require `rs` to hold every fixture in `want` and nothing extra (a partial replay is not a pass for the missing ones). */
@@ -263,10 +273,13 @@ function run(args: string[], out: (s: string) => void): number {
   // Written as it goes: a job that times out still shows the heading and the replays that finished.
   out(`### graph-assay: ${subject}, fixture set ${set} (${all.length} fixtures)\n\n`);
   try {
-    const iss = (rs: Row[]) => withIssues(rs, setDir);
-    let prev = iss(replay(subject, setDir, path.resolve(base), path.join(work, 'prev.json')));
+    // Each isolation is named once, before the first replay that ran under it.
+    const named = new Set<string>();
+    const isolated = (how: string) => { if (!named.has(how)) { named.add(how); out(`- isolation: ${how}\n`); } };
+    const play = (b: string, file: string, names: string[] = []) => withIssues(replay(subject, setDir, path.resolve(b), path.join(work, file), names, isolated), setDir);
+    let prev = play(base, 'prev.json');
     out(`- replayed the merge base (first replay): ${tally(prev)}\n`);
-    let next = iss(replay(subject, setDir, path.resolve(build), path.join(work, 'next.json')));
+    let next = play(build, 'next.json');
     out(`- replayed this build (first replay): ${tally(next)}\n`);
     // The whole set or nothing: a replay that dropped a fixture is not a pass for it.
     requireFixtures('merge base', prev, all);
@@ -278,9 +291,9 @@ function run(args: string[], out: (s: string) => void): number {
     const nextErr = new Set(next.filter((r) => r.verdict === 'ERROR').map((r) => r.name));
     const baseOnly = prev.filter((r) => r.verdict === 'ERROR' && !nextErr.has(r.name)).map((r) => r.name).sort();
     const baseErr = [...both, ...baseOnly].sort();
-    if (baseErr.length) prev = replaced(prev, requireFixtures('merge base (error rerun)', iss(replay(subject, setDir, path.resolve(base), path.join(work, 'eprev.json'), baseErr)), baseErr));
+    if (baseErr.length) prev = replaced(prev, requireFixtures('merge base (error rerun)', play(base, 'eprev.json', baseErr), baseErr));
     if (both.length) {
-      next = replaced(next, requireFixtures('this build (error rerun)', iss(replay(subject, setDir, path.resolve(build), path.join(work, 'enext.json'), both)), both));
+      next = replaced(next, requireFixtures('this build (error rerun)', play(build, 'enext.json', both), both));
       out(`- reran ${both.length} fixture(s) erroring on both builds on both\n`);
     }
     if (baseOnly.length) out(`- reran ${baseOnly.length} fixture(s) erroring only on the merge base there\n`);
@@ -293,8 +306,8 @@ function run(args: string[], out: (s: string) => void): number {
     const scored = new Set(prev.filter((r) => r.verdict !== 'ERROR').map((r) => r.name));
     const errored = next.filter((r) => r.verdict === 'ERROR' && scored.has(r.name) && !bothSet.has(r.name)).map((r) => r.name);
     const confirmList = [...picked, ...errored].sort();
-    const confirmPrev = picked.length ? requireFixtures('merge base (confirmation rerun)', iss(replay(subject, setDir, path.resolve(base), path.join(work, 'cprev.json'), picked)), picked) : [];
-    const confirmNext = confirmList.length ? requireFixtures('this build (confirmation rerun)', iss(replay(subject, setDir, path.resolve(build), path.join(work, 'cnext.json'), confirmList)), confirmList) : [];
+    const confirmPrev = picked.length ? requireFixtures('merge base (confirmation rerun)', play(base, 'cprev.json', picked), picked) : [];
+    const confirmNext = confirmList.length ? requireFixtures('this build (confirmation rerun)', play(build, 'cnext.json', confirmList), confirmList) : [];
     if (picked.length || errored.length) out(`- reran ${picked.length} changed fixture(s) on both builds and ${errored.length} erroring one(s) on this build\n`);
     // Only a fixture erroring on both builds after the reruns is quiet; one the merge base could not index twice that
     // this build scores is listed as having errored on the merge base.

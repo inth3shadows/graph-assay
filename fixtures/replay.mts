@@ -30,6 +30,7 @@
 import { fileURLToPath } from 'node:url';
 import { copyFixture, markerLeaks, scoreFixture } from '../lib/fixture.ts';
 import { adapterHash } from '../lib/provenance.ts';
+import { backend } from '../lib/sandbox.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { buildFor, subject } from '../lib/subjects/index.ts';
 import { issueLabel, validateExpect } from '../lib/expect.ts';
@@ -110,6 +111,9 @@ for (const r of results) console.log(`${r.verdict.padEnd(8)} ${label(r).padEnd(i
 if (canary) for (const r of results) console.log(`CANARY ${r.canary?.status ?? 'ERROR'} ${r.name}${r.canary?.error ? `: ${r.canary.error}` : ''}`);
 const tally = results.reduce((t, r) => ({ ...t, [r.verdict]: (t[r.verdict] ?? 0) + 1 }), {});
 console.log(Object.entries<any>(tally).map(([k, v]) => `${k} ${v}`).join(', '));
-if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256, build, results,
+// null when GRAPH_ASSAY_ISOLATION is not a backend: every row is then an ERROR that says so.
+let isolation = null;
+try { isolation = backend(); } catch {}
+if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256, isolation, build, results,
   canaries: canary ? Object.fromEntries(results.map((r) => [r.name, r.canary ?? { status: 'ERROR', error: r.detail }])) : null }, null, 1));
 process.exit(!results.length || results.some((r) => r.verdict === 'ERROR' || (canary && r.canary?.status !== 'PASS')) ? 1 : 0);
