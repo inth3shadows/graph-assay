@@ -78,6 +78,52 @@ try {
   const container = clone(snapshot); container.nodes.push({ id: 'cls', kind: 'class', file: 'caller.ts', name: 'Handler', start: 1, end: 9 },
     { id: 'v', kind: 'variable', file: 'caller.ts', name: 'x', start: 5, end: 5 });
   assert.ok(right(oracle, expect, container), 'non-callable enclosing nodes do not compete');
+  // #208: a type alias's members are `Client#typeLiteral0:get.` to scip-typescript, `Client::get` to the subject.
+  const literal = changedOracle((o) => { for (const x of [o.index.documents[0].occurrences[0], o.missing.sites[0]]) { if ('symbol' in x) x.symbol = 'scip-typescript npm . . `target.ts`/Handler#typeLiteral0:find.'; else x.scip = 'scip-typescript npm . . `target.ts`/Handler#typeLiteral0:find.'; } });
+  assert.ok(right(literal), 'a type literal member is confirmed under its alias');
+  assert.ok(!right(literal, wrongChain), 'the alias must still match');
+  // #208: a call to a function-local definition. SCIP numbers locals per document, so the definition's line and the
+  // called name pick the subject node; same-named locals elsewhere (issue-2944, issue-2949) must not be confirmed.
+  const nested = clone(snapshot); nested.nodes.push({ id: 'l1', kind: 'function', file: 'caller.ts', name: 'inner', qname: 'one::inner', start: 4, end: 4 },
+    { id: 'l2', kind: 'function', file: 'caller.ts', name: 'inner', qname: 'two::inner', start: 8, end: 8 });
+  const localOracle = changedOracle((o) => { o.index.documents.push({ relative_path: 'caller.ts', occurrences: [{ symbol: 'local 3', symbol_roles: 1, range: [3, 11, 16] }] },
+    { relative_path: 'other.ts', occurrences: [{ symbol: 'local 3', symbol_roles: 1, range: [7, 11, 16] }] });
+    o.missing.sites = [{ site: 'caller.ts:5', name: 'inner', key: 'missing|unresolved-ref|ts|local', scip: 'caller.ts#local 3' }]; });
+  // caller.ts line 4 defines the local `inner` at columns 11-16.
+  const texts: Record<string, string> = { 'caller.ts': '\n\n\n  function inner() {}\n', 'other.ts': '\n\n\n\n\n\n\n  function inner() {}\n' };
+  const rightIn = (o: Oracle, exp: Expectation, snap: Snapshot, t = texts) => confirmRight(snap, exp, o, (f) => t[f]).ok;
+  const toLocal = (to: string, line?: number) => { const e = clone(expect); e.right[0] = { ...e.right[0], to, ...(line ? { toLine: line } : {}) }; return e; };
+  assert.ok(rightIn(localOracle, toLocal('caller.ts:one::inner'), nested), 'the local defined on that line');
+  assert.ok(rightIn(localOracle, toLocal('caller.ts:one::inner', 4), nested));
+  assert.ok(!rightIn(localOracle, toLocal('caller.ts:one::inner', 8), nested), 'toLine still counts');
+  assert.ok(!rightIn(localOracle, toLocal('caller.ts:two::inner'), nested), 'a same-named local on another line');
+  assert.ok(!rightIn(localOracle, toLocal('target.ts:Handler::find'), nested), 'a local never confirms another definition');
+  const elsewhere = clone(nested); elsewhere.nodes.push({ id: 'l4', kind: 'function', file: 'other.ts', name: 'inner', qname: 'four::inner', start: 8, end: 8 });
+  assert.ok(!rightIn(localOracle, toLocal('other.ts:four::inner'), elsewhere), 'local numbers are per document');
+  const renamed = clone(localOracle); renamed.missing.sites[0].name = 'other'; assert.ok(!rightIn(renamed, toLocal('caller.ts:one::inner'), nested), 'the called name must be the target\'s');
+  const twoOnLine = clone(nested); twoOnLine.nodes.push({ id: 'l3', kind: 'function', file: 'caller.ts', name: 'inner', qname: 'three::inner', start: 4, end: 4 });
+  assert.ok(!rightIn(localOracle, toLocal('caller.ts:one::inner'), twoOnLine), 'two same-named locals on one line are ambiguous');
+  for (const start of [3, 5]) { const near = clone(nested); near.nodes.find((n) => n.id === 'l1').start = start; assert.ok(!rightIn(localOracle, toLocal('caller.ts:one::inner'), near), 'the node must start on the definition line'); }
+  // The local must be what the line declares, not a parameter or inner variable that shares the function's name:
+  // `function cb(cb) { cb(); }`, or `const cb =\n  (cb) => cb()`, whose subject node starts on the second line.
+  const line4 = (text: string) => { const o = clone(localOracle); const at = text.lastIndexOf('inner');
+    o.index.documents[1].occurrences[0].range = [3, at, at + 5]; return rightIn(o, toLocal('caller.ts:one::inner'), nested, { 'caller.ts': `\n\n\n${text}\n` }); };
+  for (const text of ['  function inner() {}', 'async function* inner() {}', '  const inner = () => 1;', '  let inner = f;', '\tvar inner = f;', '    def inner():', '    async def inner():', "  const inner = () => '\u00e9';"]) assert.ok(line4(text), text);
+  for (const text of ['  function inner(inner) {}', '  (inner) => {', '  function inner(a, { inner }) {}', '  (x) => { const inner = x; inner(); }', '  function other(inner) {}', '  const innerinner = 1;', '  return inner', "  const \u00e9 = 1, inner = 2;"]) assert.ok(!line4(text), text);
+  assert.ok(!rightIn(localOracle, toLocal('caller.ts:one::inner'), nested, { 'caller.ts': '\n\n\n  const    other = function inner() {};\n' }), 'the declared name must be the called name');
+  const unlike = clone(nested); Object.assign(unlike.nodes.find((n) => n.id === 'l1'), { name: 'foo', qname: 'one::foo' });
+  assert.ok(!rightIn(localOracle, toLocal('caller.ts:one::foo'), unlike), 'the subject node must have the called name');
+  assert.ok(!right(localOracle, toLocal('caller.ts:one::inner'), nested), 'no source, no confirmation');
+  // #208 A9: `export const f =\n  () => 1` starts on line 2 for the subject, its name is on line 1. toLine (the
+  // subject's line) only tells same-named definitions apart, so it is redundant when there is one on each side.
+  const later = clone(snapshot); later.nodes.find((n) => n.id === 'right').start = 10; later.nodes.find((n) => n.id === 'right').end = 10;
+  const at10 = clone(expect); at10.right[0].toLine = 10;
+  assert.ok(right(oracle, at10, later), 'the only definition of that name, whose span starts below its name');
+  at10.right[0].toLine = 11; assert.ok(!right(oracle, at10, later), 'toLine names no subject node');
+  at10.right[0].toLine = 10; const overload = clone(later); overload.nodes.push({ ...overload.nodes.find((n) => n.id === 'right'), id: 'right2', start: 9, end: 9 });
+  assert.ok(!right(oracle, at10, overload), 'with two subject nodes the line decides');
+  const twoDefs = changedOracle((o) => { o.index.documents[0].occurrences.push({ symbol: sym, symbol_roles: 1, range: [20, 0, 4] }); });
+  assert.ok(!right(twoDefs, at10, later), 'with two compiler definitions the line decides');
   // A2: the oracle sees call sites only; other kinds cannot be confirmed, so the check errors.
   for (const kind of ['imports', 'references']) {
     const other = clone(expect); other.right[0].kind = kind;
@@ -100,6 +146,9 @@ try {
     ['scip-python python repo 0 base/GenericCRUDService#delete().', 'GenericCRUDService::delete'],
     ['scip-go gomod example.com/p bf1de1fc45a4 `example.com/p`/Route#Host().', 'Route::Host'],
     ['scip-typescript npm . . `a.ts`/`a.b`#`x``y`().', 'a.b::x`y'],
+    ['scip-typescript npm . . `a.ts`/C#typeLiteral0:a.typeLiteral12:get.', 'C::a::get'],
+    ['scip-typescript npm . . `a.ts`/typeLiteral0#get().', 'typeLiteral0::get'], // a class of that name
+    ['scip-python python repo 0 a/C#typeLiteral0:get.', 'C::typeLiteral0::get'], // scip-typescript's descriptor only
   ]) assert.equal(symbolChain(symbol), chain);
   for (const symbol of ['local 0', 'garbage', 'scip-go gomod p v p/Bad[', 'scip-typescript npm . . `unclosed']) assert.equal(symbolChain(symbol), null);
   for (const args of [[], ['--check', dir, answers, 'jvm'], ['--check', dir, answers, 'ts', '--wat'], ['--check', dir, answers, 'ts', '--json'], ['--check', dir, answers, 'ts', '--build', build, '--build', build]]) {

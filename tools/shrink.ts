@@ -48,7 +48,9 @@ export function parseArgs(argv: string[]) {
 /** The chain after the final namespace descriptor. TS uses a file namespace, Python a module,
  * Go a package. The *definition document*, not that namespace, supplies the target's file.
  * Parse quoted descriptors too (a literal dot in a name is not a chain separator). Locals and
- * unknown descriptor encodings are deliberately unconfirmed rather than matched by last name. */
+ * unknown descriptor encodings are deliberately unconfirmed rather than matched by last name.
+ * scip-typescript puts a `typeLiteralN:` descriptor between a type alias and its members, which no
+ * subject names, so it is left out: `type C = { get(): void }` has C::get (#208). */
 export function symbolChain(symbol: string): string | null {
   const rest = /^\S+ \S+ \S+ \S+ (.+)$/.exec(symbol)?.[1];
   if (!rest) return null;
@@ -70,6 +72,7 @@ export function symbolChain(symbol: string): string | null {
     }
     const suffix = rest[i++];
     if (suffix === '/') names = [];
+    else if (suffix === ':' && /^typeLiteral\d+$/.test(name) && symbol.startsWith('scip-typescript ')) continue;
     else if (suffix === '#' || suffix === '.' || suffix === ':') names.push(name);
     else if (suffix === '(') {
       const end = rest.indexOf(').', i); if (end < 0) return null;
@@ -92,21 +95,50 @@ function requireCheckable(expect: Expectation) {
  * wrong-edge, unresolved-ref, ...). Use subject node spans for callers: SCIP occurrence ranges
  * name only the definition token, and enclosing_range is not written by all three indexers.
  * Sites and spans are line-granular, so a site confirms a caller only when the caller is the one
- * innermost callable on that line: a nested function or a second function on the line rejects. */
-export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Oracle): Condition {
+ * innermost callable on that line: a nested function or a second function on the line rejects.
+ * A function-local target has no chain in SCIP, only a number per document: it confirms the one subject
+ * node with the called name that starts on the local's definition line (#208). `source` reads an indexed
+ * file, to see that this local is what the line declares: in `function cb(cb) { cb(); }` the call is to
+ * the parameter. Without it no local confirms. */
+export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Oracle, source?: (file: string) => string): Condition {
   requireCheckable(expect);
   const defined = definedNames(snapshot);
   const defs = new Map<string, { file: string; line: number; chain: string }[]>();
+  const locals = new Map<string, { file: string; range: number[] }[]>();
   for (const doc of oracle.index.documents ?? []) for (const o of doc.occurrences ?? []) {
     if (!(o.symbol_roles & 1) || typeof o.symbol !== 'string') continue;
+    const range = rangeOf(o);
+    if (/^local \S+$/.test(o.symbol)) { // sites name it `<document>#local N`
+      const key = `${doc.relative_path}#${o.symbol}`;
+      locals.set(key, [...(locals.get(key) ?? []), { file: doc.relative_path, range }]);
+      continue;
+    }
     const chain = symbolChain(o.symbol); if (!chain) continue;
     if (!defs.has(o.symbol)) defs.set(o.symbol, []);
-    defs.get(o.symbol).push({ file: doc.relative_path, line: rangeOf(o)[0] + 1, chain });
+    defs.get(o.symbol).push({ file: doc.relative_path, line: range[0] + 1, chain });
   }
+  /** Whether the line at `range` begins by declaring `name` there. Columns are UTF-16 units or bytes by
+   * indexer, the same here: only whitespace and a keyword may come before the name. */
+  const declares = (file: string, range: number[], name: string) => {
+    const text = source?.(file)?.split('\n')[range[0]];
+    return text !== undefined && text.slice(range[1], range[2]) === name
+      && /^\s*(?:async\s+)?(?:function\s*\*?|const|let|var|def)\s+$/.test(text.slice(0, range[1]));
+  };
   const records = [...oracle.forward.sites.filter((r) => /^ok(?:$|[-|])/.test(r.key)),
     ...oracle.missing.sites.filter((r) => r.key.startsWith('missing|'))];
   const absent = expect.right.filter((edge) => {
     const cut = edge.to.indexOf(':'); const file = edge.to.slice(0, cut); const chain = edge.to.slice(cut + 1);
+    const targets = snapshot.nodes.filter((n) => n.file === file && n.kind !== 'file' && chainMatch(n.qname ?? n.name, chain, defined(file), { file }));
+    const compiled = new Set([...defs.values()].flat().filter((d) => d.file === file && d.chain === chain).map((d) => d.line));
+    // toLine is the subject's start line, which can be below the name (`const f =\n  () => 1`). It only tells
+    // same-named definitions apart, so with one on each side the compiler's line need not equal it (#208 A9).
+    const onLine = (line: number) => !edge.toLine || edge.toLine === line
+      || (targets.length === 1 && targets[0].start === edge.toLine && compiled.size === 1);
+    const isLocal = (r: { name?: string; scip?: string }) => (locals.get(r.scip) ?? []).some((d) => {
+      const line = d.range[0] + 1;
+      const here = snapshot.nodes.filter((n) => n.file === d.file && n.start === line && n.name === r.name);
+      return here.length === 1 && targets.includes(here[0]) && (!edge.toLine || edge.toLine === line) && declares(d.file, d.range, r.name);
+    });
     const callers = snapshot.nodes.filter((n) => (!edge.fromFile || n.file === edge.fromFile)
       && chainMatch(n.qname ?? n.name, edge.from, defined(n.file), { file: n.file }));
     const innermost = (file: string, line: number) => {
@@ -119,7 +151,7 @@ export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Or
       const site = /^(.*):(\d+)$/.exec(r.site); if (!site) return false;
       const inner = innermost(site[1], Number(site[2]));
       return inner.length === 1 && callers.includes(inner[0])
-        && (defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && (!edge.toLine || edge.toLine === d.line));
+        && ((defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && onLine(d.line)) || isLocal(r));
     });
   });
   return { ok: !absent.length, detail: absent.length ? `unconfirmed right edge(s): ${absent.map((e) => `${e.from} -> ${e.to}`).join('; ')}` : `confirmed ${expect.right.length} right edge(s)` };
@@ -409,7 +441,7 @@ export function checkCandidate(dir: string, expect: Expectation, lang: Language,
       requireCheckable(expect); // before the costly oracle run, and even when the subject failed
       if (!snapshot) return { ok: false, error: true, detail: 'caller spans unavailable: subject failed' };
       const copy = path.join(work, 'source'); copyFixture(dir, copy);
-      return confirmRight(snapshot, expect, runWith.oracle(copy, lang, build, work));
+      return confirmRight(snapshot, expect, runWith.oracle(copy, lang, build, work), (f) => fs.readFileSync(path.join(copy, f), 'utf8'));
     });
     attempt('compile', () => {
       const copy = path.join(work, 'compile'); copyFixture(dir, copy);
