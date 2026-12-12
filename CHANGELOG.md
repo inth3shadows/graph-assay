@@ -8,9 +8,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 - **`shrink --check` confirms two kinds of right edge it wrongly rejected** (#208): a member of a TypeScript type alias
-  (`type Client = { get(): void }`) and, in TypeScript and JavaScript, a function declared inside another function. Same-named definitions are still
-  told apart by line. On the 112 TypeScript, Python and Go fixtures, 91 now pass the oracle and compile conditions,
-  up from 85.
+  (`type Client = { get(): void }`) and a function inside another function, declared with `function` (TypeScript only)
+  or as a `const` arrow (TypeScript and JavaScript). Same-named definitions are still told apart by line. On the 112
+  TypeScript, Python and Go fixtures, 91 now pass the oracle and compile conditions, up from 85.
 
 ### Added
 

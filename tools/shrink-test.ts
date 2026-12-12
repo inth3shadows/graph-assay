@@ -114,6 +114,15 @@ try {
     '  const inner = () => 1;', '  const inner = async (a, b) => {', '  const inner = (j: number): number => j + 2;', '  const inner = x => x;', '  const inner=async x=>x;']) assert.ok(line4(text), text);
   for (const text of ['  function inner(inner) {}', '  (inner) => {', '  function inner(a, { inner }) {}', '  (x) => { const inner = x; inner(); }', '  function other(inner) {}', '  return inner', '  functioninner() {}',
     '  const inner', '  let inner = () => 1;', '  var inner = () => 1;', '  const inner = wrap(() => 1);', '  const inner = (function inner() {})();', '  const inner = (0, f) || (() => 1);', '  const inner = function inner() {}.bind(x);', '  const inner = [() => 1];', '  const inner = wrap(f = () => 1);', '  x; const inner = () => 1;', '  const f = function inner() {}', '  x; function inner() {}']) assert.ok(!line4(text), text);
+  // In a JavaScript file a nested `function inner` can be bound again (`var inner = ...`, `inner = ...`) and the index
+  // names only the function at the call. TypeScript refuses both (TS2300, TS2630). A const cannot be rebound.
+  for (const ext of ['js', 'jsx', 'cjs', 'mjs', 'JS', 'xsjs', 'xsjslib']) {
+    const as = <T>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll('caller.ts', `caller.${ext}`));
+    const confirms = (text: string, col: number) => { const o = as(localOracle); o.index.documents[1].occurrences[0].range = [3, col, col + 5];
+      return rightIn(o, as(toLocal('caller.ts:one::inner')), as(nested), { [`caller.${ext}`]: `\n\n\n${text}\n` }); };
+    assert.ok(!confirms('  function inner() {}', 11), `a function in a .${ext} file can be rebound`);
+    assert.ok(confirms('  const inner = () => 1;', 8), `a const arrow in a .${ext} file cannot`);
+  }
   // Declared twice in JavaScript: the compiler names both symbols at the call, and the last one runs.
   const both = clone(localOracle); both.index.documents[1].occurrences.push({ symbol: 'local 4', symbol_roles: 1, range: [5, 11, 16] }, { symbol: 'local 3', range: [4, 2, 7] });
   assert.ok(rightIn(both, toLocal('caller.ts:one::inner'), nested), 'another local nearby does not matter');

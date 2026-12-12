@@ -17,6 +17,7 @@ import type { Expectation, Snapshot } from '../lib/types.ts';
 
 const qa = path.resolve(import.meta.dirname, '..');
 const usage = 'usage: node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go> [--build <codegraph.js>] [--json <file>] [--against <input dir>]';
+const JS_SOURCE = /\.(?:[cm]?js|jsx|xsjs|xsjslib)$/i;
 export type Language = 'ts' | 'python' | 'go';
 /** problems: for Python, every diagnostic the check found, valid or not (the baseline a reduction compares against). */
 export type Condition = { ok: boolean; detail: string; error?: boolean; problems?: string[] };
@@ -132,13 +133,14 @@ export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Or
   }
   /** Whether the line at `range` begins by declaring `name` as a function: `function`, `def`, or a const that is
    * directly an arrow function. Any other variable's value need not be the function the subject has on that line
-   * (`const run = wrap(function run() {})`). Columns are UTF-16 units or bytes by indexer, the same here: only
-   * whitespace and a keyword may come before the name. */
+   * (`const run = wrap(function run() {})`), and in JavaScript a `function` can be bound again (`inner = ...`) where
+   * the index still names the function. TypeScript reports a reassignment error in the compile condition.
+   * Columns are UTF-16 units or bytes by indexer, the same here: only whitespace and a keyword may come before the name. */
   const declares = (file: string, range: number[], name: string) => {
     const text = source?.(file)?.split('\n')[range[0]];
     if (text === undefined || text.slice(range[1], range[2]) !== name) return false;
     const before = text.slice(0, range[1]);
-    return /^\s*(?:async\s+)?(?:function\s*\*\s*|(?:function|def)\s+)$/.test(before)
+    return (!JS_SOURCE.test(file) && /^\s*(?:async\s+)?(?:function\s*\*\s*|(?:function|def)\s+)$/.test(before))
       || (/^\s*const\s+$/.test(before) && /^\s*=\s*(?:async\b\s*)?(?:\([^()]*\)\s*(?::[^=()]*)?|[\w$]+\s*)=>/.test(text.slice(range[2])));
   };
   const records = [...oracle.forward.sites.filter((r) => /^ok(?:$|[-|])/.test(r.key)),
@@ -291,7 +293,7 @@ export const runners: Runners = {
       // seed: copyFixture places only the root node_modules.fixture, and codegraph indexes the rest.
       const scripts = fs.readdirSync(dir, { recursive: true }).map(String)
         .filter((f) => !f.split(path.sep).some((p) => ['node_modules', '.git', '.codegraph'].includes(p))
-          && /\.(?:[cm]?js|jsx|xsjs|xsjslib)$/i.test(f) && fs.statSync(path.join(dir, f)).isFile());
+          && JS_SOURCE.test(f) && fs.statSync(path.join(dir, f)).isFile());
       if (!sources.length && !scripts.length) throw new Error('candidate has no TypeScript or JavaScript sources');
       const project = path.join(dir, 'tsconfig.json');
       if (fs.existsSync(project)) {
