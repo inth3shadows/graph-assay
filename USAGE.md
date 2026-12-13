@@ -39,12 +39,15 @@ the tool changed recently, and run the compiler comparison on it.
    subject is still BROKEN, the compiler oracle confirms every right edge, and the code compiles
    (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks a
    candidate you have reduced by hand; `--build <codegraph.js>` selects a build and `--json <file>`
-   records the conditions and wall time. For Python, `--against <input dir>` names the fixture the
+   records the conditions and wall time. Compilation requires the repository's offline sandbox.
+   For TypeScript, `--against <input dir>` tolerates an unresolved single-line static package import
+   already present in the input. It also catches a reduction that loses the input’s JSX type declarations. For Python, `--against <input dir>` names the fixture the
    candidate came from: the candidate then fails only on a name or import problem the input does not
    have, or on a name it still uses whose binding was deleted (without it, every problem fails,
    including a third-party import that is not installed).
    `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the shrinking:
-   it removes files, then top-level blocks, then lines, keeping each removal the check still accepts,
+   it computes the TypeScript or Python baseline automatically and removes files, then top-level
+   blocks, then lines, keeping each removal the check still accepts,
    and writes the result (exactly the tree the check last accepted), the expectation it was checked
    against and a log of every step (`steps.jsonl`) to an empty `--out` outside the input. Each step
    re-runs the check (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here),

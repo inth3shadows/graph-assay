@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **`shrink --check` bounds the oracle run and requires offline compilation** (#208). An
+  unavailable Go module is an execution error, and a read-only module cache is cleaned up after
+  the verdict. TypeScript resolves project-local types and can check TSX without a tsconfig.
+  The reducer can also carry forward unresolved bare package imports present in its input.
 - **`shrink --check` confirms two kinds of right edge it wrongly rejected** (#208): a member of a TypeScript type alias
   (`type Client = { get(): void }`) and a function inside another function, declared with `function` (TypeScript only)
   or as a `const` arrow (TypeScript and JavaScript). Same-named definitions are still told apart by line. On the 112

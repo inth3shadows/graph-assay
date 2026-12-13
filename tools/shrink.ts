@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { config } from '../lib/config.ts';
 import { copyFixture, scoreFixture } from '../lib/fixture.ts';
@@ -17,15 +18,16 @@ import type { Expectation, Snapshot } from '../lib/types.ts';
 
 const qa = path.resolve(import.meta.dirname, '..');
 const usage = 'usage: node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go> [--build <codegraph.js>] [--json <file>] [--against <input dir>]';
+const ORACLE_TIMEOUT_MS = 600_000;
 const JS_SOURCE = /\.(?:[cm]?js|jsx|xsjs|xsjslib)$/i;
 export type Language = 'ts' | 'python' | 'go';
-/** problems: for Python, every diagnostic the check found, valid or not (the baseline a reduction compares against). */
+/** problems holds the diagnostics eligible for comparison with the input's baseline. */
 export type Condition = { ok: boolean; detail: string; error?: boolean; problems?: string[] };
 export type Oracle = { index: any; forward: { sites: any[] }; missing: { sites: any[] } };
 /** For Python, the input a candidate was reduced from. pyBaseline: its problems (pythonBaseline); a
  * candidate is rejected only for problems beyond these, and without it every problem rejects.
  * pyInput: its directory, so py-check.py can reject a deleted binding the candidate still uses. */
-export type CheckOptions = { pyBaseline?: string[]; pyInput?: string };
+export type CheckOptions = { pyBaseline?: string[]; pyInput?: string; tsBaseline?: string[] };
 export type Runners = {
   subject: (dir: string, build: string) => Snapshot;
   oracle: (dir: string, lang: Language, build: string, work: string) => Oracle;
@@ -144,10 +146,27 @@ export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Or
       || (/^\s*const\s+$/.test(before) && /^\s*=\s*(?:async\b\s*)?(?:\([^()]*\)\s*(?::[^=()]*)?|[\w$]+\s*)=>/.test(text.slice(range[2])));
   };
   const records = [...oracle.forward.sites.filter((r) => /^ok(?:$|[-|])/.test(r.key)),
-    ...oracle.missing.sites.filter((r) => r.key.startsWith('missing|'))];
+    ...oracle.missing.sites.filter((r) => /^(?:missing|decorator)\|/.test(r.key))];
   const absent = expect.right.filter((edge) => {
     const cut = edge.to.indexOf(':'); const file = edge.to.slice(0, cut); const chain = edge.to.slice(cut + 1);
     const targets = snapshot.nodes.filter((n) => n.file === file && n.kind !== 'file' && chainMatch(n.qname ?? n.name, chain, defined(file), { file }));
+    const onTargetLine = (line: number) => {
+      if (!edge.toLine || edge.toLine === line) return true;
+      const [target] = targets;
+      if (targets.length !== 1 || target.start !== edge.toLine) return false;
+      const definitions = [...defs.values()].flat().filter((d) => d.file === file && d.chain === chain);
+      if (definitions.length !== 1) return false;
+      const text = source?.(file)?.split(/\r?\n/);
+      // SCIP's global definition must not stand in for a potentially same-named local.
+      for (const occurrences of locals.values()) for (const local of occurrences) {
+        if (local.file === file && (!text || text[local.range[0]]?.slice(local.range[1], local.range[2]) === target.name)) return false;
+      }
+      if (target.start <= line && line <= target.end) return true;
+      // Codegraph can start a const arrow on the line after the declaration's name.
+      if (!text || !/\.[cm]?tsx?$/.test(file) || line + 1 !== target.start) return false;
+      const declared = /^\s*(?:export\s+)?const\s+([\w$]+)\s*=\s*$/.exec(text[line - 1] ?? '');
+      return declared?.[1] === target.name && /^\s*(?:async\s+)?(?:\([^()]*\)|[\w$]+)\s*=>/.test(text[line] ?? '');
+    };
     const isLocal = (r: { name?: string; scip?: string }) => {
       const [d, again] = locals.get(r.scip) ?? [];
       if (!d || again || shared.has(r.scip)) return false; // declared more than once
@@ -166,8 +185,11 @@ export function confirmRight(snapshot: Snapshot, expect: Expectation, oracle: Or
     return !records.some((r) => {
       const site = /^(.*):(\d+)$/.exec(r.site); if (!site) return false;
       const inner = innermost(site[1], Number(site[2]));
+      // A decorated callable's span can start at its decorator. Only use decorator records for
+      // file callers when no callable span owns the line.
+      if (r.key.startsWith('decorator|') && (edge.kind !== 'calls' || inner[0]?.kind !== 'file')) return false;
       return inner.length === 1 && callers.includes(inner[0])
-        && ((defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && (!edge.toLine || edge.toLine === d.line)) || isLocal(r));
+        && ((defs.get(r.scip) ?? []).some((d) => d.file === file && d.chain === chain && onTargetLine(d.line)) || isLocal(r));
     });
   });
   return { ok: !absent.length, detail: absent.length ? `unconfirmed right edge(s): ${absent.map((e) => `${e.from} -> ${e.to}`).join('; ')}` : `confirmed ${expect.right.length} right edge(s)` };
@@ -253,6 +275,71 @@ export function oracleEnv(work: string, build: string) {
     ORACLE_SCIP_CACHE: path.join(work, 'scip'), ORACLE_GOMODCACHE: path.join(work, 'gomod'), ORACLE_SHOW: '0' };
 }
 
+const TS_INTRINSIC_MESSAGE = "JSX element implicitly has type 'any' because no interface 'JSX.IntrinsicElements' exists.";
+const tsIntrinsicProblem = (key: string) => key.startsWith('[7026,');
+
+/** A baseline can carry a static bare import or configless JSX with no intrinsic declarations.
+ * A static import's statement must fit on one line, have no resolution attributes and be a
+ * top-level import; removing lines from a multiline reference could change its resolution mode.
+ * File, diagnostic, column and source line identify an occurrence even when preceding lines move. */
+function tsCompilerProblems(output: string, dir: string, sources: Set<string>, inferJsx: boolean): string[] | null {
+  const ts = createRequire(import.meta.url)('typescript') as typeof import('typescript');
+  const keys: string[] = [];
+  const files = new Map<string, { source: string; lines: string[]; imports?: Set<string>; sourceHash?: string }>();
+  for (const diagnostic of output.trimEnd().split(/\r?\n/)) {
+    const match = /^(.+)\((\d+),(\d+)\): error TS(\d+): (.+)$/.exec(diagnostic);
+    if (!match) return null;
+    const [, file, line, column, code, message] = match;
+    const relative = path.relative(dir, path.resolve(dir, file));
+    if (!sources.has(relative)) return null;
+    let info = files.get(relative);
+    if (!info) {
+      const source = fs.readFileSync(path.join(dir, relative), 'utf8').replace(/^\uFEFF/, '');
+      files.set(relative, info = { source, lines: source.split(/\r\n?|\n|\u2028|\u2029/) });
+    }
+    const text = info.lines[Number(line) - 1];
+    if (text === undefined) return null;
+    if (inferJsx && relative.endsWith('.tsx') && code === '7026' && message === TS_INTRINSIC_MESSAGE) {
+      // An identical line can be typed in one scope and untyped in another. When the
+      // line is ambiguous, carry its diagnostics only if the file itself is unchanged.
+      if (info.lines.indexOf(text) !== info.lines.lastIndexOf(text)) {
+        info.sourceHash ??= createHash('sha256').update(info.source).digest('hex');
+        keys.push(JSON.stringify([7026, relative, line, column, text, info.sourceHash]));
+      } else keys.push(JSON.stringify([7026, relative, column, text]));
+      continue;
+    }
+    const name = code === '2307' ? /^Cannot find module '([^']+)' or its corresponding type declarations\.$/.exec(message)?.[1]
+      : code === '2882' ? /^Cannot find module or type declarations for side-effect import of '([^']+)'\.$/.exec(message)?.[1]
+      : undefined;
+    if (!name || !/^(?:@[\w.-]+\/)?[\w][\w.-]*(?:\/[\w.-]+)*$/.test(name)) return null;
+    if (!info.imports) {
+      const tree = ts.createSourceFile(relative, info.source, ts.ScriptTarget.Latest);
+      info.imports = new Set();
+      for (const node of tree.statements) {
+        if (!ts.isImportDeclaration(node) || node.attributes || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+        const start = tree.getLineAndCharacterOfPosition(node.getStart(tree));
+        const end = tree.getLineAndCharacterOfPosition(node.getEnd());
+        if (start.line !== end.line) continue;
+        const token = tree.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(tree));
+        info.imports.add(JSON.stringify([token.line + 1, token.character + 1, node.moduleSpecifier.text]));
+      }
+    }
+    if (!info.imports.has(JSON.stringify([Number(line), Number(column), name]))) return null;
+    keys.push(JSON.stringify([Number(code), relative, column, name, text]));
+  }
+  return keys;
+}
+
+function newProblems(found: string[], baseline: string[] = []): string[] {
+  const left = new Map<string, number>();
+  for (const k of baseline) left.set(k, (left.get(k) ?? 0) + 1);
+  return found.filter((k) => {
+    const n = left.get(k) ?? 0;
+    left.set(k, n - 1);
+    return n <= 0;
+  });
+}
+
 export const runners: Runners = {
   subject(dir, build) {
     const s = subject('codegraph'); const r = s.index(dir, build, { kernel: '0' });
@@ -265,7 +352,10 @@ export const runners: Runners = {
       ['-c', 'user.name=Fixture check', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Candidate']]) {
       const r = run('git', ['-c', 'core.hooksPath=/dev/null', ...args], dir); if (r.status) throw new Error(`candidate git: ${r.stderr.trim()}`);
     }
-    const r = run('bash', [path.join(qa, 'oracle/run.sh'), 'candidate', dir, lang], qa, oracleEnv(work, build));
+    const r = sandbox.runBounded(['bash', path.join(qa, 'oracle/run.sh'), 'candidate', dir, lang],
+      { cwd: qa, env: oracleEnv(work, build), timeoutMs: ORACLE_TIMEOUT_MS });
+    if (r.timedOut) throw new Error(`oracle timed out after ${ORACLE_TIMEOUT_MS / 1000}s`);
+    if (r.error || r.signal || r.status === null) throw new Error(`oracle runner: ${r.error?.message ?? r.signal ?? 'no exit status'}`);
     if (r.status) throw new Error(`oracle runner exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}`);
     const read = (name: string) => {
       const o = JSON.parse(fs.readFileSync(path.join(work, 'oracle/w-candidate', name), 'utf8'));
@@ -284,11 +374,14 @@ export const runners: Runners = {
     // `problems` parses a step's stdout into problem keys when it exits with a status in `exits`
     // (default [0]); with `exits` set, any other status is an execution error, not a rejection.
     let cmd: string; let scriptFiles: string[] = [];
+    let tsFiles = new Set<string>();
+    let inferJsx = false;
     const steps: { argv: string[]; cwd: string; name?: string; pass?: (out: string) => boolean; problems?: (out: string) => string[]; exits?: number[] }[] = [];
     if (lang === 'ts') {
       cmd = process.execPath; const tsc = path.join(qa, 'node_modules/typescript/bin/tsc');
       if (!fs.existsSync(tsc)) throw new Error('pinned TypeScript missing; run npm ci --ignore-scripts');
       const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
+      tsFiles = new Set(sources);
       // Every extension codegraph indexes as JavaScript, in any case, including JS in a nested install
       // seed: copyFixture places only the root node_modules.fixture, and codegraph indexes the rest.
       const scripts = fs.readdirSync(dir, { recursive: true }).map(String)
@@ -300,7 +393,8 @@ export const runners: Runners = {
         // Preserve project options (including extends), but never let files/include/exclude
         // hide invalid candidate TS, nor skipLibCheck the candidate's own declaration files
         // (#208 A8). JS includes still obey the project's allowJs/checkJs.
-        const cover = path.join(work, 'tsconfig.check.json');
+        // TypeScript looks up explicit `types` from the covering config's own directory.
+        const cover = path.join(dir, `.graph-assay-check-${randomBytes(8).toString('hex')}.json`);
         // skipLibCheck also covers installed packages' declarations, which a project may skip for
         // good reason, so it is forced off only when the candidate has its own .d.ts or .d.<ext>.ts.
         const ownDts = sources.some((f) => /\.d\.([^/\\]+\.)?[cm]?ts$/.test(f));
@@ -313,7 +407,8 @@ export const runners: Runners = {
         // --pretty false: a config's pretty option colours diagnostics even on a pipe.
         steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--project', cover], cwd: dir });
       } else if (sources.length) {
-        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--ignoreConfig', ...sources.map((f) => `./${f}`)], cwd: dir });
+        inferJsx = sources.some((f) => f.endsWith('.tsx'));
+        steps.push({ argv: [cmd, tsc, '--noEmit', '--noCheck', 'false', '--pretty', 'false', '--ignoreConfig', ...(inferJsx ? ['--jsx', 'preserve'] : []), ...sources.map((f) => `./${f}`)], cwd: dir });
       }
       scriptFiles = scripts;
     } else if (lang === 'go') {
@@ -366,8 +461,9 @@ export const runners: Runners = {
       .map((c) => path.dirname(path.dirname(fs.realpathSync(c)))).filter((t) => !['/usr', '/usr/local', '/'].includes(t)));
     const ro = [qa, ...toolchains];
     const found: string[] = [];
+    let tsDiagnostic: string | undefined;
     for (const [i, { argv, cwd }] of steps.entries()) {
-      const r = sandbox.run(argv, { cwd, env, timeoutMs: 600_000, rw: [work], ro });
+      const r = sandbox.run(argv, { cwd, env, timeoutMs: 600_000, rw: [work], ro, require: true });
       if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
         throw new Error(`compiler: ${r.error?.message ?? r.signal ?? ((r.stdout + r.stderr).trim() || 'no exit status')}`);
       const where = path.relative(dir, cwd);
@@ -379,15 +475,30 @@ export const runners: Runners = {
         continue;
       }
       if (exits) throw new Error(`compiler: ${name} exited ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1800)}`);
+      if (r.status && lang === 'go' && /: module lookup disabled by GOPROXY=off\s*$/m.test(r.stderr))
+        throw new Error(`compiler needs Go modules unavailable offline${step}: ${r.stderr.trim().slice(-1800)}`);
+      if (r.status && lang === 'ts' && !r.stderr) {
+        const problems = tsCompilerProblems(r.stdout, dir, tsFiles, inferJsx);
+        if (problems) { found.push(...problems); tsDiagnostic = r.stdout.trim().slice(-1800); continue; }
+      }
       if (r.status) return { ok: false, detail: `compiler exited ${r.status}${step}: ${(r.stdout + r.stderr).trim().slice(-1800)}` };
     }
     // The oracle indexes JS too, so every JS file must parse as JavaScript (#208 A8 (b)).
     const jsErrors = scriptFiles.flatMap((f) => { const e = jsSyntaxError(f, fs.readFileSync(path.join(dir, f), 'utf8')); return e ? [`${f}: ${e}`] : []; });
     if (jsErrors.length) return { ok: false, detail: `JavaScript syntax (${jsErrors.length} file${jsErrors.length > 1 ? 's' : ''}): ${jsErrors.join('\n').slice(0, 1800)}` };
-    if (lang !== 'python') return { ok: true, detail: `${lang} compiles` };
-    // A multiset: a problem the input has twice may appear twice in the candidate.
-    const left = new Map<string, number>(); for (const k of opts.pyBaseline ?? []) left.set(k, (left.get(k) ?? 0) + 1);
-    const fresh = found.filter((k) => { const n = left.get(k) ?? 0; left.set(k, n - 1); return n <= 0; });
+    if (lang === 'ts') {
+      // A standalone TSX file can omit intrinsic declarations. A reduction must preserve
+      // any declarations that were available in the input, just like its other types.
+      const fresh = opts.tsBaseline ? newProblems(found, opts.tsBaseline) : found.filter((key) => !tsIntrinsicProblem(key));
+      if (fresh.length) return { ok: false, problems: found, detail: tsDiagnostic! };
+      const detail = found.length
+        ? opts.tsBaseline ? `ts compiles with ${found.length} diagnostic(s) also present in the input`
+          : 'ts compiles without JSX intrinsic declarations'
+        : 'ts compiles';
+      return { ok: true, problems: found, detail };
+    }
+    if (lang === 'go') return { ok: true, detail: 'go compiles' };
+    const fresh = newProblems(found, opts.pyBaseline);
     if (fresh.length) return { ok: false, problems: found, detail: `${fresh.length} Python problem${fresh.length > 1 ? 's' : ''} ${opts.pyBaseline ? 'the input does not have' : '(no --against input)'}: ${fresh.join('\n').slice(0, 1800)}` };
     return { ok: true, problems: found, detail: `python compiles${found.length ? ` (${found.length} problem${found.length > 1 ? 's' : ''} the input also has)` : ''}` };
   },
@@ -425,17 +536,18 @@ function pyright(dir: string, work: string, sources: number) {
   } };
 }
 
-/** The Python problems of `dir` itself, for CheckOptions.pyBaseline. Throws if `dir` does not compile
- * (a rejection without problems: problems alone are what the baseline records). */
-export function pythonBaseline(dir: string, runWith: Runners = runners): string[] {
+/** Collect the input's baseline diagnostics. Syntax and other hard errors still reject the input. */
+export function compileBaseline(dir: string, lang: 'ts' | 'python', runWith: Runners = runners): string[] {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-baseline-'));
   try {
     const copy = path.join(work, 'compile'); copyFixture(dir, copy);
-    const r = runWith.compile(copy, 'python', work);
+    const r = runWith.compile(copy, lang, work);
     if (!r.ok && !r.problems) throw new Error(`the input does not compile: ${r.detail}`);
     return r.problems ?? [];
-  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+  } finally { sandbox.remove(work); }
 }
+
+export const pythonBaseline = (dir: string, runWith?: Runners) => compileBaseline(dir, 'python', runWith);
 
 /** Runners are injected for hermetic tests; copying, scoring and confirmation stay real. */
 export function checkCandidate(dir: string, expect: Expectation, lang: Language, build: string, runWith: Runners = runners, opts: CheckOptions = {}) {
@@ -465,7 +577,7 @@ export function checkCandidate(dir: string, expect: Expectation, lang: Language,
     });
     const values = Object.values(conditions);
     return { conditions, ms: Date.now() - t0, exitCode: values.some((c) => c.error) ? 2 : values.every((c) => c.ok) ? 0 : 1 };
-  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+  } finally { sandbox.remove(work); }
 }
 
 export function main(argv: string[], runWith: Runners = runners, print = console.log) {
@@ -475,8 +587,13 @@ export function main(argv: string[], runWith: Runners = runners, print = console
     if (!fs.statSync(o.build).isFile()) throw new Error(`no build at ${o.build}`);
     const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
     const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
-    if (o.against && o.lang !== 'python') throw new Error('--against applies to Python only');
-    const result = checkCandidate(o.dir, expect, o.lang, o.build, runWith, o.against ? { pyBaseline: pythonBaseline(o.against, runWith), pyInput: o.against } : {});
+    let opts: CheckOptions = {};
+    if (o.against) {
+      if (o.lang === 'go') throw new Error('--against applies to TypeScript and Python only');
+      const baseline = compileBaseline(o.against, o.lang, runWith);
+      opts = o.lang === 'ts' ? { tsBaseline: baseline } : { pyBaseline: baseline, pyInput: o.against };
+    }
+    const result = checkCandidate(o.dir, expect, o.lang, o.build, runWith, opts);
     if (o.json) fs.writeFileSync(o.json, `${JSON.stringify(result, null, 2)}\n`);
     for (const [name, c] of Object.entries(result.conditions)) print(`${name}: ${c.ok ? 'ok' : c.error ? 'error' : 'not interesting'} - ${c.detail.replace(/\s+/g, ' ')}`);
     return result.exitCode;

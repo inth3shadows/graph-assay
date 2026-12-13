@@ -10,7 +10,7 @@ import { config } from '../lib/config.ts';
 import { validateExpect } from '../lib/expect.ts';
 import { fixtureHides } from '../lib/fixture.ts';
 import { isMain } from '../lib/main.ts';
-import { checkCandidate, pythonBaseline } from './shrink.ts';
+import { checkCandidate, compileBaseline } from './shrink.ts';
 import type { CheckOptions, Condition, Language } from './shrink.ts';
 import type { Expectation } from '../lib/types.ts';
 
@@ -241,23 +241,25 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
   }
 }
 
-/** The check options for a Python reduction (#221): the input's problems, so a candidate is rejected
- * only for new ones, and the input itself for py-check.py's deleted-binding rule. Computed at the first
- * check, after reduce()'s refusals and log; if the input has no baseline (it does not compile), the
- * precheck reports why. */
-export function pythonOptions(input: string, runWith?: Parameters<typeof pythonBaseline>[1]): () => CheckOptions {
+/** Compute the input's baseline at the first check, after reduce()'s refusals and log.
+ * Python also needs the input for its deleted-binding rule. If the input cannot supply a
+ * baseline, the precheck reports the compiler's reason. */
+export function baselineOptions(input: string, lang: 'ts' | 'python', runWith?: Parameters<typeof compileBaseline>[2]): () => CheckOptions {
   let base: string[] | undefined, done = false;
   return () => {
     if (!done) {
-      try { base = pythonBaseline(input, runWith); } catch (e) {
+      try { base = compileBaseline(input, lang, runWith); } catch (e) {
         // Only an input that does not compile is left to the precheck; any other failure is the error.
         if (!/the input does not compile/.test(e instanceof Error ? e.message : String(e))) throw e;
       }
       done = true;
     }
+    if (lang === 'ts') return base ? { tsBaseline: base } : {};
     return { pyInput: input, ...(base ? { pyBaseline: base } : {}) };
   };
 }
+
+export const pythonOptions = (input: string, runWith?: Parameters<typeof compileBaseline>[2]) => baselineOptions(input, 'python', runWith);
 
 export function main(argv: string[], checkWith?: (expect: Expectation, lang: Language, build: string) => Check, print = console.log) {
   try {
@@ -266,7 +268,7 @@ export function main(argv: string[], checkWith?: (expect: Expectation, lang: Lan
     const expect = JSON.parse(fs.readFileSync(o.expect, 'utf8'));
     const bad = validateExpect(expect); if (bad.length) throw new Error(`expect.json: ${bad.join('; ')}`);
     if (!checkWith && !fs.statSync(o.build, { throwIfNoEntry: false })?.isFile()) throw new Error(`no build at ${o.build}`);
-    const opts = o.lang === 'python' ? pythonOptions(o.input) : () => ({});
+    const opts = o.lang === 'go' ? () => ({}) : baselineOptions(o.input, o.lang);
     const check = checkWith ? checkWith(expect, o.lang, o.build) : (dir: string) => checkCandidate(dir, expect, o.lang, o.build, undefined, opts());
     const r = reduce(o.input, expect, o.lang, o.out, check, o.maxSteps);
     print(`reduce: ${r.exitCode === 0 ? 'done' : r.exitCode === 1 ? 'step cap' : 'error'} - ${r.detail} (${r.cached} cached)`);

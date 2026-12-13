@@ -66,52 +66,51 @@ export type RunOptions = {
   /** The executable is a Python venv's script: mount the venv and check its interpreter. */ venv?: boolean;
   /** Refuse to run without isolation. */ require?: boolean;
 };
-export type RunResult = { status: number | null; signal: ReturnType<typeof spawnSync>['signal']; stdout: string; stderr: string; error?: Error; isolation: Backend };
+type ProcessResult = { status: number | null; signal: ReturnType<typeof spawnSync>['signal']; stdout: string; stderr: string; error?: Error; timedOut?: boolean };
+export type RunResult = ProcessResult & { isolation: Backend };
 const failed = (how: Backend, stderr: string): RunResult => ({ status: 1, signal: null, stdout: '', stderr: `[graph-assay] ${stderr}`, isolation: how });
 
 const RELAY = path.join(import.meta.dirname, 'sandbox-relay.ts');
+type ProcessOptions = Pick<RunOptions, 'cwd' | 'env' | 'timeoutMs' | 'maxBuffer'>;
+const spawn = (argv: string[], o: ProcessOptions): ProcessResult => {
+  const r = spawnSync(argv[0], argv.slice(1), { cwd: o.cwd, env: o.env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs });
+  return { status: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error };
+};
+
+/** Run a command with its own process group so the timeout reaches its workers too.
+ * The command supplies any isolation it needs. See sandbox-relay.ts for signal handling. */
+export function runBounded(argv: string[], o: ProcessOptions): ProcessResult {
+  if (!(o.timeoutMs > 0)) return spawn(argv, o);
+  // NODE_* variables are for the command. They must not affect the relay.
+  const relayEnv = { ...Object.fromEntries(Object.entries(o.env).filter(([k]) => !k.startsWith('NODE_'))), NODE_NO_WARNINGS: '1' };
+  const r = spawnSync(process.execPath, [RELAY, String(o.timeoutMs), ...argv],
+    { cwd: o.cwd, env: { ...relayEnv, GRAPH_ASSAY_RELAY_ENV: JSON.stringify(o.env) }, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  let res: { code?: number | null; signal?: ProcessResult['signal']; error?: string; errno?: string | null; timedOut?: boolean } | null = null;
+  try { res = JSON.parse(String(r.output?.[3] ?? '')); } catch { /* the relay itself died: report it */ }
+  const base = { stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  const errorCode = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  // No result: spawnSync stopped the relay or the relay failed. Exit 0 without one means the relay was told to stop.
+  if (!res) return { ...base, status: r.status === 0 ? null : r.status, signal: r.signal ?? (r.status === 0 ? 'SIGTERM' : null), error: r.error, timedOut: errorCode === 'ETIMEDOUT' };
+  if (res.error) return { ...base, status: null, signal: null, error: Object.assign(new Error(res.error), { code: res.errno ?? undefined }) };
+  // spawnSync stopped it (its backstop, maxBuffer): a failure even when the relay's result arrived (V2).
+  if (['ETIMEDOUT', 'ENOBUFS'].includes(errorCode ?? ''))
+    return { ...base, status: null, signal: r.signal ?? 'SIGTERM', error: r.error, timedOut: errorCode === 'ETIMEDOUT' };
+  return { ...base, status: res.code ?? null, signal: res.signal ?? null, error: r.error, timedOut: res.timedOut };
+}
 
 /** Run `argv` (absolute executable first) under the chosen isolation. */
 export function run(argv: string[], o: RunOptions): RunResult {
   const how = backend();
   const nice = o.nice ? ['nice', '-n', '10'] : [];
-  const spawn = (cmd: string[], env: Record<string, string>) => {
-    const r = spawnSync(cmd[0], cmd.slice(1), { cwd: o.cwd, env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs });
-    return { status: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error, isolation: how };
-  };
-  // unshare and none: spawnSync's own timeout signals only the direct child, and the workers it forked
-  // keep running; a terminal's Ctrl-C would reach only node when the command leads its own group. A Node
-  // relay (sandbox-relay.ts) in the caller's group runs the command in its own group, bounds it (SIGTERM to
-  // the group, SIGKILL 10 s later), passes INT/TERM/HUP/QUIT on as SIGTERM, and returns the command's exact
-  // result on fd 3. spawnSync keeps a backstop. A timeout is reported as the signal the relay sent.
-  const bounded = (cmd: string[], env: Record<string, string>) => {
-    const full = [...nice, ...cmd];
-    if (!(o.timeoutMs > 0)) return spawn(full, env);
-    // the relay runs without the command's NODE_* variables; the command gets env as given
-    const relayEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('NODE_'))), NODE_NO_WARNINGS: '1' };
-    const r = spawnSync(process.execPath, [RELAY, String(o.timeoutMs), ...full],
-      { cwd: o.cwd, env: { ...relayEnv, GRAPH_ASSAY_RELAY_ENV: JSON.stringify(env) }, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
-    let res: { code?: number | null; signal?: string | null; error?: string; errno?: string | null } | null = null;
-    try { res = JSON.parse(String(r.output?.[3] ?? '')); } catch { /* the relay itself died: report it */ }
-    const base = { stdout: r.stdout ?? '', stderr: r.stderr ?? '', isolation: how };
-    // no result: spawnSync stopped the relay (maxBuffer, its backstop) or the relay failed. A relay that
-    // exited 0 without one was told to stop: never a success.
-    if (!res) return { ...base, status: r.status === 0 ? null : r.status, signal: r.signal ?? (r.status === 0 ? 'SIGTERM' : null), error: r.error };
-    if (res.error) return { ...base, status: null, signal: null, error: Object.assign(new Error(res.error), { code: res.errno ?? undefined }) };
-    // spawnSync stopped it (its backstop, maxBuffer): a failure even when the relay's result arrived (V2)
-    const stopped = ['ETIMEDOUT', 'ENOBUFS'].includes((r.error as any)?.code);
-    if (stopped) return { ...base, status: null, signal: r.signal ?? 'SIGTERM', error: r.error };
-    return { ...base, status: res.code ?? null, signal: (res.signal ?? null) as RunResult['signal'], error: r.error };
-  };
   if (how === 'none' && o.require) return failed(how, 'refusing to run without isolation: unshare -rn does not work here and the sandbox image is not built (tools/setup.sh); see SECURITY.md');
-  if (how === 'unshare') return bounded(['unshare', '-rn', ...argv], o.env);
-  if (how === 'none') return bounded(argv, o.env);
+  if (how === 'unshare') return { ...runBounded([...nice, 'unshare', '-rn', ...argv], o), isolation: how };
+  if (how === 'none') return { ...runBounded([...nice, ...argv], o), isolation: how };
   const plan = dockerPlan(argv, o, `graph-assay-${process.pid}-${randomBytes(4).toString('hex')}`);
   if ('error' in plan) return failed(how, plan.error);
-  const r = spawn(['docker', ...plan.args], plan.clientEnv);
+  const r = spawn(['docker', ...plan.args], { ...o, env: plan.clientEnv });
   // A timeout kills the docker client, not the container: remove it (the inner timeout bounds it anyway).
   if (r.signal || r.error) spawnSync('docker', ['rm', '-f', plan.name], { stdio: 'ignore', env: dockerEnv(), timeout: 30_000 });
-  return r;
+  return { ...r, isolation: how };
 }
 
 /**
