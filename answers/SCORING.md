@@ -7,13 +7,15 @@ on dev before scoring the frozen held-out answers.
 ## Question and evidence
 
 A question is one sampled function and one direction (direct callers or direct callees). The oracle answer is
-the set of matching endpoints in the frozen sample. Recompute those pairs from the same SCIP indexes and
-refuse a sample whose pairs differ. Read the subject snapshot from the index used to ask the questions.
-Reject a different subject build, mismatched node coordinates, duplicate responses and responses outside the
-sample. Where the collector synthesized a file node, verify that its file appears in the snapshot.
+the set of matching endpoints in the frozen sample. Recompute those pairs from the pinned SCIP indexes and
+refuse a sample whose pairs differ. Capture the sample and per-repo snapshot hashes before asking the questions
+and verify them again after collection. The scorer requires these capture hashes and checks them against its
+inputs. Reject a different subject build, mismatched node coordinates, duplicate responses and responses outside
+the sample. Where the collector synthesized a file node, verify that its file appears in the snapshot.
 
 Map answer nodes and stored edges with the existing function-pair definition mapping, including module-level
-callers. Deduplicate answer items by mapped definition. For precision, a mapped endpoint in the oracle set is
+callers. Count explicitly labeled imports and references separately. These rows take a visible slot and earn
+no call credit. Deduplicate the remaining items by mapped definition. For precision, a mapped endpoint in the oracle set is
 correct. Another mapped endpoint is judged wrong when the oracle has a reference named like the callee in the
 caller. An endpoint with only decorator calls, or with no such reference, is unaligned. Count rows that do not
 map to a definition separately. The draft uses the frozen oracle dump's missing-site projection, which omits
@@ -37,13 +39,17 @@ ambiguity and instability separately. Score the first response because the CLI c
 - Report the same precision and recall for asserted stored pairs from the snapshot, including when the CLI
   returns an error. The sampled answer track and stored-edge tracks have separate scores.
 
-## Dev command
+## Dev commands
 
 ```sh
+node answers/capture.ts <subject> <sample.json> <scratch-dir> <answers.json>
 node answers/score.ts <sample.json> <answers.json> <scratch-dir> <scip-dir> <corpus-file> <score.json>
 ```
 
-The sample is from `answers/sample.ts`, the answer file from `answers/ask.ts`, and the scratch directory
-contains the `<subject>/<repo>/repo` and `snapshot.json` that `answers/index.ts` wrote. Use the SCIP directory
-from the same corpus run. The command prints a table for both directions and writes a draft result with
-per-question counts, coverage, and hashes of the sample and answer inputs.
+The sample comes from `answers/sample.ts`. Before capture, populate the scratch directory with
+`<subject>/<repo>/repo` and `snapshot.json` from `answers/index.ts` for every sampled repository. The stored
+baseline covers the full sample even if `ASK_REPOS` limits which queries the collector runs. Capture wraps the
+frozen `answers/ask.ts` collector. Older raw answer files lack the capture hashes and are refused by the draft
+scorer. Use the SCIP directory from the same corpus run. The scorer prints a table for both directions and writes
+a draft result with per-question counts, coverage, and hashes of the corpus, sample, answers, SCIP indexes, and
+subject snapshots.

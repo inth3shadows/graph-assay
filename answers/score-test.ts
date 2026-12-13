@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Snapshot } from '../lib/types.ts';
+import { captureAnswers } from './capture.ts';
 import { scoreQuestion, scoreSample, summarize } from './score.ts';
 
 const key = (a: string, b: string) => `${a}/${b}`;
@@ -34,6 +36,10 @@ assert.equal(cut.answer.recall, 0.5);
 assert.equal(cut.answer.recallAtCutoff, 1);
 const emptyCut = scoreQuestion(question, 'callees', project, { ...row, truncated: true, items: [] });
 assert.equal(emptyCut.answer.recallAtCutoff, 0);
+const reference = { ...row, truncated: true, items: [{ node: node('one'), nonCall: true }] };
+const onlyReference = scoreQuestion(question, 'callees', project, reference);
+assert.equal(onlyReference.answer.tp, 0);
+assert.equal(onlyReference.answer.recallAtCutoff, 0);
 const wrongTarget = scoreQuestion(question, 'callees', project, { ...row, targetNode: node('other') });
 assert.equal(wrongTarget.status, 'wrong-target');
 assert.equal(wrongTarget.answer.recall, 0);
@@ -73,7 +79,9 @@ try {
   const dir = path.join(tmp, snap.subject.name, 'fixture');
   fs.mkdirSync(dir, { recursive: true });
   fs.cpSync(fixture, path.join(dir, 'repo'), { recursive: true });
-  fs.copyFileSync(path.join(fixture, 'snapshot.json'), path.join(dir, 'snapshot.json'));
+  const snapshotFile = path.join(dir, 'snapshot.json');
+  const snapshotBytes = fs.readFileSync(path.join(fixture, 'snapshot.json'));
+  fs.writeFileSync(snapshotFile, snapshotBytes);
   const corpus = path.join(tmp, 'test-corpus.txt');
   const pin = '1'.repeat(40);
   fs.writeFileSync(corpus, `fixture https://example.invalid/fixture ${pin} typescript MIT dev fixture - -\n`);
@@ -83,13 +91,24 @@ try {
   const out = path.join(tmp, 'score.json');
   const sym = (name: string) => 'scip-typescript npm . . `shapes.ts`/' + name + '().';
   const q = { ...question, sym: sym('viaIface'), name: 'viaIface', callers: [sym('direct')], callees: [sym('Iface#run')] };
-  fs.writeFileSync(sample, JSON.stringify({ corpus: path.basename(corpus), items: [q] }));
-  const response = (targetNode = via) => fs.writeFileSync(answers, JSON.stringify({ tool: snap.subject.name,
+  const qSample = { corpus: path.basename(corpus), items: [q] };
+  const sampleBytes = JSON.stringify(qSample);
+  fs.writeFileSync(sample, sampleBytes);
+  const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
+  const rawResponse = (targetNode = via, label = 'method run shapes.ts:2') => ({ tool: snap.subject.name,
     version: snap.subject.version ?? null, sample: path.basename(sample), results: [
-      { ...row, dirn: 'callers', targetNode, items: [{ node: direct }, { node: { ...file, end: 1 } }] },
-      { ...row, targetNode, items: [{ node: run }] },
-    ] }));
+      { ...row, dirn: 'callers' as const, targetNode, items: [{ node: direct }, { node: { ...file, end: 1 } }] },
+      { ...row, targetNode, items: [{ node: run, label }] },
+    ] });
+  const response = (targetNode = via, label?: string) => fs.writeFileSync(answers, JSON.stringify(
+    captureAnswers(snap.subject.name, sample, tmp, () => rawResponse(targetNode, label))));
   const cli = () => spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, tmp, corpus, out], { encoding: 'utf8' });
+  const rejects = (pattern: RegExp) => {
+    const bad = cli();
+    assert.ifError(bad.error);
+    assert.equal(bad.status, 2, bad.stderr);
+    assert.match(bad.stderr, pattern);
+  };
   response();
   const good = cli();
   assert.ifError(good.error);
@@ -100,12 +119,47 @@ try {
   assert.equal(result.summary.all.answer.recall, 1);
   assert.equal(result.summary.all.stored.recall, 1);
   assert.equal(result.summary.all.unmapped, 0);
-  assert.match(result.sampleSha256, /^[a-f0-9]{64}$/);
+  assert.equal(result.sampleSha256, digest(sampleBytes));
+  assert.equal(result.inputs.fixture.snapshotSha256, digest(snapshotBytes));
+  assert.match(result.inputs.fixture.scipSha256, /^[a-f0-9]{64}$/);
+
+  // The same filename, question ID and repo can identify a different oracle-confirmed question.
+  response(null);
+  fs.writeFileSync(sample, JSON.stringify({ ...qSample, items: [
+    { ...q, sym: sym('Iface#run'), name: 'run', callers: [sym('direct'), sym('viaIface')], callees: [] },
+  ] }));
+  rejects(/sample digest mismatch/);
+  fs.writeFileSync(sample, sampleBytes);
+  response();
+  // Removing only the edges keeps all node coordinates and the version identical.
+  fs.writeFileSync(snapshotFile, JSON.stringify({ ...snap, edges: [] }));
+  rejects(/snapshot digest mismatch/);
+  fs.writeFileSync(snapshotFile, snapshotBytes);
+  const legacy = JSON.parse(fs.readFileSync(answers, 'utf8'));
+  delete legacy.capture;
+  fs.writeFileSync(answers, JSON.stringify(legacy));
+  rejects(/capture metadata required/);
   response({ ...via, start: via.start + 1 });
-  const bad = cli();
-  assert.ifError(bad.error);
-  assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /from another snapshot/);
+  rejects(/from another snapshot/);
+
+  response(via, 'method run shapes.ts:2 [references]');
+  const nonCall = cli();
+  assert.ifError(nonCall.error);
+  assert.equal(nonCall.status, 0, nonCall.stderr);
+  const excluded = JSON.parse(fs.readFileSync(out, 'utf8')).summary.callees;
+  assert.equal(excluded.answer.recall, 0);
+  assert.equal(excluded.nonCall, 1);
+  assert.equal(excluded.answer.judged, 0);
+
+  assert.throws(() => captureAnswers(snap.subject.name, sample, tmp, () => {
+    fs.writeFileSync(sample, sampleBytes + '\n');
+    return rawResponse();
+  }), /sample changed during collection/);
+  fs.writeFileSync(sample, sampleBytes);
+  assert.throws(() => captureAnswers(snap.subject.name, sample, tmp, () => {
+    fs.writeFileSync(snapshotFile, JSON.stringify({ ...snap, edges: [] }));
+    return rawResponse();
+  }), /snapshot changed during collection/);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

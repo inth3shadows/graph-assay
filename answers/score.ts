@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRepos } from '../differential/builds.ts';
@@ -8,15 +7,13 @@ import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
 import type { SnapshotNode } from '../lib/types.ts';
 import { createContext } from '../oracle/context.ts';
 import { missing } from '../oracle/missing.ts';
+import { CAPTURE_SCHEMA, digest, fileDigest, snapshotPath } from './capture.ts';
+import type { Answer, CapturedAnswers } from './capture.ts';
 import { pairTrackFull } from './pairs-full.ts';
 
 const directions = ['callers', 'callees'] as const;
 type Direction = typeof directions[number];
 type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; callers: string[]; callees: string[] };
-type Answer = {
-  id: string; repo: string; dirn: Direction; error: string | null; stable: boolean | null;
-  ambiguous: boolean; truncated: boolean; targetNode: SnapshotNode | null; items: { node: SnapshotNode | null }[];
-};
 type PairIndex = ReturnType<typeof pairTrackFull>;
 type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced' | 'key' | 'mapCaller' | 'mapTarget' | 'answers'>;
 
@@ -55,8 +52,10 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
   const status = !row ? 'missing' : row.error ? 'error' : targetIdentity === 'wrong' ? 'wrong-target' : 'answered';
   const shown = row?.items.length ?? 0;
   const seen = new Map<string, Set<string>>();
-  let unmapped = 0;
-  if (status === 'answered') for (const { node } of row.items) {
+  let unmapped = 0, nonCall = 0;
+  if (status === 'answered') for (const item of row.items) {
+    if (item.nonCall) { nonCall++; continue; }
+    const { node } = item;
     const symbol = node && (dir === 'callers' ? p.mapCaller(asCaller(node)) : p.mapTarget(asTarget(node)));
     if (!symbol) { unmapped++; continue; }
     const names = seen.get(symbol) ?? new Set<string>();
@@ -73,7 +72,7 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
   return {
     id: q.id, repo: q.repo, lang: q.lang, bin: q.bin, dir, status, targetIdentity, error: row?.error ?? null,
     stable: row?.stable ?? null, ambiguous: row?.ambiguous ?? false, truncated: row?.truncated ?? false,
-    oracle: truth.size, shown, unmapped, cutoff, answer: { ...answer, recallAtCutoff: fraction(answer.tp, cutoff) }, stored,
+    oracle: truth.size, shown, unmapped, nonCall, cutoff, answer: { ...answer, recallAtCutoff: fraction(answer.tp, cutoff) }, stored,
   };
 }
 
@@ -100,7 +99,7 @@ export function summarize(rows: ScoreRow[]) {
     ambiguous: rows.filter((row) => row.ambiguous).length, truncated: rows.filter((row) => row.truncated).length,
     instabilityChecked: rows.filter((row) => row.stable !== null).length,
     unstable: rows.filter((row) => row.stable === false).length,
-    unmapped: sum((row) => row.unmapped), oracle: truth,
+    unmapped: sum((row) => row.unmapped), nonCall: sum((row) => row.nonCall), oracle: truth,
     answer: { ...measure('answer'), recallAtCutoff: fraction(sum((row) => row.answer.tp), sum((row) => row.cutoff)) },
     stored: measure('stored'),
   };
@@ -150,19 +149,22 @@ function checkNodes(nodes: SnapshotNode[], files: string[], rows: Answer[]) {
   }
 }
 
-const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
-
 function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...extra]: string[]) {
   if (!out || extra.length) throw new Error('usage: node answers/score.ts <sample.json> <answers.json> <scratch dir> <scip dir> <corpus file> <out.json>');
   const sampleBytes = fs.readFileSync(sampleFile);
   const answerBytes = fs.readFileSync(answersFile);
   const sample = JSON.parse(sampleBytes.toString()) as { corpus: string; items: Question[] };
-  const answers = JSON.parse(answerBytes.toString()) as { tool: string; version: string | null; sample: string; results: Answer[] };
+  const answers = JSON.parse(answerBytes.toString()) as CapturedAnswers;
+  const sampleSha256 = digest(sampleBytes);
   if (sample.corpus !== path.basename(corpusFile)) throw new Error('sample names a different corpus file');
-  if (!SUBJECT_NAMES.includes(answers.tool) || answers.sample !== path.basename(sampleFile)) throw new Error('unknown subject or answer sample mismatch');
+  if (!SUBJECT_NAMES.includes(answers.tool)) throw new Error('unknown subject');
+  if (answers.capture?.schema !== CAPTURE_SCHEMA) throw new Error('capture metadata required; use answers/capture.ts');
+  if (sampleSha256 !== answers.capture.sampleSha256) throw new Error('sample digest mismatch');
+  const corpusSha256 = fileDigest(corpusFile);
   const repos = new Map(readRepos(corpusFile).map((repo) => [repo.name, repo]));
   const scipFiles = fs.readdirSync(scipDir);
   const projects = new Map<string, Project>();
+  const inputs = new Map<string, { scipSha256: string; snapshotSha256: string }>();
   const rows = scoreSample(sample.items, answers.results, (name) => {
     if (projects.has(name)) return projects.get(name);
     const row = repos.get(name);
@@ -171,14 +173,22 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...ex
     const matches = scipFiles.filter((file) => file.startsWith(`${name}-${row.sha.slice(0, 12)}-`) && /\.scip(?:\.json)?$/.test(file));
     if (matches.length !== 1) throw new Error(`${name}: expected one SCIP for the corpus pin, found ${matches.length}`);
     const base = path.join(scratch, answers.tool, name);
+    const snapshotFile = snapshotPath(scratch, answers.tool, name);
+    const snapshotSha256 = fileDigest(snapshotFile);
+    if (snapshotSha256 !== answers.capture.snapshotSha256?.[name]) throw new Error(`${name}: snapshot digest mismatch`);
+    const scipFile = path.join(scipDir, matches[0]);
+    const scipSha256 = fileDigest(scipFile);
     const lang = ['typescript', 'javascript'].includes(row.language) ? undefined : row.language;
-    const { snapshot, pairs } = loadProject(path.join(base, 'repo'), path.join(scipDir, matches[0]), lang,
-      path.join(base, 'snapshot.json'), row.exclude.join(','));
+    const { snapshot, pairs } = loadProject(path.join(base, 'repo'), scipFile, lang, snapshotFile, row.exclude.join(','));
+    if (fileDigest(snapshotFile) !== snapshotSha256 || fileDigest(scipFile) !== scipSha256) {
+      throw new Error(`${name}: snapshot or SCIP changed during scoring`);
+    }
     if (snapshot.subject.name !== answers.tool || (snapshot.subject.version ?? null) !== answers.version) {
       throw new Error(`${name}: answer and snapshot use different subject builds`);
     }
     checkNodes(snapshot.nodes, snapshot.files.map((file) => file.path), answers.results.filter((result) => result.repo === name));
     projects.set(name, pairs);
+    inputs.set(name, { scipSha256, snapshotSha256 });
     return pairs;
   });
   const summary = {
@@ -186,8 +196,9 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...ex
     callers: summarize(rows.filter((row) => row.dir === 'callers')),
     callees: summarize(rows.filter((row) => row.dir === 'callees')),
   };
+  if (fileDigest(corpusFile) !== corpusSha256) throw new Error('corpus changed during scoring');
   fs.writeFileSync(out, JSON.stringify({ draft: true, subject: answers.tool, version: answers.version, corpus: sample.corpus,
-    sampleSha256: hash(sampleBytes), answersSha256: hash(answerBytes), rows, summary }, null, 2) + '\n');
+    corpusSha256, sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), rows, summary }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
   console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Stored precision | Stored recall |');
   console.log('|---|---|---|---|---|---|---|');
