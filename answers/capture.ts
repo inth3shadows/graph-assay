@@ -39,8 +39,10 @@ function indexedFiles(scipFile: string, sha256: string): string[] {
 function sourceDigest(dir: string, named: string[]) {
   const hash = createHash('sha256');
   for (const file of [...new Set([...repoFiles(dir), ...named])].sort()) {
-    const stat = fs.statSync(path.join(dir, file), { throwIfNoEntry: false });
-    hash.update(JSON.stringify([file, stat?.isFile() ? fileDigest(path.join(dir, file)) : null]));
+    // A missing file, a directory or a link that cannot be followed reads as empty to the oracle.
+    let content: string | null = null;
+    try { content = fileDigest(path.join(dir, file)); } catch {}
+    hash.update(JSON.stringify([file, content]));
   }
   return hash.digest('hex');
 }

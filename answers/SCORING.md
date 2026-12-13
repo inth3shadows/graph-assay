@@ -31,8 +31,9 @@ no credit, are not judged, and have their own counts:
   read of a Python property, a framework edge at its target's declaration), or the returned definition is in a path
   the corpus row excludes.
 - **Not a call:** the CLI labels the row with another relation (`[imports, references]`, `[navigates]`) and the
-  snapshot has no call or instantiation between that very node and the target. codegraph's label lists relations
-  besides `calls`, so a label on a node the snapshot does call changes nothing.
+  snapshot has no call or instantiation for the pair. codegraph's label lists relations besides `calls`, so a label
+  on a pair the snapshot does call changes nothing. The unit is the pair of definitions, not the row: a row that only
+  references F counts when another node of the same definition (a nested function, a constant in a file) calls F.
 
 Capture reads codegraph's relation list and its `(calls itself)` mark, which the frozen collector leaves in the
 name, and finds the node such a row names.

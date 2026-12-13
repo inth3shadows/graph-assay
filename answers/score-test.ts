@@ -20,7 +20,6 @@ const project = {
   key, mapCaller: ({ ssimple }) => ssimple, mapTarget: ({ tname }) => tname,
   answers: (_caller, callee) => ['wrong', 'decorator', 'guess'].includes(callee),
   guessed: new Set<string>(), skipped: new Set<string>(), excluded: () => false,
-  nodeCalls: (id: string) => ['one', 'from'].includes(id),
 };
 const question = { id: 'q001', repo: 'fixture', lang: 'typescript', bin: '1', sym: 'f', name: 'f', callers: ['from'], callees: ['one', 'two'] };
 const node = (name: string) => ({ id: name, name, kind: 'function', file: 'source.ts', start: 1, end: 2 });
@@ -55,10 +54,10 @@ assert.equal(onlyReference.answer.recallAtCutoff, 0);
 const calledToo = scoreQuestion(question, 'callees', project, { ...reference, items: [{ node: node('one'), relations: ['references'] }] });
 assert.equal(calledToo.answer.tp, 1);
 assert.equal(calledToo.nonCall, 0);
-// Another node of the same definition makes the call; the labelled node itself does not.
-const sibling = scoreQuestion(question, 'callees', { ...project, mapTarget: ({ tname }) => tname.replace(/-constant$/, '') }, {
+// Two nodes of one definition (a constant and the function it holds): the row may name either.
+const alias = scoreQuestion(question, 'callees', { ...project, mapTarget: ({ tname }) => tname.replace(/-constant$/, '') }, {
   ...reference, items: [{ node: node('one-constant'), relations: ['references'] }] });
-assert.deepEqual([sibling.answer.tp, sibling.nonCall], [0, 1]);
+assert.deepEqual([alias.answer.tp, alias.nonCall], [1, 0]);
 // A pair the snapshot only guesses earns nothing on either side; one it also asserts is scored.
 const guessing = { ...project, guessed: new Set([key('f', 'one'), key('f', 'two'), key('f', 'guess')]) };
 const guesses = scoreQuestion(question, 'callees', guessing, { ...row, items: ['one', 'two', 'two', 'guess'].map((name) => ({ node: node(name) })) });
@@ -159,17 +158,10 @@ try {
   // A guessed edge at its target's own declaration: the pair track skips it before it reads the guess.
   const selfGuess = path.join(tmp, 'self-guess.json');
   fs.writeFileSync(selfGuess, JSON.stringify({ ...snap, edges: [...snap.edges,
-    { kind: 'calls', src: via.id, dst: via.id, line: via.start, col: 0, provenance: 'heuristic' },
-    { kind: 'references', src: direct.id, dst: file.id, line: 1, col: 0, provenance: null },
-    { kind: 'calls', src: run.id, dst: file.id, line: 1, col: 0, provenance: null }] }));
+    { kind: 'calls', src: via.id, dst: via.id, line: via.start, col: 0, provenance: 'heuristic' }] }));
   const self = loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, selfGuess, '');
   const viaSelf = callees(self, 'viaIface', [via]);
   assert.deepEqual([viaSelf.skipped, viaSelf.answer.tp, viaSelf.answer.fp, viaSelf.guessed.total], [1, 0, 0, 0]);
-  // A labelled row counts by its own call, also to a target node that maps to no definition.
-  const toFile = { id: file.id, symbol: 'none' };
-  assert.equal(self.pairs.nodeCalls(run.id, toFile, 'callers'), true);
-  assert.equal(self.pairs.nodeCalls(direct.id, toFile, 'callers'), false);
-  assert.equal(self.pairs.nodeCalls(run.id, { symbol: self.pairs.mapCaller({ sfile: via.file, ssimple: via.name, skind: via.kind, sstart: via.start, send: via.end }) }, 'callees'), true);
   const corpus = path.join(tmp, 'test-corpus.txt');
   const pin = '1'.repeat(40);
   fs.writeFileSync(corpus, `fixture https://example.invalid/fixture ${pin} typescript MIT dev fixture - -\n`);
@@ -254,11 +246,13 @@ try {
   // The oracle reads every file the index names, also one Git does not track or that is a link.
   const git = (...args: string[]) => assert.equal(spawnSync('git', ['-C', path.join(dir, 'repo'), ...args]).status, 0);
   git('init', '-q');
-  git('add', 'case.json');
+  fs.symlinkSync('loop', path.join(dir, 'repo/loop'));
+  git('add', 'case.json', 'loop');
   response();
   assert.equal(cli().status, 0);
   fs.writeFileSync(source, Buffer.concat([sourceBytes, Buffer.from('// edited\n')]));
   rejects(/source tree digest mismatch/);
+  fs.rmSync(path.join(dir, 'repo/loop'));
   const linked = path.join(tmp, 'linked.ts');
   fs.writeFileSync(linked, sourceBytes);
   fs.rmSync(source);
