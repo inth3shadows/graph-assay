@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Replay checks caller evidence before reporting FIXED** (#69). A Go method cannot stand in for a missing top-level
+  function of the same name. An asserted right edge can establish a path-qualified caller. For call fixtures, a file's
+  import-only graph or guessed edges alone no longer establish the caller.
 - **`shrink --check` bounds the oracle run and requires offline compilation** (#208). An
   unavailable Go module is an execution error, and a read-only module cache is cleaned up after
   the verdict. TypeScript resolves project-local types and can check TSX without a tsconfig.
