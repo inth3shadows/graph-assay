@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { readRepos } from '../differential/builds.ts';
 import { isMain } from '../lib/main.ts';
 import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
+import { loadScip } from '../lib/scip.ts';
 import { loadSnapshot } from '../lib/snapshot.ts';
 import type { SnapshotNode } from '../lib/types.ts';
 import { repoFiles } from '../oracle/context.ts';
@@ -27,14 +28,19 @@ export type CapturedAnswers = CollectorOutput & {
 /** Everything scoring reads for one repository besides the answers. */
 export type RepoInputs = { scipSha256: string; snapshotSha256: string; sourceSha256: string };
 
-/** The digest of the source files the oracle reads: names and contents, tool stores left out. */
-function sourceDigest(dir: string) {
+const indexed = new Map<string, string[]>();
+/** The paths the SCIP index names: the oracle reads each of them from disk, tracked or not. */
+function indexedFiles(scipFile: string, sha256: string): string[] {
+  return indexed.get(sha256) ?? indexed.set(sha256, loadScip(scipFile).documents.map((doc) => doc.relative_path)).get(sha256);
+}
+
+/** The digest of the source files scoring can read: the repository's own files, and any other file the SCIP index or
+ * the snapshot names. Contents are read through links, as the oracle reads them. A tool's store is none of these. */
+function sourceDigest(dir: string, named: string[]) {
   const hash = createHash('sha256');
-  for (const file of repoFiles(dir).sort()) {
-    const full = path.join(dir, file);
-    const stat = fs.lstatSync(full, { throwIfNoEntry: false });
-    const bytes = stat?.isSymbolicLink() ? Buffer.from(fs.readlinkSync(full)) : stat?.isFile() ? fs.readFileSync(full) : null;
-    hash.update(JSON.stringify([file, bytes && digest(bytes)]));
+  for (const file of [...new Set([...repoFiles(dir), ...named])].sort()) {
+    const stat = fs.statSync(path.join(dir, file), { throwIfNoEntry: false });
+    hash.update(JSON.stringify([file, stat?.isFile() ? fileDigest(path.join(dir, file)) : null]));
   }
   return hash.digest('hex');
 }
@@ -45,11 +51,15 @@ export function scipPath(scipDir: string, repo: string, sha: string) {
   return path.join(scipDir, matches[0]);
 }
 
-export const repoInputs = (scratch: string, subject: string, repo: string, scipFile: string): RepoInputs => ({
-  scipSha256: fileDigest(scipFile),
-  snapshotSha256: fileDigest(snapshotPath(scratch, subject, repo)),
-  sourceSha256: sourceDigest(path.join(scratch, subject, repo, 'repo')),
-});
+export function repoInputs(scratch: string, subject: string, repo: string, scipFile: string): RepoInputs {
+  const snapshot = fs.readFileSync(snapshotPath(scratch, subject, repo));
+  const scipSha256 = fileDigest(scipFile);
+  const nodes = (JSON.parse(snapshot.toString()) as { nodes: SnapshotNode[] }).nodes;
+  return {
+    scipSha256, snapshotSha256: digest(snapshot),
+    sourceSha256: sourceDigest(path.join(scratch, subject, repo, 'repo'), [...indexedFiles(scipFile, scipSha256), ...nodes.map((n) => n.file)]),
+  };
+}
 
 /** Names the input that differs, or returns null. */
 export const changedInput = (a: RepoInputs | undefined, b: RepoInputs) => (

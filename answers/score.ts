@@ -16,9 +16,12 @@ type Direction = typeof directions[number];
 type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; callers: string[]; callees: string[] };
 type PairIndex = ReturnType<typeof pairTrackFull>;
 type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced' | 'key' | 'mapCaller' | 'mapTarget' | 'answers' | 'guessed'> & {
-  /** Pairs the snapshot asserts as calls but the pair track skips (a Go composite literal, a property read). */
+  /** Pairs the snapshot holds as calls but the pair track skips (a Go composite literal, a property read). */
   skipped: Set<string>;
   excluded: (file: string) => boolean;
+  /** Whether the snapshot holds a call or instantiation, guessed or not, between this very node and the target:
+   * the node the tool answered about, or any node of the definition. */
+  nodeCalls: (id: string, target: { id?: string; symbol: string }, dir: Direction) => boolean;
 };
 
 const asCaller = (n: SnapshotNode) => ({ sfile: n.file, ssimple: n.name, skind: n.kind, sstart: n.start, send: n.end });
@@ -62,13 +65,15 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
     if (node && p.excluded(node.file)) { skipped++; continue; }
     const symbol = node && (dir === 'callers' ? p.mapCaller(asCaller(node)) : p.mapTarget(asTarget(node)));
     if (!symbol) { unmapped++; continue; }
+    // A relation label names relations besides a call, so it alone is not "no call": ask the snapshot about this
+    // node. Its definition pair may hold a call another node makes (a constant and its file, say).
+    if (relations?.length && !p.nodeCalls(node.id, { id: row.targetNode?.id, symbol: q.sym }, dir)) { nonCall++; continue; }
     // Hold an answer to the stored track's rules: a pair the snapshot only guesses, or asserts in a form the
-    // track skips, is no scored pair. A relation label names extra relations, so it alone is not "no call".
+    // track skips, is no scored pair.
     const pair = pairKey(symbol);
     if (!p.subject.has(pair)) {
       if (p.guessed.has(pair)) { guesses.add(symbol); continue; }
       if (p.skipped.has(pair)) { skipped++; continue; }
-      if (relations?.length && !relations.includes('instantiates')) { nonCall++; continue; }
     }
     const names = seen.get(symbol) ?? new Set<string>();
     names.add(node.name);
@@ -145,14 +150,26 @@ export function loadProject(repo: string, scipFile: string, lang: string, snapsh
     return { file: site.site.slice(0, i), line: Number(site.site.slice(i + 1)), sym: site.scip, decorator: site.key.startsWith('decorator|') };
   });
   const pairs = pairTrackFull(ctx, units, []);
-  // The pair track keeps every asserted call edge it can map except the ones a rule skips.
+  // The pair track puts every call edge it can map in `subject` or `guessed`, except the ones a rule skips. Some
+  // rules apply before it looks at provenance, so a guessed edge can be skipped too.
   const skipped = new Set<string>();
   for (const edge of ctx.allEdges) {
-    if (!ctx.CALL_KINDS.has(edge.kind) || edge.prov != null) continue;
+    if (!ctx.CALL_KINDS.has(edge.kind)) continue;
     const caller = pairs.mapCaller(edge), target = caller && pairs.mapTarget(edge);
-    if (caller && target && !pairs.subject.has(pairs.key(caller, target))) skipped.add(pairs.key(caller, target));
+    const pair = caller && target && pairs.key(caller, target);
+    if (pair && !pairs.subject.has(pair) && !pairs.guessed.has(pair)) skipped.add(pair);
   }
-  return { snapshot: ctx.snap, pairs: { ...pairs, skipped, excluded: ctx.excluded } };
+  const byId = new Map(ctx.snap.nodes.map((node) => [node.id, node]));
+  type End = { id: string; symbol: string | null };
+  const called = { callers: new Map<string, End[]>(), callees: new Map<string, End[]>() };
+  const add = (dir: Direction, id: string, end: End) => (called[dir].get(id) ?? called[dir].set(id, []).get(id)).push(end);
+  for (const edge of ctx.snap.edges) if (ctx.CALL_KINDS.has(edge.kind)) {
+    add('callers', edge.src, { id: edge.dst, symbol: pairs.mapTarget(asTarget(byId.get(edge.dst))) });
+    add('callees', edge.dst, { id: edge.src, symbol: pairs.mapCaller(asCaller(byId.get(edge.src))) });
+  }
+  const nodeCalls: Project['nodeCalls'] = (id, target, dir) =>
+    (called[dir].get(id) ?? []).some((end) => end.id === target.id || end.symbol === target.symbol);
+  return { snapshot: ctx.snap, pairs: { ...pairs, skipped, excluded: ctx.excluded, nodeCalls } };
 }
 
 function checkNodes(nodes: SnapshotNode[], files: string[], rows: Answer[]) {

@@ -20,6 +20,7 @@ const project = {
   key, mapCaller: ({ ssimple }) => ssimple, mapTarget: ({ tname }) => tname,
   answers: (_caller, callee) => ['wrong', 'decorator', 'guess'].includes(callee),
   guessed: new Set<string>(), skipped: new Set<string>(), excluded: () => false,
+  nodeCalls: (id: string) => ['one', 'from'].includes(id),
 };
 const question = { id: 'q001', repo: 'fixture', lang: 'typescript', bin: '1', sym: 'f', name: 'f', callers: ['from'], callees: ['one', 'two'] };
 const node = (name: string) => ({ id: name, name, kind: 'function', file: 'source.ts', start: 1, end: 2 });
@@ -54,6 +55,10 @@ assert.equal(onlyReference.answer.recallAtCutoff, 0);
 const calledToo = scoreQuestion(question, 'callees', project, { ...reference, items: [{ node: node('one'), relations: ['references'] }] });
 assert.equal(calledToo.answer.tp, 1);
 assert.equal(calledToo.nonCall, 0);
+// Another node of the same definition makes the call; the labelled node itself does not.
+const sibling = scoreQuestion(question, 'callees', { ...project, mapTarget: ({ tname }) => tname.replace(/-constant$/, '') }, {
+  ...reference, items: [{ node: node('one-constant'), relations: ['references'] }] });
+assert.deepEqual([sibling.answer.tp, sibling.nonCall], [0, 1]);
 // A pair the snapshot only guesses earns nothing on either side; one it also asserts is scored.
 const guessing = { ...project, guessed: new Set([key('f', 'one'), key('f', 'two'), key('f', 'guess')]) };
 const guesses = scoreQuestion(question, 'callees', guessing, { ...row, items: ['one', 'two', 'two', 'guess'].map((name) => ({ node: node(name) })) });
@@ -75,6 +80,13 @@ assert.deepEqual(relation('function bar [imports, references] b.ts:6', null), ['
 assert.deepEqual(relation('function bar (calls itself) b.ts:6', null), ['bar', []]);
 assert.deepEqual(relation('function bar (calls itself) b.ts:6 [references]', null), ['bar', ['references']]);
 assert.deepEqual(relation('file c.ts [imports, references] c.ts:1', { ...site, id: 'file:c.ts', kind: 'file' }), ['file:c.ts', ['imports', 'references']]);
+// The collector's own lookup: no `#`, the innermost node around the line, and a resolved node keeps its name.
+const inner = { ...site, id: 'inner', start: 6, end: 7 };
+assert.equal(codegraphRow({ node: null, label: 'function bar (calls itself) b.ts:6' }, [site, inner]).node.id, 'inner');
+const next = { ...site, id: 'next', start: 9, end: 10 };
+assert.equal(codegraphRow({ node: null, label: 'function bar (calls itself) b.ts:8' }, [next, site]).node.id, 'bar');
+assert.equal(codegraphRow({ node: null, label: 'method #bar (calls itself) b.ts:6' }, [site]).node.id, 'bar');
+assert.deepEqual(relation('route x [a, b] b.ts:6', { ...site, name: 'x [a, b]' }), ['bar', []]);
 assert.deepEqual(relation('function gone [imports, references] b.ts:6', null), [null, ['imports', 'references']]);
 const wrongTarget = scoreQuestion(question, 'callees', project, { ...row, targetNode: node('other') });
 assert.equal(wrongTarget.status, 'wrong-target');
@@ -144,6 +156,20 @@ try {
   const snapshotFile = path.join(dir, 'snapshot.json');
   const snapshotBytes = fs.readFileSync(path.join(fixture, 'snapshot.json'));
   fs.writeFileSync(snapshotFile, snapshotBytes);
+  // A guessed edge at its target's own declaration: the pair track skips it before it reads the guess.
+  const selfGuess = path.join(tmp, 'self-guess.json');
+  fs.writeFileSync(selfGuess, JSON.stringify({ ...snap, edges: [...snap.edges,
+    { kind: 'calls', src: via.id, dst: via.id, line: via.start, col: 0, provenance: 'heuristic' },
+    { kind: 'references', src: direct.id, dst: file.id, line: 1, col: 0, provenance: null },
+    { kind: 'calls', src: run.id, dst: file.id, line: 1, col: 0, provenance: null }] }));
+  const self = loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, selfGuess, '');
+  const viaSelf = callees(self, 'viaIface', [via]);
+  assert.deepEqual([viaSelf.skipped, viaSelf.answer.tp, viaSelf.answer.fp, viaSelf.guessed.total], [1, 0, 0, 0]);
+  // A labelled row counts by its own call, also to a target node that maps to no definition.
+  const toFile = { id: file.id, symbol: 'none' };
+  assert.equal(self.pairs.nodeCalls(run.id, toFile, 'callers'), true);
+  assert.equal(self.pairs.nodeCalls(direct.id, toFile, 'callers'), false);
+  assert.equal(self.pairs.nodeCalls(run.id, { symbol: self.pairs.mapCaller({ sfile: via.file, ssimple: via.name, skind: via.kind, sstart: via.start, send: via.end }) }, 'callees'), true);
   const corpus = path.join(tmp, 'test-corpus.txt');
   const pin = '1'.repeat(40);
   fs.writeFileSync(corpus, `fixture https://example.invalid/fixture ${pin} typescript MIT dev fixture - -\n`);
@@ -225,6 +251,25 @@ try {
   fs.writeFileSync(source, Buffer.concat([sourceBytes, Buffer.from('// edited\n')]));
   rejects(/source tree digest mismatch/);
   fs.writeFileSync(source, sourceBytes);
+  // The oracle reads every file the index names, also one Git does not track or that is a link.
+  const git = (...args: string[]) => assert.equal(spawnSync('git', ['-C', path.join(dir, 'repo'), ...args]).status, 0);
+  git('init', '-q');
+  git('add', 'case.json');
+  response();
+  assert.equal(cli().status, 0);
+  fs.writeFileSync(source, Buffer.concat([sourceBytes, Buffer.from('// edited\n')]));
+  rejects(/source tree digest mismatch/);
+  const linked = path.join(tmp, 'linked.ts');
+  fs.writeFileSync(linked, sourceBytes);
+  fs.rmSync(source);
+  fs.symlinkSync(linked, source);
+  response();
+  assert.equal(cli().status, 0);
+  fs.appendFileSync(linked, '// edited\n');
+  rejects(/source tree digest mismatch/);
+  fs.rmSync(source);
+  fs.writeFileSync(source, sourceBytes);
+  response();
   fs.appendFileSync(corpus, '# edited\n');
   rejects(/corpus digest mismatch/);
   fs.writeFileSync(corpus, corpusBytes);

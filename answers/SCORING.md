@@ -9,7 +9,7 @@ on dev before scoring the frozen held-out answers.
 A question is one sampled function and one direction (direct callers or direct callees). The oracle answer is
 the set of matching endpoints in the frozen sample. Recompute those pairs from the pinned SCIP indexes and
 refuse a sample whose pairs differ. Before asking, capture records hashes of the corpus file, the sample, and each
-repository's snapshot, SCIP index and source files, and checks the sample and the repository inputs again after
+repository's snapshot, SCIP index and source files (tracked files and every file the index or snapshot names), and checks the sample and the repository inputs again after
 collection. It also records a hash of the answers. Scoring refuses any input whose hash differs. The answers hash sits
 in the same file, so it catches an accidental edit, not a deliberate one; the result records the hash of the whole
 answer file. Reject a different subject build, mismatched node coordinates, duplicate responses and responses outside
@@ -27,12 +27,12 @@ no credit, are not judged, and have their own counts:
 
 - **Guessed:** the snapshot holds the pair only as a guessed edge (SPEC §4). The table shows how many there are and
   how many the oracle has.
-- **Skipped:** the snapshot asserts the pair only in a form the function-pair track skips (a Go composite literal, a
+- **Skipped:** the snapshot holds the pair only in a form the function-pair track skips (a Go composite literal, a
   read of a Python property, a framework edge at its target's declaration), or the returned definition is in a path
   the corpus row excludes.
 - **Not a call:** the CLI labels the row with another relation (`[imports, references]`, `[navigates]`) and the
-  snapshot has no call or instantiation for the pair. codegraph's label lists relations besides `calls`, so a label
-  on a pair the snapshot does call changes nothing.
+  snapshot has no call or instantiation between that very node and the target. codegraph's label lists relations
+  besides `calls`, so a label on a node the snapshot does call changes nothing.
 
 Capture reads codegraph's relation list and its `(calls itself)` mark, which the frozen collector leaves in the
 name, and finds the node such a row names.
