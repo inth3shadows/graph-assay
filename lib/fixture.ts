@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { joinedEdges } from './snapshot.ts';
 import { chainMatch, definedNames, present as hasEdge } from './expect.ts';
 import { placeFixtureInstall } from './fixture-install.ts';
-import type { ExpectEdge, Snapshot, SnapshotNode } from './types.ts';
+import type { Expectation, ExpectEdge, Snapshot, SnapshotNode } from './types.ts';
 
 export { FIXTURE_INSTALL, placeFixtureInstall } from './fixture-install.ts';
 
@@ -83,7 +83,90 @@ const tail = (q: string) => {
   const last = q.split('::').pop() ?? '';
   return last.includes('/') ? last : last.replace(/\(.*\)$/, '').split('.').pop() ?? '';
 };
-function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, defined: (file: string) => Set<string>): string[] {
+type Definitions = ReturnType<typeof definedNames>;
+
+const GO_TYPES = new Set(['class', 'interface', 'struct', 'type', 'type_alias']);
+const GO_CALLABLES = new Set(['function', 'method', 'test']);
+const goSource = (node: SnapshotNode) => node.language === 'go' || node.file.endsWith('.go');
+const goTest = (file: string) => file.endsWith('_test.go');
+
+/** Cross-file receiver evidence comes from package-level Go types. The snapshot does not
+ * record package names, so use the directory and keep test-only declarations out of regular files. */
+function callerDefinitions(snapshot: Snapshot, defined: Definitions): Definitions {
+  const goNodes = snapshot.nodes.filter(goSource);
+  const goFiles = new Set(goNodes.map((n) => n.file));
+  const callables = new Map<string, SnapshotNode[]>();
+  for (const n of goNodes) if (GO_CALLABLES.has(n.kind))
+    (callables.get(n.file) ?? callables.set(n.file, []).get(n.file)).push(n);
+  const types = new Map<string, { regular: Set<string>; test: Set<string> }>();
+  for (const n of goNodes) {
+    if (!GO_TYPES.has(n.kind)) continue;
+    const owner = (n.qname ?? n.name).split('::').slice(0, -1).join('::');
+    const local = callables.get(n.file)?.some((p) => p.start <= n.start && n.end <= p.end
+      && (p.start < n.start || n.end < p.end || owner === (p.qname ?? p.name)));
+    if (local) continue;
+    const dir = path.posix.dirname(n.file);
+    const scope = types.get(dir) ?? { regular: new Set<string>(), test: new Set<string>() };
+    (goTest(n.file) ? scope.test : scope.regular).add(n.name);
+    types.set(dir, scope);
+  }
+  return (file) => {
+    const local = defined(file);
+    const nearby = goFiles.has(file) ? types.get(path.posix.dirname(file)) : undefined;
+    if (!nearby) return local;
+    return new Set([...local, ...nearby.regular, ...(goTest(file) ? nearby.test : [])]);
+  };
+}
+
+function goReceiver(part: string | undefined): string | undefined {
+  let name = part?.trim() ?? '';
+  if (name.startsWith('(') && name.endsWith(')')) name = name.slice(1, -1).trim();
+  name = name.replace(/^\*\s*/, '').replace(/(?:\[.*\]|\([^()]*\))$/, '').trim();
+  return /^[\p{L}_][\p{L}\p{Nd}_]*$/u.test(name) ? name : undefined;
+}
+
+type CallerMatch = (node: SnapshotNode, edge: ExpectEdge, strictPaths?: boolean) => boolean;
+
+/** Go method caller evidence includes the receiver, even when its type is in another file. */
+function callerMatcher(snapshot: Snapshot, defined: Definitions): CallerMatch {
+  const definedInScope = callerDefinitions(snapshot, defined);
+  const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
+  const owners = new Map<string, Set<string>>();
+  for (const edge of snapshot.edges) {
+    if (edge.kind !== 'contains' || edge.provenance != null) continue;
+    const owner = byId.get(edge.src);
+    const method = byId.get(edge.dst);
+    if (!owner || !method || method.kind !== 'method' || !GO_TYPES.has(owner.kind) || !goSource(method) || !goSource(owner)
+      || path.posix.dirname(owner.file) !== path.posix.dirname(method.file)) continue;
+    const receiver = goReceiver(owner.name);
+    if (!receiver) continue;
+    const names = owners.get(method.id) ?? new Set<string>();
+    names.add(receiver);
+    owners.set(method.id, names);
+  }
+
+  return (node, edge, strictPaths = true) => {
+    if (edge.fromFile && node.file !== edge.fromFile) return false;
+    const name = node.qname ?? node.name;
+    const names = definedInScope(node.file);
+    const options = { file: strictPaths ? node.file : undefined };
+    if (node.kind !== 'method' || !goSource(node)) return chainMatch(name, edge.from, names, options);
+
+    const actual = name.split('::');
+    const expected = edge.from.split('::');
+    const rawReceiver = actual.at(-2);
+    const named = goReceiver(rawReceiver);
+    const ownerNames = owners.get(node.id);
+    const owned = ownerNames?.size === 1 ? [...ownerNames][0] : undefined;
+    const receiver = named ?? owned;
+    if (!receiver || goReceiver(expected.at(-2)) !== receiver) return false;
+    actual.splice(actual.length - (named ? 2 : 1), named ? 1 : 0, receiver);
+    expected[expected.length - 2] = receiver;
+    return chainMatch(actual.join('::'), expected.join('::'), names, options);
+  };
+}
+
+function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, callerMatches: CallerMatch): string[] {
   const want = tail(x.to.slice(x.to.indexOf(':') + 1));
   const byId = new Map<string, SnapshotNode>(snapshot.nodes.map((n) => [n.id, n]));
   // A file caller spans its whole file: every node there would read as its own, so no span is excluded for it.
@@ -91,7 +174,7 @@ function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, defined: (file: string
   return snapshot.edges.flatMap((e) => {
     const s = byId.get(e.src); const t = byId.get(e.dst);
     if (!e.provenance || e.kind !== x.kind || !s || !t || inside(t, s) || !want || tail(t.qname ?? t.name) !== want) return [];
-    if ((x.fromFile && s.file !== x.fromFile) || !chainMatch(s.qname ?? s.name, x.from, defined(s.file), { file: s.file })) return [];
+    if (!callerMatches(s, x)) return [];
     return [`${s.qname ?? s.name} -${e.kind} (guessed)-> ${t.file}:${t.qname ?? t.name}`];
   });
 }
@@ -99,6 +182,46 @@ function decoyRelinked(snapshot: Snapshot, x: ExpectEdge, defined: (file: string
 /** How a decoy's CHANGED detail starts when its caller guesses a renamed or moved copy of its target (#217). The
  *  fixture and PR watches and the maintainer Action read it to tell a decoy hit from a lost caller (#216, #231). */
 export const DECOY_RELINKED = 'decoy relinked:';
+
+/** FIXED needs evidence that the subject indexed the caller. Imports and guessed edges can
+ * survive an incomplete parse, so a file node needs a definition or an asserted body edge. */
+function absentCallers(snapshot: Snapshot, expect: Expectation, asserted: ReturnType<typeof joinedEdges>, defined: Definitions, callerMatches: CallerMatch): string[] {
+  const definitions = new Set(snapshot.nodes.filter((n) => n.kind !== 'file' && n.kind !== 'import').map((n) => n.file));
+  const outgoing = new Set(asserted.filter((h) => h.skind === 'file' && h.kind !== 'imports' && h.kind !== 'contains').map((h) => h.sfile));
+  const imports = new Set(asserted.filter((h) => h.skind === 'file' && h.kind === 'imports').map((h) => h.sfile));
+  const rightSources = asserted.filter((h) => expect.right.some((right) => hasEdge(right, [h], defined)));
+  const paths = new Set([...snapshot.files.map((f) => f.path), ...snapshot.nodes.map((n) => n.file)]);
+
+  const hasCaller = (x: ExpectEdge) => snapshot.nodes.some((node) => {
+    const file = node.file;
+    if (node.kind === 'file') {
+      return (definitions.has(file) || outgoing.has(file) || (x.kind === 'imports' && imports.has(file)))
+        && callerMatches(node, x);
+    }
+    if (callerMatches(node, x)) return true;
+    // Let an asserted right edge prove a package-qualified caller or a slash operator, using
+    // the same name normalization as present(). Keep route patterns and file prefixes literal.
+    const qname = node.qname ?? node.name;
+    if (node.kind === 'route' || !(qname.includes('/') || x.from.includes('/'))) return false;
+    const ext = path.posix.extname(file);
+    const literalPath = (part: string, fromExpectation: boolean) => {
+      if (part.startsWith('route:')) return true;
+      if (!part.includes('/') || part === file) return false;
+      if (paths.has(part) || /^(?:\.{1,2})?\//.test(part)) return true;
+      // A path explicitly named by the fixture can be missing from the snapshot. Treat it
+      // literally, except for the name of a C++ slash operator.
+      if (fromExpectation) return !/^operator\/(?:=)?(?:\(|$)/.test(part);
+      // A domain-qualified package in a subject's Go symbol can itself end in .go.
+      const goPackage = goSource(node) && /^[\w-]+(?:\.[\w-]+)+\//.test(part);
+      return !goPackage && !!ext && part.endsWith(ext);
+    };
+    const strict = qname.split('::').some((part) => literalPath(part, false))
+      || x.from.split('::').some((part) => literalPath(part, true));
+    return !strict && callerMatches(node, x, false) && rightSources.some((h) =>
+      h.sfile === file && h.sname === qname && h.skind === node.kind && h.sstart === node.start && h.send === node.end);
+  });
+  return [...new Set([...expect.wrong, ...expect.right].filter((x) => !hasCaller(x)).map((x) => x.from))];
+}
 
 /** Same endpoint/provenance rules for ordinary replay and its canary, with no subject-specific names. */
 export function scoreFixture(snapshot, expect) {
@@ -110,20 +233,17 @@ export function scoreFixture(snapshot, expect) {
   // SPEC §4: a guess never satisfies a `right` edge; one only a guess holds is missing, listed in guessOnly.
   const missing = expect.right.filter((x) => !hasEdge(x, asserted, defined));
   const guessOnly = missing.filter((x) => present(x));
-  // FIXED means the wrong edge is gone from a graph that holds its caller: an empty or partial index
-  // (a failed parse, a subject missing a language) must not read as a fix.
-  // One caller rule (#34): a node in `fromFile` (when set) whose name chain matches `from` as an edge source
-  // would (chainMatch), with the guard's path rule (see chainMatch's `file`). A file node's name is its path;
-  // it counts only when its file was read: a definition, or an edge from it (a script of top-level calls).
-  const read = new Set(have.map((h) => h.sfile));
-  const hasCaller = (x) => snapshot.nodes.some((n) => (!x.fromFile || n.file === x.fromFile)
-    && (n.kind !== 'file' || defined(n.file).size > 0 || read.has(n.file))
-    && chainMatch(n.qname ?? n.name, x.from, defined(n.file), { file: n.file }));
-  const absent = [...new Set([...expect.wrong, ...expect.right].filter((x) => !hasCaller(x)).map((x) => x.from))];
   let verdict = wrong.length || (!expect.wrong.length && missing.length) ? 'BROKEN' : guessed.length ? 'GUESSED' : missing.length ? 'CHANGED' : 'FIXED';
-  if (verdict === 'FIXED' && absent.length) verdict = 'CHANGED';
-  const relinked = verdict === 'FIXED' && expect.decoy ? decoyRelinked(snapshot, expect.wrong[0], defined) : [];
-  if (relinked.length) verdict = 'CHANGED';
+  // A real relink is more specific evidence than a lost caller. A file can have a top-level
+  // decoy guess even if the subject found no definitions or asserted outgoing edges there.
+  let relinked: string[] = [];
+  let absent: string[] = [];
+  if (verdict === 'FIXED') {
+    const callerMatches = callerMatcher(snapshot, defined);
+    if (expect.decoy) relinked = decoyRelinked(snapshot, expect.wrong[0], callerMatches);
+    if (!relinked.length) absent = absentCallers(snapshot, expect, asserted, defined, callerMatches);
+    if (relinked.length || absent.length) verdict = 'CHANGED';
+  }
   const detail = relinked.length ? `${DECOY_RELINKED} no edge to ${expect.wrong[0].to}, but the caller guesses a node named like it: ${relinked.join('; ')}`
     : verdict === 'CHANGED' && !missing.length ? `caller not in graph: ${absent.join(', ')}` : wrong.length ? wrong.map(show).join('; ') : guessed.length ? `guessed ${guessed.map(show).join('; ')}` : missing.length ? `missing ${missing.map(show).join('; ')}${guessOnly.length ? ` (only guessed: ${guessOnly.map(show).join('; ')})` : ''}` : '';
   return { verdict, detail, guessOnly: guessOnly.map(show) };

@@ -155,6 +155,80 @@ try {
     assert.equal(score([file('lib/hooks.js')], wrongOnly('lib/hooks.js')), 'CHANGED');
     assert.equal(score([file('lib/hooks.js'), fn('onRequest', 'lib/hooks.js')], wrongOnly('lib/hooks.js')), 'FIXED');
   });
+  check('replay distinguishes Go receivers, asserted qualified callers and files with only imports or guesses (#69)', () => {
+    const node = (id, kind, name, file, qname = name) => ({ id, kind, name, file, qname, start: 1, end: 5 });
+    const target = node('target', 'function', 'target', 'target.ts');
+    const exported = node('exported', 'function', 'replacement', 'target.ts');
+    const store = node('type', 'struct', 'Store', 'store.go');
+    const method = node('method', 'method', 'Get', 'store_get.go', 'Store::Get');
+    const topLevel = node('function', 'function', 'Get', 'store_get.go', 'Get');
+    const packageFn = node('packageFn', 'function', 'Run', 'a.go', 'github.com/x/pkg::Run');
+    const cppOp = node('cppOp', 'method', 'operator/', 'vec.cpp', 'Vec::operator/(const Vec&)');
+    const foreignPath = node('foreign', 'function', 'Run', 'a.go', 'elsewhere/a.go::Run');
+    const route = node('route', 'route', 'GET /users/(slug)', 'routes/api.php', 'routes/api.php::route:/users/(slug)');
+    const file = node('file', 'file', 'use.py', 'use.py');
+    const imported = node('import', 'import', 'target', 'use.py');
+    const caller = node('caller', 'function', 'caller', 'use.py');
+    const scopedType = node('local', 'struct', 'store', 'types.go', 'Factory::store');
+    const factory = node('factory', 'function', 'Factory', 'types.go');
+    const regularFn = { ...packageFn, qname: 'store::Run' };
+    const pointerMethod = { ...method, qname: '(*Store)::Get' };
+    const signedMethod = { ...method, qname: 'Store(T)::Get' };
+    const sameLineType = { ...store, qname: 'scope::Store' };
+    const sameLineFunction = node('scope', 'function', 'scope', store.file, 'scope::scope');
+    const declaredOwner = { src: store.id, dst: method.id, kind: 'contains', line: 2, provenance: null };
+    const bareMethod = { ...method, qname: undefined };
+    const edge = (src, kind = 'calls', provenance = null) => ({ src, dst: 'target', kind, line: 2, provenance });
+    const expectation = (from, right = false, fromFile = undefined) => {
+      const edge = { from, kind: 'calls', ...(fromFile ? { fromFile } : {}) };
+      return { issue: 69, wrong: [{ ...edge, to: 'target.ts:gone' }], right: right ? [{ ...edge, to: 'target.ts:target' }] : [] };
+    };
+    const score = (nodes, edges, e, files = []) => scoreFixture({ ...snap, files, nodes: [target, exported, ...nodes], edges }, e);
+    const cases: [string, ReturnType<typeof scoreFixture>, string][] = [
+      ['receiver in another file', score([store, method], [], expectation('Get')), 'CHANGED'],
+      ['qualified node exported as function', score([store, { ...method, kind: 'function' }], [], expectation('Get')), 'CHANGED'],
+      ['top-level function cannot supply a qualified method', score([store, topLevel], [], expectation('Store::Get')), 'CHANGED'],
+      ['unrelated Go type in a different directory', score([{ ...store, name: 'pkg', file: 'other/store.go' }, { ...packageFn, file: 'some/a.go', qname: 'pkg::Run' }], [], expectation('Run')), 'FIXED'],
+      ['method kind without receiver cannot establish a bare caller', score([{ ...method, qname: undefined }], [], expectation('Get')), 'CHANGED'],
+      ['local type cannot shadow a cross-file package qualifier', score([regularFn, scopedType, factory], [], expectation('Run')), 'FIXED'],
+      ['test type cannot shadow a production package qualifier', score([regularFn, { ...scopedType, file: 'store_test.go', qname: 'store_test::store' }], [], expectation('Run')), 'FIXED'],
+      ['pointer receiver cannot stand in for a bare caller', score([pointerMethod], [], expectation('Get')), 'CHANGED'],
+      ['another pointer receiver cannot stand in for the caller', score([pointerMethod], [], expectation('(*Other)::Get')), 'CHANGED'],
+      ['equivalent Go receiver spellings', score([pointerMethod], [], expectation('Store::Get')), 'FIXED'],
+      ['receiver signature keeps its name', score([signedMethod], [], expectation('Get')), 'CHANGED'],
+      ['asserted type ownership establishes an omitted receiver', score([store, bareMethod], [declaredOwner, edge(method.id)], expectation('Store::Get', true)), 'FIXED'],
+      ['an owned method cannot establish a bare caller', score([store, bareMethod], [declaredOwner], expectation('Get')), 'CHANGED'],
+      ['same-line package function does not hide a top-level receiver', score([sameLineType, sameLineFunction, { ...method, kind: 'function', qname: 'scope::Store::Get' }], [], expectation('Get')), 'CHANGED'],
+      ['receiver absent from graph', score([method], [], expectation('Get')), 'CHANGED'],
+      ['receiver alias only', score([method], [edge('method')], expectation('Get', true)), 'CHANGED'],
+      ['qualified Go receiver', score([store, method], [], expectation('Store::Get')), 'FIXED'],
+      ['actual top-level function', score([store, method, topLevel], [], expectation('Get')), 'FIXED'],
+      ['asserted Go package caller', score([packageFn], [edge('packageFn')], expectation('Run', true)), 'FIXED'],
+      ['Go package node alone', score([packageFn], [], expectation('Run')), 'CHANGED'],
+      ['package path ending in .go', score([{ ...packageFn, qname: 'github.com/x/pkg.go::Run' }], [edge('packageFn')], expectation('Run', true)), 'FIXED'],
+      ['foreign prefix recorded only in the file table', score([{ ...foreignPath, qname: 'bin/run::Run' }], [edge('foreign')], expectation('Run', true), [{ path: 'bin/run' }]), 'CHANGED'],
+      ['recorded Go-like foreign file stays literal', score([{ ...foreignPath, qname: 'github.com/x/pkg.go::Run' }], [edge('foreign')], expectation('Run', true), [{ path: 'github.com/x/pkg.go' }]), 'CHANGED'],
+      ['unindexed dotted path named in the expectation', score([{ ...packageFn, qname: 'Run' }], [edge('packageFn')], expectation('fixtures.v2/legacy.go::Run', true)), 'CHANGED'],
+      ['foreign file prefix with an asserted right edge', score([foreignPath], [edge('foreign')], expectation('Run', true)), 'CHANGED'],
+      ['route signature must remain literal', score([route], [edge('route')], expectation('routes/api.php::route:/users/(digits)', true)), 'CHANGED'],
+      ['asserted C++ slash operator', score([cppOp], [edge('cppOp')], expectation('Vec::operator/', true)), 'FIXED'],
+      ['file pinned to another path', score([packageFn], [edge('packageFn')], expectation('Run', true, 'other.go')), 'CHANGED'],
+      ['imports alone', score([file, imported], [edge('file', 'imports')], expectation('use.py')), 'CHANGED'],
+      ['import fixture with an asserted import', score([file, imported], [edge('file', 'imports')], {
+        issue: 69, wrong: [{ from: 'use.py', kind: 'imports', to: 'target.ts:gone' }], right: [],
+      }), 'FIXED'],
+      ['structural edges alone', score([file, imported], [{ ...edge('file', 'contains'), dst: imported.id }], expectation('use.py')), 'CHANGED'],
+      ['guessed file call alone', score([file], [edge('file', 'calls', 'heuristic')], expectation('use.py')), 'CHANGED'],
+      ['asserted file call', score([file], [edge('file')], expectation('use.py', true)), 'FIXED'],
+      ['file holds a function', score([file, caller], [], expectation('use.py')), 'FIXED'],
+    ];
+    const failures = cases.flatMap(([label, actual, expected]) => actual.verdict === expected ? [] : [`${label}: ${actual.verdict}, expected ${expected}`]);
+    assert.deepEqual(failures, []);
+    const wrong = { issue: 69, decoy: true, wrong: [{ from: 'use.py', kind: 'calls', to: 'old.ts:replacement' }], right: [] };
+    const relink = score([file], [{ ...edge('file', 'calls', 'heuristic'), dst: exported.id }], wrong);
+    assert.equal(relink.verdict, 'CHANGED');
+    assert.match(relink.detail, /^decoy relinked:/, 'a top-level decoy guess still counts as a relink');
+  });
   check('a decoy whose target was renamed or moved reads CHANGED, not FIXED, while its caller still links it (#217)', () => {
     // pr-3555-decoy's shape: pageLabel (page file) must not reference the server prop the guarded PR names Dashboard.title.
     const page = 'resources/js/Pages/Dashboard.tsx'; const php = 'app/Http/DashboardController.php';
