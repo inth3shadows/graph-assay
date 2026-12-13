@@ -123,8 +123,10 @@ function check(name, disable = '') {
     const hits = sites.filter((s) => s.site === x.at && s.name === x.name);
     if (x.absent) { if (hits.length) fails.push(`${x.at} ${x.name}: expected skipped, got ${hits.map((h) => h.key).join(', ')}`); continue; }
     // "all": every record at that site and name must have the key (several edges can share a line).
-    if (x.all ? !hits.length || !hits.every((h) => h.key.startsWith(x.key)) : !hits.some((h) => h.key.startsWith(x.key))) {
-      fails.push(`${x.at} ${x.name}: expected ${x.key}, got ${hits.map((h) => h.key).join(', ') || 'nothing'}`);
+    const matches = (h) => h.key.startsWith(x.key) && (!x.scip || h.scip === x.scip);
+    if (x.all ? !hits.length || !hits.every(matches) : !hits.some(matches)) {
+      const got = hits.map((h) => x.scip ? `${h.key} (${h.scip})` : h.key).join(', ');
+      fails.push(`${x.at} ${x.name}: expected ${x.key}${x.scip ? ` (${x.scip})` : ''}, got ${got || 'nothing'}`);
     }
   }
   return fails;

@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as sandbox from '../lib/sandbox.ts';
-import { checkCandidate, confirmRight, executable, goNoPackages, goTestExec, main, oracleEnv, parseArgs, pythonBaseline, runners as realRunners, symbolChain } from './shrink.ts';
+import { checkCandidate, compileBaseline, confirmRight, executable, goNoPackages, goTestExec, main, oracleEnv, parseArgs, pythonBaseline, runners as realRunners, symbolChain } from './shrink.ts';
 import type { Oracle, Runners } from './shrink.ts';
 import type { Expectation, Snapshot } from '../lib/types.ts';
 
@@ -42,6 +42,17 @@ const runners: Runners = {
 const check = (overrides: Partial<Runners> = {}, exp = expect) => checkCandidate(dir, exp, 'ts', build, { ...runners, ...overrides });
 const changedOracle = (change: (o: Oracle) => void) => { const o = clone(oracle); change(o); return o; };
 const right = (o: Oracle, exp = expect, snap = snapshot) => confirmRight(snap, exp, o).ok;
+const originalIsolation = process.env.GRAPH_ASSAY_ISOLATION;
+const originalPath = process.env.PATH;
+const withBackend = <T>(b: string | undefined, fn: () => T): T => {
+  const previous = process.env.GRAPH_ASSAY_ISOLATION;
+  if (b === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = b;
+  sandbox.resetBackend();
+  try { return fn(); } finally {
+    if (previous === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = previous;
+    sandbox.resetBackend();
+  }
+};
 try {
   assert.equal(check().exitCode, 0);
   const fixed = clone(snapshot); fixed.edges = [{ src: 'caller', dst: 'right', kind: 'calls', line: 5 }];
@@ -65,6 +76,35 @@ try {
   const fromFile = clone(expect); fromFile.right[0].fromFile = 'other.ts'; assert.ok(!right(oracle, fromFile));
   const toLine = clone(expect); toLine.right[0].toLine = 9; assert.ok(right(oracle, toLine));
   toLine.right[0].toLine = 10; assert.ok(!right(oracle, toLine));
+  const movedToken = changedOracle((o) => { o.index.documents[0].occurrences[0].range[0] = 9; });
+  toLine.right[0].toLine = 9;
+  assert.ok(right(movedToken, toLine), 'a later definition token within the unique target span');
+  const outside = changedOracle((o) => { o.index.documents[0].occurrences[0].range[0] = 15; });
+  assert.ok(!right(outside, toLine), 'a definition token outside the target span is not evidence');
+  movedToken.index.documents[0].occurrences.push({ symbol: sym, symbol_roles: 1, range: [10, 0, 4] });
+  assert.ok(!right(movedToken, toLine), 'two compiler definitions must stay line-specific');
+  const split = clone(snapshot); split.nodes[1].start = 10;
+  const splitExpect = clone(expect); splitExpect.right[0].toLine = 10;
+  const splitSource = () => '\n'.repeat(8) + 'export const find =\n  () => 1;\n';
+  assert.ok(confirmRight(split, splitExpect, oracle, splitSource).ok, 'a const arrow starts after its name');
+  const shadowed = changedOracle((o) => {
+    o.index.documents[0].occurrences.push({ symbol: 'local 1', symbol_roles: 1, range: [9, 0, 4] });
+  });
+  assert.ok(!confirmRight(split, splitExpect, shadowed, () => '\n'.repeat(8) + 'export const find =\nfind => 1;\n').ok,
+    'a name shared with a local is ambiguous');
+
+  const decorator = changedOracle((o) => {
+    o.missing.sites[0] = { ...o.missing.sites[0], site: 'caller.ts:2', key: 'decorator|no-ref|ts|method' };
+  });
+  const fileCaller = clone(snapshot);
+  fileCaller.nodes.push({ id: 'file-caller', kind: 'file', file: 'caller.ts', name: 'caller.ts', start: 1, end: 10 });
+  const fileEdge = clone(expect); fileEdge.right[0].from = 'caller.ts';
+  assert.ok(right(decorator, fileEdge, fileCaller), 'a file-scoped decorator can confirm a call');
+  assert.ok(!right(decorator, expect, fileCaller), 'a decorator does not belong to the decorated callable');
+  fileCaller.nodes[0].start = 2;
+  assert.ok(!right(decorator, fileEdge, fileCaller), 'an overlapping callable makes decorator scope uncertain');
+  assert.ok(!right(decorator, expect, fileCaller), 'the decorator line cannot confirm the overlapping callable');
+
   const forward = changedOracle((o) => { o.forward.sites = [{ ...o.missing.sites[0], key: 'ok-overload-set|calls' }]; o.missing.sites = []; });
   assert.ok(right(forward)); forward.forward.sites[0].key = 'wrong-target|calls'; assert.ok(!right(forward));
   const several = clone(expect); several.right.push({ ...expect.right[0], to: 'target.ts:Other::find' }); assert.ok(!right(oracle, several), 'every right edge');
@@ -134,10 +174,9 @@ try {
   const unlike = clone(nested); Object.assign(unlike.nodes.find((n) => n.id === 'l1'), { name: 'foo', qname: 'one::foo' });
   assert.ok(!rightIn(localOracle, toLocal('caller.ts:one::foo'), unlike), 'the subject node must have the called name');
   assert.ok(!right(localOracle, toLocal('caller.ts:one::inner'), nested), 'no source, no confirmation');
-  // toLine is the compiler's definition line, with no exception: one that let `const f =\n  () => 1` through (#208 A9)
-  // also confirmed another definition of the same name, because either side can miss one (#276 review, F2).
+  // A different subject start is not evidence on its own, especially when either side can miss a definition (#276 review F2).
   const later = clone(snapshot); Object.assign(later.nodes.find((n) => n.id === 'right'), { start: 10, end: 10 });
-  const at10 = clone(expect); at10.right[0].toLine = 10; assert.ok(!right(oracle, at10, later), 'toLine is never relaxed');
+  const at10 = clone(expect); at10.right[0].toLine = 10; assert.ok(!right(oracle, at10, later), 'a split declaration requires source evidence');
   // A2: the oracle sees call sites only; other kinds cannot be confirmed, so the check errors.
   for (const kind of ['imports', 'references']) {
     const other = clone(expect); other.right[0].kind = kind;
@@ -189,6 +228,36 @@ try {
   assert.throws(() => executable('missing-compiler', root), /not found on PATH/);
   const cli = spawnSync(process.execPath, [path.join(import.meta.dirname, 'shrink.ts'), '--check', dir, answers, 'jvm'], { encoding: 'utf8' });
   assert.equal(cli.status, 2); assert.match(cli.stdout, /usage:/);
+  const refusal = withBackend('none', () => check({ compile: realRunners.compile }));
+  assert.equal(refusal.exitCode, 2);
+  assert.match(refusal.conditions.compile.detail, /refusing to run without isolation/);
+  let cacheTree: string;
+  const cleaned = check({ oracle(_copy, _lang, _build, work) {
+    cacheTree = work;
+    const pkg = path.join(work, 'gomod', 'cache', 'package');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'main.go'), 'package main');
+    fs.chmodSync(pkg, 0o555);
+    return clone(oracle);
+  } });
+  assert.equal(cleaned.exitCode, 0);
+  assert.ok(!fs.existsSync(cacheTree), 'the read-only module cache is removed');
+  const relay = sandbox.runBounded(['sh', '-c', 'trap "exit 0" TERM; sleep 30 & wait'], {
+    cwd: root, env: { PATH: originalPath }, timeoutMs: 200,
+  });
+  assert.equal(relay.timedOut, true);
+  assert.equal(relay.status, null);
+
+  // Hosted CI can lack all isolation backends. Stand in only for the namespace boundary when
+  // needed to run the trusted snippets through the actual compilers. The refusal above stays real.
+  const actualBackend = sandbox.backend();
+  if (spawnSync('unshare', ['-rn', 'true']).status !== 0) {
+    const bin = path.join(root, 'fake-unshare'); fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'unshare'), '#!/bin/sh\n[ "$1" = -rn ] || exit 125\nshift\nexec "$@"\n', { mode: 0o755 });
+    process.env.PATH = `${bin}${path.delimiter}${originalPath}`;
+  }
+  process.env.GRAPH_ASSAY_ISOLATION = actualBackend === 'none' ? 'unshare' : actualBackend;
+  sandbox.resetBackend();
   // Exercise the actual pinned compiler, still with stand-in subject/oracle runners: no
   // indexers or tool builds. A candidate's tsconfig must not hide invalid source from the gate.
   const cases = [
@@ -216,6 +285,13 @@ try {
   // #208 A8: a candidate's own declaration files are checked even when its config sets skipLibCheck.
   const dtsCases: { name: string; files: Record<string, string>; code: number; detail?: RegExp }[] = [
     // skipLibCheck stays as configured when the candidate has no .d.ts of its own (#209 L1).
+    { name: 'ts-config-project-types', files: {
+      'tsconfig.json': '{"compilerOptions":{"types":["some-types"]}}',
+      'caller.ts': 'export const caller = onlyInPackage;\n',
+      'node_modules.fixture/@types/some-types/index.d.ts': 'declare const onlyInPackage: number;\n',
+    }, code: 0 },
+    { name: 'tsx-without-config', files: { 'caller.tsx': 'export const caller = () => <div />;\n' }, code: 0 },
+    { name: 'tsx-without-config-type-error', files: { 'caller.tsx': 'export const caller = () => <div>{undefinedName}</div>;\n' }, code: 1, detail: /undefinedName/ },
     { name: 'skiplibcheck-dependency', files: { 'caller.ts': 'import { y } from "lib";\nexport const caller = y;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"types":[]}}',
       'node_modules.fixture/lib/package.json': '{"name":"lib","types":"index.d.ts"}', 'node_modules.fixture/lib/index.d.ts': 'export declare const y: number;\ndeclare const x: Missing;\n' }, code: 0 },
     { name: 'dts-skiplibcheck', files: { 'caller.ts': 'export const caller = 1;\n', 'tsconfig.json': '{"compilerOptions":{"skipLibCheck":true,"types":[]}}', 'bad.d.ts': 'declare const x: DoesNotExist;\n' }, code: 1, detail: /DoesNotExist/ },
@@ -232,6 +308,67 @@ try {
       dtsFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
   }
   assert.deepEqual(dtsFailures, [], 'own declaration files are checked');
+  const writeTs = (name: string, source: string, files: Record<string, string> = {}) => {
+    const input = path.join(root, name); fs.mkdirSync(input);
+    for (const [file, text] of Object.entries({ 'caller.ts': source, ...files })) fs.writeFileSync(path.join(input, file), text);
+    return input;
+  };
+  const bareImport = 'import { dependency } from "missing-dependency";\n';
+  const tsInput = writeTs('ts-baseline', `// unused\n${bareImport}export const caller = dependency;\n`);
+  const tsRunners = { ...runners, compile: realRunners.compile };
+  const tsBaseline = compileBaseline(tsInput, 'ts', tsRunners);
+  assert.equal(tsBaseline.length, 1);
+  const movedImport = writeTs('ts-moved-import', `${bareImport}export const caller = dependency;\n`);
+  assert.equal(checkCandidate(movedImport, expect, 'ts', build, tsRunners).exitCode, 1, 'strict check requires dependencies');
+  assert.equal(checkCandidate(movedImport, expect, 'ts', build, tsRunners, { tsBaseline }).exitCode, 0, 'the same import can move by deletion');
+  for (const [label, source] of [
+    ['type-error', `${bareImport}export const caller: number = "bad";\n`],
+    ['syntax-error', `${bareImport}export const caller = ;\n`],
+    ['local-import', `${bareImport}import { gone } from "./gone";\nexport const caller = dependency;\n`],
+    ['new-package', `${bareImport}import { other } from "new-dependency";\nexport const caller = [dependency, other];\n`],
+    ['changed-import', `${bareImport.replace('dependency }', 'other }')}export const caller = other;\n`],
+  ]) {
+    const input = writeTs(`ts-new-${label}`, source);
+    assert.equal(checkCandidate(input, expect, 'ts', build, tsRunners, { tsBaseline }).exitCode, 1, label);
+  }
+  const tsExpect = path.join(root, 'ts-expect.json'); fs.writeFileSync(tsExpect, JSON.stringify(expect));
+  const tsOutput: string[] = [];
+  assert.equal(main(['--check', movedImport, tsExpect, 'ts', '--build', build, '--against', tsInput], tsRunners, (line) => tsOutput.push(line)), 0, tsOutput.join('\n'));
+
+  const typeImport = writeTs('ts-dynamic-type-import', 'export type Caller =\n  import("missing-dependency"\n  ).T;\n');
+  assert.throws(() => compileBaseline(typeImport, 'ts', tsRunners), /TS2307/, 'multiline type imports can change resolution mode when lines are deleted');
+
+  const sideEffect = writeTs('ts-side-effect-import', 'import "missing-dependency";\nexport const caller = 1;\n');
+  const sideEffectBase = compileBaseline(sideEffect, 'ts', tsRunners);
+  assert.equal(sideEffectBase.length, 1);
+  assert.equal(checkCandidate(sideEffect, expect, 'ts', build, tsRunners, { tsBaseline: sideEffectBase }).exitCode, 0);
+
+  const jsx = { 'entry.tsx': 'export const P = () => <panel mode="on" />;\n' };
+  const typedJsx = writeTs('ts-local-jsx', 'export const caller = 1;\n', {
+    ...jsx, 'local-jsx.d.ts': 'declare namespace JSX { interface IntrinsicElements { panel: { mode: "on" } } }\n',
+  });
+  const untypedJsx = writeTs('ts-deleted-jsx-types', 'export const caller = 1;\n', jsx);
+  const jsxBase = compileBaseline(typedJsx, 'ts', tsRunners);
+  assert.deepEqual(jsxBase, []);
+  assert.equal(checkCandidate(untypedJsx, expect, 'ts', build, tsRunners, { tsBaseline: jsxBase }).exitCode, 1, 'a candidate cannot lose fixture-local JSX types');
+  const untypedJsxBase = compileBaseline(untypedJsx, 'ts', tsRunners);
+  assert.equal(checkCandidate(untypedJsx, expect, 'ts', build, tsRunners, { tsBaseline: untypedJsxBase }).exitCode, 0);
+  const repeatedTag = '  export const V = () => <panel />;\n';
+  const jsxTypes = '  namespace React { export namespace JSX { export interface IntrinsicElements { panel: {} } } }\n';
+  const mixed = writeTs('ts-mixed-jsx-scopes', 'export const caller = 1;\n', {
+    'entry.tsx': `namespace A {\n${repeatedTag}}\nnamespace B {\n${jsxTypes}${repeatedTag}}\n`,
+  });
+  const mixedBaseline = compileBaseline(mixed, 'ts', tsRunners);
+  assert.equal(mixedBaseline.length, 1);
+  assert.equal(checkCandidate(mixed, expect, 'ts', build, tsRunners, { tsBaseline: mixedBaseline }).exitCode, 0);
+  const swapped = writeTs('ts-swapped-jsx-diagnostics', 'export const caller = 1;\n', {
+    'entry.tsx': `namespace A {\n}\nnamespace B {\n${repeatedTag}}\n`,
+  });
+  assert.equal(checkCandidate(swapped, expect, 'ts', build, tsRunners, { tsBaseline: mixedBaseline }).exitCode, 1,
+    'an identical JSX line in a different scope cannot inherit a removed baseline diagnostic');
+
+
+
   // #208 A8 (b): every JS file must parse, whatever the config says. One pinned parser (acorn with
   // acorn-jsx) for all of them: .mjs as a module, .cjs as CommonJS, .js/.jsx as either.
   const badJs = 'function (( {{{\n';
@@ -288,6 +425,11 @@ try {
   let goOk = true; try { executable('go'); } catch { goOk = false; }
   if (goOk) {
     const goCases: { name: string; files: Record<string, string>; code: number; noRoot?: boolean; detail?: RegExp }[] = [
+      { name: 'go-module-unavailable-offline', files: {
+        'go.mod': 'module example.com/p\n\ngo 1.21\nrequire example.com/offline-dep v1.0.0\n',
+        'go.sum': 'example.com/offline-dep v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nexample.com/offline-dep v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n',
+        'p.go': 'package p\nimport _ "example.com/offline-dep/pkg"\n',
+      }, code: 2, detail: /modules unavailable offline/ },
       { name: 'go-valid', files: { 'p_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { _ = F() }\n' }, code: 0 },
       { name: 'go-test-file', files: { 'zz_test.go': 'package p\n\nimport "testing"\n\nfunc TestX(t *testing.T) { var x int = "s"; _ = x }\n' }, code: 1 },
       { name: 'go-xtest-file', files: { 'zz_test.go': 'package p_test\n\nimport "testing"\n\nfunc TestX(t *testing.T) { undefinedFn() }\n' }, code: 1 },
@@ -313,7 +455,7 @@ try {
         fs.writeFileSync(path.join(input, 'p.go'), 'package p\n\nfunc F() int { return 1 }\n');
       }
       for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(input, f)), { recursive: true }); fs.writeFileSync(path.join(input, f), text); }
-      const checked = checkCandidate(input, expect, 'go', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
+      const checked = checkCandidate(input, c.name === 'go-module-unavailable-offline' ? { ...expect, right: [] } : expect, 'go', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile });
       if (checked.exitCode !== c.code || (c.detail && !c.detail.test(checked.conditions.compile.detail))) goFailures.push(`${c.name}: expected exit ${c.code}, got ${checked.exitCode}: ${checked.conditions.compile.detail}`);
     }
     assert.deepEqual(goFailures, [], 'Go test and tag-excluded files are checked');
@@ -418,18 +560,9 @@ try {
     { name: 'py-own-submodule-kinds', files: { 'pkg/__init__.py': 'from . import _speedups, _c, sub, ns\n', 'pkg/_speedups.pyi': 'def f() -> int: ...\n', 'pkg/_c.cpython-312-x86_64-linux-gnu.so': '', 'pkg/sub/__init__.py': '', 'pkg/ns/m.py': '', 'main.py': 'import pkg\n' }, base: 'self', code: 0 },
     { name: 'py-own-submodule-kinds-strict', files: { 'pkg/__init__.py': 'from . import sub, ns\n', 'pkg/sub/__init__.py': '', 'pkg/ns/m.py': '', 'main.py': 'import pkg\n' }, code: 0 },
   ];
-  const isolation = process.env.GRAPH_ASSAY_ISOLATION;
-  const withBackend = <T>(b: string | undefined, fn: () => T): T => {
-    if (b === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = b;
-    sandbox.resetBackend();
-    try { return fn(); } finally {
-      if (isolation === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = isolation;
-      sandbox.resetBackend();
-    }
-  };
   const write = (dir: string, files: Record<string, string>) => { for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); } return dir; };
-  // P13: the image's interpreter under docker, and the host's with no isolation.
-  const backends = [...(sandbox.backend() === 'docker' || hostPy ? [isolation] : []), ...(sandbox.backend() !== 'none' && hostPy ? ['none'] : [])];
+  // P13: use the image's interpreter under Docker and the host's under unshare.
+  const backends = [...(hostPy ? ['unshare'] : []), ...(actualBackend === 'docker' ? ['docker'] : [])];
   const pyFailures: string[] = [];
   const real = { ...runners, subject: () => clone(snapshot), compile: realRunners.compile };
   for (const b of backends) {
@@ -445,12 +578,12 @@ try {
   assert.deepEqual(pyFailures, [], 'Python candidates compile and add no name or import problem');
   if (!backends.length) console.log('shrink: no Python 3.12+ to run, Python compile cases skipped');
   else {
-    // An input that does not compile has no baseline; --against is Python only.
+    // An input that does not compile has no baseline; Go has no baseline option.
     assert.throws(() => pythonBaseline(write(path.join(root, 'py-base-broken'), { 'a.py': 'return 1\n' }), real), /the input does not compile/);
     const ej = path.join(root, 'py-expect.json'); fs.writeFileSync(ej, JSON.stringify(expect));
     const printed: string[] = [];
-    assert.equal(main(['--check', root, ej, 'ts', '--build', build, '--against', root], real, (l) => printed.push(l)), 2);
-    assert.match(printed.join('\n'), /--against applies to Python only/);
+    assert.equal(main(['--check', root, ej, 'go', '--build', build, '--against', root], real, (l) => printed.push(l)), 2);
+    assert.match(printed.join('\n'), /--against applies to TypeScript and Python only/);
   }
   // An interpreter py-check.py cannot run on (exit 125) is an execution error, not a rejected candidate.
   const fakePy = path.join(root, 'fakepy'); fs.mkdirSync(fakePy);
@@ -458,7 +591,7 @@ try {
   const oldPath = process.env.PATH; process.env.PATH = `${fakePy}${path.delimiter}${oldPath}`;
   try {
     const input = path.join(root, 'py-old-interpreter'); fs.mkdirSync(input); fs.writeFileSync(path.join(input, 'a.py'), 'x = 1\n');
-    const checked = withBackend('none', () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }));
+    const checked = withBackend('unshare', () => checkCandidate(input, expect, 'python', build, { ...runners, subject: () => clone(snapshot), compile: realRunners.compile }));
     assert.equal(checked.exitCode, 2, 'an interpreter that cannot run the check is an error');
     assert.match(checked.conditions.compile.detail, /needs Python 3\.12/);
   } finally { process.env.PATH = oldPath; }
@@ -472,4 +605,9 @@ try {
   assert.equal(goNoPackages('no packages to test\n# example.com/sub\n./s.go:3:13: cannot use\n'), false);
   assert.equal(goTestExec('none', fakeBin), path.join(fakeBin, 'true'));
   console.log('shrink: verdict, oracle target and caller span, compilation, skip, errors and CLI passed');
-} finally { fs.rmSync(root, { recursive: true, force: true }); }
+} finally {
+  if (originalIsolation === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = originalIsolation;
+  if (originalPath === undefined) delete process.env.PATH; else process.env.PATH = originalPath;
+  sandbox.resetBackend();
+  fs.rmSync(root, { recursive: true, force: true });
+}

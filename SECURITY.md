@@ -70,7 +70,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
 - **The fixture check's JavaScript parse** (`tools/shrink.ts --check`) reads every JS file of a candidate
   and parses it with acorn in the graph-assay process, outside the sandbox. acorn is pure JavaScript that
   only builds a syntax tree: no candidate code, config or plugin is loaded or run, and `copyFixture`
-  refuses symbolic links. Compilation itself runs in the sandbox.
+  refuses symbolic links. The TypeScript baseline also parses source text in process to identify static
+  imports. Compilation requires an offline sandbox (unshare or Docker).
 - **Corpus setup.** Dependencies install with `npm ci --ignore-scripts` / `npm install --ignore-scripts`,
   so package install scripts do not run.
 - **CI on GitHub's runners** (`.github/workflows/edgediff.yml`, `fixture-watch.yml`, `pr-watch.yml`). There bwrap and `unshare -rn`
