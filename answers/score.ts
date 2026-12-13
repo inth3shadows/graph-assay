@@ -7,15 +7,19 @@ import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
 import type { SnapshotNode } from '../lib/types.ts';
 import { createContext } from '../oracle/context.ts';
 import { missing } from '../oracle/missing.ts';
-import { CAPTURE_SCHEMA, digest, fileDigest, snapshotPath } from './capture.ts';
-import type { Answer, CapturedAnswers } from './capture.ts';
+import { answersDigest, CAPTURE_SCHEMA, changedInput, digest, fileDigest, repoInputs, scipPath, snapshotPath } from './capture.ts';
+import type { Answer, CapturedAnswers, RepoInputs } from './capture.ts';
 import { pairTrackFull } from './pairs-full.ts';
 
 const directions = ['callers', 'callees'] as const;
 type Direction = typeof directions[number];
 type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; callers: string[]; callees: string[] };
 type PairIndex = ReturnType<typeof pairTrackFull>;
-type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced' | 'key' | 'mapCaller' | 'mapTarget' | 'answers'>;
+type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced' | 'key' | 'mapCaller' | 'mapTarget' | 'answers' | 'guessed'> & {
+  /** Pairs the snapshot asserts as calls but the pair track skips (a Go composite literal, a property read). */
+  skipped: Set<string>;
+  excluded: (file: string) => boolean;
+};
 
 const asCaller = (n: SnapshotNode) => ({ sfile: n.file, ssimple: n.name, skind: n.kind, sstart: n.start, send: n.end });
 const asTarget = (n: SnapshotNode) => ({ tfile: n.file, tname: n.name, tstart: n.start, tend: n.end });
@@ -52,12 +56,20 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
   const status = !row ? 'missing' : row.error ? 'error' : targetIdentity === 'wrong' ? 'wrong-target' : 'answered';
   const shown = row?.items.length ?? 0;
   const seen = new Map<string, Set<string>>();
-  let unmapped = 0, nonCall = 0;
-  if (status === 'answered') for (const item of row.items) {
-    if (item.nonCall) { nonCall++; continue; }
-    const { node } = item;
+  const guesses = new Set<string>();
+  let unmapped = 0, nonCall = 0, skipped = 0;
+  if (status === 'answered') for (const { node, relations } of row.items) {
+    if (node && p.excluded(node.file)) { skipped++; continue; }
     const symbol = node && (dir === 'callers' ? p.mapCaller(asCaller(node)) : p.mapTarget(asTarget(node)));
     if (!symbol) { unmapped++; continue; }
+    // Hold an answer to the stored track's rules: a pair the snapshot only guesses, or asserts in a form the
+    // track skips, is no scored pair. A relation label names extra relations, so it alone is not "no call".
+    const pair = pairKey(symbol);
+    if (!p.subject.has(pair)) {
+      if (p.guessed.has(pair)) { guesses.add(symbol); continue; }
+      if (p.skipped.has(pair)) { skipped++; continue; }
+      if (relations?.length && !relations.includes('instantiates')) { nonCall++; continue; }
+    }
     const names = seen.get(symbol) ?? new Set<string>();
     names.add(node.name);
     seen.set(symbol, names);
@@ -72,7 +84,8 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
   return {
     id: q.id, repo: q.repo, lang: q.lang, bin: q.bin, dir, status, targetIdentity, error: row?.error ?? null,
     stable: row?.stable ?? null, ambiguous: row?.ambiguous ?? false, truncated: row?.truncated ?? false,
-    oracle: truth.size, shown, unmapped, nonCall, cutoff, answer: { ...answer, recallAtCutoff: fraction(answer.tp, cutoff) }, stored,
+    oracle: truth.size, shown, unmapped, nonCall, skipped,
+    guessed: { total: guesses.size, found: [...guesses].filter((symbol) => truth.has(symbol)).length }, cutoff, answer: { ...answer, recallAtCutoff: fraction(answer.tp, cutoff) }, stored,
   };
 }
 
@@ -99,7 +112,8 @@ export function summarize(rows: ScoreRow[]) {
     ambiguous: rows.filter((row) => row.ambiguous).length, truncated: rows.filter((row) => row.truncated).length,
     instabilityChecked: rows.filter((row) => row.stable !== null).length,
     unstable: rows.filter((row) => row.stable === false).length,
-    unmapped: sum((row) => row.unmapped), nonCall: sum((row) => row.nonCall), oracle: truth,
+    unmapped: sum((row) => row.unmapped), nonCall: sum((row) => row.nonCall), skipped: sum((row) => row.skipped),
+    guessed: sum((row) => row.guessed.total), guessedFound: sum((row) => row.guessed.found), oracle: truth,
     answer: { ...measure('answer'), recallAtCutoff: fraction(sum((row) => row.answer.tp), sum((row) => row.cutoff)) },
     stored: measure('stored'),
   };
@@ -120,7 +134,7 @@ export function scoreSample(questions: Question[], results: Answer[], project: (
   return questions.flatMap((q) => directions.map((dir) => scoreQuestion(q, dir, project(q.repo), byQuestion.get(questionKey(q.id, dir)))));
 }
 
-function loadProject(repo: string, scipFile: string, lang: string, snapshot: string, exclude: string) {
+export function loadProject(repo: string, scipFile: string, lang: string, snapshot: string, exclude: string) {
   const ctx = createContext({ repo, scipFile, lang, snapshot, exclude, missing: true, redact: false, allSites: true, show: 0, disabled: new Set() });
   const log = console.log;
   console.log = () => {};
@@ -130,7 +144,15 @@ function loadProject(repo: string, scipFile: string, lang: string, snapshot: str
     const i = site.site.lastIndexOf(':');
     return { file: site.site.slice(0, i), line: Number(site.site.slice(i + 1)), sym: site.scip, decorator: site.key.startsWith('decorator|') };
   });
-  return { snapshot: ctx.snap, pairs: pairTrackFull(ctx, units, []) };
+  const pairs = pairTrackFull(ctx, units, []);
+  // The pair track keeps every asserted call edge it can map except the ones a rule skips.
+  const skipped = new Set<string>();
+  for (const edge of ctx.allEdges) {
+    if (!ctx.CALL_KINDS.has(edge.kind) || edge.prov != null) continue;
+    const caller = pairs.mapCaller(edge), target = caller && pairs.mapTarget(edge);
+    if (caller && target && !pairs.subject.has(pairs.key(caller, target))) skipped.add(pairs.key(caller, target));
+  }
+  return { snapshot: ctx.snap, pairs: { ...pairs, skipped, excluded: ctx.excluded } };
 }
 
 function checkNodes(nodes: SnapshotNode[], files: string[], rows: Answer[]) {
@@ -160,35 +182,33 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...ex
   if (!SUBJECT_NAMES.includes(answers.tool)) throw new Error('unknown subject');
   if (answers.capture?.schema !== CAPTURE_SCHEMA) throw new Error('capture metadata required; use answers/capture.ts');
   if (sampleSha256 !== answers.capture.sampleSha256) throw new Error('sample digest mismatch');
+  if (answersDigest(answers) !== answers.capture.answersSha256) throw new Error('answers digest mismatch');
   const corpusSha256 = fileDigest(corpusFile);
+  if (corpusSha256 !== answers.capture.corpusSha256) throw new Error('corpus digest mismatch');
   const repos = new Map(readRepos(corpusFile).map((repo) => [repo.name, repo]));
-  const scipFiles = fs.readdirSync(scipDir);
   const projects = new Map<string, Project>();
-  const inputs = new Map<string, { scipSha256: string; snapshotSha256: string }>();
+  const inputs = new Map<string, RepoInputs>();
   const rows = scoreSample(sample.items, answers.results, (name) => {
     if (projects.has(name)) return projects.get(name);
     const row = repos.get(name);
     if (!row || !/^[\w-][\w.-]*$/.test(name)) throw new Error(`unknown repository ${name}`);
     if (!sample.items.filter((q) => q.repo === name).every((q) => q.lang === row.language)) throw new Error(`${name}: corpus language mismatch`);
-    const matches = scipFiles.filter((file) => file.startsWith(`${name}-${row.sha.slice(0, 12)}-`) && /\.scip(?:\.json)?$/.test(file));
-    if (matches.length !== 1) throw new Error(`${name}: expected one SCIP for the corpus pin, found ${matches.length}`);
+    const scipFile = scipPath(scipDir, name, row.sha);
     const base = path.join(scratch, answers.tool, name);
     const snapshotFile = snapshotPath(scratch, answers.tool, name);
-    const snapshotSha256 = fileDigest(snapshotFile);
-    if (snapshotSha256 !== answers.capture.snapshotSha256?.[name]) throw new Error(`${name}: snapshot digest mismatch`);
-    const scipFile = path.join(scipDir, matches[0]);
-    const scipSha256 = fileDigest(scipFile);
+    const read = repoInputs(scratch, answers.tool, name, scipFile);
+    const mismatch = changedInput(answers.capture.inputs?.[name], read);
+    if (mismatch) throw new Error(`${name}: ${mismatch} digest mismatch`);
     const lang = ['typescript', 'javascript'].includes(row.language) ? undefined : row.language;
     const { snapshot, pairs } = loadProject(path.join(base, 'repo'), scipFile, lang, snapshotFile, row.exclude.join(','));
-    if (fileDigest(snapshotFile) !== snapshotSha256 || fileDigest(scipFile) !== scipSha256) {
-      throw new Error(`${name}: snapshot or SCIP changed during scoring`);
-    }
+    const changed = changedInput(read, repoInputs(scratch, answers.tool, name, scipFile));
+    if (changed) throw new Error(`${name}: ${changed} changed during scoring`);
     if (snapshot.subject.name !== answers.tool || (snapshot.subject.version ?? null) !== answers.version) {
       throw new Error(`${name}: answer and snapshot use different subject builds`);
     }
     checkNodes(snapshot.nodes, snapshot.files.map((file) => file.path), answers.results.filter((result) => result.repo === name));
     projects.set(name, pairs);
-    inputs.set(name, { scipSha256, snapshotSha256 });
+    inputs.set(name, read);
     return pairs;
   });
   const summary = {
@@ -200,10 +220,10 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...ex
   fs.writeFileSync(out, JSON.stringify({ draft: true, subject: answers.tool, version: answers.version, corpus: sample.corpus,
     corpusSha256, sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), rows, summary }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
-  console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Stored precision | Stored recall |');
-  console.log('|---|---|---|---|---|---|---|');
+  console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Guessed (in oracle) | Stored precision | Stored recall |');
+  console.log('|---|---|---|---|---|---|---|---|');
   for (const [name, s] of Object.entries(summary)) {
-    console.log(`| ${name} | ${s.answered}/${s.questions} | ${pct(s.answer.precision)} | ${pct(s.answer.recall)} | ${pct(s.answer.recallAtCutoff)} | ${pct(s.stored.precision)} | ${pct(s.stored.recall)} |`);
+    console.log(`| ${name} | ${s.answered}/${s.questions} | ${pct(s.answer.precision)} | ${pct(s.answer.recall)} | ${pct(s.answer.recallAtCutoff)} | ${s.guessed} (${s.guessedFound}) | ${pct(s.stored.precision)} | ${pct(s.stored.recall)} |`);
   }
 }
 

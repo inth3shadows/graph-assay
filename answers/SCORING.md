@@ -8,18 +8,34 @@ on dev before scoring the frozen held-out answers.
 
 A question is one sampled function and one direction (direct callers or direct callees). The oracle answer is
 the set of matching endpoints in the frozen sample. Recompute those pairs from the pinned SCIP indexes and
-refuse a sample whose pairs differ. Capture the sample and per-repo snapshot hashes before asking the questions
-and verify them again after collection. The scorer requires these capture hashes and checks them against its
-inputs. Reject a different subject build, mismatched node coordinates, duplicate responses and responses outside
+refuse a sample whose pairs differ. Before asking, capture records hashes of the corpus file, the sample, and each
+repository's snapshot, SCIP index and source files, and checks the sample and the repository inputs again after
+collection. It also records a hash of the answers. Scoring refuses any input whose hash differs. The answers hash sits
+in the same file, so it catches an accidental edit, not a deliberate one; the result records the hash of the whole
+answer file. Reject a different subject build, mismatched node coordinates, duplicate responses and responses outside
 the sample. Where the collector synthesized a file node, verify that its file appears in the snapshot.
 
 Map answer nodes and stored edges with the existing function-pair definition mapping, including module-level
-callers. Count explicitly labeled imports and references separately. These rows take a visible slot and earn
-no call credit. Deduplicate the remaining items by mapped definition. For precision, a mapped endpoint in the oracle set is
+callers. Deduplicate the items by mapped definition. For precision, a mapped endpoint in the oracle set is
 correct. Another mapped endpoint is judged wrong when the oracle has a reference named like the callee in the
 caller. An endpoint with only decorator calls, or with no such reference, is unaligned. Count rows that do not
 map to a definition separately. The draft uses the frozen oracle dump's missing-site projection, which omits
 skipped sites as direct evidence. A same-name reference can still make an absent pair judged.
+
+Answers follow the stored track's rules, read from the tool's own snapshot. These rows take a visible slot, earn
+no credit, are not judged, and have their own counts:
+
+- **Guessed:** the snapshot holds the pair only as a guessed edge (SPEC §4). The table shows how many there are and
+  how many the oracle has.
+- **Skipped:** the snapshot asserts the pair only in a form the function-pair track skips (a Go composite literal, a
+  read of a Python property, a framework edge at its target's declaration), or the returned definition is in a path
+  the corpus row excludes.
+- **Not a call:** the CLI labels the row with another relation (`[imports, references]`, `[navigates]`) and the
+  snapshot has no call or instantiation for the pair. codegraph's label lists relations besides `calls`, so a label
+  on a pair the snapshot does call changes nothing.
+
+Capture reads codegraph's relation list and its `(calls itself)` mark, which the frozen collector leaves in the
+name, and finds the node such a row names.
 
 An explicit query error, an absent response or a response to a confirmed different definition earns zero
 recall on a question with an oracle answer. A tool that gives no mappable target identity can still receive
@@ -42,7 +58,7 @@ ambiguity and instability separately. Score the first response because the CLI c
 ## Dev commands
 
 ```sh
-node answers/capture.ts <subject> <sample.json> <scratch-dir> <answers.json>
+node answers/capture.ts <subject> <sample.json> <scratch-dir> <scip-dir> <corpus-file> <answers.json>
 node answers/score.ts <sample.json> <answers.json> <scratch-dir> <scip-dir> <corpus-file> <score.json>
 ```
 

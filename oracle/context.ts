@@ -554,7 +554,7 @@ export function createContext(opts: Options) {
   };
 }
 
-function repoFiles(dir: string) {
+export function repoFiles(dir: string): string[] {
   const git = spawnSync('git', ['-C', dir, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 << 20 });
   if (git.status === 0 && git.stdout) return git.stdout.split('\0').filter(Boolean);
   const out = [];
