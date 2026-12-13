@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **Draft dev scoring for the answer track** (#242). `answers/capture.ts` records what each tool's CLI answers, with hashes
+  of everything scoring reads, and `answers/score.ts` compares the answers and the tool's stored edges with the sampled
+  compiler pairs under the same rules. `answers/SCORING.md` holds the draft rules; the SPEC does not define the track yet.
 - **The maintainer Action's summary names its isolation** (#243). A new `isolation` line says whether the fixtures were
   indexed without network (`unshare`, `docker`) or with it (`none`, as on GitHub's Ubuntu 24.04 runners). Before, a
   replay without isolation left no trace in the log or the summary. `fixtures/replay.mts --json` records it too.
