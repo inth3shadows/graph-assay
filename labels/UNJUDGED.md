@@ -1,0 +1,171 @@
+# Precision on unjudged edges: the method
+
+Status: written before any label exists (#258). Nothing here is in [SPEC.md](../SPEC.md) yet, and no table uses it.
+It becomes a declared secondary analysis in SPEC §9 in the change that reports its first result.
+
+## 1. The question
+
+Headline precision (SPEC §5, §9) counts only the call edges the oracle has an answer for. The bounds beside it show how
+far the rest could move it, and for some tools that is several points. This analysis replaces those two extremes with
+an estimate: what share of **all** the call edges a tool asserts, at a line it names, are right?
+
+It mixes two kinds of evidence, and every report of it says so. On judged edges "right" means the oracle agrees. On
+unjudged edges it means blind labellers agree.
+
+It never replaces the headline, and it changes no headline number. For the v4 held-out run it is **post hoc**: the
+analysis was proposed after that run's results were known to us. Before this text was written we had also looked at how
+many unjudged edges that run has and how their call names show in the source. No edge of it had been labelled.
+
+## 2. What is sampled
+
+- **Population.** For one subject and one repository: the unaligned call edges (SPEC §5: `no-scip-ref`, `outside-scip`,
+  `scip-local-undefined`, `scip-name-mismatch`). Guessed edges and edges out of scope by a rule are not in it (SPEC §7),
+  which is narrower than #258 proposed ("non-guess skips"). An edge with no line (`no-site-line`) has no call site to ask
+  about, so it is not in it either; its count is shown beside the estimate (§5).
+- **Subjects:** those with a call-site score. codebase-memory-mcp records no site lines, so it has none.
+- **Repositories:** the ones the subject's headline precision averages. A repository of a diagnostic language, a failed
+  run, or one with no judged edge is left out here too, and named. A TypeScript repository is refused: the method has no rule
+  yet for overload signatures and declaration files (SPEC §4). TypeScript is diagnostic on the v4 dev corpus, and v4 holds out
+  no TypeScript repository.
+- **Strata:** subject × repository, because the headline is the unweighted mean over repositories. The oracle's reason and
+  the way the name shows at the site (§4) are recorded and not used as strata: 100 labels cannot fill
+  that many.
+
+## 3. The draw
+
+`node labels/sample-unjudged.ts <run dir> <out dir>` with its defaults: **seed `258`, n = 100, min = 10.**
+
+- A subject's 100 edges are shared over its repositories in proportion to unaligned ÷ (judged + unaligned), the weight a
+  repository's unjudged edges have in the macro average. Each repository gets at least 10, and at most all it has. Shares
+  are rounded up, so a subject's total can pass 100.
+- Within a stratum the draw is a simple random sample: edges are ordered by a sha256 over the seed and the question, and the
+  first ones are taken. The order does not depend on the subject, so subjects that need the same question tend to draw
+  it together, and it is labelled once.
+- `frame.json` records every stratum's size and sample size, the repositories left out and why, the seed, and a sha256 of
+  everything the draw read: the tables, each `out.json`, each snapshot or codegraph database, and per repository the source
+  files that decided a name, a form or a target. The sampler refuses a run whose per-site results do not give the counts in
+  its `tables.json`, and writes nothing in the run.
+
+Seed and sizes are fixed here. A sample is not redrawn or enlarged after a label exists. If the script has to change after
+a draw on a run that counts, the old sample is kept and the reason is published.
+
+## 4. The question to the labellers
+
+One question per call site and called name. The existing question (`labels/questions.ts`) asks which definition "the call to
+`NAME`" on the line executes. Many unjudged edges have no such call, so it gets two changes, to be made and tested before
+the first draw on a run that counts:
+
+1. A fixed answer **V: "No such call: nothing in the statement on this line calls it"**. Without it the labellers could only say
+   "cannot tell", which never counts, and edges to calls that do not exist would drop out of the rate.
+2. One neutral sentence, by how the name shows at the site (the item's `form`):
+
+| `form` | When | What the question says |
+|---|---|---|
+| `named` | the name is on the line | nothing more |
+| `constructor` | the edge links a constructor, and the line neither constructs its class by name nor writes the constructor's name (`x: Base = make()`) | asks which constructor the line runs; where the class made has none of its own, the one it inherits |
+| `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name |
+| `implicit` | an operator method (`__getitem__`) whose name is not on the line | the call can be made by an operator or a statement such as `with` |
+| `off-line` | any other name that is not on the line | the call can be on a later line of the same statement, or go through another name for it |
+
+An edge to a constructor whose class the line constructs by name is asked about by the class's name, and is `named`. That
+holds for `Helper` in `super().__init__(Helper())` too. An explicit `Base.__init__(self)` is asked about as `__init__`. Where
+the subject records the name it read at the site (`cls`, an alias), the question uses that name.
+
+- **Candidates:** every definition any subject links for that name at that site, and definitions with the same name, at most 21,
+  shuffled and unattributed. Y (a local binding) covers only a local that is not listed. The linked definitions of sampled
+  edges come first. Should one question have more than 21 of those, it is asked in parts, each with its own candidates.
+- **One callee, one candidate** (SPEC §4). Edges and candidates are both listed as: a constructor, its class (the question
+  says so); a Python `@overload` stub, its set's implementation, or the last stub where the set has none (a `Protocol`).
+- **Protocol:** SPEC §9's. Two labellers from different families, a third where they disagree, truth is an answer two of them
+  give, `cannot tell` never counts. The question is new, so this needs a new pinned protocol with its own qualification:
+  known-answer items that include calls that do not exist, and sites whose only candidate is wrong (most questions
+  list one candidate).
+
+**An edge is right** when the agreed answer is the definition it links, after the mapping above. Every other agreed answer
+makes it wrong.
+
+**Some answers cannot be read.** The sampler marks those edges (`unread`) before any label, and they count as unresolved
+whatever the answer is, so they cannot move the rate either way:
+
+- `shared-line`: an answer is a line, and a subject starts several definitions on the linked one's
+  (`a = bind(x), b = bind(y)`). The edge is still read when the question's name is the linked definition's and no other's
+  there, or when both the question and only that definition there have no name.
+- `typescript`: the linked definition is in a TypeScript file of a repository in another language, such as a declaration file
+  beside the JavaScript that runs.
+
+## 5. The estimate
+
+For one subject, over its R repositories. In repository r: J judged edges, M of them strict matches, N unaligned edges, n
+sampled and resolved, k of those right.
+
+- Repository estimate: (M + N·k/n) ÷ (J + N). With N = 0 it is M ÷ J.
+- **Estimate:** the mean over the R repositories. Per language: the same over the language's repositories.
+- **95% interval,** for sampling error only. For repository r let w = N ÷ (J + N), u = w·√(1 − n/N) (0 when N = 0), and
+  a = 2u ÷ (the sum of u over the estimate's repositories), or 0 when that sum is 0. Then q = (k + a) ÷ (n + 2a). The interval is
+  centre ± 1.96·√variance, where the centre is the mean of (M + k + (N − n)·q) ÷ (J + N) and the variance is the sum of
+  w²·(1 − n/N)·q(1 − q) ÷ (n + 2a), divided by R². It is cut at what the edges without a label allow: the means of
+  (M + k) ÷ (J + N) and of (M + k + N − n) ÷ (J + N).
+
+A per-language estimate does all of this, the shares a included, over that language's repositories only.
+
+This is SPEC §9's stratified Agresti-Coull interval with one change. Its 4 pseudo-observations are shared over the strata, by
+how much each adds to the uncertainty, instead of added to each. Added to each, they pull every small stratum toward one
+half, the pulls add up, and the interval misses the truth when nearly all unjudged edges are right. Shared equally, they are
+spent on strata that hardly matter when one repository has most of the unjudged edges.
+
+Coverage was simulated with the script's own sample sizes, 20,000 draws a case. In the first 292 cases the repositories'
+true rates are mostly alike: 44 on the dev repositories and six made-up ones, 48 with one repository that dominates, and 200
+with random sizes and rates within 0.1 of a common one. In the other 336, one repository's rate differs from the rest, by
+up to 1.
+
+| Pseudo-observations | Alike: lowest | Alike: under 90% | One differs: lowest | One differs: under 90% |
+|---|---|---|---|---|
+| 4 in each stratum (SPEC §9) | 0.0% | 90 of 292 | 0.0% | 157 of 336 |
+| 4 shared equally | 76.5% | 6 of 292 | 86.2% | 3 of 336 |
+| 4 shared by uncertainty (this method) | 92.0% | 0 of 292 | 82.5% | 7 of 336 |
+
+**Known weakness:** the interval can be too narrow when a repository with a small sample has a very different rate from the
+others, whose unjudged edges are nearly all right. The report therefore shows k and n for every repository, and says so where
+one repository's rate differs from the others' by more than 0.5. The simulation is not in the repository yet; it comes with
+the estimator's code, as its test.
+
+**Edges without an agreed answer,** and those marked `unread`, are left out of n and counted. Each estimate is also shown with all of them wrong and with
+all of them right. If they are more than 20% of the sampled edges behind an estimate, the subject's or one language's, only
+that range is shown, with no estimate. A stratum with N > 0 and no resolved edge has no rate, so then too only the range is
+shown.
+
+**Edges without a line** are outside the estimate. Their count is shown, with the estimate's range if all were wrong or right.
+
+## 6. What is reported
+
+Beside the headline and its bounds, never in their place, marked "secondary" and, for v4, "post hoc":
+
+1. The estimate with its interval, per subject and per language.
+2. Counts of right, wrong and unresolved edges by oracle reason and by form. No rate for a group is claimed. Forms are not
+   compared between subjects: one that records the name it read at the site has `named` where another has `off-line` for the
+   same aliased call.
+3. The sample size, the resolved edges and the right ones, for every repository.
+4. Labeller agreement, and how often the third one decided.
+
+No rank is made from it, and no interval for the difference between two subjects.
+
+All of it is published whatever it shows, whether or not it is near the headline.
+
+## 7. What it does not cover
+
+- The interval holds neither the oracle's error on judged edges nor the labellers' on unjudged ones.
+- It covers these repositories, not others: no repository resampling.
+- An edge on the first line of a statement whose call is on a later line counts as right. The oracle leaves such edges unjudged
+  rather than wrong, and so this estimate says nothing about how exact a subject's lines are.
+- A line that calls the same name twice gets one question. An edge to the call the labellers did not pick reads as wrong.
+
+## 8. Order of work
+
+1. This text and the sampler (#258). Nothing labelled.
+2. The question's changes and their tests, tried on the dev run only.
+3. A new labelling protocol and the qualification of each labeller.
+4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
+5. The estimate, in SPEC §9, the tables and the write-up.
+
+Prior work: estimating a metric from a random sample of the unjudged results is inferred average precision (Yilmaz and
+Aslam, CIKM 2006), applied here to a rate.
