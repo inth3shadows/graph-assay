@@ -53,6 +53,8 @@ All notable changes to this project are recorded here. The format follows
 - **A method and a sampler for precision on the edges the oracle cannot judge** (#258). `labels/UNJUDGED.md` fixes, before
   any label exists, how a labelled random sample of them would give a secondary precision estimate beside the headline.
   `labels/sample-unjudged.ts` draws that sample from a finished run. Nothing has been labelled and no number changes.
+- **The labelling question for those edges** (#258): a fixed answer "no such call", and one neutral sentence by how the
+  called name shows on the line. The question the pinned protocol covers is unchanged, word for word.
 - **The answer track: what each tool's CLI answers, scored** (SPEC v8.7, #242, a minor step that moves no number).
   `answers/capture.ts` records each CLI's answers to "who calls F" and "what does F call", with hashes of everything
   scoring reads, and `answers/score.ts` compares them and the tool's stored edges with the sampled compiler pairs under

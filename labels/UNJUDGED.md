@@ -52,8 +52,8 @@ a draw on a run that counts, the old sample is kept and the reason is published.
 ## 4. The question to the labellers
 
 One question per call site and called name. The existing question (`labels/questions.ts`) asks which definition "the call to
-`NAME`" on the line executes. Many unjudged edges have no such call, so it gets two changes, to be made and tested before
-the first draw on a run that counts:
+`NAME`" on the line executes. Many unjudged edges have no such call, so an item with a `form` gets two changes (the same
+file builds it; an item without one is asked as before, word for word):
 
 1. A fixed answer **V: "No such call: nothing in the statement on this line calls it"**. Without it the labellers could only say
    "cannot tell", which never counts, and edges to calls that do not exist would drop out of the rate.
@@ -72,10 +72,12 @@ holds for `Helper` in `super().__init__(Helper())` too. An explicit `Base.__init
 the subject records the name it read at the site (`cls`, an alias), the question uses that name.
 
 - **Candidates:** every definition any subject links for that name at that site, and definitions with the same name, at most 21,
-  shuffled and unattributed. Y (a local binding) covers only a local that is not listed. The linked definitions of sampled
+  shuffled and unattributed. Y (a local binding) covers only a local that is not listed, and says so: a parameter that holds a
+  listed function is answered by that function. The linked definitions of sampled
   edges come first. Should one question have more than 21 of those, it is asked in parts, each with its own candidates.
 - **One callee, one candidate** (SPEC §4). Edges and candidates are both listed as: a constructor, its class (the question
-  says so); a Python `@overload` stub, its set's implementation, or the last stub where the set has none (a `Protocol`).
+  says so wherever it lists a class; where the question's name is a class, the answer is that class, also if it inherits its
+  constructor); a Python `@overload` stub, its set's implementation, or the last stub where the set has none (a `Protocol`).
 - **Protocol:** SPEC §9's. Two labellers from different families, a third where they disagree, truth is an answer two of them
   give, `cannot tell` never counts. The question is new, so this needs a new pinned protocol with its own qualification:
   known-answer items that include calls that do not exist, and sites whose only candidate is wrong (most questions
@@ -162,7 +164,7 @@ All of it is published whatever it shows, whether or not it is near the headline
 ## 8. Order of work
 
 1. This text and the sampler (#258). Nothing labelled.
-2. The question's changes and their tests, tried on the dev run only.
+2. The question's changes and their tests (done), tried on the dev run only: its questions were built and read, none was asked.
 3. A new labelling protocol and the qualification of each labeller.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.

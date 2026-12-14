@@ -2,7 +2,9 @@
 // answers (outside the repo, local binding, cannot tell). Items are JSONL:
 //   {id, lang, repo: <source dir>, site: {file, line, name}, candidates: [{file, line, kind, name}],
 //    truth?: "<file>:<line>" | "outside" (X or Y counts) | "reject:<file>:<line>,..." (any answer but
-//    those and cannot-tell), stratum?, meta?}
+//    those and cannot-tell), stratum?, meta?, form?}
+// An item with a `form` asks about an unjudged edge (labels/UNJUDGED.md §4): a fourth fixed answer, "no such call", and a
+// sentence by how the name shows at the site. Without one the prompt is the one labels/protocol.json pins.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -11,6 +13,18 @@ import { FIXTURE_INSTALL } from '../lib/fixture-install.ts';
 import { walk } from '../oracle/sandboxed.ts';
 
 export const FIXED = { W: 'other-in-repo', X: 'external', Y: 'local', Z: 'cannot-tell' };
+/** The answer V of a question with a `form`: nothing in the statement calls the name. */
+export const NO_CALL = 'no-call';
+/** What such a question says about the name, by `form` (labels/sample-unjudged.ts FORMS). None says that there is a call. */
+const FORM_NOTES = new Map<string, string>([
+  ['named', ''],
+  ['constructor', ' It is not written on this line. The question is which constructor the line runs, if any: where the class made has none of its own, the one it inherits.'],
+  ['unnamed', ' The source gives it no name: a candidate line is where one starts.'],
+  ['implicit', ' It is not written on this line. Other syntax can call it: an operator, a statement such as `with` or `for`, or calling an object.'],
+  ['off-line', ' It is not written on this line. A call to it can be on a later line of the same statement, or go through another name for it.'],
+]);
+const CLASS_KINDS = new Set(['class', 'struct', 'interface']);
+const CONSTRUCTOR = /^(__init__|constructor|__new__)$/;
 // Never shown to a labeller: subject outputs, answer keys, and agent instructions or tool configs.
 const HIDE = new Set(['.git', '.codegraph', '.graph-assay', 'node_modules', FIXTURE_INSTALL, 'expect.json', 'case.json', 'snapshot.json', 'index.scip.json',
   'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.agents', '.cursor',
@@ -79,27 +93,34 @@ export function repoCopy(src) {
 /** {prompt, letters: {A: "<file>:<line>", ..., X/Y/Z: fixed}} for one item. */
 export function question(item, repoDir) {
   const lineText = (f, l) => { try { return fs.readFileSync(path.join(repoDir, f), 'utf8').split('\n')[l - 1]?.trim() ?? ''; } catch { return ''; } };
-  // A..V for candidates: W..Z are the fixed answers. Item builders cap candidates at 22.
-  if (item.candidates.length > 22) throw new Error(`${item.id}: ${item.candidates.length} candidates, at most 22`);
+  // A..V for candidates: W..Z are the fixed answers. Item builders cap candidates at 22, or at 21 where V is fixed too.
+  const unjudged = item.form !== undefined; const cap = unjudged ? 21 : 22;
+  if (item.candidates.length > cap) throw new Error(`${item.id}: ${item.candidates.length} candidates, at most ${cap}`);
+  const note = unjudged ? FORM_NOTES.get(item.form) : '';
+  if (note === undefined) throw new Error(`${item.id}: no question is written for the form '${item.form}'`);
   const letters: Record<string, any> = {};
   const rows = order(item.id, item.candidates).map((c, i) => {
     const L = String.fromCharCode(65 + i);
     letters[L] = key(c);
     return `${L}) ${c.file}:${c.line}  ${lineText(c.file, c.line).slice(0, 140)}`;
   });
+  if (unjudged) letters.V = NO_CALL;
   for (const [L, v] of Object.entries(FIXED)) letters[L] = v;
+  const name = item.form === 'unnamed' ? item.site.name : `\`${item.site.name}\``; // a description, not a name
+  const classes = unjudged && item.candidates.some((c) => CLASS_KINDS.has(c.kind))
+    ? `\nA class in this list stands for its constructor.${['named', 'off-line'].includes(item.form) && !CONSTRUCTOR.test(item.site.name) ? ` Where ${name} is a class, the answer is that class, also if it inherits its constructor.` : ''}\n` : '';
   const prompt = `You are labelling one call site in the repository in the current directory.
 
 Call site: ${item.site.file}, line ${item.site.line}:
     ${lineText(item.site.file, item.site.line)}
-The called name is \`${item.site.name}\`.
+${item.form === 'unnamed' ? 'The called function is' : 'The called name is'} ${name}.${note}
 
-Question: when this line runs, which definition does the call to \`${item.site.name}\` execute?
-
+Question: when this line runs, which definition does the call to ${name} execute?
+${classes}
 ${rows.join('\n')}
-W) A definition in this repository that is not listed above (put its file:line in evidence)
+${unjudged ? 'V) No such call: nothing in the statement on this line calls it\n' : ''}W) A definition in this repository that is not listed above (put its file:line in evidence)
 X) Something outside this repository (a builtin, the standard library, or an installed package)
-Y) A local binding: a parameter, local variable, or closure inside the calling function
+Y) A local binding: a parameter, local variable, or closure inside the calling function${unjudged ? ', unless the definition it holds is listed above' : ''}
 Z) Cannot tell from the code
 
 Read whatever you need; follow imports. Answer with only one line of JSON:

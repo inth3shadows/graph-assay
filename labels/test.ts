@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { HARNESS_TOOLS, LABELLERS, boxedArgs, cli, codexSystem, isolation, labelRow, parseProbe, probe, pythonCli, sandboxWorks, toolList } from './labellers.ts';
 import { config } from '../lib/config.ts';
 import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
+import { FORMS, MAX_CANDIDATES, UNNAMED } from './sample-unjudged.ts';
 import { noiseGate, wilson } from './score.ts';
 import { stratumCounts } from './strata.ts';
 
@@ -35,6 +36,29 @@ const q1 = question(item, dir); const q2 = question({ ...item, candidates: [...c
 check('shuffle: independent of input order', JSON.stringify(q1.letters) === JSON.stringify(q2.letters));
 check('shuffle: differs across items', [...Array(8)].some((_, i) => JSON.stringify(question({ ...item, id: `y${i}` }, dir).letters) !== JSON.stringify(q1.letters)));
 check('prompt: shows the site line, hides nothing it should not', q1.prompt.includes('export function g() { f(); }') && !/codegraph|SCIP|subject/i.test(q1.prompt));
+// The unjudged-edge question (#258, labels/UNJUDGED.md §4): an item with a `form`.
+{
+  const ask = (form: string, name = 'f', candidates: any[] = cands) => question({ ...item, form, site: { ...item.site, name }, candidates }, dir);
+  const threw = (f: () => unknown, re: RegExp) => { try { f(); return false; } catch (e) { return re.test((e as Error).message); } };
+  const lines = (p: string) => p.split('\n');
+  check('unjudged question: V is "no such call", and parses', ask('named').letters.V === 'no-call' && /^V\) No such call: nothing in the statement on this line calls it$/m.test(ask('named').prompt) && parseAnswer('{"choice":"V"}', ask('named').letters)?.answer === 'no-call');
+  check('unjudged question: an item without a form has no V, in letters or prompt', !('V' in q1.letters) && !/^V\)/m.test(q1.prompt) && parseAnswer('{"choice":"V"}', q1.letters) === null);
+  const other = (p: string) => lines(p).filter((l) => !/^[VY]\)/.test(l)).join('\n');
+  check('unjudged question: "named" changes only the fixed answers V and Y', other(ask('named').prompt) === other(q1.prompt));
+  check('unjudged question: Y leaves out a local whose definition is listed, and the pinned question does not', FORMS.every((f) => /^Y\) .*, unless the definition it holds is listed above$/m.test(ask(f).prompt)) && !/unless/.test(q1.prompt));
+  const said = FORMS.map((f) => ask(f, f === 'unnamed' ? UNNAMED : 'f').prompt);
+  check('unjudged question: every form the sampler writes has its own wording', new Set(said).size === FORMS.length);
+  check('unjudged question: a form nobody wrote a sentence for is refused', threw(() => ask('toString'), /toString/) && threw(() => ask(''), /form/));
+  check('unjudged question: a function without a name is not shown as a name', !ask('unnamed', UNNAMED).prompt.includes('`') && ask('unnamed', UNNAMED).prompt.includes(`does the call to ${UNNAMED} execute?`));
+  check('unjudged question: no sentence says the call is there, or names a tool', said.every((p) => !/codegraph|SCIP|subject|oracle|edge|unjudged/i.test(p)) && FORMS.filter((f) => f !== 'named').every((f, i) => !/\b(?:the call is|is called|calls it on)\b/.test(said[i + 1])));
+  const classes = [{ file: 'a.ts', line: 1, kind: 'class' }, { file: 'b.ts', line: 1, kind: 'method' }];
+  check('unjudged question: a listed class is said to stand for its constructor, and only then', /class in this list stands for its constructor/.test(ask('named', 'f', classes).prompt) && !/stands for/.test(ask('named').prompt));
+  check('unjudged question: a class called by its name is the answer, an inherited constructor only where the constructor is asked about', ['named', 'off-line'].every((f) => /Where `f` is a class/.test(ask(f, 'f', classes).prompt))
+    && ['__init__', 'constructor', '__new__'].every((c) => !/Where `/.test(ask('named', c, classes).prompt)) && /inherits/.test(ask('constructor', '__init__', classes).prompt) && !/Where `/.test(ask('constructor', '__init__', classes).prompt));
+  const crowd = (k: number) => Array.from({ length: k }, (_, i) => ({ file: `z${i}.ts`, line: 1 }));
+  check('unjudged question: 21 candidates fill A to U, and 22 are refused', Object.keys(ask('named', 'f', crowd(MAX_CANDIDATES)).letters).join('') === 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' && threw(() => ask('named', 'f', crowd(MAX_CANDIDATES + 1)), /at most 21/));
+  check('question: without a form, 22 candidates still fit', question({ ...item, candidates: crowd(22) }, dir).letters.V !== 'no-call');
+}
 fs.rmSync(dir, { recursive: true, force: true });
 
 const [lo, hi] = wilson(8, 10);
