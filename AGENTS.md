@@ -29,8 +29,8 @@ never a reviewer's or another agent's output.
 5. **Verify.** `node bin/graph-assay check`, last line quoted. A step killed by its timeout on a busy machine is load:
    say so and let CI decide. A failed assertion is never load.
 6. **Review.** Two independent reviewers on the exact commit, each told the rules the code must obey. Record every
-   finding in `.review/<branch>.md` (untracked) as fixed, known limit or ruling, then have the fixes verified. Another
-   round is needed only when a fix was for a high or medium finding. Name any commit made after the last review.
+   finding in `.review/<branch>.md` (untracked) as fixed, known limit or ruling, then have both verify the fixes. Go
+   to a third round only when that finds something high in a fix. Name any commit made after the last review.
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
    A fixture-only PR may be one paragraph with its verdicts.
 8. **Merge** only on the maintainer's go, with CI green on the reviewed head: `gh pr merge N --squash
