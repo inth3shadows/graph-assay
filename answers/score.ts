@@ -15,10 +15,11 @@ import { pairTrackFull } from './pairs-full.ts';
 
 const directions = ['callers', 'callees'] as const;
 type Direction = typeof directions[number];
-type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; callers: string[]; callees: string[] };
+type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; file: string; line: number; callers: string[]; callees: string[] };
 type PairIndex = ReturnType<typeof pairTrackFull>;
-type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced' | 'key' | 'mapCaller' | 'mapTarget' | 'answers' | 'guessed'> & {
-  /** Pairs the snapshot holds as calls but the pair track skips (a Go composite literal, a property read). */
+type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced' | 'key' | 'mapCaller' | 'mapTarget' | 'name' | 'answers' | 'guessed'> & {
+  /** Pairs the pair track skips: for how the snapshot holds them (a Go composite literal, a property read), or
+   * because only oracle sites a `skip-*` rule removes carry them. */
   skipped: Set<string>;
   excluded: (file: string) => boolean;
   /** Whether the snapshot keeps an unresolved call from this caller that names the callee. */
@@ -56,32 +57,42 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
   const decorators = incident(p.decoratorOnly.values(), q.sym, dir);
   const pairKey = (other: string) => dir === 'callers' ? p.key(other, q.sym) : p.key(q.sym, other);
   const target = row?.targetNode && p.mapTarget(asTarget(row.targetNode));
-  const targetIdentity = !target ? 'unknown' : target === q.sym ? 'matched' : 'wrong';
+  // A target the oracle has no definition for is another function, unless it stands where F is defined.
+  const here = row?.targetNode && row.targetNode.file === q.file && row.targetNode.start - 2 <= q.line && q.line <= row.targetNode.end;
+  const targetIdentity = target ? (target === q.sym ? 'matched' : 'wrong') : !row?.targetNode || here ? 'unknown' : 'wrong';
   const status = !row ? 'missing' : row.error ? 'error' : targetIdentity === 'wrong' ? 'wrong-target' : 'answered';
   const shown = row?.items.length ?? 0;
   const seen = new Map<string, Set<string>>();
   const guesses = new Set<string>(), byName = new Set<string>();
   let unmapped = 0, nonCall = 0, skipped = 0;
+  // The unit is the definition, so gather its rows first and decide once.
+  const returned = new Map<string, { names: Set<string>; rows: number; labelled: number }>();
   if (status === 'answered') for (const { node, relations } of row.items) {
     if (node && p.excluded(node.file)) { skipped++; continue; }
     const symbol = node && (dir === 'callers' ? p.mapCaller(asCaller(node)) : p.mapTarget(asTarget(node)));
     if (!symbol) { unmapped++; continue; }
-    // Hold an answer to the stored track's rules: a pair the snapshot only guesses, or asserts in a form the
-    // track skips, is no scored pair. A relation label names relations besides a call, so it means "no call" only
-    // where the snapshot holds no call for the pair, the unit both sides are scored on.
+    const entry = returned.get(symbol) ?? { names: new Set<string>(), rows: 0, labelled: 0 };
+    entry.names.add(node.name);
+    entry.rows++;
+    if (relations?.length) entry.labelled++;
+    returned.set(symbol, entry);
+  }
+  for (const [symbol, { names, rows, labelled }] of returned) {
+    // Hold an answer to the stored track's rules: a pair the snapshot only guesses, or that the track skips, is no
+    // scored pair. A relation label names relations besides a call, so it means "no call" only where the snapshot
+    // holds no call for the pair, the unit both sides are scored on.
     const pair = pairKey(symbol);
     if (!p.subject.has(pair)) {
       if (p.guessed.has(pair)) { guesses.add(symbol); continue; }
-      if (p.skipped.has(pair)) { skipped++; continue; }
-      if (relations?.length) { nonCall++; continue; }
-      // No edge holds the pair, but the index kept a call by that name it could not resolve: the CLI joined the two
-      // by name when asked, which is a guess (code-review-graph marks these rows `target_resolution: unresolved`).
-      const named = dir === 'callers' ? p.unresolvedCall(symbol, [q.name, q.name.replace(/^#/, ''), ...(row.targetNode ? [row.targetNode.name] : [])])
-        : p.unresolvedCall(q.sym, [node.name]);
-      if (named) { guesses.add(symbol); byName.add(symbol); continue; }
+      if (p.skipped.has(pair)) { skipped += rows; continue; }
+      if (labelled === rows) { nonCall += rows; continue; }
+      // No call edge holds the pair, but the index kept a call by that name it could not resolve: the CLI joined the
+      // two by name when asked, which is a guess (code-review-graph marks these rows `target_resolution: unresolved`).
+      const callee = dir === 'callers' ? [q.name, ...(row.targetNode ? [row.targetNode.name] : [])] : [p.name(symbol), ...names];
+      if (p.unresolvedCall(dir === 'callers' ? symbol : q.sym, [...new Set(callee.filter(Boolean).flatMap((n) => [n, n.replace(/^#/, '')]))])) {
+        guesses.add(symbol); byName.add(symbol); continue;
+      }
     }
-    const names = seen.get(symbol) ?? new Set<string>();
-    names.add(node.name);
     seen.set(symbol, names);
   }
   const judged = (other: string) => !decorators.has(other) && (dir === 'callers'
@@ -188,7 +199,7 @@ export function loadProject(repo: string, scipFile: string, lang: string, snapsh
     const i = site.site.lastIndexOf(':');
     return { file: site.site.slice(0, i), line: Number(site.site.slice(i + 1)), sym: site.scip, decorator: site.key.startsWith('decorator|') };
   });
-  const pairs = pairTrackFull(ctx, units, []);
+  const pairs = pairTrackFull(ctx, units, ctx.skippedUnits);
   // The pair track puts every call edge it can map in `subject` or `guessed`, except the ones a rule skips. Some
   // rules apply before it looks at provenance, so a guessed edge can be skipped too.
   const skipped = new Set<string>();
@@ -197,6 +208,11 @@ export function loadProject(repo: string, scipFile: string, lang: string, snapsh
     const caller = pairs.mapCaller(edge), target = caller && pairs.mapTarget(edge);
     const pair = caller && target && pairs.key(caller, target);
     if (pair && !pairs.subject.has(pair) && !pairs.guessed.has(pair)) skipped.add(pair);
+  }
+  // As oracle/pairs.ts: a pair only skipped oracle sites carry is no call, whatever the snapshot asserts (SPEC §3, §7).
+  for (const pair of pairs.skippedPairs) if (!pairs.oracle.has(pair) && !pairs.decoratorOnly.has(pair)) {
+    pairs.subject.delete(pair);
+    skipped.add(pair);
   }
   const nodes = new Map(ctx.snap.nodes.map((node) => [node.id, node]));
   const unresolved = new Map<string, string[]>();
@@ -242,6 +258,8 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   if (answersDigest(answers) !== answers.capture.answersSha256) throw new Error('answers digest mismatch');
   const corpusSha256 = fileDigest(corpusFile);
   if (corpusSha256 !== answers.capture.corpusSha256) throw new Error('corpus digest mismatch');
+  // Tables name no SCIP index, so the run directory ties the two: <run>/tables.json beside <run>/scip (tools/repro.ts).
+  if (path.dirname(fs.realpathSync(tablesFile)) !== path.dirname(fs.realpathSync(scipDir))) throw new Error('tables and SCIP indexes are not from one run directory');
   const tablesBytes = fs.readFileSync(tablesFile);
   const tables = JSON.parse(tablesBytes.toString()) as Tables;
   const diagnostic = diagnosticLanguages(tables, sample.corpus, sample.items);
@@ -280,13 +298,13 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   const summary = summarizeAll(rows, diagnostic);
   if (fileDigest(corpusFile) !== corpusSha256) throw new Error('corpus changed during scoring');
   fs.writeFileSync(out, JSON.stringify({
-    spec: SPEC_VERSION, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
+    spec: SPEC_VERSION, development: true, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
     sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), diagnostic,
     tables: { sha256: digest(tablesBytes), spec: tables.spec, split: tables.split ?? null, canonical: tables.canonical ?? null }, rows, summary,
   }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
   const both = (headline: { mean: number | null; questions: number }, pooled: number | null) => `${pct(headline.mean)} (n=${headline.questions}) / ${pct(pooled)}`;
-  console.log(`${SPEC_VERSION}, answer track, ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
+  console.log(`${SPEC_VERSION}, answer track, development result, ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
   console.log('');
   console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Guessed (in oracle) | Stored precision | Stored recall |');
   console.log('|---|---|---|---|---|---|---|---|');

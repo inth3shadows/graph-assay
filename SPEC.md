@@ -104,8 +104,8 @@ TECHNICAL.md and are not part of this specification.
     resolver's choice from other evidence, a resolved claim, and is scored with `EXTRACTED`; the tables break
     call-site precision down by such tiers, as a report only.
 
-  The answer track (§3) also has guessed pairs that no edge holds: the subject's CLI joins a caller and a callee by
-  name alone when it is asked.
+  The answer track (§3) also has guessed pairs that no call edge holds: the subject's CLI joins a caller and a
+  callee by name alone when it is asked.
 - **Unit:** one thing that is counted (§3).
 - **Strict / tolerant:** two variants of every T2 score (§5). Strict is the headline.
 - **Unaligned:** a unit that has no oracle answer. It is never scored, and is always shown.
@@ -215,7 +215,7 @@ TECHNICAL.md and are not part of this specification.
 The two tracks above score a subject's stored graph. The answer track scores what its CLI returns from that graph. It
 is reported in its own tables and never combined with them.
 
-- **Questions.** Each sampled function `F` is asked twice: its direct callers and its direct callees. The sample, the
+- **Questions.** There are two for each sampled function `F`: its direct callers and its direct callees. The sample, the
   command per subject and how an ambiguous name is settled are preregistered for each corpus
   (`answers/PREREGISTRATION.md`). Each CLI is asked with its defaults, except depth 1 where its default is transitive.
   A default row limit, or a default that leaves out test code, is part of the answer and is never corrected for.
@@ -223,18 +223,23 @@ is reported in its own tables and never combined with them.
   subject's answer is the set of definitions its rows map to, by the function-pair mapping. Several rows for one
   definition are one unit.
 - **Verdicts.** A returned definition in the oracle answer is correct. Any other is wrong when the oracle answers for
-  the pair, and unaligned when it does not, by the function-pair rule.
-- **Set aside.** A returned definition whose pair the subject's snapshot asserts as a call is always scored. These
-  rows are not: they earn no credit, are not wrong, are counted by reason, and still use up the rows a limit leaves.
-  - *Guessed* (§4): the snapshot holds the pair only as a guessed edge; or it holds no edge for the pair, and keeps an
-    unresolved call from the caller that names the callee, so the CLI matched the two by name alone. The second kind
-    is also counted on its own.
-  - *Skipped*: the pair track skips the pair, or the corpus entry excludes the returned file.
-  - *Not a call*: the CLI labels the row with another relation.
-  - *Unmapped*: the row maps to no oracle definition.
+  the pair, and unaligned when it does not, by the function-pair rule. A pair only decorator sites carry is unaligned.
+- **Set aside.** A returned definition is always scored when its pair is a subject pair of the function-pair track that
+  the track does not skip. Otherwise the first of these that applies sets it aside: it earns no credit, is not wrong,
+  is counted by reason, and its rows still use up the rows a limit leaves. Guesses are counted as definitions, the
+  others as rows.
+  - *Unmapped*: the row maps to no oracle definition. *Skipped* comes before it when the corpus entry excludes the
+    returned file.
+  - *Guessed* (§4): the snapshot holds the pair only as a guessed edge.
+  - *Skipped*: the function-pair track skips the pair, for its edge or for the oracle sites that carry it.
+  - *Not a call*: the CLI labels every row of the definition with another relation.
+  - *Guessed by name* (also in the guessed count): the snapshot holds no call edge for the pair, and keeps an
+    unresolved call from the caller that names the callee, so the CLI matched the two by name alone.
 - **Failures.** A question with no response, with an error, or answered for a definition other than `F` has recall 0 and
   no precision. It stays in the recall averages and is counted by kind. When the CLI does not say which definition it
-  answered for, the answer is scored and the question is counted as having an unknown target.
+  answered for, or names one that stands at `F`'s definition but maps to no oracle definition, the answer is scored and
+  the question is counted as having an unknown target. One exception to §8: a subject that failed to index a sampled
+  repository gets no score on this track in this version, and the tables must name the failure in its place.
 - **Measures.** Per question, precision is correct ÷ (correct + wrong) and recall is correct ÷ the size of the oracle
   answer. A question where a measure has a zero denominator is left out of that measure's average.
   - **The headline is the mean over questions**, so that one much-called function cannot decide a score. Beside it the
@@ -244,7 +249,8 @@ is reported in its own tables and never combined with them.
     the smaller of the rows shown and the oracle answer's size. Known limit: rows are counted, so it corrects little
     for a CLI that spends a row on each call site.
   - The same precision and recall are shown for the pairs the snapshot asserts, over the same questions. The gap
-    between the two is what the CLI adds or loses.
+    between the two recalls is what the CLI adds or loses. The two precision means can cover different questions, as
+    their numbers of questions show, so their gap is not.
 - **Reporting.** Scores are given over both directions, per direction, and per language and direction. A diagnostic
   language (§9), as the tables of the same corpus run decide it, is shown and left out of the averages over languages.
   The sample takes the same number of functions from each stratum of language and caller count, where a stratum has

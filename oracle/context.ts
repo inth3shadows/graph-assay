@@ -225,6 +225,8 @@ export function createContext(opts: Options) {
   const skip = (why: string) => { skipped[why] = (skipped[why] ?? 0) + 1; return true; };
   // Every compared site, with its bucket key (ORACLE_ALLSITES).
   const allSites = [];
+  /** Reference sites the missing check skipped by a rule (`skip-*`): the pair track leaves out pairs only they carry. */
+  const skippedUnits = [];
 
   // SPEC §2: the target node holds the callee only if it is named like it, not merely if its span
   // contains the definition (a class edge on `Req().prepare()` is not an edge to `prepare`). Either
@@ -550,7 +552,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
   };
 }
 

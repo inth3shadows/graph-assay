@@ -18,11 +18,11 @@ const project = {
   decoratorOnly: pairs(['f', 'decorator']),
   subject: pairs(['from', 'f'], ['f', 'one'], ['f', 'wrong'], ['f', 'decorator']),
   voiced: new Set([key('f', 'wrong'), key('f', 'decorator')]),
-  key, mapCaller: ({ ssimple }) => ssimple, mapTarget: ({ tname }) => tname,
+  key, mapCaller: ({ ssimple }) => ssimple, mapTarget: ({ tname }) => tname, name: (sym: string) => sym,
   answers: (_caller, callee) => ['wrong', 'decorator', 'guess'].includes(callee),
   guessed: new Set<string>(), skipped: new Set<string>(), excluded: () => false, unresolvedCall: (_caller: string, _names: string[]) => false,
 };
-const question = { id: 'q001', repo: 'fixture', lang: 'typescript', bin: '1', sym: 'f', name: 'f', callers: ['from'], callees: ['one', 'two'] };
+const question = { id: 'q001', repo: 'fixture', lang: 'typescript', bin: '1', sym: 'f', name: 'f', file: 'source.ts', line: 1, callers: ['from'], callees: ['one', 'two'] };
 const node = (name: string) => ({ id: name, name, kind: 'function', file: 'source.ts', start: 1, end: 2 });
 const row = {
   id: question.id, repo: question.repo, dirn: 'callees' as const, error: null, ambiguous: false, stable: null,
@@ -74,7 +74,7 @@ const joined = scoreQuestion(question, 'callees', { ...project, unresolvedCall: 
 assert.deepEqual(joined.guessed, { total: 2, found: 1, byName: 2 });
 assert.deepEqual(joined.answer, { tp: 1, fp: 1, unaligned: 0, precision: 0.5, recall: 0.5, recallAtCutoff: 0.5 });
 assert.equal(summarize([joined]).guessedByName, 2);
-assert.deepEqual(asked[0], ['f', ['two']], 'callees: the caller is F and the name is the returned node\'s');
+assert.deepEqual(asked[0], ['f', ['two']], 'callees: the caller is F, the name the returned definition\'s');
 asked.length = 0;
 const asTarget = { ...project, subject: pairs(), mapTarget: () => 'f', unresolvedCall: unresolvedCall(['renamed']) };
 const renamed = scoreQuestion({ ...question, name: '#f' }, 'callers', asTarget, {
@@ -83,6 +83,20 @@ assert.deepEqual(asked, [['from', ['#f', 'f', 'renamed']]], 'callers: the return
 assert.deepEqual([renamed.guessed, renamed.answer.tp], [{ total: 1, found: 1, byName: 1 }, 0]);
 const labelled = scoreQuestion(question, 'callees', { ...project, unresolvedCall: () => true }, reference);
 assert.deepEqual([labelled.nonCall, labelled.guessed.total], [1, 0]);
+// One verdict per definition: a class and its constructor are one, under the class's name and either node's.
+const asClass = (known: string[], ...names: string[]) => {
+  const scored = scoreQuestion({ ...question, callees: ['X'] }, 'callees', {
+    ...project, oracle: pairs(['f', 'X']), subject: pairs(), mapTarget: ({ tname }) => (tname === 'f' ? 'f' : 'X'), unresolvedCall: unresolvedCall(known),
+  }, { ...row, items: names.map((name) => ({ node: node(name) })) });
+  return [scored.guessed.total, scored.answer.tp];
+};
+assert.deepEqual(asClass(['X'], 'X', 'constructor'), [1, 0]);
+assert.deepEqual(asClass(['X'], 'constructor'), [1, 0]);
+assert.deepEqual(asClass(['alias'], 'alias'), [1, 0]);
+assert.deepEqual(asClass(['Y'], 'X', 'constructor'), [0, 1]);
+// Rows of one definition: a label sets it aside only when every row has one.
+const halfLabelled = scoreQuestion(question, 'callees', project, { ...row, items: [...reference.items, { node: node('two') }] });
+assert.deepEqual([halfLabelled.nonCall, halfLabelled.answer.tp], [0, 1]);
 
 // codegraph's relation suffixes, as its CLI prints them and the frozen collector stores them.
 const site = { ...node('bar'), file: 'b.ts', start: 5, end: 8 };
@@ -112,6 +126,17 @@ assert.equal(wrongTarget.answer.recall, 0);
 const unknown = scoreQuestion(question, 'callees', project, { ...row, targetNode: null });
 assert.equal(unknown.targetIdentity, 'unknown');
 assert.equal(unknown.answer.tp, 1);
+// A named target that maps to no oracle definition is another function, unless it stands where F is defined.
+const unmappedTarget = (at: Partial<ReturnType<typeof node>>) => {
+  const scored = scoreQuestion({ ...question, line: 10 }, 'callees', { ...project, mapTarget: (e) => (e.tname === 'f' ? null : e.tname) },
+    { ...row, targetNode: { ...node('f'), start: 10, end: 12, ...at } });
+  return [scored.status, scored.targetIdentity, scored.answer.tp];
+};
+assert.deepEqual(unmappedTarget({}), ['answered', 'unknown', 1]);
+assert.deepEqual(unmappedTarget({ start: 12 }), ['answered', 'unknown', 1]);
+assert.deepEqual(unmappedTarget({ file: 'elsewhere.ts' }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ start: 13, end: 14 }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ start: 1, end: 9 }), ['wrong-target', 'wrong', 0]);
 const failed = scoreQuestion(question, 'callees', project, { ...row, error: 'query failed' });
 assert.equal(failed.answer.recall, 0);
 assert.equal(failed.stored.recall, 0.5);
@@ -175,6 +200,15 @@ const literal = callees(go, 'NewT', go.snapshot.nodes.filter((n) => n.name === '
 assert.equal(literal.oracle, 0);
 assert.equal(literal.skipped, 1);
 assert.equal(literal.answer.fp, 0);
+// A pair only skipped oracle sites carry is no call on either side, though a reference of its name is in the caller.
+const js = caseProject('js-missing', undefined);
+const alias2 = js.snapshot.nodes.find((n) => n.name === 'basename');
+const skippedSite = callees(js, 'more', [alias2]);
+assert.deepEqual([skippedSite.skipped, skippedSite.answer.fp, skippedSite.stored.fp], [1, 0, 0]);
+// One skipped site takes nothing from a pair a scored site also carries.
+const star = caseProject('py-star-import', 'python');
+const bothSites = callees(star, 'through_package', star.snapshot.nodes.filter((n) => n.name === 'Response'));
+assert.deepEqual([bothSites.skipped, bothSites.answer.tp, bothSites.oracle, bothSites.stored.tp], [0, 1, 2, 2]);
 const vendored = { id: 'v', name: 'vendored', kind: 'function', file: 'vendor/lib/util.py', start: 1, end: 2 };
 const outside = callees(caseProject('py-exclude', 'python', 'vendor'), 'run', [vendored]);
 assert.equal(outside.skipped, 1);
@@ -225,10 +259,12 @@ try {
   const pin = '1'.repeat(40);
   fs.writeFileSync(corpus, `fixture https://example.invalid/fixture ${pin} typescript MIT dev fixture - -\n`);
   const corpusBytes = fs.readFileSync(corpus);
-  const tables = path.join(tmp, 'tables.json');
+  const scipDir = path.join(tmp, 'run/scip');
+  fs.mkdirSync(scipDir, { recursive: true });
+  const tables = path.join(tmp, 'run/tables.json');
   const gate = { corpus: path.basename(corpus), repos: ['fixture'], spec: SPEC_VERSION, split: 'dev', canonical: true, noiseGate: { typescript: {}, python: {} }, diagnostic: {} };
   fs.writeFileSync(tables, JSON.stringify(gate));
-  const scip = path.join(tmp, `fixture-${pin.slice(0, 12)}-test.scip.json`);
+  const scip = path.join(scipDir, `fixture-${pin.slice(0, 12)}-test.scip.json`);
   fs.copyFileSync(path.join(fixture, 'index.scip.json'), scip);
   const scipBytes = fs.readFileSync(scip);
   const sample = path.join(tmp, 'sample.json');
@@ -245,7 +281,7 @@ try {
       { ...row, dirn: 'callers' as const, targetNode, items: [{ node: direct }, { node: { ...file, end: 1 } }] },
       { ...row, targetNode, items: [{ node: run, label }] },
     ] });
-  const capture = (collect: () => ReturnType<typeof rawResponse>) => captureAnswers(snap.subject.name, sample, tmp, tmp, corpus, collect);
+  const capture = (collect: () => ReturnType<typeof rawResponse>) => captureAnswers(snap.subject.name, sample, tmp, scipDir, corpus, collect);
   const response = (targetNode = via, label?: string) => fs.writeFileSync(answers, JSON.stringify(
     capture(() => rawResponse(targetNode, label))));
   // Change a captured answer file and keep its digest consistent, to reach the checks behind the digest.
@@ -255,7 +291,7 @@ try {
     data.capture.answersSha256 = answersDigest(data);
     fs.writeFileSync(answers, JSON.stringify(data));
   };
-  const cli = () => spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, tmp, corpus, tables, out], { encoding: 'utf8' });
+  const cli = () => spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, scipDir, corpus, tables, out], { encoding: 'utf8' });
   const rejects = (pattern: RegExp) => {
     const bad = cli();
     assert.ifError(bad.error);
@@ -268,6 +304,8 @@ try {
   assert.equal(good.status, 0, good.stderr);
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(result.spec, SPEC_VERSION);
+  assert.equal(result.development, true);
+  assert.match(good.stdout, /answer track, development result, /);
   assert.equal(result.adapterSha256, snap.subject.adapterSha256 ?? null);
   assert.ok(result.positionEncoding.fixture.oracle.length);
   assert.deepEqual(result.tables, { sha256: digest(JSON.stringify(gate)), spec: SPEC_VERSION, split: 'dev', canonical: true });
@@ -281,6 +319,11 @@ try {
   assert.match(diagnostic.stdout, /left out of the first three rows: typescript/);
   assert.match(diagnostic.stdout, /^\| all \| 0\/0 \| – \(n=0\) \/ – /m);
   assert.match(diagnostic.stdout, /^\| typescript \(diagnostic\) callers \| 1\/1 /m);
+  const elsewhere = path.join(tmp, 'tables.json');
+  fs.copyFileSync(tables, elsewhere);
+  const otherRun = spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, scipDir, corpus, elsewhere, out], { encoding: 'utf8' });
+  assert.equal(otherRun.status, 2);
+  assert.match(otherRun.stderr, /not from one run directory/);
   fs.writeFileSync(tables, JSON.stringify({ ...gate, corpus: 'other.txt' }));
   rejects(/tables are for a different corpus file/);
   fs.writeFileSync(tables, JSON.stringify(gate));
@@ -379,7 +422,7 @@ try {
   assert.throws(() => capture(() => ({ ...rawResponse(), sample: 'other.json' })), /different subject or sample/);
   // Only codegraph's labels are read as relations.
   fs.cpSync(dir, path.join(tmp, 'code-graph-rag/fixture'), { recursive: true });
-  const unlabelled = captureAnswers('code-graph-rag', sample, tmp, tmp, corpus, () => (
+  const unlabelled = captureAnswers('code-graph-rag', sample, tmp, scipDir, corpus, () => (
     { ...rawResponse(via, 'method run shapes.ts:2 [references]'), tool: 'code-graph-rag' }));
   assert.equal(unlabelled.results[1].items[0].relations, undefined);
 
@@ -402,7 +445,7 @@ try {
   // One result covers several repositories, so their snapshots must come from one adapter.
   const twin = path.join(tmp, snap.subject.name, 'twin');
   fs.cpSync(dir, twin, { recursive: true });
-  fs.copyFileSync(scip, path.join(tmp, `twin-${pin.slice(0, 12)}-test.scip.json`));
+  fs.copyFileSync(scip, path.join(scipDir, `twin-${pin.slice(0, 12)}-test.scip.json`));
   fs.writeFileSync(corpus, corpusBytes.toString() + corpusBytes.toString().replaceAll('fixture', 'twin'));
   fs.writeFileSync(sample, JSON.stringify({ ...qSample, items: [q, { ...q, id: 'q002', repo: 'twin' }] }));
   fs.writeFileSync(tables, JSON.stringify({ ...gate, repos: ['fixture', 'twin'] }));

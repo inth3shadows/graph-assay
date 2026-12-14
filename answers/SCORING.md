@@ -16,8 +16,8 @@ node answers/score.ts <sample.json> <answers.json> <scratch-dir> <scip-dir> <cor
    repository. A repository a subject failed to index has no snapshot, and capture and scoring then refuse the subject's
    whole run rather than score it.
 3. Capture. It wraps the frozen `answers/ask.ts`, which asks each question twice and saves the first response.
-4. Score. Use the SCIP directory and the `tables.json` of the same corpus run. The tables say which languages are
-   diagnostic (SPEC §9).
+4. Score. Use the SCIP directory and the `tables.json` of one corpus run: they must share a run directory
+   (`<run>/scip`, `<run>/tables.json`). The tables say which languages are diagnostic (SPEC §9).
 
 The scorer prints one table (each cell is the mean over its questions, then the pooled rate) and writes the per-question
 rows, the counts and the hashes. The stored baseline covers the full sample even if `ASK_REPOS` limits which questions
@@ -29,16 +29,17 @@ the collector asks.
   of definitions, not the row: a row that only references F counts when another node of the same definition (a nested
   function, a constant in a file) calls F.
 - A wrong pair needs an oracle reference named like the callee in the caller. A pair only decorators carry is unaligned.
-  The scorer uses the frozen oracle dump's projection, which leaves out skipped sites as direct evidence; a reference of
-  the same name can still make an absent pair judged.
 - **Skipped** covers a Go composite literal, a read of a Python property, a framework edge at its target's declaration,
-  and a path the corpus row excludes.
+  a pair only skipped oracle sites carry (a Go conversion `T(x)`, a JavaScript alias of a required module's member), and
+  a path the corpus row excludes. The frozen oracle dump lists no skipped pairs; the oracle pairs, and so the sample,
+  do not depend on them.
+- **Wrong target:** a target node that maps to another definition, or to none and does not stand where F is defined.
 - **Not a call:** codegraph's label lists relations besides `calls` (`[imports, references]`, `[navigates]`), so a label
   on a pair the snapshot does call changes nothing. Capture reads that list and the `(calls itself)` mark, which the
   frozen collector leaves in the name, and finds the node such a row names.
 - **Guessed by name:** code-review-graph's `callers_of` also returns calls it stored with only a bare name, and marks
   each such row `target_resolution: unresolved`. The frozen collector does not keep the mark, so the scorer reads the same fact
-  from the snapshot's unresolved calls. On the 2026-12-13 dev run the two agreed on all 507 returned definitions. Its
+  from the snapshot's unresolved calls. On the 2026-12-13 dev run the two agreed on all 506 returned definitions in answered questions. Its
   `callees_of` returns bare names with no definition behind them, which are unmapped. code-graph-rag and
   codebase-memory-mcp export no unresolved calls, so this rule cannot find a name match of theirs.
 
@@ -51,4 +52,4 @@ the collector asks.
   an accidental edit, not a deliberate one; the result records the hash of the whole answer file.
 - Answers without capture hashes, from another subject build, with node coordinates the snapshot does not hold, given
   twice, or for a question outside the sample. Where the collector made up a file node, its file must be in the snapshot.
-- Tables of another corpus file or spec major, or that do not cover a sampled repository or gate a sampled language.
+- Tables outside the SCIP indexes' run directory, of another corpus file or spec major, or that do not cover a sampled repository or gate a sampled language.

@@ -25,7 +25,7 @@ import { reLit, scipKind, unctor } from './symbols.ts';
 export const namesIt = (ref: string | null | undefined, name: string) => !!ref && (ref === name || ref.endsWith(`.${name}`) || ref.endsWith(`::${name}`));
 
 export function missing(ctx: Context): Tally {
-  const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
+  const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const nodesByFile = new Map();
   for (const n of snap.nodes) {
@@ -74,7 +74,7 @@ export function missing(ctx: Context): Tally {
   const buckets: Record<string, number> = {};
   const samples: Record<string, any[]> = {};
   let considered = 0;
-  const units = []; const skippedUnits = [];
+  const units = [];
   for (const doc of index.documents) {
     const file = doc.relative_path;
     for (const o of doc.occurrences ?? []) {
