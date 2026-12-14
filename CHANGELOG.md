@@ -16,6 +16,9 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **Answer-track scores name their split** (#242). A held-out run printed only "development result", which reads as the
+  dev split. It means "not canonical" (SPEC §3, §10), and the line now says so beside the split. The JSON has a `split`
+  field, and tables for another split than the sample's are refused. No score changes.
 - **Replay checks caller evidence before reporting FIXED** (#69). A Go method cannot stand in for a missing top-level
   function of the same name. An asserted right edge can establish a path-qualified caller. For call fixtures, a file's
   import-only graph or guessed edges alone no longer establish the caller.
