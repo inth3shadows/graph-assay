@@ -268,6 +268,9 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   const tables = JSON.parse(tablesBytes.toString()) as Tables;
   const diagnostic = diagnosticLanguages(tables, sample.corpus, sample.items);
   const repos = new Map(readRepos(corpusFile).map((repo) => [repo.name, repo]));
+  const { split } = tables;
+  const misplaced = sample.items.find((q) => repos.has(q.repo) && repos.get(q.repo).split !== split);
+  if (misplaced) throw new Error(`tables are for split ${split ?? '(none)'}, but the corpus puts ${misplaced.repo} in ${repos.get(misplaced.repo).split}`);
   const projects = new Map<string, Project>();
   const inputs = new Map<string, RepoInputs>();
   const positionEncoding: Record<string, unknown> = {};
@@ -302,13 +305,14 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   const summary = summarizeAll(rows, diagnostic);
   if (fileDigest(corpusFile) !== corpusSha256) throw new Error('corpus changed during scoring');
   fs.writeFileSync(out, JSON.stringify({
-    spec: SPEC_VERSION, development: true, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
+    // Development means not canonical (SPEC §3, §10), whichever split the questions come from.
+    spec: SPEC_VERSION, development: true, split, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
     sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), diagnostic,
-    tables: { sha256: digest(tablesBytes), spec: tables.spec, split: tables.split ?? null, canonical: tables.canonical ?? null }, rows, summary,
+    tables: { sha256: digest(tablesBytes), spec: tables.spec, split, canonical: tables.canonical ?? null }, rows, summary,
   }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
   const both = (headline: { mean: number | null; questions: number }, pooled: number | null) => `${pct(headline.mean)} (n=${headline.questions}) / ${pct(pooled)}`;
-  console.log(`${SPEC_VERSION}, answer track, development result, ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
+  console.log(`${SPEC_VERSION}, answer track, \`${split}\` split, development result (not canonical, SPEC §10), ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
   console.log('');
   console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Guessed (in oracle) | Stored precision | Stored recall |');
   console.log('|---|---|---|---|---|---|---|---|');

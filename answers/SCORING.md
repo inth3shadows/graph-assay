@@ -23,6 +23,9 @@ The scorer prints one table (each cell is the mean over its questions, then the 
 rows, the counts and the hashes. The stored baseline covers the full sample even if `ASK_REPOS` limits which questions
 the collector asks.
 
+Every result is a development result, whichever split it comes from: the reproduction does not run this track, so none
+is canonical (SPEC §3, §10). The table's first line and the JSON's `split` name the split.
+
 ## How rows are read
 
 - Nodes map to definitions as the function-pair track maps them, including module-level callers. The unit is the pair
@@ -54,3 +57,4 @@ the collector asks.
 - Answers without capture hashes, from another subject build, with node coordinates the snapshot does not hold, given
   twice, or for a question outside the sample. Where the collector made up a file node, its file must be in the snapshot.
 - Tables outside the SCIP indexes' run directory, of another corpus file or spec major, or that do not cover a sampled repository or gate a sampled language.
+- Tables for another split than the one the corpus file puts a sampled repository in, or that name none.

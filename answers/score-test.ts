@@ -327,7 +327,8 @@ try {
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(result.spec, SPEC_VERSION);
   assert.equal(result.development, true);
-  assert.match(good.stdout, /answer track, development result, /);
+  assert.equal(result.split, 'dev');
+  assert.match(good.stdout, /answer track, `dev` split, development result \(not canonical, SPEC §10\), /);
   assert.equal(result.adapterSha256, snap.subject.adapterSha256 ?? null);
   assert.ok(result.positionEncoding.fixture.oracle.length);
   assert.deepEqual(result.tables, { sha256: digest(JSON.stringify(gate)), spec: SPEC_VERSION, split: 'dev', canonical: true });
@@ -346,6 +347,10 @@ try {
   const otherRun = spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, scipDir, corpus, elsewhere, out], { encoding: 'utf8' });
   assert.equal(otherRun.status, 2);
   assert.match(otherRun.stderr, /not from one run directory/);
+  for (const split of ['heldout', undefined]) {
+    fs.writeFileSync(tables, JSON.stringify({ ...gate, split }));
+    rejects(/tables are for split (heldout|\(none\)), but the corpus puts fixture in dev/);
+  }
   fs.writeFileSync(tables, JSON.stringify({ ...gate, corpus: 'other.txt' }));
   rejects(/tables are for a different corpus file/);
   fs.writeFileSync(tables, JSON.stringify(gate));
