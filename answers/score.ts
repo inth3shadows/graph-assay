@@ -57,9 +57,10 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
   const decorators = incident(p.decoratorOnly.values(), q.sym, dir);
   const pairKey = (other: string) => dir === 'callers' ? p.key(other, q.sym) : p.key(q.sym, other);
   const target = row?.targetNode && p.mapTarget(asTarget(row.targetNode));
-  // A target the oracle has no definition for is another function, unless it stands where F is defined.
-  const here = row?.targetNode && row.targetNode.file === q.file && row.targetNode.start - 2 <= q.line && q.line <= row.targetNode.end;
-  const targetIdentity = target ? (target === q.sym ? 'matched' : 'wrong') : !row?.targetNode || here ? 'unknown' : 'wrong';
+  // A target the oracle has no definition for is another function, unless it has F's name and its span holds F.
+  const at = row?.targetNode, plain = (name: string) => name.replace(/^#/, '');
+  const here = at && at.kind !== 'file' && at.file === q.file && plain(at.name) === plain(q.name) && at.start <= q.line && q.line <= at.end;
+  const targetIdentity = target ? (target === q.sym ? 'matched' : 'wrong') : !at || here ? 'unknown' : 'wrong';
   const status = !row ? 'missing' : row.error ? 'error' : targetIdentity === 'wrong' ? 'wrong-target' : 'answered';
   const shown = row?.items.length ?? 0;
   const seen = new Map<string, Set<string>>();
@@ -207,11 +208,14 @@ export function loadProject(repo: string, scipFile: string, lang: string, snapsh
     if (!ctx.CALL_KINDS.has(edge.kind)) continue;
     const caller = pairs.mapCaller(edge), target = caller && pairs.mapTarget(edge);
     const pair = caller && target && pairs.key(caller, target);
-    if (pair && !pairs.subject.has(pair) && !pairs.guessed.has(pair)) skipped.add(pair);
+    if (!pair || pairs.subject.has(pair)) continue;
+    // An asserted edge decides over a guess of the same pair: only a pair no edge asserts is guessed.
+    if (edge.prov == null) pairs.guessed.delete(pair);
+    if (!pairs.guessed.has(pair)) skipped.add(pair);
   }
   // As oracle/pairs.ts: a pair only skipped oracle sites carry is no call, whatever the snapshot asserts (SPEC §3, §7).
   for (const pair of pairs.skippedPairs) if (!pairs.oracle.has(pair) && !pairs.decoratorOnly.has(pair)) {
-    pairs.subject.delete(pair);
+    if (pairs.subject.delete(pair)) pairs.guessed.delete(pair);
     skipped.add(pair);
   }
   const nodes = new Map(ctx.snap.nodes.map((node) => [node.id, node]));

@@ -128,12 +128,15 @@ assert.equal(unknown.targetIdentity, 'unknown');
 assert.equal(unknown.answer.tp, 1);
 // A named target that maps to no oracle definition is another function, unless it stands where F is defined.
 const unmappedTarget = (at: Partial<ReturnType<typeof node>>) => {
-  const scored = scoreQuestion({ ...question, line: 10 }, 'callees', { ...project, mapTarget: (e) => (e.tname === 'f' ? null : e.tname) },
+  const scored = scoreQuestion({ ...question, line: 10 }, 'callees', { ...project, mapTarget: (e) => (['one', 'wrong', 'decorator', 'silent'].includes(e.tname) ? e.tname : null) },
     { ...row, targetNode: { ...node('f'), start: 10, end: 12, ...at } });
   return [scored.status, scored.targetIdentity, scored.answer.tp];
 };
 assert.deepEqual(unmappedTarget({}), ['answered', 'unknown', 1]);
-assert.deepEqual(unmappedTarget({ start: 12 }), ['answered', 'unknown', 1]);
+assert.deepEqual(unmappedTarget({ name: '#f' }), ['answered', 'unknown', 1]);
+assert.deepEqual(unmappedTarget({ start: 11 }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ name: 'g' }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ kind: 'file', start: 1 }), ['wrong-target', 'wrong', 0]);
 assert.deepEqual(unmappedTarget({ file: 'elsewhere.ts' }), ['wrong-target', 'wrong', 0]);
 assert.deepEqual(unmappedTarget({ start: 13, end: 14 }), ['wrong-target', 'wrong', 0]);
 assert.deepEqual(unmappedTarget({ start: 1, end: 9 }), ['wrong-target', 'wrong', 0]);
@@ -205,6 +208,25 @@ const js = caseProject('js-missing', undefined);
 const alias2 = js.snapshot.nodes.find((n) => n.name === 'basename');
 const skippedSite = callees(js, 'more', [alias2]);
 assert.deepEqual([skippedSite.skipped, skippedSite.answer.fp, skippedSite.stored.fp], [1, 0, 0]);
+// A guess beside an asserted edge the track skips, for its sites or for the edge itself, stays skipped.
+const alsoGuessed = (name: string, lang: string | undefined, caller: string, callee: string) => {
+  const dir = path.join(root, 'oracle/test', name);
+  const snap = JSON.parse(fs.readFileSync(path.join(dir, 'snapshot.json'), 'utf8')) as Snapshot;
+  const id = (n: string) => snap.nodes.find((x) => x.name === n).id;
+  const held = snap.edges.find((e) => e.src === id(caller) && e.dst === id(callee) && ['calls', 'instantiates'].includes(e.kind));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-score-guess-'));
+  try {
+    return [[held, { ...held, provenance: 'heuristic' }], [{ ...held, provenance: 'heuristic' }, held], [{ ...held, provenance: 'heuristic' }]].map((edges) => {
+      const file = path.join(work, 'snapshot.json');
+      fs.writeFileSync(file, JSON.stringify({ ...snap, edges: [...snap.edges.filter((e) => e !== held), ...edges] }));
+      const loaded = loadProject(dir, path.join(dir, 'index.scip.json'), lang, file, '');
+      const scored = callees(loaded, caller, [loaded.snapshot.nodes.find((n) => n.name === callee)]);
+      return [scored.skipped, scored.guessed.total];
+    });
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+};
+assert.deepEqual(alsoGuessed('js-missing', undefined, 'more', 'basename'), [[1, 0], [1, 0], [0, 1]]);
+assert.deepEqual(alsoGuessed('go-composite-literal', 'go', 'NewT', 'T'), [[1, 0], [1, 0], [0, 1]]);
 // One skipped site takes nothing from a pair a scored site also carries.
 const star = caseProject('py-star-import', 'python');
 const bothSites = callees(star, 'through_package', star.snapshot.nodes.filter((n) => n.name === 'Response'));

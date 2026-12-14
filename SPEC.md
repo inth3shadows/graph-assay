@@ -237,8 +237,8 @@ is reported in its own tables and never combined with them.
     unresolved call from the caller that names the callee, so the CLI matched the two by name alone.
 - **Failures.** A question with no response, with an error, or answered for a definition other than `F` has recall 0 and
   no precision. It stays in the recall averages and is counted by kind. When the CLI does not say which definition it
-  answered for, or names one that stands at `F`'s definition but maps to no oracle definition, the answer is scored and
-  the question is counted as having an unknown target. One exception to §8: a subject that failed to index a sampled
+  answered for, or names one that maps to no oracle definition but has `F`'s name and a span that holds the line of `F`'s
+  definition, the answer is scored and the question is counted as having an unknown target. One exception to §8: a subject that failed to index a sampled
   repository gets no score on this track in this version, and the tables must name the failure in its place.
 - **Measures.** Per question, precision is correct ÷ (correct + wrong) and recall is correct ÷ the size of the oracle
   answer. A question where a measure has a zero denominator is left out of that measure's average.

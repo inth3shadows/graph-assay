@@ -33,7 +33,8 @@ the collector asks.
   a pair only skipped oracle sites carry (a Go conversion `T(x)`, a JavaScript alias of a required module's member), and
   a path the corpus row excludes. The frozen oracle dump lists no skipped pairs; the oracle pairs, and so the sample,
   do not depend on them.
-- **Wrong target:** a target node that maps to another definition, or to none and does not stand where F is defined.
+- **Wrong target:** a target node that maps to another definition, or to none and does not have F's name and a
+  span that holds F's definition line.
 - **Not a call:** codegraph's label lists relations besides `calls` (`[imports, references]`, `[navigates]`), so a label
   on a pair the snapshot does call changes nothing. Capture reads that list and the `(calls itself)` mark, which the
   frozen collector leaves in the name, and finds the node such a row names.
