@@ -66,6 +66,20 @@ no dev repository holds one.
   directory `answers/index.ts` indexed. Nothing else changed; the fix depends on no answer (none existed), the sample
   (`sample.json` sha256 `7f8176d980608eaece444f6046433c11547171567c79a89d9ae506314ae7a889`) is unchanged, and only
   code-graph-rag is asked again. ask.ts before: `e4ddd42842383c5ab76fa9d755bcbf13346cd8be4b59e35cb3d80001bf9bf1b6`.
+- **2026-12-13, all four tools: the held-out questions are asked again, and only the new answers are scored.** The
+  answers collected on 2026-12-07 were recorded before `answers/capture.ts` existed. They carry no hashes of the
+  snapshots, SCIP indexes and sources they came from, so SPEC v8.7 §3 has them refused. They were never scored. This entry
+  was written before the new run started.
+  - The same: the sample (`sample.json` sha256 `7f8176d980608eaece444f6046433c11547171567c79a89d9ae506314ae7a889`, not drawn again), the
+    six files below, the corpus file, the repository copies and SCIP indexes of the canonical held-out run, the tool
+    builds (image `graph-assay-repro:main-e31a6ec`), `lib/subjects/` and `pins.env`.
+  - Different: the code runs from `main` at `90e7d053ecc1dfc4ad811a34baf6a17aae50d2f3`, not from the preregistration's
+    commit, because capture and scoring are only there. Of the code that indexes and asks, this changes `lib/sandbox.ts` alone
+    (#278, how a timeout ends a process). Each repository is indexed again before it is asked.
+  - Fixed in advance: one collection per tool. A tool's collection is repeated only if it stops before it has an answer
+    file, and the reason is recorded here. The scoring rules are SPEC v8.7's, fixed on dev. A rule change that these
+    answers prompt is validated on dev first (SPEC §9). The 2026-12-07 answers are used only to count how many responses
+    differ from the new ones.
 
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
