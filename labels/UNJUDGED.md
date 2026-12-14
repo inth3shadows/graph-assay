@@ -24,7 +24,9 @@ many unjudged edges that run has and how their call names show in the source. No
   about, so it is not in it either; its count is shown beside the estimate (§5).
 - **Subjects:** those with a call-site score. codebase-memory-mcp records no site lines, so it has none.
 - **Repositories:** the ones the subject's headline precision averages. A repository of a diagnostic language, a failed
-  run, or one with no judged edge is left out here too, and named.
+  run, or one with no judged edge is left out here too, and named. A TypeScript repository is refused: the method has no rule
+  yet for overload signatures and declaration files (SPEC §4). TypeScript is diagnostic on the v4 dev corpus, and v4 holds out
+  no TypeScript repository.
 - **Strata:** subject × repository, because the headline is the unweighted mean over repositories. The oracle's reason and
   the way the name shows at the site (§4) are recorded and not used as strata: 100 labels cannot fill
   that many.
@@ -60,29 +62,36 @@ the first draw on a run that counts:
 | `form` | When | What the question says |
 |---|---|---|
 | `named` | the name is on the line | nothing more |
-| `constructor` | the edge links a constructor, and the line does not name its class (`cls(x)`, an alias, JavaScript's `super(x)`) | asks which constructor the line runs; where the class made has none of its own, the one it inherits |
+| `constructor` | the edge links a constructor, and the line neither constructs its class by name nor writes the constructor's name (`x: Base = make()`) | asks which constructor the line runs; where the class made has none of its own, the one it inherits |
 | `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name |
 | `implicit` | an operator method (`__getitem__`) whose name is not on the line | the call can be made by an operator or a statement such as `with` |
 | `off-line` | any other name that is not on the line | the call can be on a later line of the same statement, or go through another name for it |
 
-An edge to a constructor whose class the line names is asked about by the class's name, and is `named`. That holds for
-`Helper` in `super().__init__(Helper())` too.
+An edge to a constructor whose class the line constructs by name is asked about by the class's name, and is `named`. That
+holds for `Helper` in `super().__init__(Helper())` too. An explicit `Base.__init__(self)` is asked about as `__init__`. Where
+the subject records the name it read at the site (`cls`, an alias), the question uses that name.
 
 - **Candidates:** every definition any subject links for that name at that site, and definitions with the same name, at most 21,
   shuffled and unattributed. Y (a local binding) covers only a local that is not listed. The linked definitions of sampled
   edges come first. Should one question have more than 21 of those, it is asked in parts, each with its own candidates.
 - **One callee, one candidate** (SPEC §4). Edges and candidates are both listed as: a constructor, its class (the question
-  says so); a Python overload stub or a TypeScript overload signature, its implementation; a definition in `X.d.ts`, the
-  one with the same path in `X.js` beside it.
+  says so); a Python `@overload` stub, its set's implementation, or the last stub where the set has none (a `Protocol`).
 - **Protocol:** SPEC §9's. Two labellers from different families, a third where they disagree, truth is an answer two of them
   give, `cannot tell` never counts. The question is new, so this needs a new pinned protocol with its own qualification:
   known-answer items that include calls that do not exist, and sites whose only candidate is wrong (most questions
   list one candidate).
 
 **An edge is right** when the agreed answer is the definition it links, after the mapping above. Every other agreed answer
-makes it wrong, with one exception. An answer is a line, so where a subject starts several definitions on one line
-(`a = () => 1, b = () => 2`) the answer does not say which. Such an edge carries `sharedLine`: if the agreed answer is its
-line, it counts as **unresolved**.
+makes it wrong.
+
+**Some answers cannot be read.** The sampler marks those edges (`unread`) before any label, and they count as unresolved
+whatever the answer is, so they cannot move the rate either way:
+
+- `shared-line`: an answer is a line, and a subject starts several definitions on the linked one's
+  (`a = bind(x), b = bind(y)`). The edge is still read when the question's name is the linked definition's and no other's
+  there, or when both the question and only that definition there have no name.
+- `typescript`: the linked definition is in a TypeScript file of a repository in another language, such as a declaration file
+  beside the JavaScript that runs.
 
 ## 5. The estimate
 
@@ -102,18 +111,25 @@ A per-language estimate does all of this, the shares a included, over that langu
 This is SPEC §9's stratified Agresti-Coull interval with one change. Its 4 pseudo-observations are shared over the strata, by
 how much each adds to the uncertainty, instead of added to each. Added to each, they pull every small stratum toward one
 half, the pulls add up, and the interval misses the truth when nearly all unjudged edges are right. Shared equally, they are
-spent on strata that hardly matter when one repository has most of the unjudged edges. Simulated with the script's own sample
-sizes, 20,000 draws a case, over 292 cases: 44 on the dev repositories and six made-up ones, 48 with one repository that
-dominates, and 200 with random sizes and rates. The simulation is not in the repository yet; it comes with the estimator's
-code, as its test.
+spent on strata that hardly matter when one repository has most of the unjudged edges.
 
-| Pseudo-observations | Lowest coverage | Cases under 90% |
-|---|---|---|
-| 4 in each stratum (SPEC §9) | 0.0% | 90 of 292 |
-| 4 shared equally | 76.5% | 6 of 292 |
-| 4 shared by uncertainty (this method) | 92.0% | 0 of 292 |
+Coverage was simulated with the script's own sample sizes, 20,000 draws a case. In the first 292 cases the repositories'
+true rates are mostly alike: 44 on the dev repositories and six made-up ones, 48 with one repository that dominates, and 200
+with random sizes and rates within 0.1 of a common one. In the other 336, one repository's rate differs from the rest, by
+up to 1.
 
-**Edges without an agreed answer** are left out of n and counted. Each estimate is also shown with all of them wrong and with
+| Pseudo-observations | Alike: lowest | Alike: under 90% | One differs: lowest | One differs: under 90% |
+|---|---|---|---|---|
+| 4 in each stratum (SPEC §9) | 0.0% | 90 of 292 | 0.0% | 157 of 336 |
+| 4 shared equally | 76.5% | 6 of 292 | 86.2% | 3 of 336 |
+| 4 shared by uncertainty (this method) | 92.0% | 0 of 292 | 82.5% | 7 of 336 |
+
+**Known weakness:** the interval can be too narrow when a repository with a small sample has a very different rate from the
+others, whose unjudged edges are nearly all right. The report therefore shows k and n for every repository, and says so where
+one repository's rate differs from the others' by more than 0.5. The simulation is not in the repository yet; it comes with
+the estimator's code, as its test.
+
+**Edges without an agreed answer,** and those marked `unread`, are left out of n and counted. Each estimate is also shown with all of them wrong and with
 all of them right. If they are more than 20% of the sampled edges behind an estimate, the subject's or one language's, only
 that range is shown, with no estimate. A stratum with N > 0 and no resolved edge has no rate, so then too only the range is
 shown.
@@ -128,7 +144,8 @@ Beside the headline and its bounds, never in their place, marked "secondary" and
 2. Counts of right, wrong and unresolved edges by oracle reason and by form. No rate for a group is claimed. Forms are not
    compared between subjects: one that records the name it read at the site has `named` where another has `off-line` for the
    same aliased call.
-3. Labeller agreement, and how often the third one decided.
+3. The sample size, the resolved edges and the right ones, for every repository.
+4. Labeller agreement, and how often the third one decided.
 
 No rank is made from it, and no interval for the difference between two subjects.
 

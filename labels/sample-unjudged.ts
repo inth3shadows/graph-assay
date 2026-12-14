@@ -18,7 +18,6 @@ import { forward, forwardClass } from '../lib/scores.ts';
 import { loadSnapshot } from '../lib/snapshot.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import type { Snapshot, SnapshotNode } from '../lib/types.ts';
-import { unstub } from './questions.ts';
 
 /** Candidates per question: letters A..U, so that V is free for "no such call" (UNJUDGED.md §4). */
 export const MAX_CANDIDATES = 21;
@@ -31,19 +30,23 @@ const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('he
 const CTOR = /^(__init__|constructor|__new__)$/;
 const CLASS_KINDS = new Set(['class', 'struct', 'interface']);
 const CALLABLE_KINDS = new Set(['function', 'method', ...CLASS_KINDS]);
+/** Kinds an answer naming a line could mean. */
+const DEFINED_KINDS = new Set([...CALLABLE_KINDS, 'variable', 'constant', 'property', 'field']);
+const TYPESCRIPT = /\.[mc]?tsx?$/;
 const reLit = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const holds = (text: string, name: string) => new RegExp(`(?<![\\w$])${reLit(name)}(?![\\w$])`).test(text);
-/** `Owner(...)`, `mod.Owner(...)`, `new Owner`, `Owner<T>(...)`. */
-const constructs = (text: string, owner: string) => new RegExp(`(?<![\\w$])(?:new\\s+(?:[\\w$]+\\.)*${reLit(owner)}(?![\\w$])|${reLit(owner)}\\s*(?:<[^()]*>\\s*)?\\()`).test(text);
+/** `Owner(...)`, `mod.Owner(...)`, `new Owner`, `Owner<T>(...)`, `Owner[T](...)`. */
+const constructs = (text: string, owner: string) => new RegExp(`(?<![\\w$])(?:new\\s+(?:[\\w$]+\\.)*${reLit(owner)}(?![\\w$])|${reLit(owner)}\\s*(?:(?:<[^()]*>|\\[[^()]*\\])\\s*)?\\()`).test(text);
 
 /** The name the question uses. `name` is the oracle's name for the site (the member the edge refers to, or the
  * target's own where the subject records no reference), `target` the linked definition's, `owner` the class when that
  * is a constructor, `coined` whether the subject made the target's name up (it is nowhere in the definition). */
 export function shownName(text: string, name: string, target: string, { owner = null as string | null, coined = false } = {}): string {
   if (!CTOR.test(name) && holds(text, name)) return name;
-  // `Foo()` linked to `Foo.__init__`: the call names the class. `super().__init__()` names the method; the line may
-  // hold both (`super().__init__(Foo())`), and then Foo's edge is the call of Foo, as in oracle/forward.ts.
-  if (owner && CTOR.test(target) && (constructs(text, owner) || (holds(text, owner) && !new RegExp(`\\b${reLit(target)}\\s*\\(`).test(text)))) return owner;
+  // `Foo()` linked to `Foo.__init__`: the call names the class. The line may also call a constructor by its own name
+  // (`super().__init__(Foo())`); Foo's edge is still the call of Foo, as in oracle/forward.ts. A class the line only
+  // mentions (`x: Foo = make()`) is not what the line calls.
+  if (owner && CTOR.test(target) && constructs(text, owner)) return owner;
   return coined && name === target ? UNNAMED : name;
 }
 /** How that name shows at the site. A function of the question alone, so one question has one form. */
@@ -62,7 +65,38 @@ export function allocate(strata: { judged: number; frame: number }[], n: number,
   return strata.map((s, i) => Math.min(s.frame, Math.max(min, total ? Math.ceil((n * w[i]) / total - 1e-9) : 0)));
 }
 
-interface Edge { reason: string; form: Form; target: string; sharedLine: boolean; rank: string; question: string }
+/** Where Python's `@overload` set of the definition at `start` ends, by the oracle's rule (oracle/context.ts, SPEC §4): its
+ * implementation's `def`, the first one of the name after the stub at its indentation and in its block that is no stub; the
+ * last stub where there is none (a Protocol). Null for a definition that is no stub. Lines count from 1. */
+export function overloadEnd(lines: string[], start: number, name: string): number | null {
+  const isDef = new RegExp(`^(\\s*)(?:async\\s+)?def\\s+${reLit(name)}\\b`);
+  const indent = (t: string) => /^\s*/.exec(t)![0].length;
+  const isStub = (l: number) => {
+    const at = indent(lines[l - 1]);
+    for (let i = l - 2; i >= 0; i--) {
+      const t = lines[i];
+      if (!t.trim() || /^\s*#/.test(t) || indent(t) > at) continue;
+      if (indent(t) < at || !/^\s*[@)\]}]/.test(t)) return false;
+      if (/^\s*@(?:[\w.]+\.)?overload\b/.test(t)) return true;
+    }
+    return false;
+  };
+  let l = start; // a span may start at a decorator
+  while (l <= lines.length && !isDef.test(lines[l - 1])) { if (/^\s*(?:async\s+)?(?:def|class)\b/.test(lines[l - 1])) return null; l++; }
+  if (l > lines.length || !isStub(l)) return null;
+  const at = indent(lines[l - 1]); let last = l;
+  for (let i = l + 1; i <= lines.length; i++) {
+    const t = lines[i - 1];
+    if (!t.trim() || /^\s*#/.test(t)) continue;
+    if (indent(t) < at) break;
+    if (indent(t) === at && isDef.test(t)) { if (!isStub(i)) return i; last = i; }
+  }
+  return last;
+}
+
+/** Why an edge's answer cannot be read, known before any label (UNJUDGED.md §4). */
+type Unread = 'shared-line' | 'typescript';
+interface Edge { reason: string; form: Form; target: string; unread: Unread | null; rank: string; question: string }
 const suffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);
 /** codegraph keeps no snapshot file in a run: read its database from a copy, since opening it in place writes beside it. */
 function codegraphSnapshot(dir: string, hash: (file: string) => void): Snapshot {
@@ -95,6 +129,9 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
   const hash = (file: string) => { inputs[path.relative(runDir, file)] = sha256(fs.readFileSync(file)); };
   const languageOf = new Map<string, string>(subjects.flatMap((s) => tables.subjects[s].rows.map((r) => [r.repo, r.language] as [string, string])));
   const repos = tables.averagedRepos.filter((r) => !tables.diagnostic[languageOf.get(r)]).sort();
+  const ts = repos.find((r) => languageOf.get(r) === 'typescript');
+  if (ts) throw new Error(`${ts}: the method has no rule yet for TypeScript's overload signatures and declaration files (labels/UNJUDGED.md §2)`);
+  const sourceHashes: (() => void)[] = []; // written once the questions are built: building them reads sources too
   const frame = {
     schema: 'graph-assay/unjudged-frame@1', method: 'labels/UNJUDGED.md', run: path.basename(path.resolve(runDir)), spec: tables.spec, corpus: tables.corpus,
     seed, n, min, repos, leftOut: {} as Record<string, string>, subjects: {} as Record<string, Record<string, any>>, items: 0, itemsSha256: '', inputs,
@@ -140,27 +177,26 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
     const ownerOf = (x: SnapshotNode) => (CTOR.test(x.name) ? (classes.get(x.file) ?? []).filter((c) => c.start <= x.start && x.start <= c.end)
       .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0] ?? null : null);
     const textOf = (x: SnapshotNode) => linesOf(x.file).slice(x.start - 1, x.end).join('\n');
-    const SIGNATURE = (x: SnapshotNode) => { const t = textOf(x); return new RegExp(`^\\s*(?:(?:export|default|declare|async|public|private|protected|static|abstract|override)\\s+)*(?:function\\s*)?${reLit(x.name)}\\s*[<(]`).test(t) && !/\}\s*;?\s*$/.test(t); };
-    /** The one definition SPEC §4 makes of it: a constructor's class, the implementation of an overload's stub, the
-     * implementation beside a declaration file. */
+    /** The one definition SPEC §4 makes of it: a constructor's class, a Python overload set's implementation. */
     const canon = (x: SnapshotNode): SnapshotNode => {
-      const owner = ownerOf(x); if (owner) return canon(owner);
-      const named = inFile.get(`${x.file}|${x.name}`) ?? [];
-      if (x.file.endsWith('.py')) {
-        const impl = unstub({ lang: 'python', repo: src, candidates: named.map((c) => ({ file: c.file, line: c.start })) }, at(x));
-        return impl === at(x) ? x : named.find((c) => at(c) === impl) ?? { ...x, start: splitAt(impl)[1] };
-      }
-      const decl = /^(.*)\.d\.([mc]?)ts$/.exec(x.file);
-      if (decl) return (inFile.get(`${decl[1]}.${decl[2]}js|${x.name}`) ?? []).find((c) => full(c) === full(x)) ?? x;
-      if (/\.[mc]?tsx?$/.test(x.file) && SIGNATURE(x)) return named.filter((c) => full(c) === full(x) && c.start > x.start).sort((a, b) => a.start - b.start).find((c) => !SIGNATURE(c)) ?? x;
-      return x;
+      const owner = ownerOf(x); if (owner) return owner;
+      const end = /\.pyi?$/.test(x.file) && CALLABLE_KINDS.has(x.kind) ? overloadEnd(linesOf(x.file), x.start, x.name) : null;
+      if (end === null) return x;
+      return (inFile.get(`${x.file}|${x.name}`) ?? []).filter((c) => c.start <= end && end <= c.end).sort((a, b) => b.start - a.start)[0] ?? { ...x, start: end };
     };
-    // Lines where one subject starts several definitions: an answer is a line, so it cannot say which of them.
-    const shared = new Set<string>();
-    for (const { nodes } of runs) {
-      const first = new Map<string, string>();
-      for (const x of nodes) if (CALLABLE_KINDS.has(x.kind) && !ownerOf(x)) { if ((first.get(at(x)) ?? x.name) !== x.name) shared.add(at(x)); else first.set(at(x), x.name); }
-    }
+    const coined = (x: SnapshotNode) => !holds(textOf(x), x.name);
+    const startsAt = runs.map(({ nodes }) => {
+      const m = new Map<string, SnapshotNode[]>();
+      for (const x of nodes) if (DEFINED_KINDS.has(x.kind) && !ownerOf(x) && !(m.get(at(x)) ?? []).some((c) => full(c) === full(x))) push(m, at(x), x);
+      return m;
+    });
+    /** An answer is a line. Where a subject starts several definitions on the target's, it says which only if the
+     * question's name is the target's and no other definition's there (or only one there has no name, and the question says so). */
+    const unread = (to: SnapshotNode, name: string): Unread | null => {
+      if (TYPESCRIPT.test(to.file)) return 'typescript';
+      const picks = name === UNNAMED ? coined : name === to.name ? (x: SnapshotNode) => x.name === name : () => false;
+      return startsAt.map((m) => m.get(at(to)) ?? []).some((there) => there.length > 1 && there.filter(picks).length !== 1) ? 'shared-line' : null;
+    };
     for (const { subject, f, sites, unjudged, nodes } of runs) {
       const nodeAt = new Map(nodes.map((x) => [`${x.file}:${full(x)}:${x.start}`, x]));
       /** A site record's question, and the definition its edge claims there. */
@@ -168,28 +204,28 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
         const node = nodeAt.get(s.target);
         if (!node) throw new Error(`${repo}: the edge at ${s.site} links ${s.target}, which its subject's snapshot does not hold`);
         const [file, line] = splitAt(s.site); const text = linesOf(file)[line - 1] ?? '';
-        const name = shownName(text, s.name, node.name, { owner: ownerOf(node)?.name ?? null, coined: !holds(textOf(node), node.name) });
+        const name = shownName(text, s.name, node.name, { owner: ownerOf(node)?.name ?? null, coined: coined(node) });
         const id = `u:${repo}:${s.site}:${name}`; const to = canon(node);
         if (!questions.has(id)) {
           questions.set(id, { repo, site: s.site, name, form: formOf(text, name), linked: new Map(), same: () => new Map((name === UNNAMED ? [] : byName.get(name) ?? []).map(canon).map((x) => [at(x), x])) });
         }
         const q = questions.get(id)!; if (!q.linked.has(at(to))) q.linked.set(at(to), to);
-        return { id, form: q.form, target: at(to) };
+        return { id, form: q.form, target: at(to), unread: unread(to, name) };
       };
       for (const s of sites) claim(s); // judged edges too: what they link is a candidate
       const seen = new Map<string, number>();
       const edges = unjudged.map((s) => ({ s, c: claim(s) })).sort((a, b) => (`${a.c.id}|${a.s.target}` < `${b.c.id}|${b.s.target}` ? -1 : 1)).map(({ s, c }): Edge => {
         // The rank holds no subject, so subjects that need the same question tend to draw it together.
         const k = seen.get(c.id) ?? 0; seen.set(c.id, k + 1);
-        return { reason: s.key.split('|')[0], form: c.form, target: c.target, sharedLine: shared.has(c.target), question: c.id, rank: sha256(`${seed}|${c.id}|${k}`) };
+        return { reason: s.key.split('|')[0], form: c.form, target: c.target, unread: c.unread, question: c.id, rank: sha256(`${seed}|${c.id}|${k}`) };
       }).sort((a, b) => (a.rank < b.rank ? -1 : 1));
       strata.get(subject)!.push({ repo, edges, f });
     }
-    // one hash over the source files that decided a name, a form or a target
-    inputs[path.join('work', `w-${repo}`, 'repo')] = sha256([...sourceHash].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([f, h]) => `${h}  ${f}\n`).join(''));
+    // one hash over the source files that decided a name, a form, a target or a candidate
+    sourceHashes.push(() => { inputs[path.join('work', `w-${repo}`, 'repo')] = sha256([...sourceHash].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([f, h]) => `${h}  ${f}\n`).join('')); });
   }
   const count = (edges: Edge[], k: 'reason' | 'form') => Object.fromEntries([...new Set(edges.map((e) => e[k]))].sort().map((v) => [v, edges.filter((e) => e[k] === v).length]));
-  const drawn = new Map<string, { subject: string; target: string; reason: string; sharedLine?: true }[]>();
+  const drawn = new Map<string, { subject: string; target: string; reason: string; unread?: Unread }[]>();
   for (const [subject, list] of strata) {
     const sizes = allocate(list.map((s) => ({ judged: s.f.strict[1], frame: s.edges.length })), n, min);
     frame.subjects[subject] = {};
@@ -197,11 +233,11 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
       const picked = s.edges.slice(0, sizes[i]);
       for (const e of picked) {
         if (!drawn.has(e.question)) drawn.set(e.question, []);
-        drawn.get(e.question)!.push({ subject, target: e.target, reason: e.reason, ...(e.sharedLine ? { sharedLine: true as const } : {}) });
+        drawn.get(e.question)!.push({ subject, target: e.target, reason: e.reason, ...(e.unread ? { unread: e.unread } : {}) });
       }
       frame.subjects[subject][s.repo] = {
         language: languageOf.get(s.repo), judged: s.f.strict[1], match: s.f.match, unaligned: s.edges.length, noSiteLine: s.f.unjudgeable - s.f.unaligned,
-        sampled: picked.length, sharedLine: s.edges.filter((e) => e.sharedLine).length, reason: count(s.edges, 'reason'), form: count(s.edges, 'form'),
+        sampled: picked.length, unread: s.edges.filter((e) => e.unread).length, reason: count(s.edges, 'reason'), form: count(s.edges, 'form'),
       };
     });
   }
@@ -220,6 +256,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
       };
     });
   }).map((q) => ({ q, r: sha256(`${seed}|${q.id}`) })).sort((a, b) => (a.r < b.r ? -1 : 1)).map(({ q }) => q); // an order that says nothing of subject, repository or stratum
+  for (const write of sourceHashes) write();
   const jsonl = items.map((i) => `${JSON.stringify(i)}\n`).join('');
   frame.items = items.length; frame.itemsSha256 = sha256(jsonl);
   return { items, jsonl, frame };
