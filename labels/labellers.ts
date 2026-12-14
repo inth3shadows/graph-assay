@@ -6,7 +6,8 @@
 //            CLAUDE.md, hooks, plugins, MCP); `--tools Read,Grep,Glob` (the only built-ins loaded). Env CLAUDE_CODE_OAUTH_TOKEN.
 //   sol      Codex CLI, gpt-6.1-sol, reasoning high, `-s read-only`; ~/.codex/config.toml (its MCP
 //            servers, providers) not loaded, plugins / apps / web search / image generation off,
-//            the repository's AGENTS.md not loaded (on the host, the user's own in CODEX_HOME still is). Uses the existing Codex login.
+//            the repository's AGENTS.md not loaded (on the host, the user's own in CODEX_HOME still is). Uses the existing Codex
+//            login (auth.json) or, without one, env CODEX_API_KEY, else OPENAI_API_KEY.
 //   astra    the same Codex setup with gpt-6-astra; tie-breaker on opus/sol disagreements only.
 //   kimi-k3, glm-5.3
 //            harness runtime (labels/harness_label.py): read-only repo tools on the LiteLLM
@@ -130,7 +131,8 @@ function run(cmd: string, args: string[], { cwd, ro = [], rw = [], dirs = [], ..
   } catch (e) { return failed(e); }
 }
 const home = () => process.env.HOME ?? os.homedir();
-const codexHome = () => process.env.CODEX_HOME ?? path.join(home(), '.codex');
+/** Empty counts as unset, as codex has it: else its login is missed and an API key used instead. */
+const codexHome = () => process.env.CODEX_HOME || path.join(home(), '.codex');
 
 /** The user's config.toml is not loaded, so none of its MCP servers, providers or hooks reach a labeller (#129); the
  * rest turns off what codex has on without one. Plugins: codex fetches those installed on the account, with their MCP
@@ -147,9 +149,12 @@ const CODEX_OVERRIDES = ['--ignore-user-config', '-c', 'features.plugins=false',
 function codexRun(model: string, cwd: string, out: string, prompt: string) {
   let h = codexHome(); const auth = path.join(h, 'auth.json'); const login = fs.existsSync(auth);
   const key = login ? undefined : process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY; const dirs: string[] = [];
+  // codex makes ~/.codex itself but refuses a CODEX_HOME that does not exist, and it is always set below
+  if (process.env.CODEX_HOME && !fs.existsSync(h)) throw new Error(`CODEX_HOME ${h} does not exist`);
+  if (key) fs.mkdirSync(h, { recursive: true, mode: 0o700 });
   if (isolation.mode === 'bwrap') {
     const hr = fs.realpathSync(home());
-    if (!fs.realpathSync(h).startsWith(`${hr}/`)) throw new Error(`CODEX_HOME ${h} is outside $HOME: the labeller sandbox would leave it read-only`);
+    if (fs.existsSync(h) && !fs.realpathSync(h).startsWith(`${hr}/`)) throw new Error(`CODEX_HOME ${h} is outside $HOME: the labeller sandbox would leave it read-only`);
     if (!login && !key) throw new Error(`no ${auth} and no CODEX_API_KEY or OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
     // no auth.json to bind, so nothing makes CODEX_HOME in the sandbox, and codex refuses one that does not exist
     if (!login) { h = fs.realpathSync(h); dirs.push(h); }

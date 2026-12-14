@@ -107,7 +107,7 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   bubblewrap works (`oracle/sandboxed.ts`, the indexers' sandbox with the network kept) each labeller
   process sees `$HOME`, `/tmp` and `/run` empty, with only its repository copy, its CLI and its own
   credentials bound back: Claude Code's token in its environment; for Codex, its
-  `auth.json`, writable (Codex rotates the login in it). Codex's `config.toml`, which can hold tokens for MCP servers
+  `auth.json`, writable (Codex rotates the login in it), or without one an API key in its environment. Codex's `config.toml`, which can hold tokens for MCP servers
   and model providers, is neither bound nor loaded (#129), so a labeller can read its own
   login and nothing else of yours under those three (#9). The rest of the host filesystem stays
   readable, as for the indexers (`/etc`, `/opt`, `/srv`, `/mnt`, `/var`, other users' readable files):
