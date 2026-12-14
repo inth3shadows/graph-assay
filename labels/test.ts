@@ -211,12 +211,13 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     fake('claude', '#!/bin/sh\necho \'{"type":"assistant"}\'\n');
     check('structured: no init event first is a failure, not a pass', !(await toolList('opus')).ok);
     check('structured: codex has none (sol rests on the probe)', !(LABELLERS as Record<string, any>).sol.tools && !(LABELLERS as Record<string, any>).astra.tools);
-    // codex: the user's hooks are off for a labeller (#9), with the other overrides
-    const ch = path.join(tmp, 'codex-home'); fs.mkdirSync(ch); fs.writeFileSync(path.join(ch, 'config.toml'), '[mcp_servers.kb]\ncommand = "x"\n');
+    // codex: the user's config.toml (its MCP servers, providers) is not loaded (#129), and what is on without one is off.
+    // No config.toml is needed
+    const ch = path.join(tmp, 'codex-home'); fs.mkdirSync(ch);
     process.env.CODEX_HOME = ch;
     fake('codex', "#!/usr/bin/env node\nconst a = process.argv.slice(2); require('fs').writeFileSync(a[a.indexOf('-o') + 1], a.join(' '));\n");
     const r = await LABELLERS.sol.ask(tmp, 'q');
-    check('codex: hooks, MCP servers, apps, web search and image generation are off for a labeller', r.ok && ['features.hooks=false', 'mcp_servers.kb.enabled=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
+    check('codex: the user config, hooks, apps, web search and image generation are off for a labeller', r.ok && ['--ignore-user-config', 'features.hooks=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
     // K1: on the host the CLI runs by name, whatever it is (here a shell script), as before #9
     fake('codex', '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo native > "$2"\n');
     check('codex: on the host a non-JavaScript codex runs as itself (round 1, K1)', (await LABELLERS.sol.ask(tmp, 'q')).text === 'native');
@@ -290,6 +291,26 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     try {
       const r = spawnSync('bwrap', boxedArgs(['/bin/sh', '-c', `cat a.txt; cat ${marks.join(' ')} 2>/dev/null; true`], repo, [], []), { encoding: 'utf8' });
       check('sandbox (bwrap): the repository copy is readable, files planted under $HOME and /tmp are not', r.status === 0 && r.stdout.includes('in-repo') && !r.stdout.includes('PLANTED'));
+      // #129: a Codex labeller gets its login (auth.json, writable in place) and nothing of config.toml, which can hold
+      // tokens (MCP servers' env, model providers' keys). The fake codex prints all it can read of CODEX_HOME
+      const ch = path.join(repo, '..', `${path.basename(repo)}-codex`); const cb = path.join(tmp, 'codexbin'); fs.mkdirSync(ch); fs.mkdirSync(cb);
+      fs.writeFileSync(path.join(ch, 'config.toml'), '[mcp_servers.kb.env]\nTOKEN = "PLANTED-MCP"\n[model_providers.p]\nexperimental_bearer_token = "PLANTED-KEY"\n');
+      fs.writeFileSync(path.join(ch, 'auth.json'), 'LOGIN\n'); fs.writeFileSync(path.join(cb, 'package.json'), '{}');
+      fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv.slice(2), h = process.env.CODEX_HOME;
+const seen = fs.readdirSync(h).map((f) => f + ': ' + fs.readFileSync(path.join(h, f), 'utf8')).join('');
+fs.appendFileSync(path.join(h, 'auth.json'), 'ROTATED');
+fs.writeFileSync(a[a.indexOf('-o') + 1], seen);
+`, { mode: 0o755 });
+      const p2 = process.env.PATH, h2 = process.env.CODEX_HOME; process.env.PATH = `${cb}:${p2}`; process.env.CODEX_HOME = ch; isolation.mode = 'bwrap';
+      try {
+        const c = await LABELLERS.sol.ask(repo, 'q');
+        check('sandbox (bwrap): codex reads its login and nothing of config.toml (#129)', c.ok && c.text.includes('LOGIN') && !c.text.includes('PLANTED') && !c.text.includes('config.toml'));
+        check('sandbox (bwrap): a login codex rotates is written in place', fs.readFileSync(path.join(ch, 'auth.json'), 'utf8').includes('ROTATED'));
+      } finally {
+        isolation.mode = was; process.env.PATH = p2; fs.rmSync(ch, { recursive: true, force: true });
+        if (h2 === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = h2;
+      }
       // K3: python3 from a venv on PATH runs as that venv inside the sandbox
       const venv = path.join(repo, '..', `${path.basename(repo)}-venv`);
       if (spawnSync('python3', ['-m', 'venv', '--without-pip', venv]).status === 0) {

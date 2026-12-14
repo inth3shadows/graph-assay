@@ -4,8 +4,8 @@
 //
 //   opus     Claude Code CLI, claude-opus-5-5 --effort high; HOME is an empty temp dir (no
 //            CLAUDE.md, hooks, plugins, MCP); `--tools Read,Grep,Glob` (the only built-ins loaded). Env CLAUDE_CODE_OAUTH_TOKEN.
-//   sol      Codex CLI, gpt-6.1-sol, reasoning high, `-s read-only`; every MCP server in
-//            ~/.codex/config.toml disabled per run, apps / web search / image generation off,
+//   sol      Codex CLI, gpt-6.1-sol, reasoning high, `-s read-only`; ~/.codex/config.toml (its MCP
+//            servers, providers) not loaded, apps / web search / image generation off,
 //            AGENTS.md not loaded. Uses the existing Codex login.
 //   astra    the same Codex setup with gpt-6-astra; tie-breaker on opus/sol disagreements only.
 //   kimi-k3, glm-5.3
@@ -132,17 +132,14 @@ function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpt
 const home = () => process.env.HOME ?? os.homedir();
 const codexHome = () => process.env.CODEX_HOME ?? path.join(home(), '.codex');
 
-const codexOverrides = () => {
-  const cfg = fs.readFileSync(path.join(codexHome(), 'config.toml'), 'utf8');
-  const servers = [...new Set([...cfg.matchAll(/^\[mcp_servers\.([A-Za-z0-9_-]+)\]/gm)].map((m) => m[1]))];
-  return [...servers.flatMap((s) => ['-c', `mcp_servers.${s}.enabled=false`]),
-    '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0',
-    // the user's codex hooks (a SessionStart hook can add context to the labeller's prompt) never run for a labeller
-    '-c', 'features.hooks=false'];
-};
+/** The user's config.toml is not loaded, so none of its MCP servers, providers or hooks reach a labeller (#129); the
+ * rest turns off what codex has on without one. features.hooks stays off for hooks kept outside config.toml. */
+const CODEX_OVERRIDES = ['--ignore-user-config',
+  '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0',
+  '-c', 'features.hooks=false'];
 
-/** codex's arguments and what the sandbox binds for it beyond the CLI: its config read-only and its login
- * (auth.json) writable in place, since codex rotates the refresh token in it. In the sandbox CODEX_HOME must lie
+/** codex's arguments and what the sandbox binds for it beyond the CLI: its login (auth.json) writable in place, since
+ * codex rotates the refresh token in it, and never config.toml, which can hold tokens (#129). In the sandbox CODEX_HOME must lie
  * under $HOME (codex writes its sessions there, in the sandbox's empty home) and the login must be auth.json or
  * OPENAI_API_KEY: a keyring is out of reach. */
 function codexRun(model: string, cwd: string, out: string, prompt: string) {
@@ -152,13 +149,13 @@ function codexRun(model: string, cwd: string, out: string, prompt: string) {
     if (!fs.realpathSync(h).startsWith(`${hr}/`)) throw new Error(`CODEX_HOME ${h} is outside $HOME: the labeller sandbox would leave it read-only`);
     if (!fs.existsSync(auth) && !process.env.OPENAI_API_KEY) throw new Error(`no ${auth} and no OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
   }
-  const args = ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...codexOverrides(),
+  const args = ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...CODEX_OVERRIDES,
     '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', out, prompt];
-  return { args, ro: [path.join(h, 'config.toml')], rw: [...(fs.existsSync(auth) ? [auth] : []), path.dirname(out)],
+  return { args, rw: [...(fs.existsSync(auth) ? [auth] : []), path.dirname(out)],
     env: { ...envWith('OPENAI_API_KEY'), CODEX_HOME: h } };
 }
 
-/** A Codex CLI labeller: reasoning high, read-only sandbox, MCP / apps / web off (codexOverrides). */
+/** A Codex CLI labeller: reasoning high, read-only sandbox, MCP / apps / web off (CODEX_OVERRIDES). */
 const codexLabeller = (model) => ({
   model, effort: 'high', deployment: model,
   async ask(cwd, prompt) {
@@ -166,7 +163,7 @@ const codexLabeller = (model) => ({
     try {
       let c: ReturnType<typeof codexRun>;
       try { c = codexRun(model, cwd, out, prompt); } catch (e) { return { ok: false, text: '', error: (e as Error).message, served_by: [model] }; }
-      const r = await run('codex', c.args, { cwd, env: c.env, ro: c.ro, rw: c.rw });
+      const r = await run('codex', c.args, { cwd, env: c.env, rw: c.rw });
       const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
     } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }

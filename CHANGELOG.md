@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **A Codex labeller can no longer read your `config.toml`** (#129). The labeller sandbox bound the whole file, which can
+  hold tokens for MCP servers and model providers, and SECURITY.md said it did not. Codex now runs with
+  `--ignore-user-config` and the sandbox binds only its `auth.json`. A model provider or a keyring login set in
+  `config.toml` no longer applies to a labelling run.
+
 ### Fixed
 - **Replay checks caller evidence before reporting FIXED** (#69). A Go method cannot stand in for a missing top-level
   function of the same name. An asserted right edge can establish a path-qualified caller. For call fixtures, a file's
