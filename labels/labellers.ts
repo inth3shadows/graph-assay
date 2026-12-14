@@ -140,17 +140,23 @@ for d in metadata.distributions():
         u = json.loads(d.read_text("direct_url.json") or "{}")
         if u.get("dir_info", {}).get("editable"): editable.append(url2pathname(urlsplit(u["url"]).path))
     except Exception: pass
-print(json.dumps({"exe": sys.executable, "dirs": [sys.prefix, sys.base_prefix, site.getusersitepackages()], "packages": sys.path + editable}))
+print(json.dumps({"exe": sys.executable, "path": sys.path, "dirs": [sys.prefix, sys.base_prefix, site.getusersitepackages()], "packages": sys.path + editable}))
 `;
 /** python3 as found on PATH (a venv's bin/python3 stays the venv's) and what it needs bound, asked of the interpreter
- * itself. A shim (pyenv, asdf, mise) runs as the interpreter it starts. */
+ * itself. A shim (pyenv, asdf, mise) runs as the interpreter it starts, if that finds the same packages. */
 export function pythonCli(): { argv: string[]; ro: string[] } {
   const f = onPath('python3');
-  const r = spawnSync(f, ['-c', PYTHON_ASKS], { cwd: '/', env: envWith(), encoding: 'utf8', timeout: 30_000 });
-  if (r.status !== 0) throw new Error(`python3 (${f}) does not run: ${(r.stderr || '').trim().slice(-200)}`);
-  const py = JSON.parse(r.stdout.trim().split('\n').pop()) as { exe: string; dirs: string[]; packages: string[] };
+  type Python = { exe: string; path: string[]; dirs: string[]; packages: string[] };
+  const ask = (exe: string): Python => {
+    const r = spawnSync(exe, ['-c', PYTHON_ASKS], { cwd: '/', env: envWith(), encoding: 'utf8', timeout: 30_000 });
+    if (r.status !== 0) throw new Error(`python3 (${exe}) does not run: ${(r.stderr || '').trim().slice(-200)}`);
+    return JSON.parse(r.stdout.trim().split('\n').pop());
+  };
+  const py = ask(f);
   const there = (d: string) => path.isAbsolute(d) && fs.existsSync(d);
-  const self = there(py.exe) && fs.realpathSync(py.exe) !== fs.realpathSync(f) ? py.exe : f;
+  // a wrapper that sets PYTHONPATH or the like is kept: without it the interpreter would miss the same packages
+  const alike = () => { try { return ask(py.exe).path.join('\n') === py.path.join('\n'); } catch { return false; } };
+  const self = there(py.exe) && fs.realpathSync(py.exe) !== fs.realpathSync(f) && alike() ? py.exe : f;
   // self too: a link on PATH (not a venv) is remade in the sandbox, so argv[0] resolves there as here. A package
   // directory that may not be bound ($HOME itself on sys.path) is left out: binding it would undo the sandbox
   return { argv: [self], ro: [...new Set([...py.dirs.filter(there), self, fs.realpathSync(self), ...py.packages.filter((d) => there(d) && bindable(d))])] };
@@ -172,10 +178,12 @@ function emptyHomeHint(cmd: string): string {
   if (cmd === 'python3') return '';
   try { cli(cmd); return ''; } catch { return `\n${cmd} is started with an empty HOME, and the one on PATH is a wrapper or a version manager's shim, which may need yours: put the CLI and its interpreter first on PATH`; }
 }
+/** The end of what a failed CLI said, whole before any hint. */
+const said = (r: { err: string; out: string; hint?: string }) => (r.err || r.out).trim().slice(-300) + (r.hint ?? '');
 /** Run CLI `cmd` with `args` as a labeller process: on the host by name, as before; in the sandbox through cli()
  * (or pythonCli()), with cwd, `ro` and `rw` bound. Any failure to start is returned, never thrown. */
 function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
-  if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o }).then((r) => r.code ? { ...r, err: r.err + emptyHomeHint(cmd) } : r);
+  if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o }).then((r) => r.code ? { ...r, hint: emptyHomeHint(cmd) } : r);
   try {
     const c = cmd === 'python3' ? pythonCli() : cli(cmd);
     return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw), { cwd, ...o });
@@ -203,8 +211,8 @@ export const codexSystem = { dir: '/etc/codex' };
 type Login = { dir: string; copy: string; auth: string; was: Buffer; users: number; timer: ReturnType<typeof setInterval>; warned: boolean; unsaved: boolean };
 const logins = new Map<string, Login>();
 const SYNC_MS = 500;
-/** Put `data` in place of `file`, which held `was`, as codex does: a new file renamed over it. Compared again just before:
- * codex holds no lock while it rotates a login, so a newer one may have come. Says whether `file` now holds `data`. */
+/** Put `data` in place of `file`, which held `was`, as codex does: a new file renamed over it. Compared again just before,
+ * since a newer one may have come: codex locks auth.json.lock while it saves (flock), which node cannot. Says whether `file` now holds `data`. */
 function replace(file: string, data: Buffer, was: Buffer): boolean {
   const next = `${file}.${process.pid}`;
   try {
@@ -213,27 +221,42 @@ function replace(file: string, data: Buffer, was: Buffer): boolean {
     return fs.readFileSync(file).equals(data);
   } finally { fs.rmSync(next, { force: true }); }
 }
+/** Whether `data` can stand for a login that read as `was`: not one that is only half written. */
+function whole(data: Buffer, was: Buffer): boolean {
+  const json = (b: Buffer) => { try { JSON.parse(b.toString()); return true; } catch { return false; } };
+  return data.length > 0 && (json(data) || !json(was));
+}
 /** Copy a rotated login to the side that lacks it. The real file wins when both changed: the user's own codex rotated it, or
- * they logged in again. */
+ * they logged in again. `unsaved`: the copy may hold the only valid login. */
 function syncLogin(l: Login) {
   try {
-    const real = fs.readFileSync(l.auth), mine = fs.readFileSync(l.copy);
+    const mine = fs.readFileSync(l.copy); l.unsaved = !mine.equals(l.was);
+    const real = fs.readFileSync(l.auth);
+    if (!whole(mine, l.was) || !whole(real, l.was)) return; // the next look sees the rest
     if (!real.equals(l.was)) { if (real.equals(mine) || replace(l.copy, real, mine)) l.was = real; }
-    else if (!mine.equals(l.was)) { l.unsaved = true; if (replace(l.auth, mine, real)) l.was = mine; }
+    else if (l.unsaved && replace(l.auth, mine, real)) l.was = mine;
     l.unsaved = false;
   } catch (e) {
-    if (!fs.existsSync(l.auth)) l.unsaved = false; // logged out meanwhile: not undone
+    // logged out meanwhile: not undone. With its directory gone too (a home that was unmounted), it is out of reach instead
+    if (!fs.existsSync(l.copy)) l.unsaved = false;
+    if ((e as { code?: string }).code === 'ENOENT' && fs.existsSync(path.dirname(l.auth))) l.unsaved = false;
     if (!l.warned) console.error(`${l.auth} could not be kept in step with the labellers' copy (${(e as Error).message})`);
     l.warned = true;
   }
 }
+/** Where the copy of the login goes: the temporary directory if the sandbox hides it (every labeller's), else /tmp. */
+function hiddenTmp(): string {
+  try { const t = fs.realpathSync(os.tmpdir()); if (t.startsWith('/tmp/')) return t; } catch { /* /tmp then */ }
+  return '/tmp';
+}
 const readOr = (f: string) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 function borrowLogin(auth: string): Login {
   let l = logins.get(auth);
+  if (l && !fs.existsSync(l.copy)) { clearInterval(l.timer); l = undefined; } // one that could not be put back, moved since
   if (l) syncLogin(l);
   else {
     const was = fs.readFileSync(auth);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-login-')), copy = path.join(dir, 'auth.json');
+    const dir = fs.mkdtempSync(path.join(hiddenTmp(), 'cgqa-label-login-')), copy = path.join(dir, 'auth.json');
     fs.writeFileSync(copy, was, { mode: 0o600 });
     const made: Login = { dir, copy, auth, was, users: 0, warned: false, unsaved: false, timer: setInterval(() => syncLogin(made), SYNC_MS) };
     made.timer.unref(); logins.set(auth, made); l = made;
@@ -241,11 +264,11 @@ function borrowLogin(auth: string): Login {
   l.users++;
   return l;
 }
+/** Delete the copy, unless it is the only valid login: that would log the user out. It then stays, for the next labeller too. */
 function dropLogin(l: Login) {
-  clearInterval(l.timer); logins.delete(l.auth); syncLogin(l);
-  // the only valid login: deleting it would log the user out
-  if (l.unsaved) console.error(`codex rotated your login and ${l.auth} could not be updated: move ${l.copy} there, or log in again`);
-  else fs.rmSync(l.dir, { recursive: true, force: true });
+  syncLogin(l);
+  if (l.unsaved) { console.error(`codex rotated your login and ${l.auth} could not be updated: move ${l.copy} there, or log in again`); return; }
+  clearInterval(l.timer); logins.delete(l.auth); fs.rmSync(l.dir, { recursive: true, force: true });
 }
 function returnLogin(l: Login) { if (--l.users > 0) syncLogin(l); else dropLogin(l); }
 
@@ -256,9 +279,10 @@ function returnLogin(l: Login) { if (--l.users > 0) syncLogin(l); else dropLogin
  * login is an API key (CODEX_API_KEY, else OPENAI_API_KEY): a keyring is out of reach. Codex itself reads CODEX_API_KEY
  * only, and prefers it to auth.json, so the key is passed under that name and only without an auth.json. */
 function codexRun(model: string, cwd: string, dir: string, out: string, prompt: string) {
-  // codex loads these for every run and no option turns them off (requirements.toml can hold instructions and hooks too)
-  const system = ['config.toml', 'managed_config.toml', 'requirements.toml', 'skills'].map((f) => path.join(codexSystem.dir, f)).find((f) => fs.existsSync(f));
-  if (system) throw new Error(`${system} exists, and codex would give a labeller its settings, instructions, hooks or skills: label on a machine or in a container without it`);
+  // codex loads what is there for every run (config.toml, managed_config.toml, requirements.toml, rules, skills), and no
+  // option turns it off. Anything is refused: a later codex may read more
+  const system = fs.existsSync(codexSystem.dir) ? fs.readdirSync(codexSystem.dir)[0] : undefined;
+  if (system) throw new Error(`${path.join(codexSystem.dir, system)} exists, and codex can give a labeller the settings, instructions, hooks, rules or skills in ${codexSystem.dir}: label on a machine or in a container without them`);
   const h = codexHome(); const boxed = isolation.mode === 'bwrap';
   // a typo must not trade a login for the API key
   if (process.env.CODEX_HOME && !fs.existsSync(h)) throw new Error(`CODEX_HOME ${h} does not exist`);
@@ -276,7 +300,7 @@ function codexRun(model: string, cwd: string, dir: string, out: string, prompt: 
 }
 
 /** Whether codex would rotate this login now: 0.177.3 does when the access token has under five minutes left, and on
- * nothing else in the file. */
+ * nothing else in the file. It also does when the server refuses the token, which nothing here shows. */
 function rotationDue(login: string): boolean {
   try { return JSON.parse(Buffer.from(JSON.parse(login).tokens.access_token.split('.')[1], 'base64url').toString()).exp * 1000 < Date.now() + 600_000; } catch { return false; }
 }
@@ -307,7 +331,7 @@ const codexLabeller = (model) => ({
       codexDirs.set(dir, c.file);
       const r = await run('codex', c.args, { cwd, env: c.env, rw: [dir, ...(c.login ? [c.login.dir] : [])] });
       const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
-      return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
+      return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : said(r), served_by: [model] };
     } finally { codexDirs.delete(dir); if (c?.login) returnLogin(c.login); fs.rmSync(dir, { recursive: true, force: true }); }
   },
   // no structured tool list: `codex exec --json` names no tools, and a local endpoint changes what codex sends
@@ -334,14 +358,14 @@ export const LABELLERS = {
     model: 'claude-opus-5-5', effort: 'high', deployment: 'claude-opus-5-5',
     async ask(cwd, prompt) {
       const r = await claude(cwd, ['--output-format', 'text', prompt]);
-      return { ok: r.code === 0, text: r.out.trim(), error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: ['claude-opus-5-5'] };
+      return { ok: r.code === 0, text: r.out.trim(), error: r.code === 0 ? null : said(r), served_by: ['claude-opus-5-5'] };
     },
     /** The tools and MCP servers Claude Code loaded, from the first event of its stream-json output (`system`
      * `init`), with the labeller's own arguments; stopped there, before the model answers. */
     async tools(cwd) {
       const r = await claude(cwd, ['--output-format', 'stream-json', '--verbose', 'Reply with ok.'], { until: (o) => o.includes('\n'), timeoutMs: 120_000 });
       let j: any;
-      try { j = JSON.parse(r.out.split('\n')[0]); } catch { return { tools: null, error: `no stream-json init event: ${(r.err || r.out).trim().slice(-200)}` }; }
+      try { j = JSON.parse(r.out.split('\n')[0]); } catch { return { tools: null, error: `no stream-json init event: ${said(r)}` }; }
       if (j.type !== 'system' || j.subtype !== 'init' || !Array.isArray(j.tools)) return { tools: null, error: `first event is ${j.type}/${j.subtype}, not system/init` };
       return { tools: [...j.tools, ...(j.mcp_servers ?? []).map((m) => `mcp__${m.name ?? m}`)] };
     },
@@ -368,7 +392,7 @@ for (const m of ['kimi-k3', 'glm-5.3']) {
       fs.writeFileSync(pf, prompt);
       try {
         const r = await harness(cwd, [m, cwd, pf, DEPLOYMENT[m]], [path.dirname(pf)]);
-        if (r.code !== 0) return { ok: false, text: '', error: (r.err || r.out).trim().slice(-300), served_by: [] };
+        if (r.code !== 0) return { ok: false, text: '', error: said(r), served_by: [] };
         const j = JSON.parse(r.out.trim().split('\n').pop());
         return { ok: true, text: j.text.trim(), error: null, served_by: j.served_by, forced: j.forced, tokens: j.tokens, cost: j.cost };
       } finally { fs.rmSync(path.dirname(pf), { recursive: true, force: true }); }

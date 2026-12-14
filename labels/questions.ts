@@ -63,7 +63,8 @@ export function repoCopy(src) {
     const tmp = fs.mkdtempSync(`${dst}.tmp-`); // its own, so neither a stopped run's leftover nor a parallel run is in the way
     try {
       // the real path: a source that is itself a link would be copied as that link, and the links dropped in the source
-      fs.cpSync(fs.realpathSync(src), tmp, { recursive: true, verbatimSymlinks: true, filter: (p) => !HIDE.has(path.basename(p)) });
+      const root = fs.realpathSync(src);
+      fs.cpSync(root, tmp, { recursive: true, verbatimSymlinks: true, filter: (p) => p === root || !HIDE.has(path.basename(p)) });
       const dropped = dropOutwardLinks(fs.realpathSync(tmp));
       if (dropped.length) console.error(`${path.basename(src)}: ${dropped.length} links lead out of the repository and are left out of the labellers' copy: ${dropped.slice(0, 20).join(', ').replace(/[\x00-\x1f\x7f-\x9f]/g, '?')}${dropped.length > 20 ? ', ...' : ''}`); // a file name can hold terminal codes
       fs.renameSync(tmp, dst);

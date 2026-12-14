@@ -63,10 +63,12 @@ for (const name of labellers) {
   const worker = async () => {
     while (next < todo.length) {
       const item = todo[next++];
-      const repo = repoCopy(repoOf(item));
+      const src = repoOf(item); const repo = repoCopy(src);
       const { prompt, letters } = question(item, repo);
       const t0 = Date.now();
-      const r = await LABELLERS[name].ask(repo, prompt).catch((e) => ({ ok: false, text: '', error: (e as Error).message, served_by: [] }));
+      // a file that only a link out of the repository reaches, or that is hidden, is not in the copy: no fair question
+      const gone = [item.site, ...item.candidates].find((c) => fs.existsSync(path.join(src, c.file)) && !fs.existsSync(path.join(repo, c.file)));
+      const r = gone ? { ok: false, text: '', error: `${gone.file} is not in the labellers' copy of the repository`, served_by: [] } : await LABELLERS[name].ask(repo, prompt).catch((e) => ({ ok: false, text: '', error: (e as Error).message, served_by: [] }));
       const a = r.ok ? parseAnswer(r.text, letters) : null;
       const row = labelRow(item, name, r, a, Date.now() - t0);
       fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
