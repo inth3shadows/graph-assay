@@ -9,7 +9,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
-import { unstub } from './questions.ts';
+import { repoOf, unstub } from './questions.ts';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
@@ -23,7 +23,7 @@ const items = readJsonl(sampleFile).map((item) => {
   const answers = new Set([...item.candidates.map((c) => `${c.file}:${c.line}`), item.meta.scip, ...Object.keys(item.meta.sources ?? {})].filter(Boolean));
   const stubs: Record<string, any> = {};
   for (const a of answers) { const u = unstub(item, a); if (u !== a) stubs[a] = u; }
-  const repo = path.relative(config.work, item.repo);
+  const repo = path.relative(config.work, repoOf(item)); // an absolute path, or one already relative to the work dir
   if (repo.startsWith('..')) throw new Error(`${item.id}: repo ${item.repo} is outside the oracle work dir ${config.work}`);
   return { ...item, repo, stubs };
 });

@@ -26,7 +26,7 @@ many unjudged edges that run has and how their call names show in the source. No
 - **Repositories:** the ones the subject's headline precision averages. A repository of a diagnostic language, a failed
   run, or one with no judged edge is left out here too, and named.
 - **Strata:** subject × repository, because the headline is the unweighted mean over repositories. The oracle's reason and
-  the way the name shows at the site (§4) are recorded for each edge and not used as strata: 100 labels cannot fill
+  the way the name shows at the site (§4) are recorded and not used as strata: 100 labels cannot fill
   that many.
 
 ## 3. The draw
@@ -39,8 +39,10 @@ many unjudged edges that run has and how their call names show in the source. No
 - Within a stratum the draw is a simple random sample: edges are ordered by a sha256 over the seed and the question, and the
   first ones are taken. The order does not depend on the subject, so subjects that need the same question tend to draw
   it together, and it is labelled once.
-- `frame.json` records every stratum's size and sample size, the seed and the sha256 of every input. The sampler refuses a run
-  whose per-site results do not give the counts in its `tables.json`.
+- `frame.json` records every stratum's size and sample size, the repositories left out and why, the seed, and a sha256 of
+  everything the draw read: the tables, each `out.json`, each snapshot or codegraph database, and per repository the source
+  files that decided a name, a form or a target. The sampler refuses a run whose per-site results do not give the counts in
+  its `tables.json`, and writes nothing in the run.
 
 Seed and sizes are fixed here. A sample is not redrawn or enlarged after a label exists. If the script has to change after
 a draw on a run that counts, the old sample is kept and the reason is published.
@@ -58,20 +60,29 @@ the first draw on a run that counts:
 | `form` | When | What the question says |
 |---|---|---|
 | `named` | the name is on the line | nothing more |
-| `constructor` | the edge links a constructor, and the line names its class | asks about the class by name |
-| `unnamed` | the target has no name in the source | "a function without a name" instead of a name |
+| `constructor` | the edge links a constructor, and the line does not name its class (`cls(x)`, an alias, JavaScript's `super(x)`) | asks which constructor the line runs; where the class made has none of its own, the one it inherits |
+| `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name |
 | `implicit` | an operator method (`__getitem__`) whose name is not on the line | the call can be made by an operator or a statement such as `with` |
 | `off-line` | any other name that is not on the line | the call can be on a later line of the same statement, or go through another name for it |
 
+An edge to a constructor whose class the line names is asked about by the class's name, and is `named`. That holds for
+`Helper` in `super().__init__(Helper())` too.
+
 - **Candidates:** every definition any subject links for that name at that site, and definitions with the same name, at most 21,
-  shuffled and unattributed. Y (a local binding) covers only a local that is not listed.
+  shuffled and unattributed. Y (a local binding) covers only a local that is not listed. The linked definitions of sampled
+  edges come first. Should one question have more than 21 of those, it is asked in parts, each with its own candidates.
+- **One callee, one candidate** (SPEC §4). Edges and candidates are both listed as: a constructor, its class (the question
+  says so); a Python overload stub or a TypeScript overload signature, its implementation; a definition in `X.d.ts`, the
+  one with the same path in `X.js` beside it.
 - **Protocol:** SPEC §9's. Two labellers from different families, a third where they disagree, truth is an answer two of them
   give, `cannot tell` never counts. The question is new, so this needs a new pinned protocol with its own qualification:
   known-answer items that include calls that do not exist, and sites whose only candidate is wrong (most questions
   list one candidate).
 
-**An edge is right** when the agreed answer is the definition it links, after SPEC §4: a constructor and its class are
-one callee, and so are an overload's stubs and implementation. Every other agreed answer makes it wrong.
+**An edge is right** when the agreed answer is the definition it links, after the mapping above. Every other agreed answer
+makes it wrong, with one exception. An answer is a line, so where a subject starts several definitions on one line
+(`a = () => 1, b = () => 2`) the answer does not say which. Such an edge carries `sharedLine`: if the agreed answer is its
+line, it counts as **unresolved**.
 
 ## 5. The estimate
 
@@ -80,25 +91,32 @@ sampled and resolved, k of those right.
 
 - Repository estimate: (M + N·k/n) ÷ (J + N). With N = 0 it is M ÷ J.
 - **Estimate:** the mean over the R repositories. Per language: the same over the language's repositories.
-- **95% interval,** for sampling error only. Let H be the number of repositories with N > 0 and a = 2/H. In each,
-  q = (k + a) ÷ (n + 2a). The interval is centre ± 1.96·√variance, where the centre is the mean of
-  (M + k + (N − n)·q) ÷ (J + N) and the variance is the sum of (N ÷ (J + N))²·(1 − n/N)·q(1 − q) ÷ (n + 2a), divided by R².
-  A stratum sampled whole adds no variance. The interval is cut at the subject's worst and best bounds.
+- **95% interval,** for sampling error only. For repository r let w = N ÷ (J + N), u = w·√(1 − n/N) (0 when N = 0), and
+  a = 2u ÷ (the sum of u over the estimate's repositories), or 0 when that sum is 0. Then q = (k + a) ÷ (n + 2a). The interval is
+  centre ± 1.96·√variance, where the centre is the mean of (M + k + (N − n)·q) ÷ (J + N) and the variance is the sum of
+  w²·(1 − n/N)·q(1 − q) ÷ (n + 2a), divided by R². It is cut at what the edges without a label allow: the means of
+  (M + k) ÷ (J + N) and of (M + k + N − n) ÷ (J + N).
 
-This is SPEC §9's stratified Agresti-Coull interval with one change: its 4 pseudo-observations are shared over the strata
-instead of added to each. Added to each, they pull every small stratum toward one half, the pulls add up, and the
-interval misses the truth when nearly all unjudged edges are right. Simulated with the sample sizes the script draws on
-the dev repositories, and on six made-up ones, over 11 patterns of true rates (20,000 draws each). The simulation is not in
-the repository yet; it comes with the estimator's code, as its test.
+A per-language estimate does all of this, the shares a included, over that language's repositories only.
 
-| Interval | Lowest coverage | Cases under 90% |
+This is SPEC §9's stratified Agresti-Coull interval with one change. Its 4 pseudo-observations are shared over the strata, by
+how much each adds to the uncertainty, instead of added to each. Added to each, they pull every small stratum toward one
+half, the pulls add up, and the interval misses the truth when nearly all unjudged edges are right. Shared equally, they are
+spent on strata that hardly matter when one repository has most of the unjudged edges. Simulated with the script's own sample
+sizes, 20,000 draws a case, over 292 cases: 44 on the dev repositories and six made-up ones, 48 with one repository that
+dominates, and 200 with random sizes and rates. The simulation is not in the repository yet; it comes with the estimator's
+code, as its test.
+
+| Pseudo-observations | Lowest coverage | Cases under 90% |
 |---|---|---|
-| 4 in each stratum | 0.0% | 19 of 44 |
-| 4 shared over the strata | 93.6% | 0 of 44 |
+| 4 in each stratum (SPEC §9) | 0.0% | 90 of 292 |
+| 4 shared equally | 76.5% | 6 of 292 |
+| 4 shared by uncertainty (this method) | 92.0% | 0 of 292 |
 
-**Edges without an agreed answer** are left out of n and counted. The estimate is also shown with all of them wrong and with
-all of them right. If they are more than 20% of a subject's sampled edges, only that range is shown, with no estimate. A
-stratum with N > 0 and no resolved edge has no rate, so then too only the range is shown.
+**Edges without an agreed answer** are left out of n and counted. Each estimate is also shown with all of them wrong and with
+all of them right. If they are more than 20% of the sampled edges behind an estimate, the subject's or one language's, only
+that range is shown, with no estimate. A stratum with N > 0 and no resolved edge has no rate, so then too only the range is
+shown.
 
 **Edges without a line** are outside the estimate. Their count is shown, with the estimate's range if all were wrong or right.
 
@@ -107,10 +125,10 @@ stratum with N > 0 and no resolved edge has no rate, so then too only the range 
 Beside the headline and its bounds, never in their place, marked "secondary" and, for v4, "post hoc":
 
 1. The estimate with its interval, per subject and per language.
-2. The same with every `off-line` edge counted wrong, for a reader who holds that an edge must name the line its call is on.
-   An aliased call counts as wrong there too, so it is a low reading.
-3. Counts of right, wrong and unresolved edges by oracle reason and by form. No rate for a group is claimed.
-4. Labeller agreement, and how often the third one decided.
+2. Counts of right, wrong and unresolved edges by oracle reason and by form. No rate for a group is claimed. Forms are not
+   compared between subjects: one that records the name it read at the site has `named` where another has `off-line` for the
+   same aliased call.
+3. Labeller agreement, and how often the third one decided.
 
 No rank is made from it, and no interval for the difference between two subjects.
 
@@ -120,6 +138,8 @@ All of it is published whatever it shows, whether or not it is near the headline
 
 - The interval holds neither the oracle's error on judged edges nor the labellers' on unjudged ones.
 - It covers these repositories, not others: no repository resampling.
+- An edge on the first line of a statement whose call is on a later line counts as right. The oracle leaves such edges unjudged
+  rather than wrong, and so this estimate says nothing about how exact a subject's lines are.
 - A line that calls the same name twice gets one question. An edge to the call the labellers did not pick reads as wrong.
 
 ## 8. Order of work
