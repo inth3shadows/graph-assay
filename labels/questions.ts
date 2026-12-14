@@ -36,10 +36,19 @@ function dropOutwardLinks(root: string): string[] {
   };
   visit(root);
   // deleted last: a link through another outward link must still be seen to lead out
-  for (const p of out) fs.rmSync(p);
+  for (const p of out) {
+    // the copy keeps the source's modes, and a link in a read-only directory cannot be removed
+    const dir = path.dirname(p); const { mode } = fs.statSync(dir);
+    fs.chmodSync(dir, mode | 0o700); fs.rmSync(p); fs.chmodSync(dir, mode);
+  }
   return out.map((p) => path.relative(root, p)).sort();
 }
 
+/** Remove a copy, read-only directories included. */
+function removeTree(dir: string) {
+  const open = (d: string) => { fs.chmodSync(d, 0o700); for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(path.join(d, e.name)); };
+  open(dir); fs.rmSync(dir, { recursive: true, force: true });
+}
 /** A labeller's copy of the item's repo: cached per source dir and per HIDE set, with HIDE removed. Links are
  * copied as written (verbatimSymlinks), so a relative link inside the repository leads within the copy, as it does
  * on the host and in the labeller sandbox alike (#9). One that leads out of the copy (an absolute one always does) is left
@@ -51,11 +60,17 @@ export function repoCopy(src) {
   const dst = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${name}`);
   if (!fs.existsSync(dst)) {
     fs.mkdirSync(path.dirname(dst), { recursive: true });
-    // the real path: a source that is itself a link would be copied as that link, and the links dropped in the source
-    fs.cpSync(fs.realpathSync(src), `${dst}.tmp`, { recursive: true, verbatimSymlinks: true, filter: (p) => !HIDE.has(path.basename(p)) });
-    const dropped = dropOutwardLinks(fs.realpathSync(`${dst}.tmp`));
-    if (dropped.length) console.error(`${path.basename(src)}: ${dropped.length} links lead out of the repository and are left out of the labellers' copy: ${dropped.join(', ')}`);
-    fs.renameSync(`${dst}.tmp`, dst);
+    const tmp = fs.mkdtempSync(`${dst}.tmp-`); // its own, so neither a stopped run's leftover nor a parallel run is in the way
+    try {
+      // the real path: a source that is itself a link would be copied as that link, and the links dropped in the source
+      fs.cpSync(fs.realpathSync(src), tmp, { recursive: true, verbatimSymlinks: true, filter: (p) => !HIDE.has(path.basename(p)) });
+      const dropped = dropOutwardLinks(fs.realpathSync(tmp));
+      if (dropped.length) console.error(`${path.basename(src)}: ${dropped.length} links lead out of the repository and are left out of the labellers' copy: ${dropped.slice(0, 20).join(', ').replace(/[\x00-\x1f\x7f-\x9f]/g, '?')}${dropped.length > 20 ? ', ...' : ''}`); // a file name can hold terminal codes
+      fs.renameSync(tmp, dst);
+    } catch (e) {
+      removeTree(tmp);
+      if (!fs.existsSync(dst)) throw e; // a parallel run made it first
+    }
   }
   return dst;
 }

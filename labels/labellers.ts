@@ -20,7 +20,7 @@
 // oracle/sandboxed.ts's sandbox with the network kept: the host read-only, $HOME, /tmp and /run empty, and only its
 // repository copy, its CLI and its own credentials bound back there; the rest of the host stays readable (#9, SECURITY.md).
 import { fileURLToPath } from 'node:url';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -34,23 +34,28 @@ const BASE_ENV = /^(PATH|LANG|LC_[A-Z]+|TZ|TMPDIR|HOME|USER|TERM)$/;
 const envWith = (...keys) => Object.fromEntries(Object.entries(process.env).filter(([k]) => BASE_ENV.test(k) || keys.includes(k)));
 
 type ShOpts = { cwd?: string; env?: typeof process.env; input?: string; timeoutMs?: number; until?: (out: string) => boolean };
+/** Labeller processes still running. Each leads a process group: an npm-installed CLI is a wrapper that starts the real one,
+ * which must end with it, or it would go on without the directories it works in. */
+const live = new Set<ChildProcess>();
+const stop = (p: ChildProcess) => { try { process.kill(-p.pid!, 'SIGKILL'); } catch { p.kill('SIGKILL'); } };
 function sh(cmd, args, { cwd, env, input = '', timeoutMs = 900_000, until }: ShOpts = {}) {
   return new Promise<any>((resolve) => {
-    const p = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    if (p.pid) live.add(p);
     let out = ''; let err = '';
 
     // A missing binary or a broken stdin is this labeller's failure, not the whole run's.
-    p.on('error', (e) => { clearTimeout(t); resolve({ code: null, signal: null, out, err: `${err}${e.message}` }); });
+    p.on('error', (e) => { live.delete(p); clearTimeout(t); resolve({ code: null, signal: null, out, err: `${err}${e.message}` }); });
     p.stdin.on('error', () => {});
-    const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
+    const t = setTimeout(() => stop(p), timeoutMs);
     p.stdout.on('data', (d) => {
       out += d;
       // until: once the output holds what was wanted (a structured tool list), stop before a model answers, and
       // answer at once (a child it left may hold the pipe open)
-      if (until?.(out)) { p.kill('SIGKILL'); clearTimeout(t); resolve({ code: null, signal: 'SIGKILL', out, err }); }
+      if (until?.(out)) { stop(p); clearTimeout(t); resolve({ code: null, signal: 'SIGKILL', out, err }); }
     });
     p.stderr.on('data', (d) => { err += d; });
-    p.on('close', (code, signal) => { clearTimeout(t); resolve({ code, signal, out, err }); });
+    p.on('close', (code, signal) => { live.delete(p); clearTimeout(t); resolve({ code, signal, out, err }); });
     p.stdin.end(input);
   });
 }
@@ -161,10 +166,16 @@ export function boxedArgs(argv: string[], cwd: string, ro: string[], rw: string[
   if (dropped.length) throw new Error(`not bound into the labeller sandbox: ${dropped.join('; ')}`);
   return a;
 }
+/** What to add to a failed start on the host: Codex and Claude Code get an empty HOME there too, where a version manager's
+ * shim finds no installed version. Wrappers are not refused, as in the sandbox: one that needs no HOME works. */
+function emptyHomeHint(cmd: string): string {
+  if (cmd === 'python3') return '';
+  try { cli(cmd); return ''; } catch { return `\n${cmd} is started with an empty HOME, and the one on PATH is a wrapper or a version manager's shim, which may need yours: put the CLI and its interpreter first on PATH`; }
+}
 /** Run CLI `cmd` with `args` as a labeller process: on the host by name, as before; in the sandbox through cli()
  * (or pythonCli()), with cwd, `ro` and `rw` bound. Any failure to start is returned, never thrown. */
 function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
-  if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o });
+  if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o }).then((r) => r.code ? { ...r, err: r.err + emptyHomeHint(cmd) } : r);
   try {
     const c = cmd === 'python3' ? pythonCli() : cli(cmd);
     return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw), { cwd, ...o });
@@ -176,73 +187,128 @@ const codexHome = () => process.env.CODEX_HOME || path.join(home(), '.codex');
 
 /** The user's config.toml is not loaded, so none of its MCP servers, providers or hooks reach a labeller (#129); the
  * rest turns off what codex has on without one. Plugins: codex fetches those installed on the account, with their MCP
- * servers and skills. features.hooks stays off for hooks kept outside config.toml. */
+ * servers and skills. features.hooks stays off for hooks kept outside config.toml. project_root_markers: with a `.git` in
+ * a directory above the repository copy ($HOME kept in git, say), codex would load that directory's skills. */
 const CODEX_OVERRIDES = ['--ignore-user-config', '-c', 'features.plugins=false', '-c', 'analytics.enabled=false',
   '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0',
-  '-c', 'features.hooks=false'];
+  '-c', 'features.hooks=false', '-c', 'project_root_markers=[]'];
 
 /** Where codex keeps the machine's own configuration; tests point it elsewhere. */
 export const codexSystem = { dir: '/etc/codex' };
 
-/** codex's arguments and environment, and `done`, which clears up after it. `dir`, a temporary directory, holds its answer,
- * an empty HOME and a CODEX_HOME with nothing in it but the login, on the host as in the sandbox: so no AGENTS.md, skill
- * or config.toml (which can hold tokens) of the user's reaches a labeller (#129). codex rotates the refresh token in
- * auth.json, which spends the old one, by renaming a new file over it. On the host it does so through a link to the real
- * file. In the sandbox a file bound on its own cannot be renamed over, so codex gets a copy, and `done` puts a rotated one
- * back. Without an auth.json the login is an API key (CODEX_API_KEY, else OPENAI_API_KEY): a keyring is out of reach.
- * Codex itself reads CODEX_API_KEY only, and prefers it to auth.json, so the key is passed under that name and only
- * without an auth.json. */
+/** The login the sandboxed codex processes share: a directory holding only a copy of the real auth.json. codex rotates the
+ * refresh token in auth.json, which spends the old one, by renaming a new file over it, and a file bound on its own cannot
+ * be renamed over. One copy for all of them, kept in step with the real file while any runs, so that neither another
+ * labeller nor the user's own codex is left with a spent token (#129). */
+type Login = { dir: string; copy: string; auth: string; was: Buffer; users: number; timer: ReturnType<typeof setInterval>; warned: boolean; unsaved: boolean };
+const logins = new Map<string, Login>();
+const SYNC_MS = 500;
+/** Put `data` in place of `file`, which held `was`, as codex does: a new file renamed over it. Compared again just before:
+ * codex holds no lock while it rotates a login, so a newer one may have come. Says whether `file` now holds `data`. */
+function replace(file: string, data: Buffer, was: Buffer): boolean {
+  const next = `${file}.${process.pid}`;
+  try {
+    fs.writeFileSync(next, data, { mode: 0o600 });
+    if (fs.readFileSync(file).equals(was)) fs.renameSync(next, file);
+    return fs.readFileSync(file).equals(data);
+  } finally { fs.rmSync(next, { force: true }); }
+}
+/** Copy a rotated login to the side that lacks it. The real file wins when both changed: the user's own codex rotated it, or
+ * they logged in again. */
+function syncLogin(l: Login) {
+  try {
+    const real = fs.readFileSync(l.auth), mine = fs.readFileSync(l.copy);
+    if (!real.equals(l.was)) { if (real.equals(mine) || replace(l.copy, real, mine)) l.was = real; }
+    else if (!mine.equals(l.was)) { l.unsaved = true; if (replace(l.auth, mine, real)) l.was = mine; }
+    l.unsaved = false;
+  } catch (e) {
+    if (!fs.existsSync(l.auth)) l.unsaved = false; // logged out meanwhile: not undone
+    if (!l.warned) console.error(`${l.auth} could not be kept in step with the labellers' copy (${(e as Error).message})`);
+    l.warned = true;
+  }
+}
+const readOr = (f: string) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+function borrowLogin(auth: string): Login {
+  let l = logins.get(auth);
+  if (l) syncLogin(l);
+  else {
+    const was = fs.readFileSync(auth);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-login-')), copy = path.join(dir, 'auth.json');
+    fs.writeFileSync(copy, was, { mode: 0o600 });
+    const made: Login = { dir, copy, auth, was, users: 0, warned: false, unsaved: false, timer: setInterval(() => syncLogin(made), SYNC_MS) };
+    made.timer.unref(); logins.set(auth, made); l = made;
+  }
+  l.users++;
+  return l;
+}
+function dropLogin(l: Login) {
+  clearInterval(l.timer); logins.delete(l.auth); syncLogin(l);
+  // the only valid login: deleting it would log the user out
+  if (l.unsaved) console.error(`codex rotated your login and ${l.auth} could not be updated: move ${l.copy} there, or log in again`);
+  else fs.rmSync(l.dir, { recursive: true, force: true });
+}
+function returnLogin(l: Login) { if (--l.users > 0) syncLogin(l); else dropLogin(l); }
+
+/** codex's arguments and environment, and the login it borrows. `dir`, a temporary directory, holds its answer, an empty
+ * HOME and a CODEX_HOME with nothing in it but a link to the login, on the host as in the sandbox: so no AGENTS.md, skill
+ * or config.toml (which can hold tokens) of the user's reaches a labeller (#129). The link leads to the real auth.json on
+ * the host and to the shared copy in the sandbox; codex follows it when it rotates the login. Without an auth.json the
+ * login is an API key (CODEX_API_KEY, else OPENAI_API_KEY): a keyring is out of reach. Codex itself reads CODEX_API_KEY
+ * only, and prefers it to auth.json, so the key is passed under that name and only without an auth.json. */
 function codexRun(model: string, cwd: string, dir: string, out: string, prompt: string) {
-  // codex loads these for every run and no option turns them off (requirements.toml only restricts what is allowed)
-  const system = ['config.toml', 'managed_config.toml', 'skills'].map((f) => path.join(codexSystem.dir, f)).find((f) => fs.existsSync(f));
-  if (system) throw new Error(`${system} exists, and codex would give a labeller its settings, MCP servers or skills: label on a machine or in a container without it`);
+  // codex loads these for every run and no option turns them off (requirements.toml can hold instructions and hooks too)
+  const system = ['config.toml', 'managed_config.toml', 'requirements.toml', 'skills'].map((f) => path.join(codexSystem.dir, f)).find((f) => fs.existsSync(f));
+  if (system) throw new Error(`${system} exists, and codex would give a labeller its settings, instructions, hooks or skills: label on a machine or in a container without it`);
   const h = codexHome(); const boxed = isolation.mode === 'bwrap';
   // a typo must not trade a login for the API key
   if (process.env.CODEX_HOME && !fs.existsSync(h)) throw new Error(`CODEX_HOME ${h} does not exist`);
   const file = path.join(h, 'auth.json'); const auth = fs.existsSync(file) ? fs.realpathSync(file) : null;
   const key = auth ? undefined : process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY;
   if (boxed && !auth && !key) throw new Error(`no ${file} and no CODEX_API_KEY or OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
-  const user = path.join(dir, 'home'), own = path.join(dir, 'codex'), login = path.join(own, 'auth.json');
+  const user = path.join(dir, 'home'), own = path.join(dir, 'codex');
   for (const d of [user, own]) fs.mkdirSync(d, { mode: 0o700 });
-  let done = () => {};
-  if (auth && boxed) {
-    const was = fs.readFileSync(auth); fs.writeFileSync(login, was, { mode: 0o600 });
-    done = () => returnLogin(login, auth, was);
-  } else if (auth) fs.symlinkSync(auth, login);
   const args = ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...CODEX_OVERRIDES,
     '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', out, prompt];
-  return { args, done, env: { ...envWith(), ...(key ? { CODEX_API_KEY: key } : {}), HOME: user, CODEX_HOME: own } };
-}
-/** Put the login codex rotated in its copy in place of the real one, `was` when copied, as codex does: a new file renamed
- * over it. One that changed meanwhile (the user's own codex, another labeller) is newer and stays. */
-function returnLogin(copy: string, auth: string, was: Buffer) {
-  try {
-    const now = fs.readFileSync(copy);
-    if (now.equals(was) || !fs.readFileSync(auth).equals(was)) return;
-    const next = `${auth}.${process.pid}`;
-    fs.writeFileSync(next, now, { mode: 0o600 }); fs.renameSync(next, auth);
-  } catch (e) { console.error(`codex may have rotated its login, and ${auth} could not be updated (${(e as Error).message}): if codex asks for it, log in again`); }
+  const login = auth && boxed ? borrowLogin(auth) : null;
+  const uses = login?.copy ?? auth;
+  if (uses) fs.symlinkSync(uses, path.join(own, 'auth.json'));
+  return { args, login, file: uses, env: { ...envWith(), ...(key ? { CODEX_API_KEY: key } : {}), HOME: user, CODEX_HOME: own } };
 }
 
-/** What clears up after each codex still running. Also done when the process exits (labels/run.ts exits on a signal): a copy
- * may hold the only valid login. */
-const running = new Set<() => void>();
-process.on('exit', () => { for (const clear of running) try { clear(); } catch { /* the next one still goes */ } });
+/** Whether codex would rotate this login now: 0.177.3 does when the access token has under five minutes left, and on
+ * nothing else in the file. */
+function rotationDue(login: string): boolean {
+  try { return JSON.parse(Buffer.from(JSON.parse(login).tokens.access_token.split('.')[1], 'base64url').toString()).exp * 1000 < Date.now() + 600_000; } catch { return false; }
+}
+const pause = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+/** Temporary directories of the codex processes still running, each with the login file that codex writes to. */
+const codexDirs = new Map<string, string | null>();
+/** However the run ends (labels/run.ts exits on a signal), stop every labeller, then put a rotated login back and leave no
+ * copy of it. Codex that may be rotating the login gets up to ten seconds to save it: killed before that, it would take the
+ * new login with it. The pause lets the kill reach codex inside the sandbox, which ends with its parent. */
+process.on('exit', () => {
+  const due = [...new Set(codexDirs.values())].filter((f): f is string => f !== null && rotationDue(readOr(f)));
+  if (due.length) console.error('stopping: codex may be renewing its login, waiting up to 10 s for it');
+  for (let i = 0; i < 200 && due.some((f) => rotationDue(readOr(f))); i++) pause(50);
+  for (const p of live) stop(p);
+  if (live.size && codexDirs.size) pause(200);
+  for (const l of [...logins.values()]) try { dropLogin(l); } catch { /* the rest still goes */ }
+  for (const d of codexDirs.keys()) try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* the rest still goes */ }
+});
 
 /** A Codex CLI labeller: reasoning high, read-only sandbox, MCP / apps / web off (CODEX_OVERRIDES). */
 const codexLabeller = (model) => ({
   model, effort: 'high', deployment: model,
   async ask(cwd, prompt) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-codex-')); const out = path.join(dir, 'last.txt');
-    let c: ReturnType<typeof codexRun> | undefined;
-    const clear = () => { running.delete(clear); c?.done(); fs.rmSync(dir, { recursive: true, force: true }); };
-    running.add(clear);
+    codexDirs.set(dir, null); let c: ReturnType<typeof codexRun> | undefined;
     try {
       try { c = codexRun(model, cwd, dir, out, prompt); } catch (e) { return { ok: false, text: '', error: (e as Error).message, served_by: [model] }; }
-      const r = await run('codex', c.args, { cwd, env: c.env, rw: [dir] });
+      codexDirs.set(dir, c.file);
+      const r = await run('codex', c.args, { cwd, env: c.env, rw: [dir, ...(c.login ? [c.login.dir] : [])] });
       const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
-    } finally { clear(); }
+    } finally { codexDirs.delete(dir); if (c?.login) returnLogin(c.login); fs.rmSync(dir, { recursive: true, force: true }); }
   },
   // no structured tool list: `codex exec --json` names no tools, and a local endpoint changes what codex sends
   // (#9 follow-up); the self-report probe stays its check

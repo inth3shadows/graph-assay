@@ -25,7 +25,7 @@ if (isolation.mode === 'host' && process.env.GRAPH_ASSAY_LABEL_SANDBOX !== '1' &
 }
 console.error(`labeller isolation: ${isolation.mode === 'bwrap' ? 'bwrap ($HOME, /tmp and /run hold only the repository copy, the CLI and its credentials; the rest of the host stays readable; network kept, localhost included)' : 'none (the caller\'s container, or --unsafe-host)'}`);
 // a stopped run still clears up: a Codex login it rotated goes back, and no copy of one is left (labellers.ts)
-for (const [sig, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(sig, () => process.exit(code));
+for (const [sig, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGQUIT', 131], ['SIGTERM', 143]] as const) process.on(sig, () => process.exit(code));
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
 const labellers = opt('--labellers', 'opus,sol').split(',');
 const jobs = Number(opt('--jobs', '4'));

@@ -107,7 +107,7 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   bubblewrap works (`oracle/sandboxed.ts`, the indexers' sandbox with the network kept) each labeller
   process sees `$HOME`, `/tmp` and `/run` empty, with only its repository copy, its CLI and its own
   credentials there: Claude Code's token in its environment; for Codex, a copy of its
-  `auth.json` (one Codex rotates is put back in place of yours), or without one an API key in its environment.
+  `auth.json`, kept in step with yours while a labeller runs (Codex rotates the login in it), or without one an API key in its environment.
   Nothing else in `CODEX_HOME` is bound or loaded, `config.toml` with its tokens for MCP servers and model providers
   included (#129). For the Python labellers "its CLI" includes every directory python imports from, and the whole source
   directory of a package installed with `pip install -e`. Otherwise a labeller can read its own login and nothing
@@ -121,7 +121,7 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   opus and the harness labellers the CLI's structured output (Claude Code's `stream-json` init event,
   harness_label.py `--tools`). Codex prints no tool list, so sol and astra rest on the first check.
   Codex labellers run with codex plugins and the user's codex hooks off, and refuse to start where `/etc/codex` holds a
-  `config.toml`, a `managed_config.toml` or `skills`, since Codex loads those whatever its options say. Labeller processes get a minimal environment,
+  `config.toml`, `managed_config.toml`, `requirements.toml` or `skills`, since Codex loads those whatever its options say. Labeller processes get a minimal environment,
   and `graph-assay check` fails if any committed labelling file contains a home path or a credential
   pattern (`labels/data-scan-test.ts`).
 

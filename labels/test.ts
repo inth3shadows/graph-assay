@@ -251,6 +251,9 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     const refuses = (cmd: string) => { try { cli(cmd); return ''; } catch (e) { return (e as Error).message; } };
     fs.symlinkSync(path.join(shims, 'mise'), path.join(bin, 'misetool'));
     check('cli: a CLI that is a version manager\'s shim is refused in words (#129)', /misetool .* is a version manager's shim/.test(refuses('misetool')));
+    const names = ['rtx', 'volta', 'volta-shim', 'proto', 'proto-shim', 'snap'];
+    for (const n of names) { fs.copyFileSync('/bin/true', path.join(shims, n)); fs.symlinkSync(path.join(shims, n), path.join(bin, `tool-${n}`)); }
+    check('cli: the other version managers are known by name (#129)', names.every((n) => /version manager's shim/.test(refuses(`tool-${n}`))));
     fs.symlinkSync(path.join(shims, 'mise'), path.join(bin, 'node'));
     check('cli: an interpreter that is a link to a version manager is refused in words (#129)', /^node \(.*which runs jstool.*put the real node first on PATH/.test(refuses('jstool')));
     fs.rmSync(path.join(bin, 'node')); fake('node', '#!/usr/bin/env bash\nexec asdf exec node "$@"\n');
@@ -307,6 +310,22 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
       check('copy: what is left out is named (#129)', said.includes('6 links') && Object.keys(outward).every((l) => said.includes(l)));
       check('copy: the source keeps its links, also when it is itself a link (#129)', Object.keys(outward).every((l) => isLink(src, l)) && !fs.lstatSync(copies[1]).isSymbolicLink());
     } finally { for (const c of copies) fs.rmSync(c, { recursive: true, force: true }); }
+    // a read-only directory keeps its mode in the copy, and nothing can be unlinked in it as it is
+    const odd = path.join(tmp, 'oddrepo'); fs.mkdirSync(odd); fs.symlinkSync('/etc/hostname', path.join(odd, 'a\x1b[2J\x9b\nb')); said = ''; console.error = (m) => { said += m; };
+    try { fs.rmSync(repoCopy(odd), { recursive: true }); } finally { console.error = err; }
+    check('copy: a link name cannot send codes to the terminal (#129)', said.includes('a?[2J??b'));
+    const locked = path.join(tmp, 'lockedrepo'), ld = path.join(locked, 'd'); fs.mkdirSync(ld, { recursive: true }); fs.symlinkSync('/etc/hostname', path.join(ld, 'l')); fs.chmodSync(ld, 0o555);
+    console.error = () => {}; let lc = '', bad = ''; const secret = path.join(locked, 'zz');
+    try {
+      lc = repoCopy(locked);
+      check('copy: an outward link in a read-only directory is left out, and the directory keeps its mode (#129)', !isLink(path.join(lc, 'd'), 'l') && (fs.statSync(path.join(lc, 'd')).mode & 0o777) === 0o555 && isLink(ld, 'l'));
+      fs.chmodSync(path.join(lc, 'd'), 0o755); fs.rmSync(lc, { recursive: true });
+      if (process.getuid?.() !== 0) {
+        fs.writeFileSync(secret, ''); fs.chmodSync(secret, 0);
+        try { repoCopy(locked); } catch (e) { bad = (e as Error).message; }
+        check('copy: one that fails says why and leaves nothing behind (#129)', /EACCES/.test(bad) && !fs.readdirSync(path.dirname(lc)).some((f) => f.startsWith(path.basename(lc))));
+      }
+    } finally { console.error = err; fs.chmodSync(ld, 0o755); }
   }
   // where bwrap works (the real probe, not a forced value): a process in the sandbox reads its repository copy and
   // nothing planted under $HOME or /tmp
@@ -378,10 +397,10 @@ fs.writeFileSync(a[a.indexOf('-o') + 1], seen);
             // codex loads /etc/codex whatever its options say
             codexSystem.dir = path.join(tmp, 'etc-codex');
             try {
-              for (const f of ['config.toml', 'managed_config.toml', 'skills', 'requirements.toml']) {
+              for (const f of ['config.toml', 'managed_config.toml', 'requirements.toml', 'skills']) {
                 fs.mkdirSync(path.join(codexSystem.dir, f), { recursive: true });
                 const e = await LABELLERS.sol.ask(repo, 'q'); fs.rmSync(codexSystem.dir, { recursive: true });
-                check(`codex: ${f === 'requirements.toml' ? 'a system-wide requirements.toml, which only restricts, is no obstacle' : `a system-wide ${f} stops the labeller, naming it`} (${mode}, #129)`, f === 'requirements.toml' ? e.ok : !e.ok && String(e.error).startsWith(path.join(codexSystem.dir, f)));
+                check(`codex: a system-wide ${f} stops the labeller, naming it (${mode}, #129)`, !e.ok && String(e.error).startsWith(path.join(codexSystem.dir, f)));
               }
             } finally { codexSystem.dir = path.join(tmp, 'no-etc-codex'); }
           }
@@ -389,16 +408,97 @@ fs.writeFileSync(a[a.indexOf('-o') + 1], seen);
           rotating('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);');
           const slow = LABELLERS.sol.ask(repo, 'q'); fs.writeFileSync(real, 'NEWER');
           check('codex: a login that changed during the run is kept, not overwritten (#129)', (await slow).ok && fs.readFileSync(real, 'utf8') === 'NEWER');
-          // a run stopped by a signal puts a rotated login back and leaves no copy of it
-          fs.writeFileSync(real, 'LOGIN'); rotating("fs.writeFileSync(path.join(path.dirname(a[a.indexOf('-o') + 1]), 'up'), ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);");
+          const nap = 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);';
+          const until = async (f: () => boolean) => { for (let i = 0; i < 600 && !f(); i++) await new Promise((res) => setTimeout(res, 100)); return f(); };
+          const left = (d: string) => fs.readdirSync(d).filter((f) => f.startsWith('cgqa-label-'));
+          const oldTmp = process.env.TMPDIR; // a TMPDIR of its own: no other run's directories count
+          // one labeller rotates the login and goes on; the next one and the real file have it at once, and it gets the user's
+          const both = path.join(tmp, 'tmpdir-both'); fs.mkdirSync(both); process.env.TMPDIR = both; fs.writeFileSync(real, 'LOGIN');
+          fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], file = path.join(process.env.CODEX_HOME, 'auth.json');
+const read = () => fs.readFileSync(file, 'utf8');
+if (a.at(-1) === 'first') {
+  const auth = fs.realpathSync(file); fs.writeFileSync(auth + '.next', read() + 'ROTATED'); fs.renameSync(auth + '.next', auth); fs.writeFileSync(path.join(path.dirname(out), 'up'), '');
+  for (let i = 0; i < 600 && read() !== 'NEWER'; i++) ${nap}
+}
+fs.writeFileSync(out, read());
+`);
+          try {
+            const first = LABELLERS.sol.ask(repo, 'first');
+            await until(() => fs.readdirSync(both).some((f) => fs.existsSync(path.join(both, f, 'up'))));
+            check('codex: a login one labeller rotates reaches the real file while it still runs (#129)', await until(() => fs.readFileSync(real, 'utf8') === 'LOGINROTATED'));
+            check('codex: a labeller started meanwhile has the rotated login (#129)', (await LABELLERS.sol.ask(repo, 'second')).text === 'LOGINROTATED');
+            fs.writeFileSync(real, 'NEWER');
+            check('codex: a login the user renews reaches a labeller that runs (#129)', (await first).text === 'NEWER');
+            check('codex: no copy of the login is left (#129)', left(both).length === 0 && fs.readFileSync(real, 'utf8') === 'NEWER');
+          } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; }
+          // a run stopped by a signal stops codex first, the process behind an npm wrapper too, then puts a rotated login back
           fs.writeFileSync(path.join(tmp, 'items.jsonl'), '');
-          const own = path.join(tmp, 'tmpdir'); fs.mkdirSync(own); // a TMPDIR of its own: no other run's directories count
-          const p = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'items.jsonl'), path.join(tmp, 'stopped'), '--labellers', 'sol'], { stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap', TMPDIR: own } });
-          const ended = new Promise<number | null>((res) => p.on('close', res));
-          const up = () => fs.readdirSync(own).some((f) => fs.existsSync(path.join(own, f, 'up')));
-          for (let i = 0; i < 600 && !up(); i++) await new Promise((res) => setTimeout(res, 100));
-          p.kill('SIGINT');
-          check('run: one stopped by Ctrl-C puts a rotated login back and leaves no copy of it (#129)', await ended === 130 && fs.readFileSync(real, 'utf8') === 'LOGINROTATED' && !fs.readdirSync(own).some((f) => f.startsWith('cgqa-label-codex-')));
+          for (const [mode, sig, code] of [['bwrap', 'SIGINT', 130], ['bwrap', 'SIGHUP', 129], ['bwrap', 'SIGQUIT', 131], ['none', 'SIGTERM', 143]] as const) {
+            const own = path.join(tmp, `tmpdir-${sig}`), late = path.join(own, 'late'); fs.mkdirSync(own); fs.writeFileSync(real, 'LOGIN');
+            rotating(`if (!process.env.INNER) { require('child_process').spawnSync(process.execPath, [__filename, ...a], { stdio: 'inherit', env: { ...process.env, INNER: '1' } }); process.exit(1); }
+fs.writeFileSync(path.join(path.dirname(a[a.indexOf('-o') + 1]), 'up'), ''); for (let i = 0; i < 30; i++) ${nap} try { fs.writeFileSync(${JSON.stringify(late)}, ''); } catch {}`);
+            const p = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'items.jsonl'), path.join(tmp, `stopped-${sig}`), '--labellers', 'sol'],
+              { stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_LABEL_ISOLATION: mode, GRAPH_ASSAY_LABEL_SANDBOX: '1', TMPDIR: own } });
+            const ended = new Promise<number | null>((res) => p.on('close', res));
+            await until(() => fs.readdirSync(own).some((f) => fs.existsSync(path.join(own, f, 'up'))));
+            p.kill(sig); const status = await ended;
+            check(`run: one stopped by ${sig} puts a rotated login back and leaves no copy of it (${mode}, #129)`, status === code && /^LOGIN(ROTATED)+$/.test(fs.readFileSync(real, 'utf8')) && left(own).length === 0);
+            if (mode === 'none') { await new Promise((res) => setTimeout(res, 2500)); check('run: a stopped run leaves no codex running, behind a wrapper either (#129)', !fs.existsSync(late)); }
+          }
+          // stopped while codex waits for a new login, which only it will know: it gets the time to save it
+          const token = (exp: number) => JSON.stringify({ tokens: { access_token: `x.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.x` } });
+          const now = Math.floor(Date.now() / 1000), renewed = token(now + 86_400);
+          for (const mode of ['bwrap', 'none'] as const) {
+            const own = path.join(tmp, `tmpdir-renew-${mode}`); fs.mkdirSync(own); fs.writeFileSync(real, token(now + 60));
+            fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv.slice(2), auth = fs.realpathSync(path.join(process.env.CODEX_HOME, 'auth.json'));
+fs.writeFileSync(path.join(path.dirname(a[a.indexOf('-o') + 1]), 'up'), ''); for (let i = 0; i < 30; i++) ${nap}
+fs.writeFileSync(auth + '.next', ${JSON.stringify(renewed)}); fs.renameSync(auth + '.next', auth); for (let i = 0; i < 400; i++) ${nap}
+`);
+            const p = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'items.jsonl'), path.join(tmp, `renew-${mode}`), '--labellers', 'sol'],
+              { stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_LABEL_ISOLATION: mode, GRAPH_ASSAY_LABEL_SANDBOX: '1', TMPDIR: own } });
+            const ended = new Promise<number | null>((res) => p.on('close', res));
+            await until(() => fs.readdirSync(own).some((f) => fs.existsSync(path.join(own, f, 'up'))));
+            const t0 = Date.now(); p.kill('SIGTERM'); const status = await ended;
+            check(`run: one stopped while codex renews its login saves the new one, then ends (${mode}, #129)`, status === 143 && fs.readFileSync(real, 'utf8') === renewed && left(own).length === 0 && Date.now() - t0 < 9000);
+          }
+          // an auth.json that is a link (dotfiles) stays one, and a login that did not change is not written again
+          isolation.mode = 'bwrap'; const kept = path.join(far, 'kept.json'); fs.rmSync(real); fs.writeFileSync(kept, 'LOGIN'); fs.symlinkSync(kept, real); rotating('');
+          await LABELLERS.sol.ask(repo, 'q');
+          check('codex: an auth.json that is a link stays one, and its target gets the rotated login (#129)', fs.lstatSync(real).isSymbolicLink() && fs.readFileSync(kept, 'utf8') === 'LOGINROTATED');
+          const { ino } = fs.statSync(kept); fs.writeFileSync(path.join(cb, 'codex'), '#!/usr/bin/env node\n'); await LABELLERS.sol.ask(repo, 'q');
+          check('codex: a login that did not change is not written again (#129)', fs.statSync(kept).ino === ino);
+          fs.rmSync(real); fs.rmSync(kept);
+          // codex 0.177.3 takes the nearest directory above with a .git for the project, and loads the skills kept there
+          fs.writeFileSync(real, 'LOGIN'); fs.writeFileSync(path.join(cb, 'codex'), '#!/usr/bin/env node\nconst a = process.argv; require("fs").writeFileSync(a[a.indexOf("-o") + 1], a.join(" "));\n');
+          check('codex: no directory above the copy is taken for the project (#129)', (await LABELLERS.sol.ask(repo, 'q')).text.includes('-c project_root_markers=[]'));
+          // logged out while a labeller runs: stays logged out, and the copy goes
+          {
+            const err = console.error, dirs = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('cgqa-label-login-')); console.error = () => {};
+            const t = process.env.TMPDIR, own = path.join(tmp, 'tmpdir-out'); fs.mkdirSync(own); process.env.TMPDIR = own;
+            rotating('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);');
+            try {
+              const out = LABELLERS.sol.ask(repo, 'q'); fs.rmSync(real); await out;
+              check('codex: a login the user removes during the run is not brought back, and no copy stays (#129)', !fs.existsSync(real) && dirs().length === 0);
+            } finally { console.error = err; if (t === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = t; }
+          }
+          // the real file cannot be replaced: the only valid login is kept, and where it is is said
+          if (process.getuid?.() !== 0) {
+            const err = console.error; let said = ''; console.error = (m) => { said += `${m}\n`; };
+            fs.writeFileSync(real, 'LOGIN'); rotating(''); fs.chmodSync(far, 0o555);
+            try { await LABELLERS.sol.ask(repo, 'q'); } finally { console.error = err; fs.chmodSync(far, 0o755); }
+            const at = /move (\S+) there/.exec(said)?.[1] ?? '';
+            check('codex: a rotated login that cannot be put back is kept and named, with nothing beside the real one (#129)', fs.existsSync(at) && fs.readFileSync(at, 'utf8') === 'LOGINROTATED' && !fs.readdirSync(far).some((f) => f.startsWith('auth.json.')));
+            if (at) fs.rmSync(path.dirname(at), { recursive: true });
+          }
+          // on the host HOME is empty too: a wrapper that needs it fails with the reason, one that does not works as before
+          isolation.mode = 'host'; fs.writeFileSync(real, 'LOGIN');
+          const says = async (text: string) => { fs.writeFileSync(path.join(cb, 'codex'), text); return LABELLERS.sol.ask(repo, 'q'); };
+          const shim = await says('#!/bin/sh\necho no version set >&2; exit 3\n'), plain = await says('#!/usr/bin/env node\nconsole.error("no version set"); process.exit(3);\n');
+          check('codex: a wrapper or shim that fails on the host says HOME is empty (#129)', !shim.ok && /no version set[^]*empty HOME/.test(String(shim.error)));
+          check('codex: a CLI that fails on its own says only that (#129)', !plain.ok && plain.error === 'no version set');
+          check('codex: a shell wrapper still works on the host (#129)', (await says('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo hi > "$2"\n')).text === 'hi');
         } finally { if (h1 === undefined) delete process.env.HOME; else process.env.HOME = h1; fs.rmSync(far, { recursive: true, force: true }); }
         fs.writeFileSync(path.join(cb, 'codex'), fake1);
         // CODEX_HOME unset or empty is ~/.codex, as codex has it: its login is found, and with a key alone it is made when
