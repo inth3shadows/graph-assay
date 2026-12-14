@@ -29,3 +29,5 @@ HTMLElement
 React
 # A bash builtin the CI guard's regex names, not a call (lib/manifest-test.ts, #253).
 declare
+# A Python builtin the labelling question's text names, not a call (labels/questions.ts, #258).
+len

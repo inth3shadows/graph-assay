@@ -43,18 +43,33 @@ check('prompt: shows the site line, hides nothing it should not', q1.prompt.incl
   const lines = (p: string) => p.split('\n');
   check('unjudged question: V is "no such call", and parses', ask('named').letters.V === 'no-call' && /^V\) No such call: nothing in the statement on this line calls it$/m.test(ask('named').prompt) && parseAnswer('{"choice":"V"}', ask('named').letters)?.answer === 'no-call');
   check('unjudged question: an item without a form has no V, in letters or prompt', !('V' in q1.letters) && !/^V\)/m.test(q1.prompt) && parseAnswer('{"choice":"V"}', q1.letters) === null);
-  const other = (p: string) => lines(p).filter((l) => !/^[VY]\)/.test(l)).join('\n');
-  check('unjudged question: "named" changes only the fixed answers V and Y', other(ask('named').prompt) === other(q1.prompt));
-  check('unjudged question: Y leaves out a local whose definition is listed, and the pinned question does not', FORMS.every((f) => /^Y\) .*, unless the definition it holds is listed above$/m.test(ask(f).prompt)) && !/unless/.test(q1.prompt));
-  const said = FORMS.map((f) => ask(f, f === 'unnamed' ? UNNAMED : 'f').prompt);
-  check('unjudged question: every form the sampler writes has its own wording', new Set(said).size === FORMS.length);
-  check('unjudged question: a form nobody wrote a sentence for is refused', threw(() => ask('toString'), /toString/) && threw(() => ask(''), /form/));
-  check('unjudged question: a function without a name is not shown as a name', !ask('unnamed', UNNAMED).prompt.includes('`') && ask('unnamed', UNNAMED).prompt.includes(`does the call to ${UNNAMED} execute?`));
-  check('unjudged question: no sentence says the call is there, or names a tool', said.every((p) => !/codegraph|SCIP|subject|oracle|edge|unjudged/i.test(p)) && FORMS.filter((f) => f !== 'named').every((f, i) => !/\b(?:the call is|is called|calls it on)\b/.test(said[i + 1])));
+  check('unjudged question: Y leaves out a local that can only be a listed definition, and the pinned question does not', FORMS.every((f) => /^Y\) A local binding: a parameter, local variable, or closure inside the calling function, unless the only definition it can hold is listed above$/m.test(ask(f).prompt)) && !/unless/.test(q1.prompt));
+  // Exact text: labellers answer these words, so a change to any of them is meant.
+  const counts = 'Count a call that the statement on this line makes: on this line, on a later line of the statement, or in the body of a function written inside it (a callback, a lambda). A call made inside another function that the statement runs does not count, and passing a function along without calling it is no call.';
+  const standsFor = 'A class in this list stands for its constructor.'; const inherited = 'If the class has no constructor of its own, the answer is the class it inherits one from.';
+  const classed = (name: string) => `Where \`${name}\` is a class, the answer is that class, also if it inherits its constructor.`;
+  const absent = 'It is not written on this line.';
+  /** [what is said about the name, what is said after the question] */
+  const parts = (form: string, name = 'f', candidates: any[] = cands, lang = 'python') => {
+    const l = lines(question({ ...item, lang, form, site: { ...item.site, name }, candidates }, dir).prompt);
+    const q = l.findIndex((x) => x.startsWith('Question: ')); return [l[q - 2], l.slice(q + 1, l.findIndex((x) => x.startsWith('A) '))).filter(Boolean).join(' ')];
+  };
   const classes = [{ file: 'a.ts', line: 1, kind: 'class' }, { file: 'b.ts', line: 1, kind: 'method' }];
-  check('unjudged question: a listed class is said to stand for its constructor, and only then', /class in this list stands for its constructor/.test(ask('named', 'f', classes).prompt) && !/stands for/.test(ask('named').prompt));
-  check('unjudged question: a class called by its name is the answer, an inherited constructor only where the constructor is asked about', ['named', 'off-line'].every((f) => /Where `f` is a class/.test(ask(f, 'f', classes).prompt))
-    && ['__init__', 'constructor', '__new__'].every((c) => !/Where `/.test(ask('named', c, classes).prompt)) && /inherits/.test(ask('constructor', '__init__', classes).prompt) && !/Where `/.test(ask('constructor', '__init__', classes).prompt));
+  const exact = (what: string, got: unknown, want: unknown) => { const same = JSON.stringify(got) === JSON.stringify(want); if (!same) console.log(got); check(`unjudged question: ${what}`, same); };
+  exact('named', parts('named'), ['The called name is `f`.', counts]);
+  exact('off-line says "if", not that there is a call', parts('off-line'), [`The called name is \`f\`. ${absent} If the statement calls it, that is on a later line or through another name for it.`, counts]);
+  exact('implicit names the syntax that can call it', parts('implicit', '__len__'), [`The called name is \`__len__\`. ${absent} If the statement calls it, that is through other syntax: an operator, reading an attribute, a statement such as \`with\` or \`for\`, calling an object, or a built-in function that stands for it (\`len(x)\` calls \`__len__\`).`, counts]);
+  exact('unnamed is no name', parts('unnamed', UNNAMED), [`The called function is ${UNNAMED}. The source gives it no name: a candidate line is where one starts.`, counts]);
+  exact('constructor: the inherited one where the class has none', parts('constructor', '__init__', classes), [`The called name is \`__init__\`. ${absent} If the statement runs a constructor, that is by making an object of a class.`, `${counts} ${standsFor} ${inherited}`]);
+  for (const c of ['__init__', 'constructor', '__new__']) exact(`a ${c} written on the line has the same rule`, parts('named', c, classes), [`The called name is \`${c}\`.`, `${counts} ${standsFor} ${inherited}`]);
+  for (const f of ['named', 'off-line']) exact(`${f}: a class called by its name, or another name for it, is the answer`, parts(f, 'f', classes)[1], `${counts} ${standsFor} ${classed('f')}`);
+  exact('implicit and unnamed: a listed class only stands for its constructor', ['implicit', 'unnamed'].map((f) => parts(f, '__call__', classes)[1]), [`${counts} ${standsFor}`, `${counts} ${standsFor}`]);
+  const types = ['struct', 'interface', 'class'].map((kind, i) => ({ file: `${i}.go`, line: 1, kind }));
+  exact('Go: no constructors, and a conversion is no call', parts('named', 'T', types, 'go'), ['The called name is `T`.', `${counts} In Go a conversion (\`T(x)\`) or a composite literal (\`T{}\`) is no call.`]);
+  check('unjudged question: every form the sampler writes has a question', FORMS.every((f) => !threw(() => ask(f), /./)));
+  check('unjudged question: a form nobody wrote a sentence for is refused', threw(() => ask('toString'), /toString/) && threw(() => ask(''), /form/));
+  check('unjudged question: none names a tool', FORMS.every((f) => !/codegraph|SCIP|subject|oracle|edge|unjudged/i.test(ask(f, 'f', classes).prompt)));
+  check('question: without a form, a listed class or the language changes nothing', question({ ...item, lang: 'go', candidates: cands.map((c) => ({ ...c, kind: 'class' })) }, dir).prompt === q1.prompt);
   const crowd = (k: number) => Array.from({ length: k }, (_, i) => ({ file: `z${i}.ts`, line: 1 }));
   check('unjudged question: 21 candidates fill A to U, and 22 are refused', Object.keys(ask('named', 'f', crowd(MAX_CANDIDATES)).letters).join('') === 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' && threw(() => ask('named', 'f', crowd(MAX_CANDIDATES + 1)), /at most 21/));
   check('question: without a form, 22 candidates still fit', question({ ...item, candidates: crowd(22) }, dir).letters.V !== 'no-call');

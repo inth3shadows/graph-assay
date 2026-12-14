@@ -24,7 +24,12 @@ test('shownName and formOf: what a question calls the callee, and how that shows
   // a constructor, by its class where the line names it
   assert.deepEqual(at('a = D(1)', '__init__', '__init__', { owner: 'D' }), ['D', 'named']);
   assert.deepEqual(at('throw new E(1)', 'constructor', 'constructor', { owner: 'E' }), ['E', 'named']);
-  assert.deepEqual(at('cls = D; cls(1)', 'cls', '__init__', { owner: 'D' }), ['cls', 'named']);
+  // not by its class: the question is about the constructor, whatever name the subject read at the site, if it read one
+  for (const read of ['cls', '__init__']) assert.deepEqual(at('cls = D; cls(1)', read, '__init__', { owner: 'D' }), ['__init__', 'constructor']);
+  for (const read of ['Derived', '__init__']) assert.deepEqual(at('x = Derived()', read, '__init__', { owner: 'Base' }), ['__init__', 'constructor']);
+  for (const read of ['D', '__init__']) assert.deepEqual(at('x = Derived(D())', read, '__init__', { owner: 'D' }), ['D', 'named']);
+  assert.deepEqual(at('raise E', 'E', '__init__', { owner: 'E' }), ['E', 'named']);
+  assert.deepEqual(at('cls(1)', 'cls', 'D'), ['cls', 'named']); // linked to the class itself
   assert.deepEqual(at('D.__init__(self)', '__init__', '__init__', { owner: 'D' }), ['__init__', 'named']);
   assert.deepEqual(at('super().__init__()', '__init__', '__init__', { owner: 'D' }), ['__init__', 'named']);
   assert.deepEqual(at('a = D[int](1)', '__init__', '__init__', { owner: 'D' }), ['D', 'named']);
@@ -199,16 +204,16 @@ test('overloadEnd: the oracle\'s rule for a Python overload set', () => {
 
 test('questions: an edge whose answer could mean several definitions on one line is marked before any label', () => {
   const src = { 'm.js': ['const a = () => 1, b = () => 2;', 'var c = bind(x), d = bind(y);', 'o = { a: { get() {} }, b: { get() {} } };', 'const ky = (i) => go(i, () => 1);', 'all(function () {}).all(function () {});', 'go(function () {});', 'class E { constructor() {} }',
-    ...Array(10).fill('a(); b(); d(); o.b.get(); ky(); cb(); new E(); go(); new cls()')] };
+    ...Array(10).fill('a(); b(); d(); o.b.get(); ky(); cb(); new E(); go(); new cls()'), 'new cls()'] };
   const f = (name: string, line: number, kind = 'function', qname = name) => node('m.js', name, kind, line, line, qname);
   const nodes = [f('a', 1), f('b', 1), f('c', 2, 'variable'), f('d', 2, 'variable'), f('get', 3, 'method', 'a::get'), f('get', 3, 'method', 'b::get'), f('ky', 4), f('anonymous_3_24', 4), f('anonymous_4_4', 5), f('anonymous_4_24', 5), f('anonymous_5_3', 6), f('E', 7, 'class'), f('constructor', 7, 'method', 'E::constructor')];
   const un: Site[] = [['m.js:8', 'b', UN, 'm.js:a:1'], ['m.js:9', 'b', UN, 'm.js:b:1'], ['m.js:8', 'd', UN, 'm.js:c:2'], ['m.js:8', 'get', UN, 'm.js:a::get:3'], ['m.js:8', 'ky', UN, 'm.js:ky:4'], ['m.js:10', 'anonymous_3_24', UN, 'm.js:anonymous_3_24:4'], ['m.js:8', 'cb', UN, 'm.js:anonymous_3_24:4'],
     ['m.js:11', 'anonymous_4_4', UN, 'm.js:anonymous_4_4:5'], ['m.js:12', 'anonymous_5_3', UN, 'm.js:anonymous_5_3:6'], ['m.js:8', 'E', UN, 'm.js:E:7'],
     // another name for the only definition on its line
-    ['m.js:8', 'go', UN, 'm.js:anonymous_5_3:6'], ['m.js:8', 'cls', UN, 'm.js:E::constructor:7']];
+    ['m.js:8', 'go', UN, 'm.js:anonymous_5_3:6'], ['m.js:18', 'cls', UN, 'm.js:E::constructor:7']];
   const { items, frame } = drawSample(makeRun('line', { alpha: { app: [['m.js:17', 'b', OK, 'm.js:b:1'], ...un] } }, undefined, { src, nodes }));
   const marked = Object.fromEntries(items.map((i) => [`${i.site.line} ${i.site.name}`, i.meta.edges[0].unread ?? 'read']));
-  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'read', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'shared-line', [`12 ${UNNAMED}`]: 'read', '8 E': 'read', '8 go': 'read', '8 cls': 'read' });
+  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'read', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'shared-line', [`12 ${UNNAMED}`]: 'read', '8 E': 'read', '8 go': 'read', '18 constructor': 'read' });
   assert.equal(frame.subjects.alpha.app.unread, 5);
   for (const i of items) { const { meta, ...open } = i; assert.ok(meta); assert.doesNotMatch(JSON.stringify(open), /anonymous/); }
 });

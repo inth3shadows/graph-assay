@@ -16,15 +16,26 @@ export const FIXED = { W: 'other-in-repo', X: 'external', Y: 'local', Z: 'cannot
 /** The answer V of a question with a `form`: nothing in the statement calls the name. */
 export const NO_CALL = 'no-call';
 /** What such a question says about the name, by `form` (labels/sample-unjudged.ts FORMS). None says that there is a call. */
+const ABSENT = ' It is not written on this line.';
 const FORM_NOTES = new Map<string, string>([
   ['named', ''],
-  ['constructor', ' It is not written on this line. The question is which constructor the line runs, if any: where the class made has none of its own, the one it inherits.'],
+  ['constructor', `${ABSENT} If the statement runs a constructor, that is by making an object of a class.`],
   ['unnamed', ' The source gives it no name: a candidate line is where one starts.'],
-  ['implicit', ' It is not written on this line. Other syntax can call it: an operator, a statement such as `with` or `for`, or calling an object.'],
-  ['off-line', ' It is not written on this line. A call to it can be on a later line of the same statement, or go through another name for it.'],
+  ['implicit', `${ABSENT} If the statement calls it, that is through other syntax: an operator, reading an attribute, a statement such as \`with\` or \`for\`, calling an object, or a built-in function that stands for it (\`len(x)\` calls \`__len__\`).`],
+  ['off-line', `${ABSENT} If the statement calls it, that is on a later line or through another name for it.`],
 ]);
-const CLASS_KINDS = new Set(['class', 'struct', 'interface']);
 const CONSTRUCTOR = /^(__init__|constructor|__new__)$/;
+/** What such a question counts as a call, and what a listed class stands for (SPEC §1, §4; Go has no constructors). */
+function rules(item): string {
+  const { name } = item.site;
+  const counts = 'Count a call that the statement on this line makes: on this line, on a later line of the statement, or in the body of a function written inside it (a callback, a lambda). A call made inside another function that the statement runs does not count, and passing a function along without calling it is no call.';
+  if (item.lang === 'go') return `${counts} In Go a conversion (\`T(x)\`) or a composite literal (\`T{}\`) is no call.`;
+  const out = [counts];
+  if (item.candidates.some((c) => c.kind === 'class')) out.push('A class in this list stands for its constructor.');
+  if (CONSTRUCTOR.test(name)) out.push('If the class has no constructor of its own, the answer is the class it inherits one from.');
+  else if (out.length > 1 && (item.form === 'named' || item.form === 'off-line')) out.push(`Where \`${name}\` is a class, the answer is that class, also if it inherits its constructor.`);
+  return out.join(' ');
+}
 // Never shown to a labeller: subject outputs, answer keys, and agent instructions or tool configs.
 const HIDE = new Set(['.git', '.codegraph', '.graph-assay', 'node_modules', FIXTURE_INSTALL, 'expect.json', 'case.json', 'snapshot.json', 'index.scip.json',
   'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.agents', '.cursor',
@@ -107,8 +118,6 @@ export function question(item, repoDir) {
   if (unjudged) letters.V = NO_CALL;
   for (const [L, v] of Object.entries(FIXED)) letters[L] = v;
   const name = item.form === 'unnamed' ? item.site.name : `\`${item.site.name}\``; // a description, not a name
-  const classes = unjudged && item.candidates.some((c) => CLASS_KINDS.has(c.kind))
-    ? `\nA class in this list stands for its constructor.${['named', 'off-line'].includes(item.form) && !CONSTRUCTOR.test(item.site.name) ? ` Where ${name} is a class, the answer is that class, also if it inherits its constructor.` : ''}\n` : '';
   const prompt = `You are labelling one call site in the repository in the current directory.
 
 Call site: ${item.site.file}, line ${item.site.line}:
@@ -116,11 +125,11 @@ Call site: ${item.site.file}, line ${item.site.line}:
 ${item.form === 'unnamed' ? 'The called function is' : 'The called name is'} ${name}.${note}
 
 Question: when this line runs, which definition does the call to ${name} execute?
-${classes}
+${unjudged ? `\n${rules(item)}\n` : ''}
 ${rows.join('\n')}
 ${unjudged ? 'V) No such call: nothing in the statement on this line calls it\n' : ''}W) A definition in this repository that is not listed above (put its file:line in evidence)
 X) Something outside this repository (a builtin, the standard library, or an installed package)
-Y) A local binding: a parameter, local variable, or closure inside the calling function${unjudged ? ', unless the definition it holds is listed above' : ''}
+Y) A local binding: a parameter, local variable, or closure inside the calling function${unjudged ? ', unless the only definition it can hold is listed above' : ''}
 Z) Cannot tell from the code
 
 Read whatever you need; follow imports. Answer with only one line of JSON:

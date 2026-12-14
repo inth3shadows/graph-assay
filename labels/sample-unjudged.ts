@@ -42,11 +42,13 @@ const constructs = (text: string, owner: string) => new RegExp(`(?<![\\w$])(?:ne
  * target's own where the subject records no reference), `target` the linked definition's, `owner` the class when that
  * is a constructor, `coined` whether the subject made the target's name up (it is nowhere in the definition). */
 export function shownName(text: string, name: string, target: string, { owner = null as string | null, coined = false } = {}): string {
-  if (!CTOR.test(name) && holds(text, name)) return name;
   // `Foo()` linked to `Foo.__init__`: the call names the class. The line may also call a constructor by its own name
   // (`super().__init__(Foo())`); Foo's edge is still the call of Foo, as in oracle/forward.ts. A class the line only
-  // mentions (`x: Foo = make()`) is not what the line calls.
-  if (owner && CTOR.test(target) && constructs(text, owner)) return owner;
+  // mentions (`x: Foo = make()`) is not what the line calls. Where the line does not name the constructor's class
+  // (`Derived()` linked to the `__init__` it inherits, `cls()`), the question is about the constructor, whatever name the
+  // subject recorded: the same edge gets the same question from every subject.
+  if (owner && CTOR.test(target)) return constructs(text, owner) || (name === owner && holds(text, name)) ? owner : target;
+  if (!CTOR.test(name) && holds(text, name)) return name;
   return coined && name === target ? UNNAMED : name;
 }
 /** How that name shows at the site. A function of the question alone, so one question has one form. */
