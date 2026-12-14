@@ -13,9 +13,27 @@ All notable changes to this project are recorded here. The format follows
   container) the file is not loaded but stays readable. No setting in it (a model provider, a keyring login, a disabled
   skill) applies to a labelling run any more. An API key login needs no `config.toml`: without an `auth.json`,
   `CODEX_API_KEY`, else `OPENAI_API_KEY`, is passed to Codex.
+- **Your own and the machine's Codex instructions no longer reach a labeller** (#129). Outside the sandbox the `AGENTS.md`
+  and skills in `CODEX_HOME`, and the skills in `~/.agents`, did. Codex now gets an empty `HOME` and a temporary
+  `CODEX_HOME` with only the login. A labeller refuses to start where `/etc/codex` holds anything: Codex loads the
+  settings, rules and skills there whatever its options say. Skills in a directory above the copy that is a git repository
+  no longer reach it either. The labelled repository's own `.agents` is left out of the labellers' copy.
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **A sandboxed Codex labeller no longer loses your login** (#129). Codex saves a rotated login by renaming a new file over
+  `auth.json`. In the sandbox that failed, so the run spent your refresh token and left the old one on disk. Codex now
+  works on a copy there that is kept in step with your `auth.json`, so parallel labellers and your own Codex get a rotated
+  login at once. When you stop a run while the access token is about to expire, Codex gets up to 10 seconds to save the new
+  login.
+- **Labellers start on more installs, or say why not** (#129). In the sandbox: packages installed with `pip install -e` are
+  found; a pyenv or asdf `python3` works; the flags in a CLI's `#!` line are kept; a version manager's shim for a CLI or
+  for `node` is refused with the reason; and `CODEX_HOME` may lie anywhere. The status line of `labels/run.ts` says that
+  the rest of the host stays readable and localhost reachable.
+- **A stopped or timed-out labeller ends for good** (#129). Only the npm wrapper was killed, and the CLI behind it went on.
+- **Links that lead out of a repository are left out of the labellers' copy** (#129), and named on stderr. They led to the
+  host's files outside the sandbox and nowhere inside it, so the answers could differ. An item whose code is in a file the
+  copy lacks is now an error that names the file, not a question without code.
 - **Answer-track scores name their split** (#242). A held-out run printed only "development result", which reads as the
   dev split. It means "not canonical" (SPEC §3, §10), and the line now says so beside the split. The JSON has a `split`
   field, and tables for another split than the sample's are refused. No score changes.

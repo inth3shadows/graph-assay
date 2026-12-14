@@ -23,7 +23,9 @@ if (isolation.mode === 'host' && process.env.GRAPH_ASSAY_LABEL_SANDBOX !== '1' &
   console.error(`labels/run.ts: refusing to run labellers on this host: ${why}. Run inside a container or VM with GRAPH_ASSAY_LABEL_SANDBOX=1, or pass --unsafe-host to accept the risk (see SECURITY.md).`);
   process.exit(2);
 }
-console.error(`labeller isolation: ${isolation.mode === 'bwrap' ? 'bwrap (repository copy, CLI and its credentials only; network kept)' : 'none (the caller\'s container, or --unsafe-host)'}`);
+console.error(`labeller isolation: ${isolation.mode === 'bwrap' ? 'bwrap ($HOME, /tmp and /run hold only the repository copy, the CLI and its credentials; the rest of the host stays readable; network kept, localhost included)' : 'none (the caller\'s container, or --unsafe-host)'}`);
+// a stopped run still clears up: a Codex login it rotated goes back, and no copy of one is left (labellers.ts)
+for (const [sig, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGQUIT', 131], ['SIGTERM', 143]] as const) process.on(sig, () => process.exit(code));
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
 const labellers = opt('--labellers', 'opus,sol').split(',');
 const jobs = Number(opt('--jobs', '4'));
@@ -61,10 +63,12 @@ for (const name of labellers) {
   const worker = async () => {
     while (next < todo.length) {
       const item = todo[next++];
-      const repo = repoCopy(repoOf(item));
+      const src = repoOf(item); const repo = repoCopy(src);
       const { prompt, letters } = question(item, repo);
       const t0 = Date.now();
-      const r = await LABELLERS[name].ask(repo, prompt).catch((e) => ({ ok: false, text: '', error: (e as Error).message, served_by: [] }));
+      // a file that only a link out of the repository reaches, or that is hidden, is not in the copy: no fair question
+      const gone = [item.site, ...item.candidates].find((c) => fs.existsSync(path.join(src, c.file)) && !fs.existsSync(path.join(repo, c.file)));
+      const r = gone ? { ok: false, text: '', error: `${gone.file} is not in the labellers' copy of the repository`, served_by: [] } : await LABELLERS[name].ask(repo, prompt).catch((e) => ({ ok: false, text: '', error: (e as Error).message, served_by: [] }));
       const a = r.ok ? parseAnswer(r.text, letters) : null;
       const row = labelRow(item, name, r, a, Date.now() - t0);
       fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
