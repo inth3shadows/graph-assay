@@ -211,12 +211,13 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     fake('claude', '#!/bin/sh\necho \'{"type":"assistant"}\'\n');
     check('structured: no init event first is a failure, not a pass', !(await toolList('opus')).ok);
     check('structured: codex has none (sol rests on the probe)', !(LABELLERS as Record<string, any>).sol.tools && !(LABELLERS as Record<string, any>).astra.tools);
-    // codex: the user's hooks are off for a labeller (#9), with the other overrides
-    const ch = path.join(tmp, 'codex-home'); fs.mkdirSync(ch); fs.writeFileSync(path.join(ch, 'config.toml'), '[mcp_servers.kb]\ncommand = "x"\n');
+    // codex: the user's config.toml (its MCP servers, providers) is not loaded (#129), and what is on without one is off.
+    // No config.toml is needed
+    const ch = path.join(tmp, 'codex-home'); fs.mkdirSync(ch);
     process.env.CODEX_HOME = ch;
     fake('codex', "#!/usr/bin/env node\nconst a = process.argv.slice(2); require('fs').writeFileSync(a[a.indexOf('-o') + 1], a.join(' '));\n");
     const r = await LABELLERS.sol.ask(tmp, 'q');
-    check('codex: hooks, MCP servers, apps, web search and image generation are off for a labeller', r.ok && ['features.hooks=false', 'mcp_servers.kb.enabled=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
+    check('codex: the user config, plugins, hooks, apps, web search, image generation, analytics and AGENTS.md are off for a labeller', r.ok && ['--ignore-user-config', 'features.plugins=false', 'analytics.enabled=false', 'project_doc_max_bytes=0', 'features.hooks=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
     // K1: on the host the CLI runs by name, whatever it is (here a shell script), as before #9
     fake('codex', '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo native > "$2"\n');
     check('codex: on the host a non-JavaScript codex runs as itself (round 1, K1)', (await LABELLERS.sol.ask(tmp, 'q')).text === 'native');
@@ -249,11 +250,11 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
       check('sandbox: a CODEX_HOME outside $HOME is refused with the reason (K7)', !out.ok && /outside \$HOME/.test(String(out.error)));
       fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true });
       const kh = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'cgqa-l9-codex-')); fs.writeFileSync(path.join(kh, 'config.toml'), '');
-      const key = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY; process.env.CODEX_HOME = kh;
+      const key = process.env.OPENAI_API_KEY, xkey = process.env.CODEX_API_KEY; delete process.env.OPENAI_API_KEY; delete process.env.CODEX_API_KEY; process.env.CODEX_HOME = kh;
       try {
         const k = await LABELLERS.sol.ask(tmp, 'q');
-        check('sandbox: a codex login with no auth.json and no OPENAI_API_KEY (a keyring) is refused with the reason (K7)', !k.ok && /keyring/.test(String(k.error)));
-      } finally { fs.rmSync(kh, { recursive: true, force: true }); if (key !== undefined) process.env.OPENAI_API_KEY = key; process.env.CODEX_HOME = ch; }
+        check('sandbox: a codex login with no auth.json and no API key (a keyring) is refused with the reason (K7)', !k.ok && /keyring/.test(String(k.error)));
+      } finally { fs.rmSync(kh, { recursive: true, force: true }); if (key !== undefined) process.env.OPENAI_API_KEY = key; if (xkey !== undefined) process.env.CODEX_API_KEY = xkey; process.env.CODEX_HOME = ch; }
     } finally { process.env.PATH = p0; isolation.mode = 'host'; }
   } finally {
     isolation.mode = was; process.env.PATH = saved.PATH;
@@ -290,6 +291,66 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     try {
       const r = spawnSync('bwrap', boxedArgs(['/bin/sh', '-c', `cat a.txt; cat ${marks.join(' ')} 2>/dev/null; true`], repo, [], []), { encoding: 'utf8' });
       check('sandbox (bwrap): the repository copy is readable, files planted under $HOME and /tmp are not', r.status === 0 && r.stdout.includes('in-repo') && !r.stdout.includes('PLANTED'));
+      // #129: a Codex labeller gets its login (auth.json, writable in place) and nothing of config.toml, which can hold
+      // tokens (MCP servers' env, model providers' keys). The fake codex prints all it can read of CODEX_HOME
+      const ch = path.join(repo, '..', `${path.basename(repo)}-codex`); const cb = path.join(tmp, 'codexbin'); fs.mkdirSync(ch); fs.mkdirSync(cb);
+      fs.writeFileSync(path.join(ch, 'config.toml'), '[mcp_servers.kb.env]\nTOKEN = "PLANTED-MCP"\n[model_providers.p]\nexperimental_bearer_token = "PLANTED-KEY"\n');
+      fs.writeFileSync(path.join(ch, 'auth.json'), 'LOGIN\n'); fs.writeFileSync(path.join(cb, 'package.json'), '{}');
+      fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv.slice(2), h = process.env.CODEX_HOME || path.join(process.env.HOME, '.codex');
+const seen = fs.readdirSync(h).map((f) => f + ': ' + fs.readFileSync(path.join(h, f), 'utf8')).join('');
+fs.appendFileSync(path.join(h, 'auth.json'), 'ROTATED');
+fs.writeFileSync(a[a.indexOf('-o') + 1], seen + ' env:' + Object.keys(process.env).filter((k) => k.endsWith('_API_KEY')).map((k) => k + '=' + process.env[k]));
+`, { mode: 0o755 });
+      const keys = ['OPENAI_API_KEY', 'CODEX_API_KEY'] as const; const k2 = keys.map((k) => process.env[k]);
+      const setKeys = (...v: (string | undefined)[]) => keys.forEach((k, i) => { if (v[i] === undefined) delete process.env[k]; else process.env[k] = v[i]; });
+      const p2 = process.env.PATH, h2 = process.env.CODEX_HOME; process.env.PATH = `${cb}:${p2}`; process.env.CODEX_HOME = ch; isolation.mode = 'bwrap';
+      try {
+        setKeys('KEY-O', 'KEY-C');
+        const c = await LABELLERS.sol.ask(repo, 'q');
+        check('sandbox (bwrap): codex reads its login and nothing of config.toml (#129)', c.ok && c.text.includes('LOGIN') && !c.text.includes('PLANTED') && !c.text.includes('config.toml'));
+        check('sandbox (bwrap): a login codex rotates is written in place', fs.readFileSync(path.join(ch, 'auth.json'), 'utf8').includes('ROTATED'));
+        // an API key login: codex reads CODEX_API_KEY only, and it would win over auth.json, so it is set only without one
+        check('codex: with auth.json no API key is passed, since codex would use the key instead', c.text.endsWith(' env:'));
+        fs.rmSync(path.join(ch, 'auth.json'));
+        const link = `${ch}-link`; fs.symlinkSync(ch, link);
+        try {
+          for (const [what, home, o, x, want] of [['OPENAI_API_KEY', ch, 'KEY-O', undefined, 'KEY-O'], ['CODEX_API_KEY first', ch, 'KEY-O', 'KEY-C', 'KEY-C'], ['an empty CODEX_API_KEY', ch, 'KEY-O', '', 'KEY-O'], ['a linked CODEX_HOME', link, 'KEY-O', undefined, 'KEY-O']] as const) {
+            process.env.CODEX_HOME = home; setKeys(o, x);
+            const k = await LABELLERS.sol.ask(repo, 'q');
+            check(`sandbox (bwrap): an API key login starts with an empty CODEX_HOME and the key as CODEX_API_KEY (${what})`, k.ok && k.text === `env:CODEX_API_KEY=${want}`);
+          }
+          process.env.CODEX_HOME = ch; isolation.mode = 'host'; setKeys('KEY-O');
+          check('codex: on the host an API key login gets the key as CODEX_API_KEY too', (await LABELLERS.sol.ask(repo, 'q')).text.endsWith('env:CODEX_API_KEY=KEY-O'));
+        } finally { fs.rmSync(link, { force: true }); }
+        // CODEX_HOME unset or empty is ~/.codex, as codex has it: its login is found, and with a key alone it is made when
+        // missing. One that is set and missing is refused in words, never made: a typo would trade a login for the key
+        const fh = `${ch}-user`, dot = path.join(fh, '.codex'), h0 = process.env.HOME; fs.mkdirSync(dot, { recursive: true }); process.env.HOME = fh;
+        try {
+          for (const mode of ['bwrap', 'host'] as const) for (const v of [undefined, '']) {
+            const at = `${mode}, CODEX_HOME ${v === undefined ? 'unset' : 'empty'}`;
+            isolation.mode = mode; setKeys('KEY-O'); if (v === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = v;
+            fs.mkdirSync(dot, { recursive: true }); fs.writeFileSync(path.join(dot, 'auth.json'), 'LOGIN');
+            const a = await LABELLERS.sol.ask(repo, 'q');
+            check(`codex: the login in ~/.codex is used, not the key (${at})`, a.ok && a.text.includes('LOGIN') && a.text.endsWith(' env:'));
+            fs.rmSync(dot, { recursive: true });
+            const b = await LABELLERS.sol.ask(repo, 'q');
+            check(`codex: a key alone works before codex ever ran (${at})`, b.ok && b.text === 'env:CODEX_API_KEY=KEY-O');
+          }
+          fs.rmSync(dot, { recursive: true, force: true }); isolation.mode = 'bwrap'; setKeys(); delete process.env.CODEX_HOME;
+          const none = await LABELLERS.sol.ask(repo, 'q');
+          check('sandbox: no login, no key and no ~/.codex is refused with the reason, and nothing is made', !none.ok && /no .*auth\.json and no CODEX_API_KEY/.test(String(none.error)) && !fs.existsSync(dot));
+          setKeys('KEY-O');
+          for (const mode of ['bwrap', 'host'] as const) {
+            isolation.mode = mode; process.env.CODEX_HOME = path.join(fh, 'typo');
+            const m = await LABELLERS.sol.ask(repo, 'q');
+            check(`codex: a CODEX_HOME that does not exist is refused and not made (${mode})`, !m.ok && /CODEX_HOME .*typo does not exist/.test(String(m.error)) && !fs.existsSync(path.join(fh, 'typo')));
+          }
+        } finally { if (h0 === undefined) delete process.env.HOME; else process.env.HOME = h0; fs.rmSync(fh, { recursive: true, force: true }); }
+      } finally {
+        isolation.mode = was; process.env.PATH = p2; setKeys(...k2); fs.rmSync(ch, { recursive: true, force: true });
+        if (h2 === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = h2;
+      }
       // K3: python3 from a venv on PATH runs as that venv inside the sandbox
       const venv = path.join(repo, '..', `${path.basename(repo)}-venv`);
       if (spawnSync('python3', ['-m', 'venv', '--without-pip', venv]).status === 0) {

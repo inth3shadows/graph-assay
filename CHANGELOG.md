@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **A sandboxed Codex labeller can no longer read your `config.toml`** (#129). The labeller sandbox bound the whole
+  file, which can hold tokens for MCP servers and model providers, and SECURITY.md said it did not. Codex now runs with
+  `--ignore-user-config` and the sandbox binds only its `auth.json`. Outside the sandbox (`--unsafe-host`, or your own
+  container) the file is not loaded but stays readable. No setting in it (a model provider, a keyring login, a disabled
+  skill) applies to a labelling run any more. An API key login needs no `config.toml`: without an `auth.json`,
+  `CODEX_API_KEY`, else `OPENAI_API_KEY`, is passed to Codex.
+- **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
+
 ### Fixed
 - **Replay checks caller evidence before reporting FIXED** (#69). A Go method cannot stand in for a missing top-level
   function of the same name. An asserted right edge can establish a path-qualified caller. For call fixtures, a file's

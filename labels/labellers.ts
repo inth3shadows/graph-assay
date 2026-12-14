@@ -4,9 +4,10 @@
 //
 //   opus     Claude Code CLI, claude-opus-5-5 --effort high; HOME is an empty temp dir (no
 //            CLAUDE.md, hooks, plugins, MCP); `--tools Read,Grep,Glob` (the only built-ins loaded). Env CLAUDE_CODE_OAUTH_TOKEN.
-//   sol      Codex CLI, gpt-6.1-sol, reasoning high, `-s read-only`; every MCP server in
-//            ~/.codex/config.toml disabled per run, apps / web search / image generation off,
-//            AGENTS.md not loaded. Uses the existing Codex login.
+//   sol      Codex CLI, gpt-6.1-sol, reasoning high, `-s read-only`; ~/.codex/config.toml (its MCP
+//            servers, providers) not loaded, plugins / apps / web search / image generation off,
+//            the repository's AGENTS.md not loaded (on the host, the user's own in CODEX_HOME still is). Uses the existing Codex
+//            login (auth.json) or, without one, env CODEX_API_KEY, else OPENAI_API_KEY.
 //   astra    the same Codex setup with gpt-6-astra; tie-breaker on opus/sol disagreements only.
 //   kimi-k3, glm-5.3
 //            harness runtime (labels/harness_label.py): read-only repo tools on the LiteLLM
@@ -112,53 +113,59 @@ export function pythonCli(): { argv: string[]; ro: string[] } {
 /** A failed start as sh() reports one: this labeller's failure, not the run's. */
 const failed = (e: unknown) => Promise.resolve({ code: null, signal: null, out: '', err: (e as Error).message });
 /** Run argv (argv[0] absolute) as a labeller process: in the sandbox with cwd (the repository copy) and `ro` bound
- * read-only and `rw` writable, the network kept; on the host as it is. A path the sandbox would leave out fails the
+ * read-only and `rw` writable, `dirs` made empty, the network kept; on the host as it is. A path the sandbox would leave out fails the
  * call rather than running without it. */
-export function boxedArgs(argv: string[], cwd: string, ro: string[], rw: string[]): string[] {
+export function boxedArgs(argv: string[], cwd: string, ro: string[], rw: string[], dirs: string[] = []): string[] {
   const dropped: string[] = [];
-  const a = bwrapArgs({ ro: [cwd, ...ro], rw, cwd, net: true }, argv, dropped);
+  const a = bwrapArgs({ ro: [cwd, ...ro], rw, dirs, cwd, net: true }, argv, dropped);
   if (dropped.length) throw new Error(`not bound into the labeller sandbox: ${dropped.join('; ')}`);
   return a;
 }
 /** Run CLI `cmd` with `args` as a labeller process: on the host by name, as before; in the sandbox through cli()
  * (or pythonCli()), with cwd, `ro` and `rw` bound. Any failure to start is returned, never thrown. */
-function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
+function run(cmd: string, args: string[], { cwd, ro = [], rw = [], dirs = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[]; dirs?: string[] }) {
   if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o });
   try {
     const c = cmd === 'python3' ? pythonCli() : cli(cmd);
-    return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw), { cwd, ...o });
+    return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw, dirs), { cwd, ...o });
   } catch (e) { return failed(e); }
 }
 const home = () => process.env.HOME ?? os.homedir();
-const codexHome = () => process.env.CODEX_HOME ?? path.join(home(), '.codex');
+/** Empty counts as unset, as codex has it: else its login is missed and an API key used instead. */
+const codexHome = () => process.env.CODEX_HOME || path.join(home(), '.codex');
 
-const codexOverrides = () => {
-  const cfg = fs.readFileSync(path.join(codexHome(), 'config.toml'), 'utf8');
-  const servers = [...new Set([...cfg.matchAll(/^\[mcp_servers\.([A-Za-z0-9_-]+)\]/gm)].map((m) => m[1]))];
-  return [...servers.flatMap((s) => ['-c', `mcp_servers.${s}.enabled=false`]),
-    '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0',
-    // the user's codex hooks (a SessionStart hook can add context to the labeller's prompt) never run for a labeller
-    '-c', 'features.hooks=false'];
-};
+/** The user's config.toml is not loaded, so none of its MCP servers, providers or hooks reach a labeller (#129); the
+ * rest turns off what codex has on without one. Plugins: codex fetches those installed on the account, with their MCP
+ * servers and skills. features.hooks stays off for hooks kept outside config.toml. /etc/codex is still loaded. */
+const CODEX_OVERRIDES = ['--ignore-user-config', '-c', 'features.plugins=false', '-c', 'analytics.enabled=false',
+  '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0',
+  '-c', 'features.hooks=false'];
 
-/** codex's arguments and what the sandbox binds for it beyond the CLI: its config read-only and its login
- * (auth.json) writable in place, since codex rotates the refresh token in it. In the sandbox CODEX_HOME must lie
- * under $HOME (codex writes its sessions there, in the sandbox's empty home) and the login must be auth.json or
- * OPENAI_API_KEY: a keyring is out of reach. */
+/** codex's arguments and what the sandbox binds for it beyond the CLI: its login (auth.json) writable in place, since
+ * codex rotates the refresh token in it, and never config.toml, which can hold tokens (#129). In the sandbox CODEX_HOME must lie
+ * under $HOME (codex writes its sessions there, in the sandbox's empty home) and the login must be auth.json or an
+ * API key (CODEX_API_KEY, else OPENAI_API_KEY): a keyring is out of reach. Codex itself reads CODEX_API_KEY only, and
+ * prefers it to auth.json, so the key is passed under that name and only without an auth.json. */
 function codexRun(model: string, cwd: string, out: string, prompt: string) {
-  const h = codexHome(); const auth = path.join(h, 'auth.json');
+  let h = codexHome(); const auth = path.join(h, 'auth.json'); const login = fs.existsSync(auth);
+  const key = login ? undefined : process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY; const dirs: string[] = [];
+  // codex makes ~/.codex itself but refuses a CODEX_HOME that does not exist, and it is always set below
+  if (process.env.CODEX_HOME && !fs.existsSync(h)) throw new Error(`CODEX_HOME ${h} does not exist`);
+  if (key) fs.mkdirSync(h, { recursive: true, mode: 0o700 });
   if (isolation.mode === 'bwrap') {
     const hr = fs.realpathSync(home());
-    if (!fs.realpathSync(h).startsWith(`${hr}/`)) throw new Error(`CODEX_HOME ${h} is outside $HOME: the labeller sandbox would leave it read-only`);
-    if (!fs.existsSync(auth) && !process.env.OPENAI_API_KEY) throw new Error(`no ${auth} and no OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
+    if (fs.existsSync(h) && !fs.realpathSync(h).startsWith(`${hr}/`)) throw new Error(`CODEX_HOME ${h} is outside $HOME: the labeller sandbox would leave it read-only`);
+    if (!login && !key) throw new Error(`no ${auth} and no CODEX_API_KEY or OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
+    // no auth.json to bind, so nothing makes CODEX_HOME in the sandbox, and codex refuses one that does not exist
+    if (!login) { h = fs.realpathSync(h); dirs.push(h); }
   }
-  const args = ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...codexOverrides(),
+  const args = ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...CODEX_OVERRIDES,
     '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', out, prompt];
-  return { args, ro: [path.join(h, 'config.toml')], rw: [...(fs.existsSync(auth) ? [auth] : []), path.dirname(out)],
-    env: { ...envWith('OPENAI_API_KEY'), CODEX_HOME: h } };
+  return { args, dirs, rw: [...(login ? [auth] : []), path.dirname(out)],
+    env: { ...envWith(), ...(key ? { CODEX_API_KEY: key } : {}), CODEX_HOME: h } };
 }
 
-/** A Codex CLI labeller: reasoning high, read-only sandbox, MCP / apps / web off (codexOverrides). */
+/** A Codex CLI labeller: reasoning high, read-only sandbox, MCP / apps / web off (CODEX_OVERRIDES). */
 const codexLabeller = (model) => ({
   model, effort: 'high', deployment: model,
   async ask(cwd, prompt) {
@@ -166,7 +173,7 @@ const codexLabeller = (model) => ({
     try {
       let c: ReturnType<typeof codexRun>;
       try { c = codexRun(model, cwd, out, prompt); } catch (e) { return { ok: false, text: '', error: (e as Error).message, served_by: [model] }; }
-      const r = await run('codex', c.args, { cwd, env: c.env, ro: c.ro, rw: c.rw });
+      const r = await run('codex', c.args, { cwd, env: c.env, rw: c.rw, dirs: c.dirs });
       const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
     } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }

@@ -121,10 +121,11 @@ export function walk(p: string): { real: string; links: [string, string][] } {
  * (parents before children, writable ones writable). A path is bound at its real path; every link on the way
  * to it (links inside link targets too) that would be hidden (under $HOME or /tmp, and in no bound dir or
  * remade link, whatever the order given) is made again as a link to where it leads, so the path, and `..`
- * through it, resolves as on the host; a link inside a bound dir is there already. Each path left out is
+ * through it, resolves as on the host; a link inside a bound dir is there already. `dirs` are real paths under $HOME
+ * or /tmp made as empty directories, nothing of the host's in them. Each path left out is
  * pushed onto `dropped`. */
 type Mode = 0 | 1 | 2; // read-only, writable, a throwaway overlay
-export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; overlay?: string[]; cwd: string; net?: boolean }, argv: string[], dropped: string[] = []): string[] {
+export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; overlay?: string[]; dirs?: string[]; cwd: string; net?: boolean }, argv: string[], dropped: string[] = []): string[] {
   const binds = new Map<string, Mode>();
   const set = (p: string, m: Mode) => binds.set(p, Math.max(m, binds.get(p) ?? 0) as Mode);
   const links = new Map<string, string>(); // link path -> where it leads
@@ -150,6 +151,7 @@ export function bwrapArgs(o: { ro: string[]; rw: string[]; extra?: string[]; ove
   const flag = (p: string, m: Mode) => (m === 2 ? ['--overlay-src', p, '--tmp-overlay', p] : [m === 1 ? '--bind' : '--ro-bind', p, p]);
   return ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', real(os.homedir()),
     ...ordered.flatMap(([p, m]) => flag(p, m)),
+    ...(o.dirs ?? []).flatMap((d) => ['--dir', d]),
     // a remade link's target exists even when nothing under it is bound, so `..` can step back out of it
     ...[...new Set([...made.values()].filter((t) => hiddenRoots().some((h) => under(t, h)) && !binds.has(t)))].sort().flatMap((t) => ['--dir', t]),
     ...[...made].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([p, r]) => ['--symlink', r, p]),
