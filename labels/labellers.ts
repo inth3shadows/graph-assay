@@ -6,8 +6,9 @@
 //            CLAUDE.md, hooks, plugins, MCP); `--tools Read,Grep,Glob` (the only built-ins loaded). Env CLAUDE_CODE_OAUTH_TOKEN.
 //   sol      Codex CLI, gpt-6.1-sol, reasoning high, `-s read-only`; ~/.codex/config.toml (its MCP
 //            servers, providers) not loaded, plugins / apps / web search / image generation off,
-//            the repository's AGENTS.md not loaded (on the host, the user's own in CODEX_HOME still is). Uses the existing Codex
-//            login (auth.json) or, without one, env CODEX_API_KEY, else OPENAI_API_KEY.
+//            the repository's AGENTS.md not loaded. HOME and CODEX_HOME are empty temp dirs (no AGENTS.md or skills of
+//            the user's); CODEX_HOME holds only the existing login (auth.json). Without one, env
+//            CODEX_API_KEY, else OPENAI_API_KEY. Refused where /etc/codex configures codex.
 //   astra    the same Codex setup with gpt-6-astra; tie-breaker on opus/sol disagreements only.
 //   kimi-k3, glm-5.3
 //            harness runtime (labels/harness_label.py): read-only repo tools on the LiteLLM
@@ -23,7 +24,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { bwrapArgs } from '../oracle/sandboxed.ts';
+import { bindable, bwrapArgs } from '../oracle/sandboxed.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS = process.env.CGQA_HARNESS ?? null;
@@ -78,56 +79,95 @@ export function onPath(cmd: string): string {
 }
 export const exe = (cmd: string) => fs.realpathSync(onPath(cmd));
 
+/** The `#!` line of `file` without the `#!`, or null for a binary. */
+function shebang(file: string): string | null {
+  const fd = fs.openSync(file, 'r'); const b = Buffer.alloc(256); const n = fs.readSync(fd, b, 0, 256, 0); fs.closeSync(fd);
+  const head = b.subarray(0, n).toString('latin1');
+  return head.startsWith('#!') ? head.slice(2).split('\n')[0].trim() : null;
+}
+/** Version managers whose shims are links to one binary that picks the program by the name it was started under. (asdf,
+ * pyenv and nodenv use scripts.) Started by its real path, or without its own files, a shim cannot work. */
+const SHIM = /^(mise|rtx|volta|volta-shim|proto|proto-shim|snap)$/;
+/** The interpreter a `#!` line names and the arguments it puts before the script, split as the kernel and
+ * `env -S` split them. Null for a line that `env` reads in a way not reproduced here (other options, quotes, variables). */
+function interpreter(line: string): { name: string; flags: string[] } | null {
+  const [, name = '', rest = ''] = /^(\S+)\s*(.*)$/.exec(line) ?? [];
+  if (path.basename(name) !== 'env') return { name, flags: rest ? [rest] : [] }; // the kernel passes one argument
+  const split = /^(?:-S|--split-string=)\s*(.*)$/.exec(rest);
+  const words = split ? split[1].split(/\s+/) : [rest];
+  if (!words[0] || /^-|=/.test(words[0]) || (split && /["'\\$#]/.test(split[1]))) return null;
+  return { name: words[0], flags: words.slice(1) };
+}
 /** How to start CLI `cmd` in the sandbox: the argv before its arguments, and what to bind read-only. A native
  * binary runs as itself. A script runs under the interpreter its `#!` line names (`/usr/bin/env X` looked up on
- * PATH), with the package around it bound (the outermost node_modules it lies in, else the nearest dir holding
- * package.json, else the script's dir): an npm install of codex or Claude Code. A shell-script wrapper is refused, since what it runs is not known. */
+ * PATH) with that line's flags, and with the package around it bound (the outermost node_modules it lies in, else the nearest dir holding
+ * package.json, else the script's dir): an npm install of codex or Claude Code. A shell-script wrapper is refused, since
+ * what it runs is not known, and so is a version manager's shim, for the CLI or for its interpreter (#129). */
 export function cli(cmd: string): { argv: string[]; ro: string[] } {
   const real = exe(cmd);
-  const fd = fs.openSync(real, 'r'); const b = Buffer.alloc(256); const n = fs.readSync(fd, b, 0, 256, 0); fs.closeSync(fd);
-  const head = b.subarray(0, n).toString('latin1');
-  if (!head.startsWith('#!')) return { argv: [real], ro: [real] };
-  const words = head.slice(2).split('\n')[0].trim().split(/\s+/);
-  let interp = words[0];
-  if (path.basename(interp) === 'env') interp = words.slice(1).find((w) => !w.startsWith('-')) ?? '';
-  if (!interp || /^(sh|bash|dash|zsh|ksh|fish)$/.test(path.basename(interp)))
+  if (SHIM.test(path.basename(real))) throw new Error(`${cmd} (${onPath(cmd)}) is a version manager's shim; the labeller sandbox cannot run it: put the CLI itself first on PATH`);
+  const line = shebang(real);
+  if (line === null) return { argv: [real], ro: [real] };
+  const by = interpreter(line);
+  if (!by) throw new Error(`${cmd} (${real}) starts with "#!${line}"; the labeller sandbox cannot reproduce that: put a CLI with a plain interpreter line first on PATH`);
+  if (!by.name || /^(sh|bash|dash|zsh|ksh|fish)$/.test(path.basename(by.name)))
     throw new Error(`${cmd} (${real}) is a shell-script wrapper; the labeller sandbox cannot tell what it runs: put the CLI itself first on PATH`);
-  const ip = path.isAbsolute(interp) ? fs.realpathSync(interp) : exe(interp);
+  const found = path.isAbsolute(by.name) ? by.name : onPath(by.name); const ip = fs.realpathSync(found);
+  if (shebang(ip) !== null || SHIM.test(path.basename(ip)))
+    throw new Error(`${path.basename(by.name)} (${found}), which runs ${cmd}, is a script or a version manager's shim; the labeller sandbox cannot run it: put the real ${path.basename(by.name)} first on PATH`);
   // inside node_modules: that whole tree (the outermost node_modules), since a hoisted install (pnpm, yarn, a
   // project's own) keeps the CLI's platform package beside it, not in it; else the nearest package.json dir
   const parts = real.split('/'); const top = parts.indexOf('node_modules');
   let pkg = top > 0 ? parts.slice(0, top + 1).join('/') : path.dirname(real);
   if (top <= 0) while (pkg !== '/' && !fs.existsSync(path.join(pkg, 'package.json'))) pkg = path.dirname(pkg);
-  return { argv: [ip, real], ro: [ip, pkg === '/' ? path.dirname(real) : pkg] };
+  return { argv: [ip, ...by.flags, real], ro: [ip, pkg === '/' ? path.dirname(real) : pkg] };
 }
-/** python3 as found on PATH (a venv's bin/python3 stays the venv's) and what it needs bound: its prefix, base
- * prefix and user site, asked of the interpreter itself. */
+/** Asks python for itself, the directories it runs from, and where its packages lie: sys.path (`.pth` lines included) and
+ * the source of every editable install (PEP 610), which an import hook can serve without a sys.path entry. */
+const PYTHON_ASKS = `
+import json, site, sys
+from importlib import metadata
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+editable = []
+for d in metadata.distributions():
+    try:
+        u = json.loads(d.read_text("direct_url.json") or "{}")
+        if u.get("dir_info", {}).get("editable"): editable.append(url2pathname(urlsplit(u["url"]).path))
+    except Exception: pass
+print(json.dumps({"exe": sys.executable, "dirs": [sys.prefix, sys.base_prefix, site.getusersitepackages()], "packages": sys.path + editable}))
+`;
+/** python3 as found on PATH (a venv's bin/python3 stays the venv's) and what it needs bound, asked of the interpreter
+ * itself. A shim (pyenv, asdf, mise) runs as the interpreter it starts. */
 export function pythonCli(): { argv: string[]; ro: string[] } {
   const f = onPath('python3');
-  const r = spawnSync(f, ['-c', 'import sys, site; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())'], { cwd: '/', encoding: 'utf8', timeout: 30_000 });
+  const r = spawnSync(f, ['-c', PYTHON_ASKS], { cwd: '/', env: envWith(), encoding: 'utf8', timeout: 30_000 });
   if (r.status !== 0) throw new Error(`python3 (${f}) does not run: ${(r.stderr || '').trim().slice(-200)}`);
-  const dirs = r.stdout.split('\n').map((l) => l.trim()).filter((d) => path.isAbsolute(d) && fs.existsSync(d));
-  // f itself too: a link on PATH (not a venv) is remade in the sandbox, so argv[0] resolves there as here
-  return { argv: [f], ro: [...new Set([...dirs, f, fs.realpathSync(f)])] };
+  const py = JSON.parse(r.stdout.trim().split('\n').pop()) as { exe: string; dirs: string[]; packages: string[] };
+  const there = (d: string) => path.isAbsolute(d) && fs.existsSync(d);
+  const self = there(py.exe) && fs.realpathSync(py.exe) !== fs.realpathSync(f) ? py.exe : f;
+  // self too: a link on PATH (not a venv) is remade in the sandbox, so argv[0] resolves there as here. A package
+  // directory that may not be bound ($HOME itself on sys.path) is left out: binding it would undo the sandbox
+  return { argv: [self], ro: [...new Set([...py.dirs.filter(there), self, fs.realpathSync(self), ...py.packages.filter((d) => there(d) && bindable(d))])] };
 }
 /** A failed start as sh() reports one: this labeller's failure, not the run's. */
 const failed = (e: unknown) => Promise.resolve({ code: null, signal: null, out: '', err: (e as Error).message });
 /** Run argv (argv[0] absolute) as a labeller process: in the sandbox with cwd (the repository copy) and `ro` bound
- * read-only and `rw` writable, `dirs` made empty, the network kept; on the host as it is. A path the sandbox would leave out fails the
+ * read-only and `rw` writable, the network kept; on the host as it is. A path the sandbox would leave out fails the
  * call rather than running without it. */
-export function boxedArgs(argv: string[], cwd: string, ro: string[], rw: string[], dirs: string[] = []): string[] {
+export function boxedArgs(argv: string[], cwd: string, ro: string[], rw: string[]): string[] {
   const dropped: string[] = [];
-  const a = bwrapArgs({ ro: [cwd, ...ro], rw, dirs, cwd, net: true }, argv, dropped);
+  const a = bwrapArgs({ ro: [cwd, ...ro], rw, cwd, net: true }, argv, dropped);
   if (dropped.length) throw new Error(`not bound into the labeller sandbox: ${dropped.join('; ')}`);
   return a;
 }
 /** Run CLI `cmd` with `args` as a labeller process: on the host by name, as before; in the sandbox through cli()
  * (or pythonCli()), with cwd, `ro` and `rw` bound. Any failure to start is returned, never thrown. */
-function run(cmd: string, args: string[], { cwd, ro = [], rw = [], dirs = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[]; dirs?: string[] }) {
+function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
   if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o });
   try {
     const c = cmd === 'python3' ? pythonCli() : cli(cmd);
-    return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw, dirs), { cwd, ...o });
+    return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw), { cwd, ...o });
   } catch (e) { return failed(e); }
 }
 const home = () => process.env.HOME ?? os.homedir();
@@ -136,47 +176,73 @@ const codexHome = () => process.env.CODEX_HOME || path.join(home(), '.codex');
 
 /** The user's config.toml is not loaded, so none of its MCP servers, providers or hooks reach a labeller (#129); the
  * rest turns off what codex has on without one. Plugins: codex fetches those installed on the account, with their MCP
- * servers and skills. features.hooks stays off for hooks kept outside config.toml. /etc/codex is still loaded. */
+ * servers and skills. features.hooks stays off for hooks kept outside config.toml. */
 const CODEX_OVERRIDES = ['--ignore-user-config', '-c', 'features.plugins=false', '-c', 'analytics.enabled=false',
   '-c', 'features.apps=false', '-c', 'web_search=disabled', '-c', 'features.image_generation=false', '-c', 'project_doc_max_bytes=0',
   '-c', 'features.hooks=false'];
 
-/** codex's arguments and what the sandbox binds for it beyond the CLI: its login (auth.json) writable in place, since
- * codex rotates the refresh token in it, and never config.toml, which can hold tokens (#129). In the sandbox CODEX_HOME must lie
- * under $HOME (codex writes its sessions there, in the sandbox's empty home) and the login must be auth.json or an
- * API key (CODEX_API_KEY, else OPENAI_API_KEY): a keyring is out of reach. Codex itself reads CODEX_API_KEY only, and
- * prefers it to auth.json, so the key is passed under that name and only without an auth.json. */
-function codexRun(model: string, cwd: string, out: string, prompt: string) {
-  let h = codexHome(); const auth = path.join(h, 'auth.json'); const login = fs.existsSync(auth);
-  const key = login ? undefined : process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY; const dirs: string[] = [];
-  // codex makes ~/.codex itself but refuses a CODEX_HOME that does not exist, and it is always set below
+/** Where codex keeps the machine's own configuration; tests point it elsewhere. */
+export const codexSystem = { dir: '/etc/codex' };
+
+/** codex's arguments and environment, and `done`, which clears up after it. `dir`, a temporary directory, holds its answer,
+ * an empty HOME and a CODEX_HOME with nothing in it but the login, on the host as in the sandbox: so no AGENTS.md, skill
+ * or config.toml (which can hold tokens) of the user's reaches a labeller (#129). codex rotates the refresh token in
+ * auth.json, which spends the old one, by renaming a new file over it. On the host it does so through a link to the real
+ * file. In the sandbox a file bound on its own cannot be renamed over, so codex gets a copy, and `done` puts a rotated one
+ * back. Without an auth.json the login is an API key (CODEX_API_KEY, else OPENAI_API_KEY): a keyring is out of reach.
+ * Codex itself reads CODEX_API_KEY only, and prefers it to auth.json, so the key is passed under that name and only
+ * without an auth.json. */
+function codexRun(model: string, cwd: string, dir: string, out: string, prompt: string) {
+  // codex loads these for every run and no option turns them off (requirements.toml only restricts what is allowed)
+  const system = ['config.toml', 'managed_config.toml', 'skills'].map((f) => path.join(codexSystem.dir, f)).find((f) => fs.existsSync(f));
+  if (system) throw new Error(`${system} exists, and codex would give a labeller its settings, MCP servers or skills: label on a machine or in a container without it`);
+  const h = codexHome(); const boxed = isolation.mode === 'bwrap';
+  // a typo must not trade a login for the API key
   if (process.env.CODEX_HOME && !fs.existsSync(h)) throw new Error(`CODEX_HOME ${h} does not exist`);
-  if (key) fs.mkdirSync(h, { recursive: true, mode: 0o700 });
-  if (isolation.mode === 'bwrap') {
-    const hr = fs.realpathSync(home());
-    if (fs.existsSync(h) && !fs.realpathSync(h).startsWith(`${hr}/`)) throw new Error(`CODEX_HOME ${h} is outside $HOME: the labeller sandbox would leave it read-only`);
-    if (!login && !key) throw new Error(`no ${auth} and no CODEX_API_KEY or OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
-    // no auth.json to bind, so nothing makes CODEX_HOME in the sandbox, and codex refuses one that does not exist
-    if (!login) { h = fs.realpathSync(h); dirs.push(h); }
-  }
+  const file = path.join(h, 'auth.json'); const auth = fs.existsSync(file) ? fs.realpathSync(file) : null;
+  const key = auth ? undefined : process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY;
+  if (boxed && !auth && !key) throw new Error(`no ${file} and no CODEX_API_KEY or OPENAI_API_KEY (a keyring login?): the labeller sandbox cannot reach a keyring`);
+  const user = path.join(dir, 'home'), own = path.join(dir, 'codex'), login = path.join(own, 'auth.json');
+  for (const d of [user, own]) fs.mkdirSync(d, { mode: 0o700 });
+  let done = () => {};
+  if (auth && boxed) {
+    const was = fs.readFileSync(auth); fs.writeFileSync(login, was, { mode: 0o600 });
+    done = () => returnLogin(login, auth, was);
+  } else if (auth) fs.symlinkSync(auth, login);
   const args = ['exec', '-m', model, '-c', 'model_reasoning_effort=high', ...CODEX_OVERRIDES,
     '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', out, prompt];
-  return { args, dirs, rw: [...(login ? [auth] : []), path.dirname(out)],
-    env: { ...envWith(), ...(key ? { CODEX_API_KEY: key } : {}), CODEX_HOME: h } };
+  return { args, done, env: { ...envWith(), ...(key ? { CODEX_API_KEY: key } : {}), HOME: user, CODEX_HOME: own } };
 }
+/** Put the login codex rotated in its copy in place of the real one, `was` when copied, as codex does: a new file renamed
+ * over it. One that changed meanwhile (the user's own codex, another labeller) is newer and stays. */
+function returnLogin(copy: string, auth: string, was: Buffer) {
+  try {
+    const now = fs.readFileSync(copy);
+    if (now.equals(was) || !fs.readFileSync(auth).equals(was)) return;
+    const next = `${auth}.${process.pid}`;
+    fs.writeFileSync(next, now, { mode: 0o600 }); fs.renameSync(next, auth);
+  } catch (e) { console.error(`codex may have rotated its login, and ${auth} could not be updated (${(e as Error).message}): if codex asks for it, log in again`); }
+}
+
+/** What clears up after each codex still running. Also done when the process exits (labels/run.ts exits on a signal): a copy
+ * may hold the only valid login. */
+const running = new Set<() => void>();
+process.on('exit', () => { for (const clear of running) try { clear(); } catch { /* the next one still goes */ } });
 
 /** A Codex CLI labeller: reasoning high, read-only sandbox, MCP / apps / web off (CODEX_OVERRIDES). */
 const codexLabeller = (model) => ({
   model, effort: 'high', deployment: model,
   async ask(cwd, prompt) {
-    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-codex-')), 'last.txt');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-codex-')); const out = path.join(dir, 'last.txt');
+    let c: ReturnType<typeof codexRun> | undefined;
+    const clear = () => { running.delete(clear); c?.done(); fs.rmSync(dir, { recursive: true, force: true }); };
+    running.add(clear);
     try {
-      let c: ReturnType<typeof codexRun>;
-      try { c = codexRun(model, cwd, out, prompt); } catch (e) { return { ok: false, text: '', error: (e as Error).message, served_by: [model] }; }
-      const r = await run('codex', c.args, { cwd, env: c.env, rw: c.rw, dirs: c.dirs });
+      try { c = codexRun(model, cwd, dir, out, prompt); } catch (e) { return { ok: false, text: '', error: (e as Error).message, served_by: [model] }; }
+      const r = await run('codex', c.args, { cwd, env: c.env, rw: [dir] });
       const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : (r.err || r.out).trim().slice(-300), served_by: [model] };
-    } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
+    } finally { clear(); }
   },
   // no structured tool list: `codex exec --json` names no tools, and a local endpoint changes what codex sends
   // (#9 follow-up); the self-report probe stays its check

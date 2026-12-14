@@ -8,27 +8,53 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
 import { FIXTURE_INSTALL } from '../lib/fixture-install.ts';
+import { walk } from '../oracle/sandboxed.ts';
 
 export const FIXED = { W: 'other-in-repo', X: 'external', Y: 'local', Z: 'cannot-tell' };
 // Never shown to a labeller: subject outputs, answer keys, and agent instructions or tool configs.
 const HIDE = new Set(['.git', '.codegraph', '.graph-assay', 'node_modules', FIXTURE_INSTALL, 'expect.json', 'case.json', 'snapshot.json', 'index.scip.json',
-  'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.cursor',
+  'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.agents', '.cursor',
   'AGENTS.override.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', 'copilot-instructions.md']);
 
 const key = (c) => `${c.file}:${c.line}`;
 const order = (id, cands) => [...cands].sort((a, b) => createHash('sha256').update(`${id}|${key(a)}`).digest('hex')
   .localeCompare(createHash('sha256').update(`${id}|${key(b)}`).digest('hex')));
 
+/** Delete every link in the directory `root` that leads out of it, through other links too; returns their paths in it. */
+function dropOutwardLinks(root: string): string[] {
+  const out: string[] = [];
+  const visit = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) visit(p);
+      else if (e.isSymbolicLink()) {
+        let to: string;
+        try { to = walk(p).real; } catch { continue; } // a loop leads nowhere, on the host and in the sandbox alike
+        if (to !== root && !to.startsWith(`${root}/`)) out.push(p);
+      }
+    }
+  };
+  visit(root);
+  // deleted last: a link through another outward link must still be seen to lead out
+  for (const p of out) fs.rmSync(p);
+  return out.map((p) => path.relative(root, p)).sort();
+}
+
 /** A labeller's copy of the item's repo: cached per source dir and per HIDE set, with HIDE removed. Links are
  * copied as written (verbatimSymlinks), so a relative link inside the repository leads within the copy, as it does
- * on the host and in the labeller sandbox alike (#9); the cache key names that, so an older copy is not reused. */
+ * on the host and in the labeller sandbox alike (#9). One that leads out of the copy (an absolute one always does) is left
+ * out and named on stderr: it would lead to the host's files on the host, the ones HIDE removes included, and nowhere in the
+ * sandbox (#129). The cache key names both rules, so an older copy is not reused. */
 export function repoCopy(src) {
-  const hide = createHash('sha256').update(`${[...HIDE].sort().join('\n')}\nlinks: verbatim`).digest('hex').slice(0, 8);
+  const hide = createHash('sha256').update(`${[...HIDE].sort().join('\n')}\nlinks: verbatim, none outward`).digest('hex').slice(0, 8);
   const name = `${createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12)}-${hide}`;
   const dst = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${name}`);
   if (!fs.existsSync(dst)) {
     fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.cpSync(src, `${dst}.tmp`, { recursive: true, verbatimSymlinks: true, filter: (p) => !HIDE.has(path.basename(p)) });
+    // the real path: a source that is itself a link would be copied as that link, and the links dropped in the source
+    fs.cpSync(fs.realpathSync(src), `${dst}.tmp`, { recursive: true, verbatimSymlinks: true, filter: (p) => !HIDE.has(path.basename(p)) });
+    const dropped = dropOutwardLinks(fs.realpathSync(`${dst}.tmp`));
+    if (dropped.length) console.error(`${path.basename(src)}: ${dropped.length} links lead out of the repository and are left out of the labellers' copy: ${dropped.join(', ')}`);
     fs.renameSync(`${dst}.tmp`, dst);
   }
   return dst;

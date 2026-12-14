@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Hermetic checks for the labelling harness's pure parts: answer parsing, truth rules, the
 // candidate shuffle (stable per item, independent of input order) and the Wilson interval.
-import { fileURLToPath } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { HARNESS_TOOLS, LABELLERS, boxedArgs, cli, isolation, labelRow, parseProbe, probe, pythonCli, sandboxWorks, toolList } from './labellers.ts';
+import { HARNESS_TOOLS, LABELLERS, boxedArgs, cli, codexSystem, isolation, labelRow, parseProbe, probe, pythonCli, sandboxWorks, toolList } from './labellers.ts';
 import { config } from '../lib/config.ts';
 import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
 import { noiseGate, wilson } from './score.ts';
@@ -155,7 +155,7 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
 }
 {
   // Agent instruction files of the other tools are never shown to a labeller.
-  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-hide-')); const hidden = ['AGENTS.override.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md'];
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-hide-')); const hidden = ['AGENTS.override.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md', '.agents/skills/s/SKILL.md'];
   // the dir the cache used before the HIDE set was part of its key (F4): a stale copy there still holds GEMINI.md
   const oldKey = path.join(config.oracleCache, '..', 'labels', 'repos', `${path.basename(src)}-${createHash('sha256').update(path.resolve(src)).digest('hex').slice(0, 12)}`);
   let copy = '';
@@ -198,6 +198,7 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   const saved = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
   process.env.PATH = `${bin}:${process.env.PATH}`;
   const was = isolation.mode; isolation.mode = 'host';
+  codexSystem.dir = path.join(tmp, 'no-etc-codex'); // not this machine's
   try {
     // opus: the tool list is the stream-json init event's, MCP servers included; the fake prints it and hangs (stopped there)
     const init = (tools, mcp) => fake('claude', `#!/bin/sh\necho '${JSON.stringify({ type: 'system', subtype: 'init', tools, mcp_servers: mcp })}'\nsleep 30\n`);
@@ -238,16 +239,31 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     fake('wraptool', '#!/bin/sh\nexec /somewhere/else "$@"\n');
     let w = ''; try { cli('wraptool'); } catch (e) { w = (e as Error).message; }
     check('cli: a shell-script wrapper is refused with a reason, not run half-bound (K4)', /shell-script wrapper/.test(w));
+    // #129: the interpreter line's flags are kept, as the kernel (one argument) and `env -S` (split) pass them
+    const starts = (line: string) => { fake('flagtool', `${line}\n`); try { return cli('flagtool').argv.slice(1, -1).join('|'); } catch (e) { return (e as Error).message; } };
+    const node = fs.realpathSync(process.execPath);
+    for (const [line, want] of [['#!/usr/bin/env node', ''], ['#!/usr/bin/env -S node --a --b=1', '--a|--b=1'], ['#!/usr/bin/env --split-string=node --a', '--a'], [`#!${node} --a --b`, '--a --b']] as const)
+      check(`cli: ${line.replace(node, '<node>')} keeps its flags (#129)`, starts(line) === want);
+    for (const line of ['#!/usr/bin/env -i node', '#!/usr/bin/env X=1 node', '#!/usr/bin/env -S X=1 node', '#!/usr/bin/env -S node "a b"', '#!/usr/bin/env -S -i node', '#!/usr/bin/env'])
+      check(`cli: ${line} is refused in words, not run without what it asks (#129)`, /cannot reproduce that/.test(starts(line)));
+    // a version manager's shim, for the CLI or its interpreter: a script, or a link to a binary that goes by its name
+    const shims = path.join(tmp, 'shims'); fs.mkdirSync(shims); fs.copyFileSync('/bin/true', path.join(shims, 'mise'));
+    const refuses = (cmd: string) => { try { cli(cmd); return ''; } catch (e) { return (e as Error).message; } };
+    fs.symlinkSync(path.join(shims, 'mise'), path.join(bin, 'misetool'));
+    check('cli: a CLI that is a version manager\'s shim is refused in words (#129)', /misetool .* is a version manager's shim/.test(refuses('misetool')));
+    fs.symlinkSync(path.join(shims, 'mise'), path.join(bin, 'node'));
+    check('cli: an interpreter that is a link to a version manager is refused in words (#129)', /^node \(.*which runs jstool.*put the real node first on PATH/.test(refuses('jstool')));
+    fs.rmSync(path.join(bin, 'node')); fake('node', '#!/usr/bin/env bash\nexec asdf exec node "$@"\n');
+    check('cli: an interpreter that is a shim script is refused in words (#129)', /^node \(.*which runs jstool.*put the real node first on PATH/.test(refuses('jstool')));
+    fs.rmSync(path.join(bin, 'node'));
     // K2: in the sandbox a missing CLI is that labeller's failure, returned, never thrown
     isolation.mode = 'bwrap'; const p0 = process.env.PATH; process.env.PATH = bin;
     try {
-      const t = await toolList('opus').catch((e) => ({ ok: true, error: `threw ${e}` }));
       fs.rmSync(path.join(bin, 'claude'));
+      const t = await toolList('opus').catch((e) => ({ ok: true, error: `threw ${e}` }));
       const m = await LABELLERS.opus.ask(tmp, 'q').then((x) => x, (e) => ({ ok: true, error: `threw ${e}` }));
-      check('sandbox: a missing CLI fails that labeller with a message and throws nothing (K2)', !t.ok && !m.ok && /not on PATH/.test(String(m.error)));
-      // K7: CODEX_HOME outside $HOME, and no auth.json and no API key (a keyring login), are refused up front
-      const out = await LABELLERS.sol.ask(tmp, 'q');
-      check('sandbox: a CODEX_HOME outside $HOME is refused with the reason (K7)', !out.ok && /outside \$HOME/.test(String(out.error)));
+      check('sandbox: a missing CLI fails that labeller with a message and throws nothing (K2)', !t.ok && !m.ok && /not on PATH/.test(String(t.error)) && /not on PATH/.test(String(m.error)));
+      // K7: no auth.json and no API key (a keyring login) is refused up front
       fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true });
       const kh = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'cgqa-l9-codex-')); fs.writeFileSync(path.join(kh, 'config.toml'), '');
       const key = process.env.OPENAI_API_KEY, xkey = process.env.CODEX_API_KEY; delete process.env.OPENAI_API_KEY; delete process.env.CODEX_API_KEY; process.env.CODEX_HOME = kh;
@@ -277,6 +293,20 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     fs.symlinkSync('lib', path.join(src, 'l'));
     const copy = repoCopy(src);
     try { check('copy: a relative link inside the repository stays relative (K6)', fs.readlinkSync(path.join(copy, 'l')) === 'lib'); } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+    // #129: a link that leads out of the copy reads the host's files on the host and nothing in the sandbox: left out
+    const outward = { abs: path.join(src, 'lib', 'a.ts'), out: '../bin', back: `../${path.basename(src)}/lib/a.ts`, via: 'abs', far: 'lib/up/bin', 'lib/up': '../..' };
+    const inward = { self: '.', gone: 'nothing/here', round: 'round', deep: 'l/a.ts', 'lib/in': '../lib/a.ts' };
+    for (const [l, to] of Object.entries({ ...outward, ...inward })) fs.symlinkSync(to, path.join(src, l));
+    fs.symlinkSync(src, path.join(tmp, 'linked'));
+    const isLink = (d: string, l: string) => fs.lstatSync(path.join(d, l), { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+    const err = console.error; let said = ''; console.error = (m) => { said += m; };
+    let copies: string[]; try { copies = [repoCopy(src), repoCopy(path.join(tmp, 'linked'))]; } finally { console.error = err; }
+    try {
+      check('copy: links that lead out of the repository are left out, through another link too (#129)', copies.every((c) => Object.keys(outward).every((l) => !isLink(c, l))));
+      check('copy: links that stay inside, dangle or loop are kept (#129)', copies.every((c) => Object.keys(inward).every((l) => isLink(c, l)) && fs.readFileSync(path.join(c, 'deep'), 'utf8') === 'x'));
+      check('copy: what is left out is named (#129)', said.includes('6 links') && Object.keys(outward).every((l) => said.includes(l)));
+      check('copy: the source keeps its links, also when it is itself a link (#129)', Object.keys(outward).every((l) => isLink(src, l)) && !fs.lstatSync(copies[1]).isSymbolicLink());
+    } finally { for (const c of copies) fs.rmSync(c, { recursive: true, force: true }); }
   }
   // where bwrap works (the real probe, not a forced value): a process in the sandbox reads its repository copy and
   // nothing planted under $HOME or /tmp
@@ -284,6 +314,8 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   const works = sandboxWorks() === 'bwrap';
   if (forced !== undefined) process.env.GRAPH_ASSAY_LABEL_ISOLATION = forced;
   if (works) {
+    const line = run({ GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap' }).stderr;
+    check('run: the status line says what stays readable and reachable in the sandbox (#129)', /labeller isolation: bwrap .*rest of the host stays readable.*localhost/.test(line));
     fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true });
     const repo = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'cgqa-l9-repo-')); fs.writeFileSync(path.join(repo, 'a.txt'), 'in-repo\n');
     const marks = [path.join(os.homedir(), `.cgqa-l9-mark-${process.pid}`), path.join(tmp, 'mark')];
@@ -296,12 +328,13 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
       const ch = path.join(repo, '..', `${path.basename(repo)}-codex`); const cb = path.join(tmp, 'codexbin'); fs.mkdirSync(ch); fs.mkdirSync(cb);
       fs.writeFileSync(path.join(ch, 'config.toml'), '[mcp_servers.kb.env]\nTOKEN = "PLANTED-MCP"\n[model_providers.p]\nexperimental_bearer_token = "PLANTED-KEY"\n');
       fs.writeFileSync(path.join(ch, 'auth.json'), 'LOGIN\n'); fs.writeFileSync(path.join(cb, 'package.json'), '{}');
-      fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+      const fake1 = `#!/usr/bin/env node
 const fs = require('fs'), path = require('path'), a = process.argv.slice(2), h = process.env.CODEX_HOME || path.join(process.env.HOME, '.codex');
 const seen = fs.readdirSync(h).map((f) => f + ': ' + fs.readFileSync(path.join(h, f), 'utf8')).join('');
 fs.appendFileSync(path.join(h, 'auth.json'), 'ROTATED');
 fs.writeFileSync(a[a.indexOf('-o') + 1], seen + ' env:' + Object.keys(process.env).filter((k) => k.endsWith('_API_KEY')).map((k) => k + '=' + process.env[k]));
-`, { mode: 0o755 });
+`;
+      fs.writeFileSync(path.join(cb, 'codex'), fake1, { mode: 0o755 });
       const keys = ['OPENAI_API_KEY', 'CODEX_API_KEY'] as const; const k2 = keys.map((k) => process.env[k]);
       const setKeys = (...v: (string | undefined)[]) => keys.forEach((k, i) => { if (v[i] === undefined) delete process.env[k]; else process.env[k] = v[i]; });
       const p2 = process.env.PATH, h2 = process.env.CODEX_HOME; process.env.PATH = `${cb}:${p2}`; process.env.CODEX_HOME = ch; isolation.mode = 'bwrap';
@@ -323,6 +356,51 @@ fs.writeFileSync(a[a.indexOf('-o') + 1], seen + ' env:' + Object.keys(process.en
           process.env.CODEX_HOME = ch; isolation.mode = 'host'; setKeys('KEY-O');
           check('codex: on the host an API key login gets the key as CODEX_API_KEY too', (await LABELLERS.sol.ask(repo, 'q')).text.endsWith('env:CODEX_API_KEY=KEY-O'));
         } finally { fs.rmSync(link, { force: true }); }
+        // the user's own instructions, in CODEX_HOME and in ~/.agents, reach no labeller, in the sandbox or on the host. The
+        // login is rotated as codex 0.177.3 does it, by a rename over the real auth.json, wherever that lies (#129)
+        const uh = path.join(tmp, 'user'), far = fs.mkdtempSync('/var/tmp/cgqa-l9-codex-'), h1 = process.env.HOME; setKeys();
+        const rotating = (then: string) => fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv.slice(2), { HOME, CODEX_HOME } = process.env;
+const seen = JSON.stringify([fs.readdirSync(HOME), fs.readdirSync(CODEX_HOME)]), auth = fs.realpathSync(path.join(CODEX_HOME, 'auth.json')), next = auth + '.next';
+fs.writeFileSync(next, fs.readFileSync(auth, 'utf8') + 'ROTATED'); fs.renameSync(next, auth);
+${then}
+fs.writeFileSync(a[a.indexOf('-o') + 1], seen);
+`);
+        process.env.HOME = uh;
+        try {
+          for (const mode of ['bwrap', 'host'] as const) for (const [where, uc] of [['/tmp', path.join(uh, 'codex')], ['/var/tmp', far]] as const) {
+            for (const f of [path.join(uh, '.agents/skills/s/SKILL.md'), path.join(uc, 'skills/s/SKILL.md'), path.join(uc, 'AGENTS.md')]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'PLANTED'); }
+            const real = path.join(uc, 'auth.json'); fs.writeFileSync(real, 'LOGIN'); process.env.CODEX_HOME = uc; isolation.mode = mode; rotating('');
+            const u = await LABELLERS.sol.ask(repo, 'q');
+            check(`codex: an empty HOME and a CODEX_HOME with only the login, so none of the user's instructions (${mode}, ${where}, #129)`, u.ok && u.text === '[[],["auth.json"]]');
+            check(`codex: a login renamed into place reaches the real auth.json, private and with nothing beside it (${mode}, ${where}, #129)`, fs.readFileSync(real, 'utf8') === 'LOGINROTATED' && (mode === 'host' || (fs.statSync(real).mode & 0o777) === 0o600) && fs.readdirSync(uc).sort().join() === 'AGENTS.md,auth.json,skills');
+            if (where !== '/tmp') continue;
+            // codex loads /etc/codex whatever its options say
+            codexSystem.dir = path.join(tmp, 'etc-codex');
+            try {
+              for (const f of ['config.toml', 'managed_config.toml', 'skills', 'requirements.toml']) {
+                fs.mkdirSync(path.join(codexSystem.dir, f), { recursive: true });
+                const e = await LABELLERS.sol.ask(repo, 'q'); fs.rmSync(codexSystem.dir, { recursive: true });
+                check(`codex: ${f === 'requirements.toml' ? 'a system-wide requirements.toml, which only restricts, is no obstacle' : `a system-wide ${f} stops the labeller, naming it`} (${mode}, #129)`, f === 'requirements.toml' ? e.ok : !e.ok && String(e.error).startsWith(path.join(codexSystem.dir, f)));
+              }
+            } finally { codexSystem.dir = path.join(tmp, 'no-etc-codex'); }
+          }
+          const real = path.join(far, 'auth.json'); isolation.mode = 'bwrap'; fs.writeFileSync(real, 'LOGIN');
+          rotating('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);');
+          const slow = LABELLERS.sol.ask(repo, 'q'); fs.writeFileSync(real, 'NEWER');
+          check('codex: a login that changed during the run is kept, not overwritten (#129)', (await slow).ok && fs.readFileSync(real, 'utf8') === 'NEWER');
+          // a run stopped by a signal puts a rotated login back and leaves no copy of it
+          fs.writeFileSync(real, 'LOGIN'); rotating("fs.writeFileSync(path.join(path.dirname(a[a.indexOf('-o') + 1]), 'up'), ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);");
+          fs.writeFileSync(path.join(tmp, 'items.jsonl'), '');
+          const own = path.join(tmp, 'tmpdir'); fs.mkdirSync(own); // a TMPDIR of its own: no other run's directories count
+          const p = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'items.jsonl'), path.join(tmp, 'stopped'), '--labellers', 'sol'], { stdio: 'ignore', env: { ...process.env, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap', TMPDIR: own } });
+          const ended = new Promise<number | null>((res) => p.on('close', res));
+          const up = () => fs.readdirSync(own).some((f) => fs.existsSync(path.join(own, f, 'up')));
+          for (let i = 0; i < 600 && !up(); i++) await new Promise((res) => setTimeout(res, 100));
+          p.kill('SIGINT');
+          check('run: one stopped by Ctrl-C puts a rotated login back and leaves no copy of it (#129)', await ended === 130 && fs.readFileSync(real, 'utf8') === 'LOGINROTATED' && !fs.readdirSync(own).some((f) => f.startsWith('cgqa-label-codex-')));
+        } finally { if (h1 === undefined) delete process.env.HOME; else process.env.HOME = h1; fs.rmSync(far, { recursive: true, force: true }); }
+        fs.writeFileSync(path.join(cb, 'codex'), fake1);
         // CODEX_HOME unset or empty is ~/.codex, as codex has it: its login is found, and with a key alone it is made when
         // missing. One that is set and missing is refused in words, never made: a typo would trade a login for the key
         const fh = `${ch}-user`, dot = path.join(fh, '.codex'), h0 = process.env.HOME; fs.mkdirSync(dot, { recursive: true }); process.env.HOME = fh;
@@ -359,6 +437,23 @@ fs.writeFileSync(a[a.indexOf('-o') + 1], seen + ' env:' + Object.keys(process.en
           const c = pythonCli();
           const v = spawnSync('bwrap', boxedArgs([...c.argv, '-c', 'import sys; print(sys.prefix)'], repo, c.ro, []), { encoding: 'utf8' });
           check('sandbox (bwrap): python3 from a venv on PATH keeps the venv (K3)', v.status === 0 && v.stdout.trim() === venv);
+          // #129: editable installs. A .pth line puts the source on sys.path; newer installs use an import hook, and only
+          // their direct_url.json names the source. $HOME on sys.path is left out, not bound and not a failure
+          const at = `${venv}-src`, sp = spawnSync(path.join(venv, 'bin', 'python3'), ['-c', 'import site; print(site.getsitepackages()[0])'], { encoding: 'utf8' }).stdout.trim();
+          const info = path.join(sp, 'hooked-1.dist-info');
+          try {
+            for (const d of ['pth', 'hooked dir', 'plain']) { fs.mkdirSync(path.join(at, d), { recursive: true }); fs.writeFileSync(path.join(at, d, `${d.split(' ')[0]}_mod.py`), ''); }
+            fs.writeFileSync(path.join(sp, 'x.pth'), `${path.join(at, 'pth')}\n${os.homedir()}\n`); fs.mkdirSync(info); fs.writeFileSync(path.join(info, 'METADATA'), 'Name: hooked\nVersion: 1\n');
+            const url = (d: string, editable: boolean) => fs.writeFileSync(path.join(info, 'direct_url.json'), JSON.stringify({ url: pathToFileURL(path.join(at, d)).href, dir_info: { editable } }));
+            const ls = () => { const e = pythonCli(); return spawnSync('bwrap', boxedArgs([...e.argv, '-c', 'import pth_mod, glob, sys; print(sorted(glob.glob(sys.argv[1] + "/*/*.py")))', at], repo, e.ro, []), { encoding: 'utf8' }).stdout.trim(); };
+            url('hooked dir', true);
+            check('sandbox (bwrap): editable python packages are bound, by .pth line and by direct_url.json (#129)', ls() === `['${at}/hooked dir/hooked_mod.py', '${at}/pth/pth_mod.py']`);
+            url('plain', false);
+            check('sandbox (bwrap): a package installed from a directory, not editable, binds nothing more (#129)', ls() === `['${at}/pth/pth_mod.py']`);
+            // a shim on PATH (pyenv, asdf) runs as the interpreter it starts
+            const sd = path.join(at, 'shim'); fs.mkdirSync(sd); fs.writeFileSync(path.join(sd, 'python3'), `#!/bin/sh\nexec ${path.join(venv, 'bin', 'python3')} "$@"\n`, { mode: 0o755 }); process.env.PATH = `${sd}:${process.env.PATH}`;
+            check('sandbox (bwrap): a python3 shim runs as the interpreter it starts (#129)', pythonCli().argv.join() === path.join(venv, 'bin', 'python3') && ls().includes('pth_mod.py'));
+          } finally { fs.rmSync(at, { recursive: true, force: true }); }
         } finally { process.env.PATH = p0; fs.rmSync(venv, { recursive: true, force: true }); }
       } else console.log('skip  sandbox (bwrap): python3 -m venv does not work here');
       // R1: python3 on PATH as a plain link under $HOME (not a venv) still starts in the sandbox
