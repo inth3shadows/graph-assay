@@ -3,10 +3,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRepos } from '../differential/builds.ts';
 import { isMain } from '../lib/main.ts';
+import { recordedAdapterHash } from '../lib/provenance.ts';
+import { sameMajor, SPEC_VERSION } from '../lib/spec.ts';
 import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
 import type { SnapshotNode } from '../lib/types.ts';
 import { createContext } from '../oracle/context.ts';
-import { missing } from '../oracle/missing.ts';
+import { missing, namesIt } from '../oracle/missing.ts';
 import { answersDigest, CAPTURE_SCHEMA, changedInput, digest, fileDigest, repoInputs, scipPath, snapshotPath } from './capture.ts';
 import type { Answer, CapturedAnswers, RepoInputs } from './capture.ts';
 import { pairTrackFull } from './pairs-full.ts';
@@ -19,6 +21,8 @@ type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced'
   /** Pairs the snapshot holds as calls but the pair track skips (a Go composite literal, a property read). */
   skipped: Set<string>;
   excluded: (file: string) => boolean;
+  /** Whether the snapshot keeps an unresolved call from this caller that names the callee. */
+  unresolvedCall: (caller: string, names: string[]) => boolean;
 };
 
 const asCaller = (n: SnapshotNode) => ({ sfile: n.file, ssimple: n.name, skind: n.kind, sstart: n.start, send: n.end });
@@ -56,7 +60,7 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
   const status = !row ? 'missing' : row.error ? 'error' : targetIdentity === 'wrong' ? 'wrong-target' : 'answered';
   const shown = row?.items.length ?? 0;
   const seen = new Map<string, Set<string>>();
-  const guesses = new Set<string>();
+  const guesses = new Set<string>(), byName = new Set<string>();
   let unmapped = 0, nonCall = 0, skipped = 0;
   if (status === 'answered') for (const { node, relations } of row.items) {
     if (node && p.excluded(node.file)) { skipped++; continue; }
@@ -70,6 +74,11 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
       if (p.guessed.has(pair)) { guesses.add(symbol); continue; }
       if (p.skipped.has(pair)) { skipped++; continue; }
       if (relations?.length) { nonCall++; continue; }
+      // No edge holds the pair, but the index kept a call by that name it could not resolve: the CLI joined the two
+      // by name when asked, which is a guess (code-review-graph marks these rows `target_resolution: unresolved`).
+      const named = dir === 'callers' ? p.unresolvedCall(symbol, [q.name, q.name.replace(/^#/, ''), ...(row.targetNode ? [row.targetNode.name] : [])])
+        : p.unresolvedCall(q.sym, [node.name]);
+      if (named) { guesses.add(symbol); byName.add(symbol); continue; }
     }
     const names = seen.get(symbol) ?? new Set<string>();
     names.add(node.name);
@@ -86,7 +95,7 @@ export function scoreQuestion(q: Question, dir: Direction, p: Project, row?: Ans
     id: q.id, repo: q.repo, lang: q.lang, bin: q.bin, dir, status, targetIdentity, error: row?.error ?? null,
     stable: row?.stable ?? null, ambiguous: row?.ambiguous ?? false, truncated: row?.truncated ?? false,
     oracle: truth.size, shown, unmapped, nonCall, skipped,
-    guessed: { total: guesses.size, found: [...guesses].filter((symbol) => truth.has(symbol)).length }, cutoff, answer: { ...answer, recallAtCutoff: fraction(answer.tp, cutoff) }, stored,
+    guessed: { total: guesses.size, found: [...guesses].filter((symbol) => truth.has(symbol)).length, byName: byName.size }, cutoff, answer: { ...answer, recallAtCutoff: fraction(answer.tp, cutoff) }, stored,
   };
 }
 
@@ -96,13 +105,17 @@ export function summarize(rows: ScoreRow[]) {
   const sum = (f: (row: ScoreRow) => number) => rows.reduce((total, row) => total + f(row), 0);
   const countStatus = (status: ScoreRow['status']) => rows.filter((row) => row.status === status).length;
   const truth = sum((row) => row.oracle);
+  // The headline (SPEC §3): the mean over the questions where the measure has a value, with how many those are.
+  const mean = (f: (row: ScoreRow) => number | null) => {
+    const values = rows.map(f).filter((value) => value !== null);
+    return { mean: fraction(values.reduce((a, b) => a + b, 0), values.length), questions: values.length };
+  };
   const measure = (side: 'answer' | 'stored') => {
     const tp = sum((row) => row[side].tp);
     const fp = sum((row) => row[side].fp);
-    const nonempty = rows.filter((row) => row.oracle > 0);
     return {
-      precision: fraction(tp, tp + fp), recall: fraction(tp, truth),
-      macroRecall: fraction(sum((row) => row[side].recall ?? 0), nonempty.length),
+      precision: mean((row) => row[side].precision), recall: mean((row) => row[side].recall),
+      pooledPrecision: fraction(tp, tp + fp), pooledRecall: fraction(tp, truth),
       judged: tp + fp, unaligned: sum((row) => row[side].unaligned),
     };
   };
@@ -114,10 +127,40 @@ export function summarize(rows: ScoreRow[]) {
     instabilityChecked: rows.filter((row) => row.stable !== null).length,
     unstable: rows.filter((row) => row.stable === false).length,
     unmapped: sum((row) => row.unmapped), nonCall: sum((row) => row.nonCall), skipped: sum((row) => row.skipped),
-    guessed: sum((row) => row.guessed.total), guessedFound: sum((row) => row.guessed.found), oracle: truth,
-    answer: { ...measure('answer'), recallAtCutoff: fraction(sum((row) => row.answer.tp), sum((row) => row.cutoff)) },
+    guessed: sum((row) => row.guessed.total), guessedFound: sum((row) => row.guessed.found),
+    guessedByName: sum((row) => row.guessed.byName), oracle: truth,
+    answer: {
+      ...measure('answer'), recallAtCutoff: mean((row) => row.answer.recallAtCutoff),
+      pooledRecallAtCutoff: fraction(sum((row) => row.answer.tp), sum((row) => row.cutoff)),
+    },
     stored: measure('stored'),
   };
+}
+
+/** The averages over all languages leave the diagnostic ones out (SPEC §9); each language also has its own. */
+export function summarizeAll(rows: ScoreRow[], diagnostic: string[]) {
+  const slices = (part: ScoreRow[]) => ({
+    all: summarize(part), callers: summarize(part.filter((row) => row.dir === 'callers')), callees: summarize(part.filter((row) => row.dir === 'callees')),
+  });
+  return {
+    ...slices(rows.filter((row) => !diagnostic.includes(row.lang))),
+    languages: Object.fromEntries([...new Set(rows.map((row) => row.lang))].sort().map((lang) => (
+      [lang, { diagnostic: diagnostic.includes(lang), ...slices(rows.filter((row) => row.lang === lang)) }]))),
+  };
+}
+
+type Tables = { corpus?: string; repos?: string[]; spec?: string; split?: string; canonical?: boolean; noiseGate?: Record<string, unknown>; diagnostic?: Record<string, unknown> };
+
+/** The sampled languages that the same run's tables hold diagnostic; refuses tables that do not say for each. */
+export function diagnosticLanguages(tables: Tables, corpus: string, questions: Pick<Question, 'repo' | 'lang'>[]) {
+  // A reproduction copies corpus/v4.txt to corpus-v4.txt and tables it under that name (tools/repro.ts).
+  if (tables.corpus !== corpus && tables.corpus !== `corpus-${corpus}`) throw new Error('tables are for a different corpus file');
+  const untabled = questions.find((q) => !tables.repos?.includes(q.repo));
+  if (untabled) throw new Error(`tables do not cover ${untabled.repo}`);
+  const languages = [...new Set(questions.map((q) => q.lang))];
+  if (!sameMajor(tables.spec, SPEC_VERSION)) throw new Error(`tables are scored under ${tables.spec}, not ${SPEC_VERSION}'s major`);
+  for (const lang of languages) if (!tables.noiseGate?.[lang] || !tables.diagnostic) throw new Error(`tables do not gate ${lang} for oracle noise (SPEC §9)`);
+  return languages.filter((lang) => tables.diagnostic[lang]).sort();
 }
 
 export function scoreSample(questions: Question[], results: Answer[], project: (repo: string) => Project) {
@@ -155,7 +198,18 @@ export function loadProject(repo: string, scipFile: string, lang: string, snapsh
     const pair = caller && target && pairs.key(caller, target);
     if (pair && !pairs.subject.has(pair) && !pairs.guessed.has(pair)) skipped.add(pair);
   }
-  return { snapshot: ctx.snap, pairs: { ...pairs, skipped, excluded: ctx.excluded } };
+  const nodes = new Map(ctx.snap.nodes.map((node) => [node.id, node]));
+  const unresolved = new Map<string, string[]>();
+  for (const ref of ctx.snap.unresolved) {
+    const node = ctx.CALL_KINDS.has(ref.kind) && nodes.get(ref.src);
+    const caller = node && pairs.mapCaller(asCaller(node));
+    if (caller) (unresolved.get(caller) ?? unresolved.set(caller, []).get(caller)).push(ref.name);
+  }
+  const unresolvedCall = (caller: string, names: string[]) => (unresolved.get(caller) ?? []).some((ref) => names.some((name) => namesIt(ref, name)));
+  return {
+    snapshot: ctx.snap, pairs: { ...pairs, skipped, excluded: ctx.excluded, unresolvedCall },
+    positionEncoding: { subject: ctx.subjectEncoding, oracle: [...new Set(ctx.docEncoding.values())].sort() },
+  };
 }
 
 function checkNodes(nodes: SnapshotNode[], files: string[], rows: Answer[]) {
@@ -174,8 +228,8 @@ function checkNodes(nodes: SnapshotNode[], files: string[], rows: Answer[]) {
   }
 }
 
-function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...extra]: string[]) {
-  if (!out || extra.length) throw new Error('usage: node answers/score.ts <sample.json> <answers.json> <scratch dir> <scip dir> <corpus file> <out.json>');
+function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile, out, ...extra]: string[]) {
+  if (!out || extra.length) throw new Error('usage: node answers/score.ts <sample.json> <answers.json> <scratch dir> <scip dir> <corpus file> <tables.json> <out.json>');
   const sampleBytes = fs.readFileSync(sampleFile);
   const answerBytes = fs.readFileSync(answersFile);
   const sample = JSON.parse(sampleBytes.toString()) as { corpus: string; items: Question[] };
@@ -188,9 +242,14 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...ex
   if (answersDigest(answers) !== answers.capture.answersSha256) throw new Error('answers digest mismatch');
   const corpusSha256 = fileDigest(corpusFile);
   if (corpusSha256 !== answers.capture.corpusSha256) throw new Error('corpus digest mismatch');
+  const tablesBytes = fs.readFileSync(tablesFile);
+  const tables = JSON.parse(tablesBytes.toString()) as Tables;
+  const diagnostic = diagnosticLanguages(tables, sample.corpus, sample.items);
   const repos = new Map(readRepos(corpusFile).map((repo) => [repo.name, repo]));
   const projects = new Map<string, Project>();
   const inputs = new Map<string, RepoInputs>();
+  const positionEncoding: Record<string, unknown> = {};
+  let adapterSha256: string | null = null;
   const rows = scoreSample(sample.items, answers.results, (name) => {
     if (projects.has(name)) return projects.get(name);
     const row = repos.get(name);
@@ -203,30 +262,39 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, out, ...ex
     const mismatch = changedInput(answers.capture.inputs?.[name], read);
     if (mismatch) throw new Error(`${name}: ${mismatch} digest mismatch`);
     const lang = ['typescript', 'javascript'].includes(row.language) ? undefined : row.language;
-    const { snapshot, pairs } = loadProject(path.join(base, 'repo'), scipFile, lang, snapshotFile, row.exclude.join(','));
+    const { snapshot, pairs, positionEncoding: encoding } = loadProject(path.join(base, 'repo'), scipFile, lang, snapshotFile, row.exclude.join(','));
     const changed = changedInput(read, repoInputs(scratch, answers.tool, name, scipFile));
     if (changed) throw new Error(`${name}: ${changed} changed during scoring`);
     if (snapshot.subject.name !== answers.tool || (snapshot.subject.version ?? null) !== answers.version) {
       throw new Error(`${name}: answer and snapshot use different subject builds`);
     }
+    const adapter = recordedAdapterHash(snapshot);
+    if (projects.size && adapter !== adapterSha256) throw new Error(`${name}: snapshots come from different adapters`);
+    adapterSha256 = adapter;
+    positionEncoding[name] = encoding;
     checkNodes(snapshot.nodes, snapshot.files.map((file) => file.path), answers.results.filter((result) => result.repo === name));
     projects.set(name, pairs);
     inputs.set(name, read);
     return pairs;
   });
-  const summary = {
-    all: summarize(rows),
-    callers: summarize(rows.filter((row) => row.dir === 'callers')),
-    callees: summarize(rows.filter((row) => row.dir === 'callees')),
-  };
+  const summary = summarizeAll(rows, diagnostic);
   if (fileDigest(corpusFile) !== corpusSha256) throw new Error('corpus changed during scoring');
-  fs.writeFileSync(out, JSON.stringify({ draft: true, subject: answers.tool, version: answers.version, corpus: sample.corpus,
-    corpusSha256, sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), rows, summary }, null, 2) + '\n');
+  fs.writeFileSync(out, JSON.stringify({
+    spec: SPEC_VERSION, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
+    sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), diagnostic,
+    tables: { sha256: digest(tablesBytes), spec: tables.spec, split: tables.split ?? null, canonical: tables.canonical ?? null }, rows, summary,
+  }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
+  const both = (headline: { mean: number | null; questions: number }, pooled: number | null) => `${pct(headline.mean)} (n=${headline.questions}) / ${pct(pooled)}`;
+  console.log(`${SPEC_VERSION}, answer track, ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
+  console.log('');
   console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Guessed (in oracle) | Stored precision | Stored recall |');
   console.log('|---|---|---|---|---|---|---|---|');
-  for (const [name, s] of Object.entries(summary)) {
-    console.log(`| ${name} | ${s.answered}/${s.questions} | ${pct(s.answer.precision)} | ${pct(s.answer.recall)} | ${pct(s.answer.recallAtCutoff)} | ${s.guessed} (${s.guessedFound}) | ${pct(s.stored.precision)} | ${pct(s.stored.recall)} |`);
+  const { languages, ...overall } = summary;
+  const lines: [string, ReturnType<typeof summarize>][] = [...Object.entries(overall), ...Object.entries(languages).flatMap(([lang, s]) => (
+    directions.map((dir): [string, ReturnType<typeof summarize>] => [`${lang}${s.diagnostic ? ' (diagnostic)' : ''} ${dir}`, s[dir]])))];
+  for (const [name, s] of lines) {
+    console.log(`| ${name} | ${s.answered}/${s.questions} | ${both(s.answer.precision, s.answer.pooledPrecision)} | ${both(s.answer.recall, s.answer.pooledRecall)} | ${both(s.answer.recallAtCutoff, s.answer.pooledRecallAtCutoff)} | ${s.guessed} (${s.guessedFound}) | ${both(s.stored.precision, s.stored.pooledPrecision)} | ${both(s.stored.recall, s.stored.pooledRecall)} |`);
   }
 }
 
