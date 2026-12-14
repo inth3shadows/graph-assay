@@ -507,6 +507,12 @@ if (${side === 'copy'}) fs.writeFileSync(file, ${JSON.stringify(json('NEW'))}); 
             const got = JSON.parse((await run1).text) as string[];
             check(`codex: a half-written login is not copied over a whole one (${side}, #129)`, (side === 'copy' ? mid === json('OLD') : !got.includes('{"tok')) && fs.readFileSync(real, 'utf8') === json('NEW'));
           }
+          // a copy left half written gives way to a login the user renews
+          fs.writeFileSync(real, json('OLD')); fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv, file = path.join(process.env.CODEX_HOME, 'auth.json'); fs.writeFileSync(file, '{"tok');
+for (let i = 0; i < 200 && fs.readFileSync(file, 'utf8') === '{"tok'; i++) ${nap} fs.writeFileSync(a[a.indexOf('-o') + 1], fs.readFileSync(file, 'utf8'));
+`);
+          { const b = LABELLERS.sol.ask(repo, 'q'); await new Promise((res) => setTimeout(res, 1200)); fs.writeFileSync(real, json('AGAIN')); check('codex: a half-written copy gives way to a login the user renews (#129)', (await b).text === json('AGAIN')); }
           // the real file out of reach with its directory (a home unmounted), with a rotated login in the copy: kept and named
           {
             const err = console.error; let said = ''; console.error = (m) => { said += `${m}\n`; }; const away = `${far}-away`;
@@ -516,11 +522,42 @@ if (${side === 'copy'}) fs.writeFileSync(file, ${JSON.stringify(json('NEW'))}); 
             check('codex: a rotated login is kept when the real one is out of reach (#129)', fs.existsSync(at) && fs.readFileSync(at, 'utf8') === 'LOGINROTATED');
             if (at) fs.rmSync(path.dirname(at), { recursive: true });
           }
+          // a labeller that gets past codex's own sandbox cannot make the host read a hidden file for it, by a link in place of
+          // its login or its answer, nor hang the run with a pipe
+          {
+            const hidden = path.join(far, 'hidden.json'); fs.writeFileSync(hidden, json('HIDDEN'));
+            const err = console.error; console.error = () => {};
+            try {
+              for (const [what, swap] of [['link', `fs.symlinkSync(${JSON.stringify(hidden)}, f)`], ['pipe', "require('child_process').execFileSync('mkfifo', [f])"]]) for (const which of ['login', 'answer']) {
+                fs.writeFileSync(real, json('MINE'));
+                fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv.slice(2), out = a[a.indexOf('-o') + 1];
+const f = ${which === 'login' ? "fs.realpathSync(path.join(process.env.CODEX_HOME, 'auth.json'))" : 'out'}; fs.rmSync(f, { force: true }); ${swap};
+for (let i = 0; i < 20; i++) ${nap} ${which === 'login' ? "fs.writeFileSync(out, 'ok')" : ''}
+`);
+                const z = await LABELLERS.sol.ask(repo, 'q');
+                check(`codex: a ${what} in place of its ${which} is not read on the host (#129)`, fs.readFileSync(real, 'utf8') === json('MINE') && !z.text.includes('HIDDEN') && z.ok === (which === 'login'));
+                for (const f of fs.readdirSync('/tmp').filter((d) => d.startsWith('cgqa-label-login-'))) if (!fs.lstatSync(path.join('/tmp', f, 'auth.json'), { throwIfNoEntry: false })?.isFile()) fs.rmSync(path.join('/tmp', f), { recursive: true });
+              }
+            } finally { console.error = err; fs.rmSync(hidden); }
+          }
+          // the copy vanishes under one labeller (a cleaner of /tmp): the one the next labeller gets is still looked after
+          {
+            const err = console.error; console.error = () => {}; const own = path.join(tmp, 'tmpdir-gone-copy'), t = process.env.TMPDIR; fs.mkdirSync(own); process.env.TMPDIR = own;
+            fs.writeFileSync(real, 'LOGIN'); rotating("for (let i = 0; i < (a.at(-1) === 'long' ? 60 : 20); i++) ".concat(nap));
+            fs.writeFileSync(path.join(cb, 'codex'), fs.readFileSync(path.join(cb, 'codex'), 'utf8').replace("fs.writeFileSync(next,", "if (a.at(-1) === 'long') fs.writeFileSync(next,").replace('fs.renameSync(next, auth);', "if (a.at(-1) === 'long') fs.renameSync(next, auth);"));
+            try {
+              const a1 = LABELLERS.sol.ask(repo, 'short'); for (const f of fs.readdirSync(own).filter((d) => d.startsWith('cgqa-label-login-'))) fs.rmSync(path.join(own, f, 'auth.json'));
+              const b1 = LABELLERS.sol.ask(repo, 'long'); await a1; const c1 = LABELLERS.sol.ask(repo, 'short');
+              const n = fs.readdirSync(own).filter((d) => d.startsWith('cgqa-label-login-') && fs.existsSync(path.join(own, d, 'auth.json'))).length; await Promise.all([b1, c1]);
+              check('codex: a login copy made after another vanished stays the shared one (#129)', n === 1);
+            } finally { console.error = err; if (t === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = t; }
+          }
           // the sandbox hides /tmp, not a TMPDIR elsewhere: there another labeller could read the copy
           {
             const t = process.env.TMPDIR; process.env.TMPDIR = far; fs.writeFileSync(real, 'LOGIN');
-            fs.writeFileSync(path.join(cb, 'codex'), '#!/usr/bin/env node\nconst a = process.argv; require("fs").writeFileSync(a[a.indexOf("-o") + 1], require("fs").realpathSync(process.env.CODEX_HOME + "/auth.json"));\n');
-            try { check('codex: the copy of the login lies where the sandbox hides it, whatever TMPDIR says (#129)', (await LABELLERS.sol.ask(repo, 'q')).text.startsWith('/tmp/cgqa-label-login-')); } finally { if (t === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = t; }
+            fs.writeFileSync(path.join(cb, 'codex'), '#!/usr/bin/env node\nconst a = process.argv; require("fs").writeFileSync(a[a.indexOf("-o") + 1], require("fs").realpathSync(process.env.CODEX_HOME + "/auth.json") + " " + process.env.CODEX_HOME);\n');
+            try { check('codex: the copy of the login and codex\'s sessions lie where the sandbox hides them, whatever TMPDIR says (#129)', /^\/tmp\/cgqa-label-login-\S+ \/tmp\/cgqa-label-codex-/.test((await LABELLERS.sol.ask(repo, 'q')).text)); } finally { if (t === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = t; }
           }
           // logged out while a labeller runs: stays logged out, and the copy goes
           {
@@ -547,7 +584,7 @@ if (${side === 'copy'}) fs.writeFileSync(file, ${JSON.stringify(json('NEW'))}); 
           const shim = await says('#!/bin/sh\necho no version set >&2; exit 3\n'), plain = await says('#!/usr/bin/env node\nconsole.error("no version set"); process.exit(3);\n');
           check('codex: a wrapper or shim that fails on the host says HOME is empty (#129)', !shim.ok && /no version set[^]*empty HOME/.test(String(shim.error)));
           check('codex: a CLI that fails on its own says only that (#129)', !plain.ok && plain.error === 'no version set');
-          const limit = await says('#!/bin/sh\necho usage limit, resets 5pm; exit 1\n');
+          const limit = await says('#!/bin/sh\necho >&2; echo usage limit, resets 5pm; exit 1\n');
           check('codex: what a failed wrapper says on stdout is kept before the hint (#129)', /^usage limit, resets 5pm\n.*empty HOME/.test(String(limit.error)));
           check('codex: a shell wrapper still works on the host (#129)', (await says('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo hi > "$2"\n')).text === 'hi');
         } finally { if (h1 === undefined) delete process.env.HOME; else process.env.HOME = h1; fs.rmSync(far, { recursive: true, force: true }); }

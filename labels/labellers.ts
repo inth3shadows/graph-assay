@@ -21,6 +21,7 @@
 // repository copy, its CLI and its own credentials bound back there; the rest of the host stays readable (#9, SECURITY.md).
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -179,7 +180,7 @@ function emptyHomeHint(cmd: string): string {
   try { cli(cmd); return ''; } catch { return `\n${cmd} is started with an empty HOME, and the one on PATH is a wrapper or a version manager's shim, which may need yours: put the CLI and its interpreter first on PATH`; }
 }
 /** The end of what a failed CLI said, whole before any hint. */
-const said = (r: { err: string; out: string; hint?: string }) => (r.err || r.out).trim().slice(-300) + (r.hint ?? '');
+const said = (r: { err: string; out: string; hint?: string }) => (r.err.trim() || r.out.trim()).slice(-300) + (r.hint ?? '');
 /** Run CLI `cmd` with `args` as a labeller process: on the host by name, as before; in the sandbox through cli()
  * (or pythonCli()), with cwd, `ro` and `rw` bound. Any failure to start is returned, never thrown. */
 function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpts & { cwd: string; ro?: string[]; rw?: string[] }) {
@@ -214,12 +215,18 @@ const SYNC_MS = 500;
 /** Put `data` in place of `file`, which held `was`, as codex does: a new file renamed over it. Compared again just before,
  * since a newer one may have come: codex locks auth.json.lock while it saves (flock), which node cannot. Says whether `file` now holds `data`. */
 function replace(file: string, data: Buffer, was: Buffer): boolean {
-  const next = `${file}.${process.pid}`;
+  const next = `${file}.${randomBytes(6).toString('hex')}`;
   try {
-    fs.writeFileSync(next, data, { mode: 0o600 });
-    if (fs.readFileSync(file).equals(was)) fs.renameSync(next, file);
-    return fs.readFileSync(file).equals(data);
+    fs.writeFileSync(next, data, { mode: 0o600, flag: 'wx' }); // wx: never through a link planted under that name
+    if (readPlain(file).equals(was)) fs.renameSync(next, file);
+    return readPlain(file).equals(data);
   } finally { fs.rmSync(next, { force: true }); }
+}
+/** A file that a labeller process can write, read on the host: never through a link, which could lead to one the sandbox
+ * hides from it, and never from a pipe, which would hang the run. */
+function readPlain(file: string): Buffer {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try { if (!fs.fstatSync(fd).isFile()) throw new Error(`${file} is not a plain file`); return fs.readFileSync(fd); } finally { fs.closeSync(fd); }
 }
 /** Whether `data` can stand for a login that read as `was`: not one that is only half written. */
 function whole(data: Buffer, was: Buffer): boolean {
@@ -230,9 +237,9 @@ function whole(data: Buffer, was: Buffer): boolean {
  * they logged in again. `unsaved`: the copy may hold the only valid login. */
 function syncLogin(l: Login) {
   try {
-    const mine = fs.readFileSync(l.copy); l.unsaved = !mine.equals(l.was);
+    const mine = readPlain(l.copy); l.unsaved = whole(mine, l.was) && !mine.equals(l.was);
     const real = fs.readFileSync(l.auth);
-    if (!whole(mine, l.was) || !whole(real, l.was)) return; // the next look sees the rest
+    if (!whole(real, l.was)) return; // the next look sees the rest
     if (!real.equals(l.was)) { if (real.equals(mine) || replace(l.copy, real, mine)) l.was = real; }
     else if (l.unsaved && replace(l.auth, mine, real)) l.was = mine;
     l.unsaved = false;
@@ -244,12 +251,14 @@ function syncLogin(l: Login) {
     l.warned = true;
   }
 }
-/** Where the copy of the login goes: the temporary directory if the sandbox hides it (every labeller's), else /tmp. */
+/** Where the copy of the login goes: the temporary directory if it is one every labeller's sandbox hides, else /tmp. */
 function hiddenTmp(): string {
   try { const t = fs.realpathSync(os.tmpdir()); if (t.startsWith('/tmp/')) return t; } catch { /* /tmp then */ }
   return '/tmp';
 }
-const readOr = (f: string) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+/** Where a labeller's own directory goes: its sessions and answers are not for the labellers beside it to read. */
+const workTmp = () => (isolation.mode === 'bwrap' ? hiddenTmp() : os.tmpdir());
+const readOr = (f: string) => { try { return readPlain(f).toString(); } catch { return ''; } };
 function borrowLogin(auth: string): Login {
   let l = logins.get(auth);
   if (l && !fs.existsSync(l.copy)) { clearInterval(l.timer); l = undefined; } // one that could not be put back, moved since
@@ -268,7 +277,8 @@ function borrowLogin(auth: string): Login {
 function dropLogin(l: Login) {
   syncLogin(l);
   if (l.unsaved) { console.error(`codex rotated your login and ${l.auth} could not be updated: move ${l.copy} there, or log in again`); return; }
-  clearInterval(l.timer); logins.delete(l.auth); fs.rmSync(l.dir, { recursive: true, force: true });
+  clearInterval(l.timer); if (logins.get(l.auth) === l) logins.delete(l.auth); // not one made since, when this copy vanished
+  fs.rmSync(l.dir, { recursive: true, force: true });
 }
 function returnLogin(l: Login) { if (--l.users > 0) syncLogin(l); else dropLogin(l); }
 
@@ -324,13 +334,13 @@ process.on('exit', () => {
 const codexLabeller = (model) => ({
   model, effort: 'high', deployment: model,
   async ask(cwd, prompt) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-codex-')); const out = path.join(dir, 'last.txt');
+    const dir = fs.mkdtempSync(path.join(workTmp(), 'cgqa-label-codex-')); const out = path.join(dir, 'last.txt');
     codexDirs.set(dir, null); let c: ReturnType<typeof codexRun> | undefined;
     try {
       try { c = codexRun(model, cwd, dir, out, prompt); } catch (e) { return { ok: false, text: '', error: (e as Error).message, served_by: [model] }; }
       codexDirs.set(dir, c.file);
       const r = await run('codex', c.args, { cwd, env: c.env, rw: [dir, ...(c.login ? [c.login.dir] : [])] });
-      const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
+      const text = readOr(out).trim();
       return { ok: r.code === 0 && !!text, text, error: r.code === 0 ? null : said(r), served_by: [model] };
     } finally { codexDirs.delete(dir); if (c?.login) returnLogin(c.login); fs.rmSync(dir, { recursive: true, force: true }); }
   },
@@ -342,7 +352,7 @@ const codexLabeller = (model) => ({
 /** Claude Code as the opus labeller: an empty temporary HOME (no CLAUDE.md, hooks, plugins or MCP servers), the
  * three read-only built-ins and nothing else, then `rest` (output format and prompt). */
 async function claude(cwd: string, rest: string[], o: ShOpts = {}) {
-  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-label-home-'));
+  const h = fs.mkdtempSync(path.join(workTmp(), 'cgqa-label-home-'));
   try {
     const env = { PATH: process.env.PATH, HOME: h, CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? '', LANG: 'C.UTF-8' };
     return await run('claude', ['-p', '--model', 'claude-opus-5-5', '--effort', 'high', '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob', ...rest],
