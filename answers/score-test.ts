@@ -8,7 +8,8 @@ import * as path from 'node:path';
 import type { Snapshot } from '../lib/types.ts';
 import { answersDigest, captureAnswers, codegraphRow } from './capture.ts';
 import type { CapturedAnswers } from './capture.ts';
-import { loadProject, scoreQuestion, scoreSample, summarize } from './score.ts';
+import { SPEC_VERSION } from '../lib/spec.ts';
+import { diagnosticLanguages, loadProject, scoreQuestion, scoreSample, summarize, summarizeAll } from './score.ts';
 
 const key = (a: string, b: string) => `${a}/${b}`;
 const pairs = (...rows: [string, string][]) => new Map(rows.map((pair) => [key(...pair), pair]));
@@ -17,11 +18,11 @@ const project = {
   decoratorOnly: pairs(['f', 'decorator']),
   subject: pairs(['from', 'f'], ['f', 'one'], ['f', 'wrong'], ['f', 'decorator']),
   voiced: new Set([key('f', 'wrong'), key('f', 'decorator')]),
-  key, mapCaller: ({ ssimple }) => ssimple, mapTarget: ({ tname }) => tname,
+  key, mapCaller: ({ ssimple }) => ssimple, mapTarget: ({ tname }) => tname, name: (sym: string) => sym,
   answers: (_caller, callee) => ['wrong', 'decorator', 'guess'].includes(callee),
-  guessed: new Set<string>(), skipped: new Set<string>(), excluded: () => false,
+  guessed: new Set<string>(), skipped: new Set<string>(), excluded: () => false, unresolvedCall: (_caller: string, _names: string[]) => false,
 };
-const question = { id: 'q001', repo: 'fixture', lang: 'typescript', bin: '1', sym: 'f', name: 'f', callers: ['from'], callees: ['one', 'two'] };
+const question = { id: 'q001', repo: 'fixture', lang: 'typescript', bin: '1', sym: 'f', name: 'f', file: 'source.ts', line: 1, callers: ['from'], callees: ['one', 'two'] };
 const node = (name: string) => ({ id: name, name, kind: 'function', file: 'source.ts', start: 1, end: 2 });
 const row = {
   id: question.id, repo: question.repo, dirn: 'callees' as const, error: null, ambiguous: false, stable: null,
@@ -36,7 +37,7 @@ assert.equal(scored.unmapped, 1);
 const cut = scoreQuestion(question, 'callees', project, { ...row, truncated: true, items: [{ node: node('one') }] });
 assert.equal(cut.answer.recall, 0.5);
 assert.equal(cut.answer.recallAtCutoff, 1);
-assert.equal(summarize([cut]).answer.recallAtCutoff, 1);
+assert.deepEqual([summarize([cut]).answer.recallAtCutoff, summarize([cut]).answer.pooledRecallAtCutoff], [{ mean: 1, questions: 1 }, 1]);
 const short = scoreQuestion(question, 'callees', project, { ...row, items: [{ node: node('one') }] });
 assert.equal(short.answer.recallAtCutoff, 0.5, 'only a truncated answer is normalized');
 const wide = scoreQuestion(question, 'callees', project, { ...row, truncated: true, items: ['one', 'wrong', 'silent'].map((name) => ({ node: node(name) })) });
@@ -62,8 +63,40 @@ assert.deepEqual([alias.answer.tp, alias.nonCall], [1, 0]);
 const guessing = { ...project, guessed: new Set([key('f', 'one'), key('f', 'two'), key('f', 'guess')]) };
 const guesses = scoreQuestion(question, 'callees', guessing, { ...row, items: ['one', 'two', 'two', 'guess'].map((name) => ({ node: node(name) })) });
 assert.deepEqual(guesses.answer, { tp: 1, fp: 0, unaligned: 0, precision: 1, recall: 0.5, recallAtCutoff: 0.5 });
-assert.deepEqual(guesses.guessed, { total: 2, found: 1 });
+assert.deepEqual(guesses.guessed, { total: 2, found: 1, byName: 0 });
 assert.equal(summarize([guesses]).guessedFound, 1);
+// A returned pair no edge holds, where the caller keeps an unresolved call by the callee's name, is the CLI's own
+// name match: a guess. A pair the snapshot asserts, or a row labelled with another relation, is unaffected.
+const asked: [string, string[]][] = [];
+const unresolvedCall = (known: string[]) => (caller: string, names: string[]) => { asked.push([caller, names]); return names.some((n) => known.includes(n)); };
+const joined = scoreQuestion(question, 'callees', { ...project, unresolvedCall: unresolvedCall(['one', 'two', 'guess']) }, {
+  ...row, items: ['one', 'two', 'two', 'guess', 'wrong'].map((name) => ({ node: node(name) })) });
+assert.deepEqual(joined.guessed, { total: 2, found: 1, byName: 2 });
+assert.deepEqual(joined.answer, { tp: 1, fp: 1, unaligned: 0, precision: 0.5, recall: 0.5, recallAtCutoff: 0.5 });
+assert.equal(summarize([joined]).guessedByName, 2);
+assert.deepEqual(asked[0], ['f', ['two']], 'callees: the caller is F, the name the returned definition\'s');
+asked.length = 0;
+const asTarget = { ...project, subject: pairs(), mapTarget: () => 'f', unresolvedCall: unresolvedCall(['renamed']) };
+const renamed = scoreQuestion({ ...question, name: '#f' }, 'callers', asTarget, {
+  ...row, dirn: 'callers', targetNode: { ...node('f'), name: 'renamed' }, items: [{ node: node('from') }] });
+assert.deepEqual(asked, [['from', ['#f', 'f', 'renamed']]], 'callers: the returned node calls, by the sampled name or the target\'s');
+assert.deepEqual([renamed.guessed, renamed.answer.tp], [{ total: 1, found: 1, byName: 1 }, 0]);
+const labelled = scoreQuestion(question, 'callees', { ...project, unresolvedCall: () => true }, reference);
+assert.deepEqual([labelled.nonCall, labelled.guessed.total], [1, 0]);
+// One verdict per definition: a class and its constructor are one, under the class's name and either node's.
+const asClass = (known: string[], ...names: string[]) => {
+  const scored = scoreQuestion({ ...question, callees: ['X'] }, 'callees', {
+    ...project, oracle: pairs(['f', 'X']), subject: pairs(), mapTarget: ({ tname }) => (tname === 'f' ? 'f' : 'X'), unresolvedCall: unresolvedCall(known),
+  }, { ...row, items: names.map((name) => ({ node: node(name) })) });
+  return [scored.guessed.total, scored.answer.tp];
+};
+assert.deepEqual(asClass(['X'], 'X', 'constructor'), [1, 0]);
+assert.deepEqual(asClass(['X'], 'constructor'), [1, 0]);
+assert.deepEqual(asClass(['alias'], 'alias'), [1, 0]);
+assert.deepEqual(asClass(['Y'], 'X', 'constructor'), [0, 1]);
+// Rows of one definition: a label sets it aside only when every row has one.
+const halfLabelled = scoreQuestion(question, 'callees', project, { ...row, items: [...reference.items, { node: node('two') }] });
+assert.deepEqual([halfLabelled.nonCall, halfLabelled.answer.tp], [0, 1]);
 
 // codegraph's relation suffixes, as its CLI prints them and the frozen collector stores them.
 const site = { ...node('bar'), file: 'b.ts', start: 5, end: 8 };
@@ -93,6 +126,20 @@ assert.equal(wrongTarget.answer.recall, 0);
 const unknown = scoreQuestion(question, 'callees', project, { ...row, targetNode: null });
 assert.equal(unknown.targetIdentity, 'unknown');
 assert.equal(unknown.answer.tp, 1);
+// A named target that maps to no oracle definition is another function, unless it stands where F is defined.
+const unmappedTarget = (at: Partial<ReturnType<typeof node>>) => {
+  const scored = scoreQuestion({ ...question, line: 10 }, 'callees', { ...project, mapTarget: (e) => (['one', 'wrong', 'decorator', 'silent'].includes(e.tname) ? e.tname : null) },
+    { ...row, targetNode: { ...node('f'), start: 10, end: 12, ...at } });
+  return [scored.status, scored.targetIdentity, scored.answer.tp];
+};
+assert.deepEqual(unmappedTarget({}), ['answered', 'unknown', 1]);
+assert.deepEqual(unmappedTarget({ name: '#f' }), ['answered', 'unknown', 1]);
+assert.deepEqual(unmappedTarget({ start: 11 }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ name: 'g' }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ kind: 'file', start: 1 }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ file: 'elsewhere.ts' }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ start: 13, end: 14 }), ['wrong-target', 'wrong', 0]);
+assert.deepEqual(unmappedTarget({ start: 1, end: 9 }), ['wrong-target', 'wrong', 0]);
 const failed = scoreQuestion(question, 'callees', project, { ...row, error: 'query failed' });
 assert.equal(failed.answer.recall, 0);
 assert.equal(failed.stored.recall, 0.5);
@@ -103,12 +150,34 @@ const summary = summarize(missing);
 assert.equal(summary.questions, 2);
 assert.equal(summary.answered, 1);
 assert.equal(summary.missing, 1);
-assert.equal(summary.answer.recall, 1 / 3);
-assert.equal(summary.answer.macroRecall, 1 / 4);
+assert.equal(summary.answer.pooledRecall, 1 / 3);
+assert.deepEqual(summary.answer.recall, { mean: 1 / 4, questions: 2 }, 'the headline weighs each question the same');
+// One large question cannot carry the headline: precision averages the questions with a judged answer.
+const large = { ...scored, answer: { ...scored.answer, tp: 1, fp: 9, precision: 0.1 } };
+const clean = { ...scored, answer: { ...scored.answer, tp: 1, fp: 0, precision: 1 } };
+const silent = { ...scored, answer: { ...scored.answer, tp: 0, fp: 0, precision: null } };
+const spread = summarize([large, clean, silent]).answer;
+assert.equal(spread.pooledPrecision, 2 / 11);
+assert.deepEqual(spread.precision, { mean: 0.55, questions: 2 });
+assert.deepEqual(summarize([{ ...scored, answer: { ...scored.answer, recallAtCutoff: 1 } }, scored]).answer.recallAtCutoff, { mean: 0.75, questions: 2 });
+// SPEC §9: a diagnostic language is shown, and left out of the averages over all languages.
+const mixed = summarizeAll([scored, { ...failed, lang: 'go' }], ['go']);
+assert.deepEqual([mixed.all.questions, mixed.callees.questions, mixed.callers.questions], [1, 1, 0]);
+assert.deepEqual(Object.entries(mixed.languages).map(([lang, s]) => [lang, s.diagnostic, s.all.errors]), [['go', true, 1], ['typescript', false, 0]]);
+const gated = { corpus: 'corpus-v4.txt', repos: ['a', 'b'], spec: SPEC_VERSION, noiseGate: { go: {}, python: {} }, diagnostic: { go: {} } };
+const from = (...langs: string[]) => langs.map((lang) => ({ repo: 'a', lang }));
+assert.deepEqual(diagnosticLanguages(gated, 'v4.txt', from('python', 'go', 'go')), ['go']);
+assert.deepEqual(diagnosticLanguages({ ...gated, corpus: 'v4.txt' }, 'v4.txt', from('python')), []);
+assert.throws(() => diagnosticLanguages(gated, 'v3.txt', from('go')), /different corpus/);
+assert.throws(() => diagnosticLanguages(gated, 'v4.txt', [{ repo: 'c', lang: 'go' }]), /do not cover c/);
+assert.throws(() => diagnosticLanguages({ ...gated, spec: 'SPEC v7.0' }, 'v4.txt', from('go')), /SPEC v7.0/);
+assert.throws(() => diagnosticLanguages(gated, 'v4.txt', from('go', 'typescript')), /do not gate typescript/);
+assert.throws(() => diagnosticLanguages({ ...gated, diagnostic: undefined }, 'v4.txt', from('go')), /do not gate go/);
 const counted = summarize([scoreQuestion(question, 'callees', project, { ...row, ambiguous: true, stable: false }), wrongTarget, unknown, failed]);
 assert.deepEqual([counted.answered, counted.errors, counted.wrongTarget, counted.unknownTarget], [2, 1, 1, 1]);
 assert.deepEqual([counted.ambiguous, counted.instabilityChecked, counted.unstable], [1, 1, 1]);
-assert.equal(summarize([]).answer.recall, null);
+assert.deepEqual(summarize([]).answer.recall, { mean: null, questions: 0 });
+assert.equal(summarize([]).answer.pooledRecall, null);
 assert.equal(scoreQuestion({ ...question, callees: [] }, 'callees', { ...project, oracle: pairs() }).answer.recall, null);
 assert.throws(() => scoreSample([question], [row, row], () => project), /duplicate answer/);
 assert.throws(() => scoreSample([question, question], [row], () => project), /duplicate question/);
@@ -134,11 +203,41 @@ const literal = callees(go, 'NewT', go.snapshot.nodes.filter((n) => n.name === '
 assert.equal(literal.oracle, 0);
 assert.equal(literal.skipped, 1);
 assert.equal(literal.answer.fp, 0);
+// A pair only skipped oracle sites carry is no call on either side, though a reference of its name is in the caller.
+const js = caseProject('js-missing', undefined);
+const alias2 = js.snapshot.nodes.find((n) => n.name === 'basename');
+const skippedSite = callees(js, 'more', [alias2]);
+assert.deepEqual([skippedSite.skipped, skippedSite.answer.fp, skippedSite.stored.fp], [1, 0, 0]);
+// A guess beside an asserted edge the track skips, for its sites or for the edge itself, stays skipped.
+const alsoGuessed = (name: string, lang: string | undefined, caller: string, callee: string) => {
+  const dir = path.join(root, 'oracle/test', name);
+  const snap = JSON.parse(fs.readFileSync(path.join(dir, 'snapshot.json'), 'utf8')) as Snapshot;
+  const id = (n: string) => snap.nodes.find((x) => x.name === n).id;
+  const held = snap.edges.find((e) => e.src === id(caller) && e.dst === id(callee) && ['calls', 'instantiates'].includes(e.kind));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-score-guess-'));
+  try {
+    return [[held, { ...held, provenance: 'heuristic' }], [{ ...held, provenance: 'heuristic' }, held], [{ ...held, provenance: 'heuristic' }]].map((edges) => {
+      const file = path.join(work, 'snapshot.json');
+      fs.writeFileSync(file, JSON.stringify({ ...snap, edges: [...snap.edges.filter((e) => e !== held), ...edges] }));
+      const loaded = loadProject(dir, path.join(dir, 'index.scip.json'), lang, file, '');
+      const scored = callees(loaded, caller, [loaded.snapshot.nodes.find((n) => n.name === callee)]);
+      return [scored.skipped, scored.guessed.total];
+    });
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+};
+assert.deepEqual(alsoGuessed('js-missing', undefined, 'more', 'basename'), [[1, 0], [1, 0], [0, 1]]);
+assert.deepEqual(alsoGuessed('go-composite-literal', 'go', 'NewT', 'T'), [[1, 0], [1, 0], [0, 1]]);
+// One skipped site takes nothing from a pair a scored site also carries.
+const star = caseProject('py-star-import', 'python');
+const bothSites = callees(star, 'through_package', star.snapshot.nodes.filter((n) => n.name === 'Response'));
+assert.deepEqual([bothSites.skipped, bothSites.answer.tp, bothSites.oracle, bothSites.stored.tp], [0, 1, 2, 2]);
 const vendored = { id: 'v', name: 'vendored', kind: 'function', file: 'vendor/lib/util.py', start: 1, end: 2 };
 const outside = callees(caseProject('py-exclude', 'python', 'vendor'), 'run', [vendored]);
 assert.equal(outside.skipped, 1);
 assert.deepEqual([outside.answer.tp, outside.answer.fp], [0, 0]);
-assert.equal(callees(caseProject('py-exclude', 'python'), 'run', [vendored]).answer.tp, 1);
+// Without the exclusion the pair counts again: this index holds no edge for it, only the unresolved call by its name.
+const inside = callees(caseProject('py-exclude', 'python'), 'run', [vendored]);
+assert.deepEqual([inside.skipped, inside.guessed, inside.answer.tp], [0, { total: 1, found: 1, byName: 1 }, 0]);
 
 const fixture = path.join(root, 'oracle/test/ts-missing');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-score-answers-'));
@@ -162,11 +261,32 @@ try {
   const self = loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, selfGuess, '');
   const viaSelf = callees(self, 'viaIface', [via]);
   assert.deepEqual([viaSelf.skipped, viaSelf.answer.tp, viaSelf.answer.fp, viaSelf.guessed.total], [1, 0, 0, 0]);
+  // The index keeps the call it could not resolve instead of an edge: the CLI's answer is a name match. Only a call
+  // reference, from a node of the same caller, that names the callee counts.
+  const held = snap.edges.find((e) => e.src === via.id && e.dst === run.id);
+  const nameOnly = (ref: Partial<Snapshot['unresolved'][number]>) => {
+    const bare = path.join(tmp, 'name-only.json');
+    fs.writeFileSync(bare, JSON.stringify({ ...snap, edges: snap.edges.filter((e) => e !== held),
+      unresolved: [{ src: via.id, file: via.file, line: held.line, name: 'shape.run', kind: 'calls', ...ref }] }));
+    const scored = callees(loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, bare, ''), 'viaIface', [run]);
+    return [scored.guessed.byName, scored.answer.tp];
+  };
+  assert.deepEqual(nameOnly({}), [1, 0]);
+  assert.deepEqual(nameOnly({ name: 'run' }), [1, 0]);
+  assert.deepEqual(nameOnly({ name: 'rerun' }), [0, 1]);
+  assert.deepEqual(nameOnly({ kind: 'imports' }), [0, 1]);
+  assert.deepEqual(nameOnly({ src: direct.id }), [0, 1]);
+  assert.deepEqual(nameOnly({ src: null }), [0, 1]);
   const corpus = path.join(tmp, 'test-corpus.txt');
   const pin = '1'.repeat(40);
   fs.writeFileSync(corpus, `fixture https://example.invalid/fixture ${pin} typescript MIT dev fixture - -\n`);
   const corpusBytes = fs.readFileSync(corpus);
-  const scip = path.join(tmp, `fixture-${pin.slice(0, 12)}-test.scip.json`);
+  const scipDir = path.join(tmp, 'run/scip');
+  fs.mkdirSync(scipDir, { recursive: true });
+  const tables = path.join(tmp, 'run/tables.json');
+  const gate = { corpus: path.basename(corpus), repos: ['fixture'], spec: SPEC_VERSION, split: 'dev', canonical: true, noiseGate: { typescript: {}, python: {} }, diagnostic: {} };
+  fs.writeFileSync(tables, JSON.stringify(gate));
+  const scip = path.join(scipDir, `fixture-${pin.slice(0, 12)}-test.scip.json`);
   fs.copyFileSync(path.join(fixture, 'index.scip.json'), scip);
   const scipBytes = fs.readFileSync(scip);
   const sample = path.join(tmp, 'sample.json');
@@ -183,7 +303,7 @@ try {
       { ...row, dirn: 'callers' as const, targetNode, items: [{ node: direct }, { node: { ...file, end: 1 } }] },
       { ...row, targetNode, items: [{ node: run, label }] },
     ] });
-  const capture = (collect: () => ReturnType<typeof rawResponse>) => captureAnswers(snap.subject.name, sample, tmp, tmp, corpus, collect);
+  const capture = (collect: () => ReturnType<typeof rawResponse>) => captureAnswers(snap.subject.name, sample, tmp, scipDir, corpus, collect);
   const response = (targetNode = via, label?: string) => fs.writeFileSync(answers, JSON.stringify(
     capture(() => rawResponse(targetNode, label))));
   // Change a captured answer file and keep its digest consistent, to reach the checks behind the digest.
@@ -193,7 +313,7 @@ try {
     data.capture.answersSha256 = answersDigest(data);
     fs.writeFileSync(answers, JSON.stringify(data));
   };
-  const cli = () => spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, tmp, corpus, out], { encoding: 'utf8' });
+  const cli = () => spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, scipDir, corpus, tables, out], { encoding: 'utf8' });
   const rejects = (pattern: RegExp) => {
     const bad = cli();
     assert.ifError(bad.error);
@@ -205,10 +325,30 @@ try {
   assert.ifError(good.error);
   assert.equal(good.status, 0, good.stderr);
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));
-  assert.equal(result.draft, true);
+  assert.equal(result.spec, SPEC_VERSION);
+  assert.equal(result.development, true);
+  assert.match(good.stdout, /answer track, development result, /);
+  assert.equal(result.adapterSha256, snap.subject.adapterSha256 ?? null);
+  assert.ok(result.positionEncoding.fixture.oracle.length);
+  assert.deepEqual(result.tables, { sha256: digest(JSON.stringify(gate)), spec: SPEC_VERSION, split: 'dev', canonical: true });
   assert.equal(result.summary.all.answered, 2);
-  assert.equal(result.summary.all.answer.recall, 1);
-  assert.equal(result.summary.all.stored.recall, 1);
+  assert.deepEqual(result.summary.all.answer.recall, { mean: 1, questions: 2 });
+  assert.deepEqual(result.summary.all.stored.recall, { mean: 1, questions: 2 });
+  assert.match(good.stdout, /^\| all \| 2\/2 \| .*100\.0% \(n=2\) \/ 100\.0%/m);
+  fs.writeFileSync(tables, JSON.stringify({ ...gate, diagnostic: { typescript: {} } }));
+  const diagnostic = cli();
+  assert.equal(diagnostic.status, 0, diagnostic.stderr);
+  assert.match(diagnostic.stdout, /left out of the first three rows: typescript/);
+  assert.match(diagnostic.stdout, /^\| all \| 0\/0 \| – \(n=0\) \/ – /m);
+  assert.match(diagnostic.stdout, /^\| typescript \(diagnostic\) callers \| 1\/1 /m);
+  const elsewhere = path.join(tmp, 'tables.json');
+  fs.copyFileSync(tables, elsewhere);
+  const otherRun = spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), sample, answers, tmp, scipDir, corpus, elsewhere, out], { encoding: 'utf8' });
+  assert.equal(otherRun.status, 2);
+  assert.match(otherRun.stderr, /not from one run directory/);
+  fs.writeFileSync(tables, JSON.stringify({ ...gate, corpus: 'other.txt' }));
+  rejects(/tables are for a different corpus file/);
+  fs.writeFileSync(tables, JSON.stringify(gate));
   assert.equal(result.summary.all.unmapped, 0);
   assert.equal(result.sampleSha256, digest(sampleBytes));
   assert.equal(result.inputs.fixture.snapshotSha256, digest(snapshotBytes));
@@ -304,14 +444,14 @@ try {
   assert.throws(() => capture(() => ({ ...rawResponse(), sample: 'other.json' })), /different subject or sample/);
   // Only codegraph's labels are read as relations.
   fs.cpSync(dir, path.join(tmp, 'code-graph-rag/fixture'), { recursive: true });
-  const unlabelled = captureAnswers('code-graph-rag', sample, tmp, tmp, corpus, () => (
+  const unlabelled = captureAnswers('code-graph-rag', sample, tmp, scipDir, corpus, () => (
     { ...rawResponse(via, 'method run shapes.ts:2 [references]'), tool: 'code-graph-rag' }));
   assert.equal(unlabelled.results[1].items[0].relations, undefined);
 
   // The snapshot holds the call, so the label adds a relation and takes nothing away.
   response(via, 'method run shapes.ts:2 [references]');
   assert.equal(cli().status, 0);
-  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).summary.callees.answer.recall, 1);
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).summary.callees.answer.pooledRecall, 1);
   fs.writeFileSync(snapshotFile, JSON.stringify({ ...snap, edges: snap.edges.map((e) => (
     e.src === via.id && e.dst === run.id ? { ...e, kind: 'references' } : e)) }));
   response(via, 'method run shapes.ts:2 [references]');
@@ -319,10 +459,25 @@ try {
   assert.ifError(nonCall.error);
   assert.equal(nonCall.status, 0, nonCall.stderr);
   const excluded = JSON.parse(fs.readFileSync(out, 'utf8')).summary.callees;
-  assert.equal(excluded.answer.recall, 0);
+  assert.equal(excluded.answer.pooledRecall, 0);
   assert.equal(excluded.nonCall, 1);
   assert.equal(excluded.answer.judged, 0);
   fs.writeFileSync(snapshotFile, snapshotBytes);
+
+  // One result covers several repositories, so their snapshots must come from one adapter.
+  const twin = path.join(tmp, snap.subject.name, 'twin');
+  fs.cpSync(dir, twin, { recursive: true });
+  fs.copyFileSync(scip, path.join(scipDir, `twin-${pin.slice(0, 12)}-test.scip.json`));
+  fs.writeFileSync(corpus, corpusBytes.toString() + corpusBytes.toString().replaceAll('fixture', 'twin'));
+  fs.writeFileSync(sample, JSON.stringify({ ...qSample, items: [q, { ...q, id: 'q002', repo: 'twin' }] }));
+  fs.writeFileSync(tables, JSON.stringify({ ...gate, repos: ['fixture', 'twin'] }));
+  response();
+  assert.equal(cli().status, 0);
+  fs.writeFileSync(path.join(twin, 'snapshot.json'), JSON.stringify({ ...snap, subject: { ...snap.subject, adapterSha256: 'f'.repeat(64) } }));
+  response();
+  rejects(/twin: snapshots come from different adapters/);
+  fs.writeFileSync(corpus, corpusBytes);
+  fs.writeFileSync(sample, sampleBytes);
 
   assert.throws(() => capture(() => {
     fs.writeFileSync(sample, sampleBytes + '\n');

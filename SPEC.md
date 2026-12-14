@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.6)
+# Code-graph accuracy: scoring semantics (SPEC v8.7)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-10. Results produced under it record `SPEC v8.6`. Results
-produced under SPEC v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-13. Results produced under it record `SPEC v8.7`. Results
+produced under SPEC v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -75,6 +75,11 @@ agreed with the oracle (§7), and, for each pair of subjects, how far the call-s
 edges (§9). These are new reported columns computed from the stored counts with no resampling: every existing average,
 interval, paired difference and per-repository rate is unchanged, and v8.0 to v8.5 results are scored with v8.6 ones (§12).
 
+v8.7 is a minor step (§12): it defines the **answer track** (§3), which scores what a subject's CLI answers to "who
+calls F" and "what does F call" for a preregistered sample of functions. It is a new reported table with its own
+averages. No existing track reads it, so it moves no existing number, and v8.0 to v8.6 results are scored with v8.7
+ones (§12). Its rules were fixed on the corpus v4 dev split, before any held-out answer was scored.
+
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
 TECHNICAL.md and are not part of this specification.
@@ -98,6 +103,9 @@ TECHNICAL.md and are not part of this specification.
   - code-review-graph: the `AMBIGUOUS` tier (`ambiguous`), linked to each candidate. Its `INFERRED` tier is a
     resolver's choice from other evidence, a resolved claim, and is scored with `EXTRACTED`; the tables break
     call-site precision down by such tiers, as a report only.
+
+  The answer track (§3) also has guessed pairs that no call edge holds: the subject's CLI joins a caller and a
+  callee by name alone when it is asked.
 - **Unit:** one thing that is counted (§3).
 - **Strict / tolerant:** two variants of every T2 score (§5). Strict is the headline.
 - **Unaligned:** a unit that has no oracle answer. It is never scored, and is always shown.
@@ -201,6 +209,56 @@ TECHNICAL.md and are not part of this specification.
   no tolerant function-pair score.
 - T1 fixtures and PyCG are function-pair by construction: their expectations name a caller and a
   callee, with no site.
+
+### Answer track
+
+The two tracks above score a subject's stored graph. The answer track scores what its CLI returns from that graph. It
+is reported in its own tables and never combined with them.
+
+- **Questions.** There are two for each sampled function `F`: its direct callers and its direct callees. The sample, the
+  command per subject and how an ambiguous name is settled are preregistered for each corpus
+  (`answers/PREREGISTRATION.md`). Each CLI is asked with its defaults, except depth 1 where its default is transitive.
+  A default row limit, or a default that leaves out test code, is part of the answer and is never corrected for.
+- **Unit.** A question's oracle answer is the set of definitions on the other end of `F`'s oracle function pairs. The
+  subject's answer is the set of definitions its rows map to, by the function-pair mapping. Several rows for one
+  definition are one unit.
+- **Verdicts.** A returned definition in the oracle answer is correct. Any other is wrong when the oracle answers for
+  the pair, and unaligned when it does not, by the function-pair rule. A pair only decorator sites carry is unaligned.
+- **Set aside.** A returned definition is always scored when its pair is a subject pair of the function-pair track that
+  the track does not skip. Otherwise the first of these that applies sets it aside: it earns no credit, is not wrong,
+  is counted by reason, and its rows still use up the rows a limit leaves. Guesses are counted as definitions, the
+  others as rows.
+  - *Unmapped*: the row maps to no oracle definition. *Skipped* comes before it when the corpus entry excludes the
+    returned file.
+  - *Guessed* (§4): the snapshot holds the pair only as a guessed edge.
+  - *Skipped*: the function-pair track skips the pair, for its edge or for the oracle sites that carry it.
+  - *Not a call*: the CLI labels every row of the definition with another relation.
+  - *Guessed by name* (also in the guessed count): the snapshot holds no call edge for the pair, and keeps an
+    unresolved call from the caller that names the callee, so the CLI matched the two by name alone.
+- **Failures.** A question with no response, with an error, or answered for a definition other than `F` has recall 0 and
+  no precision. It stays in the recall averages and is counted by kind. When the CLI does not say which definition it
+  answered for, or names one that maps to no oracle definition but has `F`'s name and a span that holds the line of `F`'s
+  definition, the answer is scored and the question is counted as having an unknown target. One exception to §8: a subject that failed to index a sampled
+  repository gets no score on this track in this version, and the tables must name the failure in its place.
+- **Measures.** Per question, precision is correct ÷ (correct + wrong) and recall is correct ÷ the size of the oracle
+  answer. A question where a measure has a zero denominator is left out of that measure's average.
+  - **The headline is the mean over questions**, so that one much-called function cannot decide a score. Beside it the
+    tables must show the pooled rate (counts summed over the questions), which a row limit on a much-called function
+    lowers far more than it lowers the mean. Each mean is shown with its number of questions.
+  - Cut-off recall is shown beside recall. Where the CLI says it left rows out and shows at least one, it divides by
+    the smaller of the rows shown and the oracle answer's size. Known limit: rows are counted, so it corrects little
+    for a CLI that spends a row on each call site.
+  - The same precision and recall are shown for the pairs the snapshot asserts, over the same questions. The gap
+    between the two recalls is what the CLI adds or loses. The two precision means can cover different questions, as
+    their numbers of questions show, so their gap is not.
+- **Reporting.** Scores are given over both directions, per direction, and per language and direction. A diagnostic
+  language (§9), as the tables of the same corpus run decide it, is shown and left out of the averages over languages.
+  The sample takes the same number of functions from each stratum of language and caller count, where a stratum has
+  that many. An average therefore describes the sample, not a typical function. It carries no interval and is never a rank.
+- **Identity.** An answer result must be tied by hash to the corpus file, the sample, the answers, and each repository's
+  snapshot, SCIP index and sources. One that is not must be refused. The reproduction does not run this track in this
+  version, so its results are development results (§10). Held-out answers are asked only of the canonical held-out
+  run's pinned builds and scored against its SCIP indexes.
 
 ## 4. Equivalences (applied before comparison)
 
@@ -577,7 +635,8 @@ version it was scored under.
 ## 13. Not in this version
 
 These are not scored in this version and carry no published numbers:
-- **T0, question accuracy** (oracle-verified answers to flow and impact questions). It is
+- **T0, question accuracy** (oracle-verified answers to flow and impact questions; the answer track (§3) asks only
+  for direct callers and callees). It is
   experimental until an agent-centric study shows that edge accuracy tracks agent answers.
 - Any-member matching for dispatch sets (`agree-in-set`): the SCIP oracle gives one symbol per
   site.

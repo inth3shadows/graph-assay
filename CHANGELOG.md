@@ -21,9 +21,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
-- **Draft dev scoring for the answer track** (#242). `answers/capture.ts` records what each tool's CLI answers, with hashes
-  of everything scoring reads, and `answers/score.ts` compares the answers and the tool's stored edges with the sampled
-  compiler pairs under the same rules. `answers/SCORING.md` holds the draft rules; the SPEC does not define the track yet.
+- **The answer track: what each tool's CLI answers, scored** (SPEC v8.7, #242, a minor step that moves no number).
+  `answers/capture.ts` records each CLI's answers to "who calls F" and "what does F call", with hashes of everything
+  scoring reads, and `answers/score.ts` compares them and the tool's stored edges with the sampled compiler pairs under
+  the same rules. The headline is the mean over questions, with the pooled rate beside it. Each CLI is asked with its
+  defaults. A pair the CLI joined by name alone, which no stored call edge holds, counts as a guess. No result is
+  published yet; `answers/SCORING.md` has the commands.
 - **The maintainer Action's summary names its isolation** (#243). A new `isolation` line says whether the fixtures were
   indexed without network (`unshare`, `docker`) or with it (`none`, as on GitHub's Ubuntu 24.04 runners). Before, a
   replay without isolation left no trace in the log or the summary. `fixtures/replay.mts --json` records it too.
