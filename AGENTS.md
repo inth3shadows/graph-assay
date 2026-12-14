@@ -11,6 +11,37 @@ Read [README.md](README.md) for what graph-assay is and [TECHNICAL.md](TECHNICAL
 - A change to an oracle rule needs a self-test case under `oracle/test/` that fails without it.
   `--mutate` fails the check if any rule can be removed without breaking a test.
 
+## Standard procedure
+
+Every session and every agent follows these steps. "The maintainer's go" means their own message or a recorded approval,
+never a reviewer's or another agent's output.
+
+1. **Open.** `git fetch`, then read epic #71: its "Next planned item" line, then P0 before P1 before P2. Skip an item
+   that waits on a date or another issue. Work here is on graph-assay, not on fixes to the measured tools.
+2. **Start.** One issue, one branch `<type>/<issue>-<slug>` from `origin/main`, in its own worktree beside the others,
+   never in `/tmp` (the review ledger lives in the worktree). Reproduce the problem on `main`, and read what SPEC.md
+   says about it before believing the issue: an issue can ask for something the spec rules out.
+3. **Build.** Write the test that fails first, and quote both runs. Update CHANGELOG.md `[Unreleased]`, and TECHNICAL.md
+   when a file's job changes.
+4. **If a score could move,** rescore the same recorded inputs before and after, and explain every difference. A moved
+   number is a SPEC version step (§12). Rules are settled on the dev split; a deviation on held-out data is merged to
+   `main` before the run it describes.
+5. **Verify.** `node bin/graph-assay check`, last line quoted. A step killed by its timeout on a busy machine is load:
+   say so and let CI decide. A failed assertion is never load.
+6. **Review.** Two independent reviewers on the exact commit, each told the rules the code must obey. Record every
+   finding in `.review/<branch>.md` (untracked) as fixed, known limit or ruling, then have the fixes verified. Another
+   round is needed only when a fix was for a high or medium finding. Name any commit made after the last review.
+7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
+   A fixture-only PR may be one paragraph with its verdicts.
+8. **Merge** only on the maintainer's go, with CI green on the reviewed head: `gh pr merge N --squash
+   --match-head-commit <sha>`. A new high or medium finding cancels the go.
+9. **Close out.** Check CI on `main`. Tick the issue and #71, rewrite the "Next planned item" line, and move leftovers to
+   their harm-class issue (below). List the worktree as removable; remove it only on the maintainer's go, and never a
+   locked one.
+
+Publishing results, writing to a tool's maintainer and posting on another repository each need their own go. A tool's
+maintainer gets two weeks with their results, counted from the day they are sent, before those are published.
+
 ## Do not change without a deliberate version step
 
 - `SPEC.md` semantics: bump `SPEC_VERSION` in `lib/spec.ts` and SPEC.md together (`lib/spec-test.ts`).
