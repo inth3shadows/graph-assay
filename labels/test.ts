@@ -217,7 +217,7 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     process.env.CODEX_HOME = ch;
     fake('codex', "#!/usr/bin/env node\nconst a = process.argv.slice(2); require('fs').writeFileSync(a[a.indexOf('-o') + 1], a.join(' '));\n");
     const r = await LABELLERS.sol.ask(tmp, 'q');
-    check('codex: the user config, hooks, apps, web search and image generation are off for a labeller', r.ok && ['--ignore-user-config', 'features.hooks=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
+    check('codex: the user config, plugins, hooks, apps, web search, image generation, analytics and AGENTS.md are off for a labeller', r.ok && ['--ignore-user-config', 'features.plugins=false', 'analytics.enabled=false', 'project_doc_max_bytes=0', 'features.hooks=false', 'features.apps=false', 'web_search=disabled', 'features.image_generation=false'].every((f) => r.text.includes(f)));
     // K1: on the host the CLI runs by name, whatever it is (here a shell script), as before #9
     fake('codex', '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo native > "$2"\n');
     check('codex: on the host a non-JavaScript codex runs as itself (round 1, K1)', (await LABELLERS.sol.ask(tmp, 'q')).text === 'native');
@@ -250,11 +250,11 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
       check('sandbox: a CODEX_HOME outside $HOME is refused with the reason (K7)', !out.ok && /outside \$HOME/.test(String(out.error)));
       fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true });
       const kh = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'cgqa-l9-codex-')); fs.writeFileSync(path.join(kh, 'config.toml'), '');
-      const key = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY; process.env.CODEX_HOME = kh;
+      const key = process.env.OPENAI_API_KEY, xkey = process.env.CODEX_API_KEY; delete process.env.OPENAI_API_KEY; delete process.env.CODEX_API_KEY; process.env.CODEX_HOME = kh;
       try {
         const k = await LABELLERS.sol.ask(tmp, 'q');
-        check('sandbox: a codex login with no auth.json and no OPENAI_API_KEY (a keyring) is refused with the reason (K7)', !k.ok && /keyring/.test(String(k.error)));
-      } finally { fs.rmSync(kh, { recursive: true, force: true }); if (key !== undefined) process.env.OPENAI_API_KEY = key; process.env.CODEX_HOME = ch; }
+        check('sandbox: a codex login with no auth.json and no API key (a keyring) is refused with the reason (K7)', !k.ok && /keyring/.test(String(k.error)));
+      } finally { fs.rmSync(kh, { recursive: true, force: true }); if (key !== undefined) process.env.OPENAI_API_KEY = key; if (xkey !== undefined) process.env.CODEX_API_KEY = xkey; process.env.CODEX_HOME = ch; }
     } finally { process.env.PATH = p0; isolation.mode = 'host'; }
   } finally {
     isolation.mode = was; process.env.PATH = saved.PATH;
@@ -300,15 +300,31 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
 const fs = require('fs'), path = require('path'), a = process.argv.slice(2), h = process.env.CODEX_HOME;
 const seen = fs.readdirSync(h).map((f) => f + ': ' + fs.readFileSync(path.join(h, f), 'utf8')).join('');
 fs.appendFileSync(path.join(h, 'auth.json'), 'ROTATED');
-fs.writeFileSync(a[a.indexOf('-o') + 1], seen);
+fs.writeFileSync(a[a.indexOf('-o') + 1], seen + ' env:' + Object.keys(process.env).filter((k) => k.endsWith('_API_KEY')).map((k) => k + '=' + process.env[k]));
 `, { mode: 0o755 });
+      const keys = ['OPENAI_API_KEY', 'CODEX_API_KEY'] as const; const k2 = keys.map((k) => process.env[k]);
+      const setKeys = (...v: (string | undefined)[]) => keys.forEach((k, i) => { if (v[i] === undefined) delete process.env[k]; else process.env[k] = v[i]; });
       const p2 = process.env.PATH, h2 = process.env.CODEX_HOME; process.env.PATH = `${cb}:${p2}`; process.env.CODEX_HOME = ch; isolation.mode = 'bwrap';
       try {
+        setKeys('KEY-O', 'KEY-C');
         const c = await LABELLERS.sol.ask(repo, 'q');
         check('sandbox (bwrap): codex reads its login and nothing of config.toml (#129)', c.ok && c.text.includes('LOGIN') && !c.text.includes('PLANTED') && !c.text.includes('config.toml'));
         check('sandbox (bwrap): a login codex rotates is written in place', fs.readFileSync(path.join(ch, 'auth.json'), 'utf8').includes('ROTATED'));
+        // an API key login: codex reads CODEX_API_KEY only, and it would win over auth.json, so it is set only without one
+        check('codex: with auth.json no API key is passed, since codex would use the key instead', c.text.endsWith(' env:'));
+        fs.rmSync(path.join(ch, 'auth.json'));
+        const link = `${ch}-link`; fs.symlinkSync(ch, link);
+        try {
+          for (const [what, home, o, x, want] of [['OPENAI_API_KEY', ch, 'KEY-O', undefined, 'KEY-O'], ['CODEX_API_KEY first', ch, 'KEY-O', 'KEY-C', 'KEY-C'], ['a linked CODEX_HOME', link, 'KEY-O', undefined, 'KEY-O']] as const) {
+            process.env.CODEX_HOME = home; setKeys(o, x);
+            const k = await LABELLERS.sol.ask(repo, 'q');
+            check(`sandbox (bwrap): an API key login starts with an empty CODEX_HOME and the key as CODEX_API_KEY (${what})`, k.ok && k.text === `env:CODEX_API_KEY=${want}`);
+          }
+          process.env.CODEX_HOME = ch; isolation.mode = 'host'; setKeys('KEY-O');
+          check('codex: on the host an API key login gets the key as CODEX_API_KEY too', (await LABELLERS.sol.ask(repo, 'q')).text.endsWith('env:CODEX_API_KEY=KEY-O'));
+        } finally { fs.rmSync(link, { force: true }); }
       } finally {
-        isolation.mode = was; process.env.PATH = p2; fs.rmSync(ch, { recursive: true, force: true });
+        isolation.mode = was; process.env.PATH = p2; setKeys(...k2); fs.rmSync(ch, { recursive: true, force: true });
         if (h2 === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = h2;
       }
       // K3: python3 from a venv on PATH runs as that venv inside the sandbox

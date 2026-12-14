@@ -118,7 +118,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   risk. Before labelling, each labeller's tool list is checked twice: the model's own answer, and for
   opus and the harness labellers the CLI's structured output (Claude Code's `stream-json` init event,
   harness_label.py `--tools`). Codex prints no tool list, so sol and astra rest on the first check.
-  Codex labellers run with the user's codex hooks off. Labeller processes get a minimal environment,
+  Codex labellers run with codex plugins and the user's codex hooks off; a system-wide
+  `/etc/codex/config.toml` still applies, its MCP servers included. Labeller processes get a minimal environment,
   and `graph-assay check` fails if any committed labelling file contains a home path or a credential
   pattern (`labels/data-scan-test.ts`).
 
