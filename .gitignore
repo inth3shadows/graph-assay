@@ -6,3 +6,5 @@ out*.json
 oracle/targets.txt
 !lib/test/adapters/codegraph/.codegraph/
 /runs/
+# Review ledgers (AGENTS.md, step 6)
+/.review/
