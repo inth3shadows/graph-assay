@@ -351,6 +351,21 @@ try {
     fs.writeFileSync(tables, JSON.stringify({ ...gate, split }));
     rejects(/tables are for split (heldout|\(none\)), but the corpus puts fixture in dev/);
   }
+  // A second sampled repository: in the other split, then in no corpus row.
+  const twoRepos = JSON.stringify({ ...qSample, items: [q, { ...q, id: 'second', repo: 'second' }] });
+  fs.writeFileSync(sample, twoRepos);
+  fs.writeFileSync(tables, JSON.stringify({ ...gate, repos: ['fixture', 'second'] }));
+  for (const [row, refusal] of [
+    [`second https://example.invalid/second ${pin} typescript MIT heldout fixture - -\n`, /tables are for split dev, but the corpus puts second in heldout/],
+    ['', /unknown repository second/],
+  ] as const) {
+    fs.writeFileSync(corpus, corpusBytes + row);
+    edit((data) => { data.capture.sampleSha256 = digest(twoRepos); data.capture.corpusSha256 = digest(corpusBytes + row); });
+    rejects(refusal);
+  }
+  fs.writeFileSync(corpus, corpusBytes);
+  fs.writeFileSync(sample, sampleBytes);
+  response();
   fs.writeFileSync(tables, JSON.stringify({ ...gate, corpus: 'other.txt' }));
   rejects(/tables are for a different corpus file/);
   fs.writeFileSync(tables, JSON.stringify(gate));
