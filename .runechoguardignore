@@ -29,5 +29,8 @@ HTMLElement
 React
 # A bash builtin the CI guard's regex names, not a call (lib/manifest-test.ts, #253).
 declare
+# Node globals (differential/sync-fleet.ts: NodeJS.Signals; differential/sync-fleet-test.ts: setImmediate, #289).
+NodeJS
+setImmediate
 # A Python builtin the labelling question's text names, not a call (labels/questions.ts, #258).
 len

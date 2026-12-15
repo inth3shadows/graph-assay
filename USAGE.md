@@ -179,7 +179,28 @@ Git commit and tree match. Fresh-index failures stay within the lane that encoun
 For a longer run, `--windows W` takes W windows from each repository and `--budget MIN` starts no lane after MIN
 minutes. `--log run.jsonl` records each finished lane. After a stop, the same command with `--resume` runs any lane
 the log lacks for that window and commit order. Add `--retry` to rerun lanes with an unevaluated step. Run one
-history command at a time to avoid git locks in the shared cache.
+history command at a time to avoid git locks in the shared cache, or use `sync-fleet` below.
+
+**Several tools at once.** `graph-assay sync-fleet [--subjects codegraph,code-review-graph,code-graph-rag] <repo ... | dev> [sync-history options]`
+runs `sync-history` for each tool side by side (#289). Before it starts, it works out how many fit in memory: each
+needs `--mem` (default 4g) per container, twice that under `--disturb concurrent`, plus `--heap` MiB (default 1024)
+for its own process and an estimate for the two helper processes `--disturb` adds, all within the memory available less `--reserve` (default 4g) and within the limit of the
+cgroup it runs in. If none fits it refuses and prints the numbers; `--jobs N` lowers the count. Every container is
+capped at `--mem` with no swap, so a tool that needs more is killed inside its container, not the machine. The
+cap comes from a `docker` wrapper put first on each tool's PATH, and the fleet refuses to start if `docker` does not
+resolve to it (an `--out` on a `noexec` mount, say). Each tool gets its own history cache. Output goes to `--out`
+(default under the oracle cache): `<tool>.json`, `<tool>.jsonl` and `<tool>.log` per tool, and `fleet.json`. The
+same `--out` again resumes each tool's log. It keeps the windows with a step not evaluated (FAILED, INCONCLUSIVE),
+as a stop leaves them, unless you add `--retry`; the summary names each tool that kept one. The summary counts
+out-of-memory kills per tool. Any kill, or a count that could not be kept, makes the exit 2: raise `--mem` and rerun
+with the same `--out` and `--retry`. Ctrl-C, SIGTERM, a hangup or SIGQUIT stops the run: no
+new container starts after that, every process of every tool gets SIGTERM once (SIGKILL after 30 seconds for one still
+running as the same process, and for what a tool started while stopping, such as `--disturb`'s cleanup), the run's
+containers are removed once none has been created for 5 seconds, and the
+run exits 2. If the fleet itself is killed outright (SIGKILL), nothing is cleaned up: its tools run on to their end,
+every container still capped. A fleet refuses to start while a `sync-history` runs with the history cache one of its
+tools would use (`<oracle cache>/fleet/<tool>`), whatever its `--out`. On Docker Desktop the plan uses this machine's total memory and
+the Docker VM's, not free memory, which neither reports in a form the fleet can use.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take
 `--disturb crash` or `--disturb concurrent`. Crash mode starts an update, waits a seeded fraction of the previous
