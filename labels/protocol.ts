@@ -21,7 +21,8 @@ export const PROTOCOL = path.join(qa, 'labels', 'protocol.json');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const readJsonl = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-/** The prompt for a fixed item with no repository: changes exactly when the template does. */
+/** The prompt for a fixed item with no repository and no `form`: changes exactly when that template does. The unjudged-edge
+ * question (an item with a `form`, labels/UNJUDGED.md §4) is not covered: labels/run.ts refuses its items until a protocol pins it. */
 export function promptTemplateSha256() {
   const { prompt } = question({ id: 'protocol', site: { file: 'site.ext', line: 1, name: 'NAME' }, candidates: [{ file: 'c.ext', line: 1 }] }, '/nonexistent');
   return sha(prompt);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Ask labellers about every item; resumable (an item already answered is skipped).
-// Usage: GRAPH_ASSAY_LABEL_SANDBOX=1 node labels/run.ts <items.jsonl> <out dir> [--labellers opus,sol] [--jobs 4] [--limit N] [--tiebreak a,b] [--unsafe-host]
+// Usage: GRAPH_ASSAY_LABEL_SANDBOX=1 node labels/run.ts <items.jsonl> <out dir> [--labellers opus,sol] [--jobs 4] [--limit N] [--tiebreak a,b] [--unsafe-host] [--unpinned]
 // --tiebreak a,b: ask only items where labellers a and b both answered and disagree (overload stubs
 // read as their implementation), so a third labeller decides a 2-of-3 consensus without labelling all.
 // Every labeller is probed first and refused if it could reach anything beyond its read-only
@@ -17,6 +17,7 @@ const args = process.argv.slice(2);
 // /run hold only its repository copy, its CLI and its own credentials (the rest of the host stays readable, #9). Elsewhere run them only where that cannot reach
 // anything (a container or VM: GRAPH_ASSAY_LABEL_SANDBOX=1), or say explicitly that you accept the risk. SECURITY.md.
 const unsafeAt = args.indexOf('--unsafe-host'); if (unsafeAt >= 0) args.splice(unsafeAt, 1);
+const unpinnedAt = args.indexOf('--unpinned'); if (unpinnedAt >= 0) args.splice(unpinnedAt, 1);
 try { isolation.mode = sandboxWorks(); } catch (e) { console.error(`labels/run.ts: ${(e as Error).message}`); process.exit(2); }
 if (isolation.mode === 'host' && process.env.GRAPH_ASSAY_LABEL_SANDBOX !== '1' && unsafeAt < 0) {
   const why = process.env.GRAPH_ASSAY_LABEL_ISOLATION === 'none' ? 'GRAPH_ASSAY_LABEL_ISOLATION=none turns the labeller sandbox off' : 'bubblewrap does not work here';
@@ -34,12 +35,19 @@ const limit = Number(opt('--limit', '0'));
 const tiebreak = opt('--tiebreak', null)?.split(',');
 const [itemsFile, outDir] = args;
 if (!itemsFile || !outDir || labellers.some((l) => !LABELLERS[l])) {
-  console.error(`usage: run.ts <items.jsonl> <out dir> [--labellers ${Object.keys(LABELLERS).join(',')}] [--jobs N] [--limit N] [--unsafe-host]`);
+  console.error(`usage: run.ts <items.jsonl> <out dir> [--labellers ${Object.keys(LABELLERS).join(',')}] [--jobs N] [--limit N] [--unsafe-host] [--unpinned]`);
   process.exit(2);
 }
 fs.mkdirSync(outDir, { recursive: true });
 let items = fs.readFileSync(itemsFile, 'utf8').split('\n').filter(Boolean).map(JSON.parse as (s: string) => any);
 if (limit) items = items.slice(0, limit);
+// An item with a `form` asks the unjudged-edge question (labels/UNJUDGED.md §4), which labels/protocol.json does not pin yet:
+// answers to it count only under a protocol that does (§8 step 3). --unpinned: a pilot whose answers count for nothing.
+const formed = items.filter((i) => i.form !== undefined).length;
+if (formed && unpinnedAt < 0) {
+  console.error(`labels/run.ts: ${formed} item${formed === 1 ? ' asks' : 's ask'} the unjudged-edge question, which no labelling protocol pins yet (labels/UNJUDGED.md §8). Pass --unpinned for a pilot whose answers count for nothing.`);
+  process.exit(2);
+}
 if (tiebreak) {
   const ans = (l) => new Map(fs.readFileSync(path.join(outDir, `${l}.jsonl`), 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x)).filter((r) => r.ok).map((r) => [r.id, r.answer]));
   const [a, b] = tiebreak.map(ans);

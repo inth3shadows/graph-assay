@@ -329,6 +329,15 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   let threw = ''; try { boxedArgs(['/bin/true'], tmp, [os.homedir()], []); } catch (e) { threw = (e as Error).message; }
   check('sandbox: a path it may not bind ($HOME) fails the labeller instead of running without it', /not bound into the labeller sandbox/.test(threw));
   // the gate: forced isolation values, and no labelling on the host without the caller's word
+  // #258: the unjudged-edge question is not pinned by labels/protocol.json yet, so its items are refused before any labeller
+  // starts, unless the run says it is a pilot whose answers count for nothing
+  {
+    const formed = path.join(tmp, 'formed.jsonl'); fs.writeFileSync(formed, `${JSON.stringify({ id: 'u1', form: 'named', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] })}\n`);
+    const go = (...a: string[]) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), formed, path.join(tmp, 'formed-out'), ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_LABEL_SANDBOX: '1' } });
+    const no = go('--labellers', 'opus'); const pilot = go('--unpinned', '--labellers', 'nobody');
+    check('run: items with a form are refused while no protocol pins their question (#258)', no.status === 2 && /1 item asks? the unjudged-edge question.*--unpinned/.test(no.stderr) && !fs.existsSync(path.join(tmp, 'formed-out', 'probe-opus.json')));
+    check('run: --unpinned lets them through to the usual checks (#258)', pilot.status === 2 && /^usage: /m.test(pilot.stderr) && !/unjudged-edge/.test(pilot.stderr));
+  }
   const run = (env) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'none.jsonl'), path.join(tmp, 'out')], { encoding: 'utf8', env: { ...process.env, ...env } });
   const h = run({ GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '' });
   check('gate: without the sandbox and without GRAPH_ASSAY_LABEL_SANDBOX or --unsafe-host it refuses, naming the cause', h.status === 2 && /GRAPH_ASSAY_LABEL_ISOLATION=none turns the labeller sandbox off/.test(h.stderr));
