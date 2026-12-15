@@ -2,13 +2,13 @@
 // Hermetic tests for sync-fleet.ts (#289): the memory plan, the docker wrapper that caps each container, the
 // job queue and the out-of-memory count. A stub stands in for docker; no container or tool runs.
 import * as assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as sandbox from '../lib/sandbox.ts';
-import { cgroupHeadroom, descendants, DISTURB_HELPERS, parseTable, processTable, protectedPids, writersOf, settleLeftovers, stopFile, stopSet, stopTrees, survivors, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
+import { cgroupHeadroom, descendants, DISTURB_HELPERS, parseTable, processTable, protectedPids, busyWith, reusedUnevaluated, settleLeftovers, stopFile, stopSet, stopTrees, survivors, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
 
 const FLEET = fileURLToPath(new URL('./sync-fleet.ts', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-fleet-test-'));
@@ -199,11 +199,11 @@ await check('a stop reaches every process of a job, also those a dying parent wo
   track(q);
   const grandchild = await readPid(pidFile);
   q.stop();
-  const r = await stopTrees(() => q.pids(), 'SIGTERM', 60_000);
+  const r = await stopTrees(() => q.pids(), 60_000);
   await q.done;
   assert.ok(await goneWithin(grandchild, 2000), 'the job\'s child outlived the stop');
   assert.deepEqual(r, { killed: 0 }, 'all went on the first signal');
-  assert.deepEqual(await stopTrees(() => [], 'SIGTERM', 100, 10), { killed: 0 }, 'nothing to do is not an error');
+  assert.deepEqual(await stopTrees(() => [], 100, 10), { killed: 0 }, 'nothing to do is not an error');
 });
 
 await check('a job that ignores the stop is killed after the grace period and reads stopped, never clean', async () => {
@@ -213,7 +213,7 @@ await check('a job that ignores the stop is killed after the grace period and re
   await sleepFor(200);
   const t0 = Date.now();
   q.stop();
-  const r = await stopTrees(() => q.pids(), 'SIGTERM', 300, 20);
+  const r = await stopTrees(() => q.pids(), 300, 20);
   const [res] = await q.done;
   assert.ok(Date.now() - t0 >= 300, 'SIGKILL waits for the grace period');
   assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
@@ -230,7 +230,7 @@ await check('a process that ignores the stop is killed after the grace even when
   track(q);
   const deaf = await readPid(pidFile);
   q.stop();
-  const r = await stopTrees(() => q.pids(), 'SIGTERM', 400, 20);
+  const r = await stopTrees(() => q.pids(), 400, 20);
   await q.done;
   assert.equal(r.killed, 1);
   assert.ok(await goneWithin(deaf, 2000), 'an orphan that ignored SIGTERM outlived the grace');
@@ -245,10 +245,32 @@ await check('what a stopping job starts after the signal is stopped too', async 
   track(q);
   await sleepFor(200);
   q.stop();
-  const stopping = stopTrees(() => q.pids(), 'SIGTERM', 1500, 20);
+  const stopping = stopTrees(() => q.pids(), 1500, 20);
   const born = await readPid(pidFile);
   await stopping; await q.done;
   assert.ok(await goneWithin(born, 2000), 'a process born during the stop outlived it');
+});
+
+await check('a stop sends SIGTERM once, never the signal the fleet got, and nothing to what starts during it but SIGKILL at the grace', async () => {
+  const seen = path.join(tmp, 'seen.txt'); const pidFile = path.join(tmp, 'clean.pid'); const cleaned = path.join(tmp, 'cleaned.txt');
+  // a supervisor that records each signal, and on SIGTERM starts its cleanup: a process that a second signal would cut short
+  const cleanup = path.join(tmp, 'cleanup.sh');
+  fs.writeFileSync(cleanup, `trap 'echo signalled > ${cleaned}' TERM INT HUP\necho $$ > ${pidFile}\nwhile :; do sleep 0.05; done\n`);
+  const job: Job = { subject: 'once', log: path.join(tmp, 'once.log'), env: process.env,
+    argv: ['/bin/sh', '-c', `trap 'echo INT >> ${seen}' INT; trap 'echo HUP >> ${seen}' HUP; trap 'echo TERM >> ${seen}; /bin/sh ${cleanup} &' TERM; while :; do sleep 0.05; done`] };
+  const q = runQueue([job], 1);
+  track(q);
+  await sleepFor(200);
+  q.stop();
+  const t0 = Date.now();
+  const stopping = stopTrees(() => q.pids(), 800, 20);
+  const clean = await readPid(pidFile);
+  const r = await stopping; await q.done;
+  assert.ok(Date.now() - t0 >= 700, 'the grace ran its course');
+  assert.equal(fs.readFileSync(seen, 'utf8'), 'TERM\n', 'the job got SIGTERM once and nothing else');
+  assert.ok(!fs.existsSync(cleaned), 'the cleanup started during the stop was signalled before the grace');
+  assert.ok(await goneWithin(clean, 2000), 'the cleanup outlived the grace');
+  assert.ok(r.killed >= 2, `the job and its cleanup were killed at the grace: ${r.killed}`);
 });
 
 await check('a stop starts no more jobs, and the running ones read stopped', async () => {
@@ -258,7 +280,7 @@ await check('a stop starts no more jobs, and the running ones read stopped', asy
   await sleepFor(200);
   const t0 = Date.now();
   q.stop();
-  await stopTrees(() => q.pids(), 'SIGTERM', 10_000, 20);
+  await stopTrees(() => q.pids(), 10_000, 20);
   const res = await q.done;
   assert.ok(Date.now() - t0 < 10_000, 'the running jobs ended');
   assert.deepEqual(res.map((r) => r.signal), ['SIGTERM', 'SIGTERM', null]);
@@ -275,7 +297,7 @@ await check('what an orphan of a stopped job starts during the stop is stopped t
   track(q);
   const orphan = await readPid(orphanFile);
   q.stop();
-  const stopping = stopTrees(() => q.pids(), 'SIGTERM', 1500, 20);
+  const stopping = stopTrees(() => q.pids(), 1500, 20);
   const born = await readPid(pidFile);
   await stopping; await q.done;
   assert.ok(await goneWithin(orphan, 2000), 'the orphan outlived the grace');
@@ -298,7 +320,7 @@ await check('without ps, a stop still signals the jobs it started, and kills the
   await sleepFor(200);
   track(q); const [pid] = q.pids();
   q.stop();
-  const r = await withFailingPs(path.join(tmp, 'ps-never'), 0, () => within(5000, stopTrees(() => q.pids(), 'SIGTERM', 300, 20)));
+  const r = await withFailingPs(path.join(tmp, 'ps-never'), 0, () => within(5000, stopTrees(() => q.pids(), 300, 20)));
   const done = await within(3000, q.done);
   if (alive(pid)) process.kill(pid, 'SIGKILL');
   assert.ok(r, 'the stop never ended'); assert.ok(done, 'the job outlived the stop');
@@ -312,25 +334,40 @@ await check('a stop whose ps fails part way still ends, and kills the jobs after
   await sleepFor(200);
   track(q); const [pid] = q.pids();
   q.stop();
-  const r = await withFailingPs(path.join(tmp, 'ps-once'), 1, () => within(5000, stopTrees(() => q.pids(), 'SIGTERM', 300, 20)));
+  const r = await withFailingPs(path.join(tmp, 'ps-once'), 1, () => within(5000, stopTrees(() => q.pids(), 300, 20)));
   const done = await within(3000, q.done);
   if (alive(pid)) process.kill(pid, 'SIGKILL');
   assert.ok(r, 'the stop never ended'); assert.ok(done, 'the job outlived the stop');
   assert.equal(done[0].signal, 'SIGKILL'); assert.match(r.error, /ps failed during the stop/);
 });
 
-await check('a fleet refuses to start while sync-history still writes to one of its logs, and nothing else counts', () => {
-  const log = '/o/codegraph.jsonl';
+await check('a fleet refuses to start while sync-history runs for one of its subjects, whatever its --out, and nothing else counts', () => {
   const listing = [
-    `  101 node --max-old-space-size=1024 /r/differential/sync-history.ts --subject codegraph default ky --log ${log} --resume`,
-    `  102 node /r/differential/sync-history.ts --subject codegraph default ky --json x --log ${log}`,
-    `  103 tail -f ${log}`,
-    `  106 some-tool --log ${log}`,
-    '  104 node /r/differential/sync-history.ts --subject codegraph default ky --log /o/codegraph.jsonl.old',
-    '  105 node /r/differential/sync-history.ts --subject codegraph default ky --log /other/codegraph.jsonl',
+    '  101 node --max-old-space-size=1024 /r/differential/sync-history.ts --subject codegraph default ky --log /o/codegraph.jsonl --resume',
+    '  102 node /r/differential/sync-history.ts --subject code-graph-rag default ky --log /elsewhere/code-graph-rag.jsonl',
+    '  103 node differential/sync-history.ts default ky',
+    '  104 tail -f /o/codegraph.jsonl',
+    '  105 some-tool --subject codegraph',
+    '  106 node /r/differential/sync-history.ts.bak --subject codegraph default ky',
+    '  107 node /r/differential/sync-history.ts --subject codegraph-x default ky',
+    '  108 node /r/differential/sync-history.ts --subject code-review-graph default ky',
   ].join('\n');
-  assert.deepEqual(writersOf([log, '/o/x.jsonl'], listing).map((l) => l.split(' ')[0]), ['101', '102']);
-  assert.deepEqual(writersOf([log], ''), []);
+  assert.deepEqual(busyWith(['codegraph', 'code-graph-rag'], listing).map((l) => l.split(' ')[0]), ['101', '102', '103'], 'no --subject is codegraph, as in sync-history');
+  assert.deepEqual(busyWith(['code-review-graph'], listing).map((l) => l.split(' ')[0]), ['108']);
+  assert.deepEqual(busyWith(['codegraph'], ''), []);
+});
+
+await check('a resume that reused windows not evaluated is found in the part of the job log this run wrote', () => {
+  const log = path.join(tmp, 'reused.log');
+  const line = `${log}: 2 logged window(s) with a step not evaluated, reused: --retry runs them again\n`;
+  fs.writeFileSync(log, line);
+  const from = fs.statSync(log).size;
+  assert.equal(reusedUnevaluated(log, from), false, 'an earlier run\'s warning is not this run\'s');
+  fs.appendFileSync(log, `${'other output '.repeat(40)}\n`); // longer than the earlier warning
+  assert.equal(reusedUnevaluated(log, from), false);
+  fs.appendFileSync(log, line);
+  assert.equal(reusedUnevaluated(log, from), true);
+  assert.equal(reusedUnevaluated(path.join(tmp, 'no-such.log'), 0), false);
 });
 
 await check('the run exit is the worst job\'s: 0, 1 for drift, else 2; a cap kill or an unknown count is 2', () => {
@@ -439,10 +476,10 @@ esac`);
   assert.equal(fleetExit([row], true), 0);
 });
 
-await check('each job gets its wrapper first on PATH, its own history cache, Docker isolation, and --resume --retry only over a log', () => {
+await check('each job gets its wrapper first on PATH, its own history cache, Docker isolation, --resume only over a log and --retry only when asked', () => {
   const out = path.join(tmp, 'jobs-out'); fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'codegraph.jsonl'), '');
-  const spec = { subjects: ['codegraph', 'code-graph-rag'], args: ['ky', '--steps', '1'], out, runId: 'r1', mem: GIB, heapMiB: 512, realDocker: echoDocker, pathVar: '/usr/bin:/bin', cacheRoot: '/cache' };
+  const spec = { subjects: ['codegraph', 'code-graph-rag'], args: ['ky', '--steps', '1'], out, runId: 'r1', mem: GIB, heapMiB: 512, realDocker: echoDocker, pathVar: '/usr/bin:/bin', cacheRoot: '/cache', retry: true };
   const [cg, cgr] = makeJobs(spec);
   assert.equal(cg.env.PATH, `${path.join(out, '.bin', 'r1', 'codegraph')}${path.delimiter}/usr/bin:/bin`);
   assert.equal(cg.env.ORACLE_CACHE, path.join('/cache', 'fleet', 'codegraph'));
@@ -451,6 +488,8 @@ await check('each job gets its wrapper first on PATH, its own history cache, Doc
   assert.deepEqual(cg.argv.slice(1, 2), ['--max-old-space-size=512']);
   assert.deepEqual(cg.argv.slice(3), ['--subject', 'codegraph', 'default', 'ky', '--steps', '1', '--json', path.join(out, 'codegraph.json'), '--log', path.join(out, 'codegraph.jsonl'), '--resume', '--retry']);
   assert.ok(!cgr.argv.includes('--resume') && !cgr.argv.includes('--retry'), 'no log yet: sync-history refuses --retry without --resume');
+  const [plain] = makeJobs({ ...spec, runId: 'r2', retry: false });
+  assert.deepEqual(plain.argv.slice(-2), [path.join(out, 'codegraph.jsonl'), '--resume'], 'without --retry a resume keeps the windows not evaluated');
   assert.equal(wrapperProblem(cg), null, 'docker resolves to the wrapper');
   assert.match(fs.readFileSync(path.join(out, '.bin', 'r1', 'codegraph', 'docker'), 'utf8'), new RegExp(`-e '${stopFile(out, 'r1')}'`), 'the wrapper watches the run\'s stop file');
 });
@@ -472,7 +511,7 @@ await check('arguments the fleet owns, unknown subjects and a missing repository
     [['dev', '--json', 'x.json'], /the fleet sets --json/],
     [['dev', '--subject', 'codegraph'], /the fleet sets --subject/],
     [['dev', '--resume'], /the fleet sets --resume/],
-    [['dev', '--retry'], /the fleet sets --retry/],
+    [['--retry'], /no sync-history arguments/],
     [['--subjects', 'codegraph,nope', 'dev'], /not nope/],
     [['--subjects', 'codegraph,codegraph', 'dev'], /distinct/],
     [['--mem', '1m', 'dev'], /--mem/],
@@ -492,14 +531,15 @@ await check('setup refusals exit 2 and start nothing: a Docker that cannot cap, 
   const fresh = path.join(tmp, 'never-made');
   let r = cli(unable, '--out', fresh, 'ky');
   assert.equal(r.status, 2); assert.match(r.stderr, /cannot cap memory/);
-  // a sync-history of a fleet killed outright, still writing to this --out's log
-  const busy = path.join(tmp, 'busy-out'); fs.mkdirSync(busy);
-  const writer = spawnSync('/bin/sh', ['-c', `sh -c 'sleep 30' sync-history.ts --log ${path.join(busy, 'codegraph.jsonl')} >/dev/null 2>&1 & echo $!`], { encoding: 'utf8' });
-  const writerPid = Number(writer.stdout.trim()); assert.ok(writerPid > 1);
+  // a sync-history of a fleet killed outright, for a subject of this run, writing to another run's --out: one
+  // process with no child, so nothing outlives the test
+  const busy = path.join(tmp, 'busy-out');
+  const writer = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', path.join(tmp, 'sync-history.ts'), '--subject', 'codegraph', 'default', 'ky', '--log', path.join(tmp, 'other-run', 'codegraph.jsonl')], { stdio: 'ignore' });
   try {
-    r = cli(capable, '--out', busy, '--mem', '64m', 'ky');
-    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /still writing to a log/);
-  } finally { if (alive(writerPid)) process.kill(writerPid, 'SIGKILL'); }
+    r = cli(capable, '--out', busy, '--subjects', 'codegraph', '--mem', '64m', 'ky');
+    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /still running for a subject of this run/);
+    assert.ok(!fs.existsSync(busy), 'nothing written beside a running job');
+  } finally { writer.kill('SIGKILL'); }
   r = cli(capable, '--out', fresh, '--mem', '100000g', 'ky');
   assert.equal(r.status, 2); assert.match(r.stderr, /no job fits/);
   assert.ok(!fs.existsSync(fresh), 'nothing written before the plan fits');
