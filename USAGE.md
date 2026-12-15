@@ -192,8 +192,8 @@ new container starts after that, every process of every tool gets SIGTERM once (
 running as the same process, and for what a tool started while stopping, such as `--disturb`'s cleanup), the run's
 containers are removed once none has been created for 5 seconds, and the
 run exits 2. If the fleet itself is killed outright (SIGKILL), nothing is cleaned up: its tools run on to their end,
-every container still capped. A fleet refuses to start while `sync-history` runs for one of its tools, whatever its
-`--out`, since each tool's history cache is shared. On Docker Desktop the plan uses this machine's total memory and
+every container still capped. A fleet refuses to start while a `sync-history` runs with the history cache one of its
+tools would use (`<oracle cache>/fleet/<tool>`), whatever its `--out`. On Docker Desktop the plan uses this machine's total memory and
 the Docker VM's, not free memory, which neither reports in a form the fleet can use.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take

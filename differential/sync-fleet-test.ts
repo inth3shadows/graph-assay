@@ -8,7 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as sandbox from '../lib/sandbox.ts';
-import { cgroupHeadroom, descendants, DISTURB_HELPERS, parseTable, processTable, protectedPids, busyWith, reusedUnevaluated, settleLeftovers, stopFile, stopSet, stopTrees, survivors, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
+import { cgroupHeadroom, descendants, DISTURB_HELPERS, parseTable, processTable, protectedPids, busyWith, envCache, nodeScript, reusedUnevaluated, settleLeftovers, stopFile, stopSet, stopTrees, survivors, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
 
 const FLEET = fileURLToPath(new URL('./sync-fleet.ts', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-fleet-test-'));
@@ -341,20 +341,31 @@ await check('a stop whose ps fails part way still ends, and kills the jobs after
   assert.equal(done[0].signal, 'SIGKILL'); assert.match(r.error, /ps failed during the stop/);
 });
 
-await check('a fleet refuses to start while sync-history runs for one of its subjects, whatever its --out, and nothing else counts', () => {
+await check('a fleet refuses to start only beside a sync-history with one of its jobs\' history caches, whatever its --out', () => {
   const listing = [
-    '  101 node --max-old-space-size=1024 /r/differential/sync-history.ts --subject codegraph default ky --log /o/codegraph.jsonl --resume',
+    '  101 /usr/bin/node --max-old-space-size=1024 /r/differential/sync-history.ts --subject codegraph default ky --log /o/codegraph.jsonl',
     '  102 node /r/differential/sync-history.ts --subject code-graph-rag default ky --log /elsewhere/code-graph-rag.jsonl',
     '  103 node differential/sync-history.ts default ky',
-    '  104 tail -f /o/codegraph.jsonl',
-    '  105 some-tool --subject codegraph',
-    '  106 node /r/differential/sync-history.ts.bak --subject codegraph default ky',
-    '  107 node /r/differential/sync-history.ts --subject codegraph-x default ky',
-    '  108 node /r/differential/sync-history.ts --subject code-review-graph default ky',
+    '  104 vim differential/sync-history.ts',
+    '  105 git log -- differential/sync-history.ts',
+    '  106 node /r/differential/sync-history.ts.bak --subject codegraph',
+    '  107 node -e x /r/differential/sync-history.ts --subject codegraph --log /o/codegraph.jsonl',
+    '  108 node /r/differential/sync-history.ts --subject code-review-graph default ky --log /o/code-review-graph.jsonl',
+    '  109 node /r/differential/sync-history.ts --subject codegraph default ky --log /o/codegraph.jsonl',
+    '  110 node /r/differential/sync-history.ts --subject codegraph default ky --log /o/mine.jsonl',
   ].join('\n');
-  assert.deepEqual(busyWith(['codegraph', 'code-graph-rag'], listing).map((l) => l.split(' ')[0]), ['101', '102', '103'], 'no --subject is codegraph, as in sync-history');
-  assert.deepEqual(busyWith(['code-review-graph'], listing).map((l) => l.split(' ')[0]), ['108']);
-  assert.deepEqual(busyWith(['codegraph'], ''), []);
+  const ids = (l: string[]) => l.map((x) => x.split(' ')[0]);
+  // read environments: only the fleet's own cache for one of the run's subjects counts
+  const env = new Map<number, string | null>([[101, '/c/fleet/codegraph'], [102, '/c/fleet/code-graph-rag/'], [103, null], [104, '/c/fleet/codegraph'],
+    [105, '/c/fleet/codegraph'], [106, '/c/fleet/codegraph'], [107, '/c/fleet/codegraph'], [108, '/c/fleet/code-review-graph'], [109, '/c/sync-history'], [110, null]]);
+  assert.deepEqual(ids(busyWith(['codegraph', 'code-graph-rag'], listing, '/c', (pid) => env.get(pid))), ['101', '102']);
+  assert.deepEqual(ids(busyWith(['code-review-graph'], listing, '/c', (pid) => env.get(pid))), ['108']);
+  // unreadable environments: a fleet job's own command line counts
+  assert.deepEqual(ids(busyWith(['codegraph', 'code-graph-rag'], listing, '/c', () => undefined)), ['101', '102', '109']);
+  assert.deepEqual(busyWith(['codegraph'], '', '/c'), []);
+  assert.equal(nodeScript(['/usr/bin/node', '--max-old-space-size=1024', '/r/s.ts', '--x']), '/r/s.ts');
+  assert.equal(nodeScript(['vim', '/r/s.ts']), null);
+  assert.equal(envCache(process.pid), process.env.ORACLE_CACHE ?? null, 'this process\'s own environment reads back');
 });
 
 await check('a resume that reused windows not evaluated is found in the part of the job log this run wrote', () => {
@@ -527,17 +538,28 @@ await check('arguments the fleet owns, unknown subjects and a missing repository
 await check('setup refusals exit 2 and start nothing: a Docker that cannot cap, no job fitting, an --out with a delimiter or that cannot be made', () => {
   const capable = path.join(tmp, 'docker-ok'); script(capable, 'docker', `case "$1" in info) echo "true true ${64 * GIB}";; *) exit 1;; esac`);
   const unable = path.join(tmp, 'docker-no'); script(unable, 'docker', 'case "$1" in info) echo "false true 0";; *) exit 1;; esac');
-  const cli = (dir: string, ...a: string[]) => spawnSync(process.execPath, [FLEET, ...a], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}${path.delimiter}/usr/bin:/bin` } });
+  // its own history cache root, so no real run on this machine, nor another checkout's tests, is ever in the way
+  const cacheRoot = path.join(tmp, 'cache');
+  const cli = (dir: string, ...a: string[]) => spawnSync(process.execPath, [FLEET, ...a], { encoding: 'utf8', env: { ...process.env, ORACLE_CACHE: cacheRoot, PATH: `${dir}${path.delimiter}/usr/bin:/bin` } });
   const fresh = path.join(tmp, 'never-made');
   let r = cli(unable, '--out', fresh, 'ky');
   assert.equal(r.status, 2); assert.match(r.stderr, /cannot cap memory/);
-  // a sync-history of a fleet killed outright, for a subject of this run, writing to another run's --out: one
-  // process with no child, so nothing outlives the test
+  // a sync-history of a fleet killed outright, with this run's codegraph cache, writing to another run's --out:
+  // one process with no child, so nothing outlives the test
   const busy = path.join(tmp, 'busy-out');
-  const writer = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', path.join(tmp, 'sync-history.ts'), '--subject', 'codegraph', 'default', 'ky', '--log', path.join(tmp, 'other-run', 'codegraph.jsonl')], { stdio: 'ignore' });
+  const fake = path.join(tmp, 'fake', 'sync-history.ts'); fs.mkdirSync(path.dirname(fake), { recursive: true });
+  fs.writeFileSync(fake, 'setTimeout(() => {}, 30000);\n');
+  const writer = spawn(process.execPath, [fake, '--subject', 'codegraph', 'default', 'ky', '--log', path.join(tmp, 'other-run', 'x.jsonl')],
+    { stdio: 'ignore', env: { ...process.env, ORACLE_CACHE: path.join(cacheRoot, 'fleet', 'codegraph') } });
   try {
+    const t0 = Date.now(); // until the writer shows in ps
+    while (!busyWith(['codegraph'], spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout, cacheRoot).length && Date.now() - t0 < 5000) spawnSync('sleep', ['0.05']);
+    // past the check, an --out that is a file stops the run before any job starts
+    const blocker = path.join(tmp, 'a-blocker'); fs.writeFileSync(blocker, '');
+    r = cli(capable, '--out', blocker, '--subjects', 'code-graph-rag', '--mem', '64m', 'ky');
+    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /cannot set up/, 'another subject\'s cache is no reason to refuse');
     r = cli(capable, '--out', busy, '--subjects', 'codegraph', '--mem', '64m', 'ky');
-    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /still running for a subject of this run/);
+    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /still running with this run's history cache/);
     assert.ok(!fs.existsSync(busy), 'nothing written beside a running job');
   } finally { writer.kill('SIGKILL'); }
   r = cli(capable, '--out', fresh, '--mem', '100000g', 'ky');

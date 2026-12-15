@@ -39,8 +39,8 @@
 // with EIO: the fleet ignores output errors, so a hangup cannot crash it before the steps above.
 //
 // A fleet killed outright (SIGKILL) cleans nothing up, a known limit: its jobs run on to their end, every container
-// still capped. A fleet refuses to start while sync-history runs for one of its subjects, whatever its --out (each
-// subject's history cache is the same for every run), so it never runs beside them.
+// still capped. A fleet refuses to start while a sync-history runs with the history cache one of its jobs would use
+// (ORACLE_CACHE <oracle cache>/fleet/<subject>, whatever its --out), so it never runs beside them.
 //
 // <out>/<subject>.json, .jsonl (sync-history's --log; the same --out again resumes it) and .log for each subject;
 // <out>/fleet.json for the run. A resume reuses the logged windows with a step not evaluated (FAILED, INCONCLUSIVE),
@@ -314,15 +314,35 @@ export async function stopTrees(live: () => number[], graceMs = STOP_GRACE_MS, p
   }
 }
 
-/** The processes (`pid command`) of a `ps -eo pid=,args=` listing that run sync-history for one of `subjects`
- * (codegraph when it names none, as sync-history does): a fleet killed outright leaves them running, and each
- * subject's history cache is the same whatever --out a run has. */
-export function busyWith(subjects: string[], listing: string): string[] {
+/** The script a `node [node options] <script> ...` command line runs; null for any other command. */
+export function nodeScript(words: string[]): string | null {
+  if (!/(^|\/)node(js)?$/.test(words[0] ?? '')) return null;
+  return words.slice(1).find((w) => !w.startsWith('-')) ?? null;
+}
+
+/** A process's ORACLE_CACHE: its value, null when the process has none, undefined when its environment cannot be
+ * read (not Linux, or not this user's). */
+export function envCache(pid: number): string | null | undefined {
+  let env: string;
+  try { env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8'); } catch { return undefined; }
+  const v = env.split('\0').find((e) => e.startsWith('ORACLE_CACHE='));
+  return v == null ? null : v.slice('ORACLE_CACHE='.length);
+}
+
+/** The processes (`pid command`) of a `ps -eo pid=,args=` listing that run sync-history with the history cache a
+ * job of this run would use (`<cacheRoot>/fleet/<subject>`): a fleet killed outright leaves its jobs running, and
+ * that cache is the same whatever --out a run has. Where a process's environment cannot be read, a fleet job's own
+ * command (`--subject <s>` and `--log <dir>/<s>.jsonl`) counts instead. */
+export function busyWith(subjects: string[], listing: string, cacheRoot: string, cacheOf: (pid: number) => string | null | undefined = envCache): string[] {
+  const caches = new Map(subjects.map((s) => [path.resolve(cacheRoot, 'fleet', s), s]));
   return listing.split('\n').map((l) => l.trim()).filter((l) => {
-    const words = l.split(/\s+/);
-    if (!words.some((w) => /(^|\/)sync-history\.ts$/.test(w))) return false;
-    const at = words.indexOf('--subject');
-    return subjects.includes(at < 0 ? 'codegraph' : words[at + 1] ?? '');
+    const [pid, ...words] = l.split(/\s+/);
+    if (!/(^|\/)sync-history\.ts$/.test(nodeScript(words) ?? '')) return false;
+    const cache = cacheOf(Number(pid));
+    if (cache !== undefined) return cache != null && caches.has(path.resolve(cache));
+    const s = words[words.indexOf('--subject') + 1];
+    const log = words[words.indexOf('--log') + 1];
+    return words.includes('--subject') && subjects.includes(s) && words.includes('--log') && path.basename(log ?? '') === `${s}.jsonl`;
   });
 }
 
@@ -515,9 +535,9 @@ if (isMain(import.meta.url)) {
   if (!realDocker) { console.error('no docker on PATH'); process.exit(2); }
   const ps = spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * MIB });
   if (ps.status !== 0) { console.error('sync-fleet: `ps -eo pid=,args=` failed: it is needed to stop the jobs'); process.exit(2); }
-  const busy = busyWith(subjects, ps.stdout);
+  const busy = busyWith(subjects, ps.stdout, config.oracleCache).filter((l) => Number(l.split(/\s+/)[0]) !== process.pid);
   if (busy.length) {
-    console.error('sync-fleet: sync-history is still running for a subject of this run (a fleet killed outright leaves its jobs running), and would share its history cache: wait for it, or stop it');
+    console.error(`sync-fleet: sync-history is still running with this run's history cache under ${path.join(config.oracleCache, 'fleet')} (a fleet killed outright leaves its jobs running): wait for it, or stop it`);
     for (const b of busy) console.error(`  ${b.slice(0, 200)}`);
     process.exit(2);
   }
