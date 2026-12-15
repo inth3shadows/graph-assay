@@ -175,6 +175,15 @@ All notable changes to this project are recorded here. The format follows
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
   fixtures/crg-candidates`. README's status counts them, and the canary check covers the set. Verdicts are added
   after the notice period ends on 2026-12-21.
+- **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): five repros of bugs filed upstream on
+  2026-12-15 (tirth8205/code-review-graph#1290, #1292, #1294, #1296 and #1297), one directory each with the issue's
+  sources and an `expect.json`. Replay with `--subject code-review-graph --root fixtures/crg-candidates`. README's
+  status counts them, and the canary check covers the set. Verdicts are added after the notice period ends on 2026-12-21.
+- **Sync seed `fx-js-dep`** (#296): a JavaScript file binds `setPrototypeOf` from `require('setprototypeof')` and calls
+  it; step 1 removes that package from `package.json` and changes no source file. On codegraph `f72c9d2` the
+  update leaves the call unresolved where a fresh index links it to the binding (DRIFT); a version bump of the same
+  dependency reads UNCHANGED and a new unrelated file SAME. code-review-graph and code-graph-rag read SAME. Found by
+  the 2026-12-15 `sync-fleet` dev run (express `8cb53ea`, the commit that drops the `setprototypeof` polyfill).
 - **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
   each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
   at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each

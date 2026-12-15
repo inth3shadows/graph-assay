@@ -11,6 +11,10 @@
     "upstream": null,
     "about": "Control for fx-go: model() and openT arrive in the same step."
   },
+  "fx-js-dep": {
+    "upstream": null,
+    "about": "JavaScript: lib/app.js binds setPrototypeOf from require('setprototypeof') and calls it in mount(); step 1 removes setprototypeof from package.json's dependencies and changes no source file. Controls (not committed): a version bump of the dependency, or a new unrelated file, in place of the removal."
+  },
   "fx-py": {
     "upstream": null,
     "about": "Python: t.py does `from top import sub` and calls sub.b(); step 1 makes top/sub/__init__.py re-export b as well as a."
