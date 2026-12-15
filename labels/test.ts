@@ -49,14 +49,18 @@ check('prompt: shows the site line, hides nothing it should not', q1.prompt.incl
   const standsFor = 'A class in this list stands for its constructor.'; const inherited = 'If the class has no constructor of its own, the answer is the class it inherits one from.';
   const classed = (name: string) => `Where \`${name}\` is a class, the answer is that class, also if it inherits its constructor.`;
   const absent = 'It is not written on this line.';
+  let asked = '';
   /** [what is said about the name, what is said after the question] */
   const parts = (form: string, name = 'f', candidates: any[] = cands, lang = 'python') => {
     const l = lines(question({ ...item, lang, form, site: { ...item.site, name }, candidates }, dir).prompt);
-    const q = l.findIndex((x) => x.startsWith('Question: ')); return [l[q - 2], l.slice(q + 1, l.findIndex((x) => x.startsWith('A) '))).filter(Boolean).join(' ')];
+    const q = l.findIndex((x) => x.startsWith('Question: ')); asked = l[q]; return [l[q - 2], l.slice(q + 1, l.findIndex((x) => x.startsWith('A) '))).filter(Boolean).join(' ')];
   };
   const classes = [{ file: 'a.ts', line: 1, kind: 'class' }, { file: 'b.ts', line: 1, kind: 'method' }];
   const exact = (what: string, got: unknown, want: unknown) => { const same = JSON.stringify(got) === JSON.stringify(want); if (!same) console.log(got); check(`unjudged question: ${what}`, same); };
   exact('named', parts('named'), ['The called name is `f`.', counts]);
+  exact('the question does not say that there is a call', asked, 'Question: if the statement on this line calls `f`, which definition does that call execute?');
+  parts('unnamed', UNNAMED); exact('nor for a function without a name', asked, `Question: if the statement on this line calls ${UNNAMED}, which definition does that call execute?`);
+  check('the pinned question is unchanged', lines(q1.prompt).includes('Question: when this line runs, which definition does the call to `f` execute?'));
   exact('off-line says "if", not that there is a call', parts('off-line'), [`The called name is \`f\`. ${absent} If the statement calls it, that is on a later line or through another name for it.`, counts]);
   exact('implicit names the syntax that can call it', parts('implicit', '__len__'), [`The called name is \`__len__\`. ${absent} If the statement calls it, that is through other syntax: an operator, reading an attribute, a statement such as \`with\` or \`for\`, calling an object, or a built-in function that stands for it (\`len(x)\` calls \`__len__\`).`, counts]);
   exact('unnamed is no name', parts('unnamed', UNNAMED), [`The called function is ${UNNAMED}. The source gives it no name: a candidate line is where one starts.`, counts]);

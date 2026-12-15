@@ -53,7 +53,8 @@ a draw on a run that counts, the old sample is kept and the reason is published.
 
 One question per call site and called name. `labels/questions.ts` builds it. The existing question asks which definition "the
 call to `NAME`" on the line executes. Many unjudged edges have no such call, so an item with a `form` is asked differently in
-five places. An item without one is asked as before, word for word.
+six places. Its question reads "if the statement on this line calls `NAME`, which definition does that call execute?", which does
+not say that there is a call. An item without one is asked as before, word for word.
 
 1. A fixed answer **V: "No such call: nothing in the statement on this line calls it"**. Without it the labellers could only say
    "cannot tell", which never counts, and edges to calls that do not exist would drop out of the rate.
@@ -62,7 +63,7 @@ five places. An item without one is asked as before, word for word.
 | `form` | When | What the question says |
 |---|---|---|
 | `named` | the name is on the line | nothing more |
-| `constructor` | the edge links a constructor whose name is not on the line, and the line does not construct its class by name (`x: Base = make()`), or another class has that name | not on the line; if the statement runs a constructor, that is by making an object of a class or by `super(...)` |
+| `constructor` | the edge links a constructor whose name is not on the line, and the line does not construct its class by name (`x: Base = make()`), or another class has that name; always unread (below) | not on the line; if the statement runs a constructor, that is by making an object of a class or by `super(...)` |
 | `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name; a candidate line is where one starts |
 | `implicit` | an operator method (`__getitem__`) whose name is not on the line | not on the line; if the statement calls it, that is through other syntax: an operator, an attribute, `with` or `for`, calling an object, or a built-in that stands for it (`len(x)` calls `__len__`) |
 | `off-line` | any other name that is not on the line | not on the line; if the statement calls it, that is on a later line or through another name for it |
@@ -78,12 +79,11 @@ five places. An item without one is asked as before, word for word.
    functions is Y, also where one of them is listed, so an edge from such a call to one of them is wrong.
 
 An edge to a constructor is asked about by the line and the class alone, never by the name a subject recorded there, so the same
-edge gets the same question from every subject. Where the line constructs the class by name, the question uses the class's name
-and is `named`; that holds for `Helper` in `super().__init__(Helper())` too. Any other line is asked which constructor it runs: an
-explicit `Base.__init__(self)`, `cls()`, `Derived()` linked to the `Base.__init__` it inherits, or a `Client()` where two
-classes have that name. An edge to the class itself is another definition and may get another question: `Derived()` is right
-for `Derived`, and for the `Base.__init__` that it runs. For an edge to anything but a constructor, the question uses the name
-the subject read at the site (an alias), where it recorded one.
+edge gets the same question from every subject. Where the line constructs the class by name and no other class has that name, the
+question uses the class's name and is `named`; that holds for `Helper` in `super().__init__(Helper())` too. Every other edge to a
+constructor is marked `constructor` (below) and counts as unresolved. An edge to the class itself is another definition and may get
+another question. For an edge to anything but a constructor, the question uses the name the subject read at the site (an alias),
+where it recorded one.
 
 - **Candidates:** every definition any subject links for that name at that site, and definitions with the same name, at most 21,
   shuffled and unattributed. The linked definitions of sampled
@@ -104,8 +104,10 @@ whatever the answer is, so they cannot move the rate either way:
 - `shared-line`: an answer is a line, and a subject starts several definitions on the linked one's
   (`a = bind(x), b = bind(y)`). The edge is still read when the question's name is the linked definition's and no other's
   there, or when both the question and only that definition there have no name.
-- `several-calls`: the question is which constructor the line runs (form `constructor`), and the line may make more than one call, so
-  more than one answer can be true (`a = B(C())`).
+- `constructor`: the edge links a constructor, and the line does not construct its class by name, or another class has that name.
+  Which constructor such a line runs has no answer one question can pin down: an inherited one, `cls()`, `raise B from C()`,
+  `B(C())` across lines, `super().__init__(...)`. The question is still built (form `constructor`), and is asked where another
+  edge needs it.
 - `typescript`: the linked definition is in a TypeScript file of a repository in another language, such as a declaration file
   beside the JavaScript that runs.
 

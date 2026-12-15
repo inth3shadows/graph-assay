@@ -46,14 +46,12 @@ export function shownName(text: string, name: string, target: string, { owner = 
   // An edge to a constructor: the line and the class decide, not the name the subject recorded, so every subject's edge to it
   // gets the same question. `Foo()` linked to `Foo.__init__` is the call of Foo, also in `super().__init__(Foo())`, as in
   // oracle/forward.ts. Any other line is asked which constructor it runs: the class is not named (`cls()`, `Derived()` linked
-  // to the one it inherits), only mentioned (`x: Foo = make()`), or `Foo` can be another class of that name.
+  // to the one it inherits), only mentioned (`x: Foo = make()`), or `Foo` can be another class of that name. drawSample marks
+  // those edges unread: which constructor a line runs has no answer a question can pin down (`raise B from C()`, `B(C())`).
   if (owner && CTOR.test(target)) return constructs(text, owner) && !twins ? owner : target;
   if (!CTOR.test(name) && holds(text, name)) return name;
   return coined && name === target ? UNNAMED : name;
 }
-/** Whether a line may make more than one call: `name(`, `name<T>(`, `)(`, `](`, and `new Foo` without parentheses. A keyword
- * before a parenthesis is none. Counting one too many only leaves an edge unread. */
-export const severalCalls = (text: string) => (text.match(/(?<![\w$])(?!(?:if|elif|while|for|switch|catch|return|yield|await|in|is|not|and|or|raise|throw|assert|typeof|with|except)(?![\w$]))[\w$]+\s*(?:<[^()]*>\s*)?\(|[)\]]\s*\(|(?<![\w$])new\s+[\w$.]+(?!\s*[\w$.(<])/g) ?? []).length > 1;
 /** How that name shows at the site. A function of the question alone, so one question has one form. */
 export function formOf(text: string, shown: string): Form {
   if (shown === UNNAMED) return 'unnamed';
@@ -100,7 +98,7 @@ export function overloadEnd(lines: string[], start: number, name: string): numbe
 }
 
 /** Why an edge's answer cannot be read, known before any label (UNJUDGED.md §4). */
-type Unread = 'shared-line' | 'several-calls' | 'typescript';
+type Unread = 'shared-line' | 'constructor' | 'typescript';
 interface Edge { reason: string; form: Form; target: string; unread: Unread | null; rank: string; question: string }
 const suffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);
 /** codegraph keeps no snapshot file in a run: read its database from a copy, since opening it in place writes beside it. */
@@ -216,7 +214,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
           questions.set(id, { repo, site: s.site, name, form: formOf(text, name), linked: new Map(), same: () => new Map((name === UNNAMED ? [] : byName.get(name) ?? []).map(canon).map((x) => [at(x), x])) });
         }
         const q = questions.get(id)!; if (!q.linked.has(at(to))) q.linked.set(at(to), to);
-        return { id, form: q.form, target: at(to), unread: unread(to, name) ?? (q.form === 'constructor' && severalCalls(text) ? 'several-calls' as const : null) };
+        return { id, form: q.form, target: at(to), unread: unread(to, name) ?? (owner && CTOR.test(node.name) && name !== owner.name ? 'constructor' as const : null) };
       };
       for (const s of sites) claim(s); // judged edges too: what they link is a candidate
       const seen = new Map<string, number>();

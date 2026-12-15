@@ -215,20 +215,25 @@ test('questions: an edge whose answer could mean several definitions on one line
     ['m.js:8', 'go', UN, 'm.js:anonymous_5_3:6'], ['m.js:18', 'cls', UN, 'm.js:E::constructor:7']];
   const { items, frame } = drawSample(makeRun('line', { alpha: { app: [['m.js:17', 'b', OK, 'm.js:b:1'], ...un] } }, undefined, { src, nodes }));
   const marked = Object.fromEntries(items.map((i) => [`${i.site.line} ${i.site.name}`, i.meta.edges[0].unread ?? 'read']));
-  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'read', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'shared-line', [`12 ${UNNAMED}`]: 'read', '8 E': 'read', '8 go': 'read', '18 constructor': 'read' });
-  assert.equal(frame.subjects.alpha.app.unread, 5);
+  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'read', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'shared-line', [`12 ${UNNAMED}`]: 'read', '8 E': 'read', '8 go': 'read', '18 constructor': 'constructor' });
+  assert.equal(frame.subjects.alpha.app.unread, 6);
   for (const i of items) { const { meta, ...open } = i; assert.ok(meta); assert.doesNotMatch(JSON.stringify(open), /anonymous/); }
 });
 
-test('questions: an inherited constructor is asked about as the constructor, and marked where the line makes several calls', () => {
+test('questions: an edge to a constructor whose class the line does not name is marked unread, whatever name its subject recorded', () => {
   const src = { 'b.py': ['class C:', '    def __init__(self): pass'], 'm.py': ['class C(b.C): pass', 'x = C()', 'x = C(C())', 'x = C(y, (1, 2))', 'if (C()): pass', 'class E:', '    def __init__(self): pass', 'e = E(E())'] };
   const nodes = [node('b.py', 'C', 'class', 1, 2), node('b.py', '__init__', 'method', 2, 2, 'C::__init__'), node('m.py', 'C', 'class', 1, 1), node('m.py', 'E', 'class', 6, 7), node('m.py', '__init__', 'method', 7, 7, 'E::__init__')];
   const to = 'b.py:C::__init__:2'; const edges = (name: string): Site[] => [['m.py:3', 'C', OK, 'm.py:C:1'], ...[2, 3, 4, 5].map((l): Site => [`m.py:${l}`, name, UN, to]), ['m.py:8', name, UN, 'm.py:E::__init__:7']];
   // alpha records the name on the line, beta none: one question for both
   const { items } = drawSample(makeRun('inherit', { alpha: { app: edges('C') }, beta: { app: edges('__init__') } }, undefined, { src, nodes }));
   assert.deepEqual(items.map((i) => `${i.site.line} ${i.site.name} ${i.form} ${i.meta.edges.map((e) => `${e.subject} ${e.target} ${e.unread ?? 'read'}`).join(', ')}`).sort(), [
-    '2 __init__ constructor alpha b.py:1 read, beta b.py:1 read', '3 __init__ constructor alpha b.py:1 several-calls, beta b.py:1 several-calls',
-    '4 __init__ constructor alpha b.py:1 read, beta b.py:1 read', '5 __init__ constructor alpha b.py:1 read, beta b.py:1 read', '8 E named alpha m.py:6 read, beta m.py:6 read']);
+    '2 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor', '3 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor',
+    '4 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor', '5 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor', '8 E named alpha m.py:6 read, beta m.py:6 read']);
+  // the line names the class, and no other class has that name: read
+  const one = { 'm.py': ['class E:', '    def __init__(self): pass', 'e = E()', 'super().__init__(E())', 'E.__init__(self)'] };
+  const own = [node('m.py', 'E', 'class', 1, 2), node('m.py', '__init__', 'method', 2, 2, 'E::__init__')];
+  const r = drawSample(makeRun('own', { alpha: { app: [['m.py:3', 'E', OK, 'm.py:E:1'], ...[3, 4, 5].map((l): Site => [`m.py:${l}`, '__init__', UN, 'm.py:E::__init__:2'])] } }, undefined, { src: one, nodes: own }));
+  assert.deepEqual(r.items.map((i) => `${i.site.line} ${i.site.name} ${i.meta.edges[0].unread ?? 'read'}`).sort(), ['3 E read', '4 E read', '5 __init__ constructor']);
 });
 
 test('TypeScript: no repository of it is drawn from, and an edge into a declaration file is marked', () => {

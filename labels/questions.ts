@@ -124,7 +124,7 @@ Call site: ${item.site.file}, line ${item.site.line}:
     ${lineText(item.site.file, item.site.line)}
 ${item.form === 'unnamed' ? 'The called function is' : 'The called name is'} ${name}.${note}
 
-Question: when this line runs, which definition does the call to ${name} execute?
+${unjudged ? `Question: if the statement on this line calls ${name}, which definition does that call execute?` : `Question: when this line runs, which definition does the call to ${name} execute?`}
 ${unjudged ? `\n${rules(item)}\n` : ''}
 ${rows.join('\n')}
 ${unjudged ? 'V) No such call: nothing in the statement on this line calls it\n' : ''}W) A definition in this repository that is not listed above (put its file:line in evidence)
