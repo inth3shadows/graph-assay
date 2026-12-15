@@ -47,7 +47,8 @@ export function shownName(text: string, name: string, target: string, { owner = 
   // gets the same question. `Foo()` linked to `Foo.__init__` is the call of Foo, also in `super().__init__(Foo())`, as in
   // oracle/forward.ts. Any other line is asked which constructor it runs: the class is not named (`cls()`, `Derived()` linked
   // to the one it inherits), only mentioned (`x: Foo = make()`), or `Foo` can be another class of that name. drawSample marks
-  // those edges unread: which constructor a line runs has no answer a question can pin down (`raise B from C()`, `B(C())`).
+  // every edge on a question about a constructor by its own name unread: which constructor a line runs has no answer one
+  // question can pin down (`raise B from C()`, `B(C())`, `super().__init__()`).
   if (owner && CTOR.test(target)) return constructs(text, owner) && !twins ? owner : target;
   if (!CTOR.test(name) && holds(text, name)) return name;
   return coined && name === target ? UNNAMED : name;
@@ -214,7 +215,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
           questions.set(id, { repo, site: s.site, name, form: formOf(text, name), linked: new Map(), same: () => new Map((name === UNNAMED ? [] : byName.get(name) ?? []).map(canon).map((x) => [at(x), x])) });
         }
         const q = questions.get(id)!; if (!q.linked.has(at(to))) q.linked.set(at(to), to);
-        return { id, form: q.form, target: at(to), unread: unread(to, name) ?? (owner && CTOR.test(node.name) && name !== owner.name ? 'constructor' as const : null) };
+        return { id, form: q.form, target: at(to), unread: unread(to, name) ?? (CTOR.test(name) ? 'constructor' as const : null) };
       };
       for (const s of sites) claim(s); // judged edges too: what they link is a candidate
       const seen = new Map<string, number>();

@@ -20,7 +20,7 @@ const ABSENT = ' It is not written on this line.';
 const FORM_NOTES = new Map<string, string>([
   ['named', ''],
   ['constructor', `${ABSENT} If the statement runs a constructor, that is by making an object of a class (calling it, \`new\`, raising it) or by \`super(...)\`.`],
-  ['unnamed', ' The source gives it no name: a candidate line is where one starts.'],
+  ['unnamed', ''],
   ['implicit', `${ABSENT} If the statement calls it, that is through other syntax: an operator, reading an attribute, a statement such as \`with\` or \`for\`, calling an object, or a built-in function that stands for it (\`len(x)\` calls \`__len__\`).`],
   ['off-line', `${ABSENT} If the statement calls it, that is on a later line or through another name for it.`],
 ]);
@@ -122,7 +122,7 @@ export function question(item, repoDir) {
 
 Call site: ${item.site.file}, line ${item.site.line}:
     ${lineText(item.site.file, item.site.line)}
-${item.form === 'unnamed' ? 'The called function is' : 'The called name is'} ${name}.${note}
+${!unjudged ? `The called name is ${name}.` : item.form === 'unnamed' ? 'The function asked about has no name in the source: a candidate line is where one starts.' : `The name asked about is ${name}.${note}`}
 
 ${unjudged ? `Question: if the statement on this line calls ${name}, which definition does that call execute?` : `Question: when this line runs, which definition does the call to ${name} execute?`}
 ${unjudged ? `\n${rules(item)}\n` : ''}

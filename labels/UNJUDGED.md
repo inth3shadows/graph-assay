@@ -58,12 +58,13 @@ not say that there is a call. An item without one is asked as before, word for w
 
 1. A fixed answer **V: "No such call: nothing in the statement on this line calls it"**. Without it the labellers could only say
    "cannot tell", which never counts, and edges to calls that do not exist would drop out of the rate.
-2. One neutral sentence, by how the name shows at the site (the item's `form`). None says that there is a call:
+2. One neutral sentence, by how the name shows at the site (the item's `form`). None says that there is a call, and the question
+   speaks of "the name asked about", not "the called name":
 
 | `form` | When | What the question says |
 |---|---|---|
 | `named` | the name is on the line | nothing more |
-| `constructor` | the edge links a constructor whose name is not on the line, and the line does not construct its class by name (`x: Base = make()`), or another class has that name; always unread (below) | not on the line; if the statement runs a constructor, that is by making an object of a class or by `super(...)` |
+| `constructor` | the question is about a constructor by its own name, not written on the line: the line does not construct the class by name (`x: Base = make()`), or another class has that name; always unread (below) | not on the line; if the statement runs a constructor, that is by making an object of a class or by `super(...)` |
 | `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name; a candidate line is where one starts |
 | `implicit` | an operator method (`__getitem__`) whose name is not on the line | not on the line; if the statement calls it, that is through other syntax: an operator, an attribute, `with` or `for`, calling an object, or a built-in that stands for it (`len(x)` calls `__len__`) |
 | `off-line` | any other name that is not on the line | not on the line; if the statement calls it, that is on a later line or through another name for it |
@@ -81,7 +82,7 @@ not say that there is a call. An item without one is asked as before, word for w
 An edge to a constructor is asked about by the line and the class alone, never by the name a subject recorded there, so the same
 edge gets the same question from every subject. Where the line constructs the class by name and no other class has that name, the
 question uses the class's name and is `named`; that holds for `Helper` in `super().__init__(Helper())` too. Every other edge to a
-constructor is marked `constructor` (below) and counts as unresolved. An edge to the class itself is another definition and may get
+constructor is asked about by the constructor's name and marked `constructor` (below): it counts as unresolved. An edge to the class itself is another definition and may get
 another question. For an edge to anything but a constructor, the question uses the name the subject read at the site (an alias),
 where it recorded one.
 
@@ -104,10 +105,16 @@ whatever the answer is, so they cannot move the rate either way:
 - `shared-line`: an answer is a line, and a subject starts several definitions on the linked one's
   (`a = bind(x), b = bind(y)`). The edge is still read when the question's name is the linked definition's and no other's
   there, or when both the question and only that definition there have no name.
-- `constructor`: the edge links a constructor, and the line does not construct its class by name, or another class has that name.
-  Which constructor such a line runs has no answer one question can pin down: an inherited one, `cls()`, `raise B from C()`,
-  `B(C())` across lines, `super().__init__(...)`. The question is still built (form `constructor`), and is asked where another
-  edge needs it.
+- `constructor`: the question is about a constructor by its own name (`__init__`, `constructor`, `__new__`), because the line
+  does not construct the linked constructor's class by name, another class has that name, or the line writes the constructor's
+  name (`Base.__init__(self)`). Which constructor such a line runs has no answer one question can pin down: an inherited one,
+  `cls()`, `raise B from C()`, `B(C())` across lines, `super().__init__(...)`. Every edge on that question is marked, an edge to
+  the class included, whichever subject made it. The question is still written to the sample: labelling it is wasted, and its
+  answers do not count in the labellers' agreement (§6).
+
+  Rules 3 to 5 of the question say what such an edge would need to be right, but it is not read: an edge to a constructor that
+  the line never runs (`f(Base, "x")`), which would be wrong, is unresolved like the others. Every report shows how many edges
+  this marks per subject and repository (`frame.json`, `unread`), and the estimate's range with all of them wrong or right.
 - `typescript`: the linked definition is in a TypeScript file of a repository in another language, such as a declaration file
   beside the JavaScript that runs.
 
@@ -163,7 +170,7 @@ Beside the headline and its bounds, never in their place, marked "secondary" and
    compared between subjects: one that records the name it read at the site has `named` where another has `off-line` for the
    same aliased call.
 3. The sample size, the resolved edges and the right ones, for every repository.
-4. Labeller agreement, and how often the third one decided.
+4. Labeller agreement, and how often the third one decided, over the questions with at least one edge that is read.
 
 No rank is made from it, and no interval for the difference between two subjects.
 

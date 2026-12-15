@@ -31,6 +31,7 @@ test('shownName and formOf: what a question calls the callee, and how that shows
   same('D.__init__(self)', 'D', ['__init__', 'named']); same('x = Derived(D())', 'D', ['D', 'named']);
   // another class has that name: the line's `D()` may make that one, so its name settles nothing
   same('x = D()', 'D', ['__init__', 'constructor'], { twins: true });
+  same('x = new ns.D()', 'D', ['D', 'named']); same('x = mod.D()', 'D', ['D', 'named']);
   assert.deepEqual(at('cls(1)', 'cls', 'D'), ['cls', 'named']); // linked to the class itself
   assert.deepEqual(at('D.__init__(self)', '__init__', '__init__', { owner: 'D' }), ['__init__', 'named']);
   assert.deepEqual(at('super().__init__()', '__init__', '__init__', { owner: 'D' }), ['__init__', 'named']);
@@ -234,6 +235,12 @@ test('questions: an edge to a constructor whose class the line does not name is 
   const own = [node('m.py', 'E', 'class', 1, 2), node('m.py', '__init__', 'method', 2, 2, 'E::__init__')];
   const r = drawSample(makeRun('own', { alpha: { app: [['m.py:3', 'E', OK, 'm.py:E:1'], ...[3, 4, 5].map((l): Site => [`m.py:${l}`, '__init__', UN, 'm.py:E::__init__:2'])] } }, undefined, { src: one, nodes: own }));
   assert.deepEqual(r.items.map((i) => `${i.site.line} ${i.site.name} ${i.meta.edges[0].unread ?? 'read'}`).sort(), ['3 E read', '4 E read', '5 __init__ constructor']);
+  // one question, one mark: an edge to the class asked about as `__init__` is as unread as the constructor's
+  const both = drawSample(makeRun('both', { alpha: { app: [['m.py:3', 'E', OK, 'm.py:E:1'], ['m.py:5', '__init__', UN, 'm.py:E:1']] }, beta: { app: [['m.py:3', 'E', OK, 'm.py:E:1'], ['m.py:5', '__init__', UN, 'm.py:E::__init__:2']] } }, undefined, { src: one, nodes: own }));
+  assert.deepEqual(both.items.map((i) => i.meta.edges.map((e) => `${e.subject} ${e.unread ?? 'read'}`)), [['alpha constructor', 'beta constructor']]);
+  // a constructor with no class node: still by the question
+  const anon = drawSample(makeRun('anon', { alpha: { app: [['m.py:3', '__init__', OK, 'm.py:E::__init__:2'], ['m.py:5', '__init__', UN, 'm.py:E::__init__:2']] } }, undefined, { src: one, nodes: [own[1]] }));
+  assert.equal(anon.items[0].meta.edges[0].unread, 'constructor');
 });
 
 test('TypeScript: no repository of it is drawn from, and an edge into a declaration file is marked', () => {
