@@ -280,7 +280,7 @@ All notable changes to this project are recorded here. The format follows
   innermost function on that line; right edges other than calls/instantiates are an error (exit 2),
   and Go checks also compile test files and syntax-check files a build tag excludes.
   Runs on temporary copies, supports `--build` and `--json`, and distinguishes rejected candidates
-  (exit 1) from usage or tool errors (exit 2). The reducer remains future work.
+  (exit 1) from usage or tool errors (exit 2). The reducer, phase B, is listed above.
 - **Scored build diff** (`graph-assay scored <base> <head>`, `differential/scored.ts`, #190): joins two finished oracle
   runs of the same repos, one per build of a tool, and classes each changed call site by SPEC §5's strict variant as
   fixed, regressed, still wrong or unverified (plus moved, gained and lost for subject edges), regressions listed first.
