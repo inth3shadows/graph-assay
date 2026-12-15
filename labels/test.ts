@@ -236,12 +236,23 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
     // --update with such a file under labels/data/ exits 1 and leaves protocol.json as it was. Run on a copy of labels/
     // and lib/ so the real protocol.json is never at risk
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-protocol-copy-'));
-    for (const d of ['labels', 'lib', 'oracle', 'node_modules', 'package.json']) fs.cpSync(path.join(here, '..', d), path.join(copy, d), { recursive: true, verbatimSymlinks: true, filter: (s) => !s.includes(`${path.sep}repos${path.sep}`) });
-    fs.mkdirSync(path.join(copy, 'labels', 'data', 'zz-unjudged')); fs.copyFileSync(asked, path.join(copy, 'labels', 'data', 'zz-unjudged', 'sample.jsonl'));
-    const before = fs.readFileSync(path.join(copy, 'labels', 'protocol.json'));
-    const u = spawnSync(process.execPath, [path.join(copy, 'labels', 'protocol.ts'), '--update'], { encoding: 'utf8' });
-    check('protocol: --update refuses a labelling file asking the unjudged-edge question, before writing (#258)', u.status === 1 && /labels\/data\/zz-unjudged\/sample\.jsonl holds 1 item asking/.test(u.stdout) && before.equals(fs.readFileSync(path.join(copy, 'labels', 'protocol.json'))));
-    fs.rmSync(copy, { recursive: true, force: true });
+    try {
+      for (const d of ['labels', 'lib', 'oracle', 'package.json']) fs.cpSync(path.join(here, '..', d), path.join(copy, d), { recursive: true, verbatimSymlinks: true });
+      fs.symlinkSync(path.join(here, '..', 'node_modules'), path.join(copy, 'node_modules'));
+      fs.mkdirSync(path.join(copy, 'labels', 'data', 'zz-unjudged')); fs.copyFileSync(asked, path.join(copy, 'labels', 'data', 'zz-unjudged', 'sample.jsonl'));
+      const before = fs.readFileSync(path.join(copy, 'labels', 'protocol.json'));
+      const u = spawnSync(process.execPath, [path.join(copy, 'labels', 'protocol.ts'), '--update'], { encoding: 'utf8' });
+      check('protocol: --update refuses a labelling file asking the unjudged-edge question, before writing (#258)', u.status === 1 && /labels\/data\/zz-unjudged\/sample\.jsonl holds 1 item asking/.test(u.stdout) && before.equals(fs.readFileSync(path.join(copy, 'labels', 'protocol.json'))));
+    } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+  }
+  {
+    // a pinned answer file with a truncated or null line is a problem to report, not a crash (#258)
+    const broken = path.join(tmp, 'broken.jsonl'); fs.writeFileSync(broken, '{"id":"a","ok":true}\nnull\n{"id":"b","ok":tr');
+    const withBroken = JSON.parse(fs.readFileSync(path.join(here, 'protocol.json'), 'utf8'));
+    const rb = path.relative(path.join(here, '..'), broken); withBroken.files[rb] = createHash('sha256').update(fs.readFileSync(broken)).digest('hex');
+    fs.writeFileSync(path.join(tmp, 'broken.json'), JSON.stringify(withBroken));
+    let problems: string[] = []; try { problems = loadProtocol(path.join(tmp, 'broken.json')).problems; } catch (e) { problems = [`threw ${(e as Error).message}`]; }
+    check('protocol: a pinned file with an unreadable line is a problem, not a crash (#258)', problems.some((x) => x === `${rb} line 3 is not JSON`) && !problems.some((x) => x.startsWith('threw')));
   }
   check('protocol: the prompt hash is the template, not the item', promptTemplateSha256() === good.protocol.prompt.templateSha256);
   const noise = (proto) => spawnSync(process.execPath, [path.join(here, 'noise.ts'), path.join(here, 'data/v1/items.jsonl'), path.join(here, 'data/v1'), '--protocol', proto, '--json', path.join(tmp, 'n.json')], { encoding: 'utf8' });

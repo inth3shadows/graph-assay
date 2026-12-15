@@ -42,7 +42,12 @@ function asking(files: string[]): string[] {
   for (const f of files) {
     const abs = path.join(qa, f);
     if (!f.endsWith('.jsonl') || !fs.existsSync(abs)) continue;
-    const n = readJsonl(abs).filter((i) => i.form !== undefined).length;
+    let n = 0;
+    fs.readFileSync(abs, 'utf8').split('\n').forEach((l, k) => {
+      if (!l.trim()) return;
+      let row; try { row = JSON.parse(l); } catch { out.push(`${f} line ${k + 1} is not JSON`); return; }
+      if (row && typeof row === 'object' && row.form !== undefined) n++;
+    });
     if (n) out.push(`${f} holds ${n} item${n === 1 ? '' : 's'} asking the unjudged-edge question, whose wording this protocol does not pin`);
   }
   return out;
