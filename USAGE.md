@@ -46,18 +46,21 @@ the tool changed recently, and run the compiler comparison on it.
    candidate came from: the candidate then fails only on a name or import problem the input does not
    have, or on a name it still uses whose binding was deleted (without it, every problem fails,
    including a third-party import that is not installed).
-   `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the shrinking:
-   it computes the TypeScript or Python baseline automatically and removes files, then top-level
-   blocks, then lines, keeping each removal the check still accepts,
-   and writes the result (exactly the tree the check last accepted), the expectation it was checked
-   against and a log of every step (`steps.jsonl`) to an empty `--out` outside the input. Each step
-   re-runs the check (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here),
-   so it stops after `--max-steps` (default 200) with the smallest result so far (exit 1). A check
-   error on a candidate counts as "not interesting" when the last accepted result still passes;
-   when that fails too, the environment broke, and the reducer stops with that result written
-   (exit 2). A candidate with symbolic links is refused where `--check` would copy them, and what the
-   check never sees (`.git`, `.env*`, `AGENTS.md`, ...) is left out of the result. Read the
-   result before committing it as a fixture.
+   `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the
+   shrinking: it computes the TypeScript or Python baseline automatically and removes files, then
+   top-level blocks, then lines, keeping each removal the check still accepts, and writes the result
+   (exactly the tree the check last accepted), the expectation it was checked against and a log of
+   every step (`steps.jsonl`) to an empty `--out` outside the input. Each step re-runs the check
+   (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here), so it stops after
+   `--max-steps` (default 200) with the smallest result so far (exit 1). A check error on a
+   candidate counts as "not interesting" when another condition failed or the last accepted result
+   still passes, and the summary counts those candidates; when the last accepted result fails too,
+   the environment broke, and the reducer stops with that result written (exit 2). A count of
+   candidates that made the check error in a run that still ends "done" can also mean the
+   environment broke. If writing the result fails, `--out` keeps only `steps.jsonl` and the summary
+   says why (exit 2). A candidate with symbolic links is refused where `--check` would copy them,
+   and what the check never sees (`.git`, `.env*`, `AGENTS.md`, ...) is left out of the result. Read
+   the result before committing it as a fixture.
 5. Search the tool's existing issues, open and closed, before filing anything new.
 
 **Review a change to the tool.** Index the same pinned projects with the build before the change
