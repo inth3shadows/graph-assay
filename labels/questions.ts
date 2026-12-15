@@ -2,7 +2,9 @@
 // answers (outside the repo, local binding, cannot tell). Items are JSONL:
 //   {id, lang, repo: <source dir>, site: {file, line, name}, candidates: [{file, line, kind, name}],
 //    truth?: "<file>:<line>" | "outside" (X or Y counts) | "reject:<file>:<line>,..." (any answer but
-//    those and cannot-tell), stratum?, meta?}
+//    those and cannot-tell), stratum?, meta?, form?}
+// An item with a `form` asks about an unjudged edge (labels/UNJUDGED.md §4): a fourth fixed answer, "no such call", and a
+// sentence by how the name shows at the site. Without one the prompt is the one labels/protocol.json pins.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -11,6 +13,29 @@ import { FIXTURE_INSTALL } from '../lib/fixture-install.ts';
 import { walk } from '../oracle/sandboxed.ts';
 
 export const FIXED = { W: 'other-in-repo', X: 'external', Y: 'local', Z: 'cannot-tell' };
+/** The answer V of a question with a `form`: nothing in the statement calls the name. */
+export const NO_CALL = 'no-call';
+/** What such a question says about the name, by `form` (labels/sample-unjudged.ts FORMS). None says that there is a call. */
+const ABSENT = ' It is not written on this line.';
+const FORM_NOTES = new Map<string, string>([
+  ['named', ''],
+  ['constructor', `${ABSENT} If the statement runs a constructor, that is by making an object of a class (calling it, \`new\`, raising it) or by \`super(...)\`.`],
+  ['unnamed', ''],
+  ['implicit', `${ABSENT} If the statement calls it, that is through other syntax: an operator, reading an attribute, a statement such as \`with\` or \`for\`, calling an object, or a built-in function that stands for it (\`len(x)\` calls \`__len__\`).`],
+  ['off-line', `${ABSENT} If the statement calls it, that is on a later line or through another name for it.`],
+]);
+const CONSTRUCTOR = /^(__init__|constructor|__new__)$/;
+/** What such a question counts as a call, and what a listed class stands for (SPEC §1, §4; Go has no constructors). */
+function rules(item): string {
+  const { name } = item.site;
+  const counts = 'Count a call that the statement on this line makes: on this line, on a later line of the statement, or in the body of a function passed as an argument in it (a callback). Where the statement has a block of its own (`if`, `for`, `with`, `def`, `class`), the lines of the block are not part of it. A call made inside another function that the statement runs does not count, and passing a function along without calling it is no call.';
+  if (item.lang === 'go') return `${counts} In Go a conversion (\`T(x)\`) or a composite literal (\`T{}\`) is no call.`;
+  const out = [counts];
+  if (item.candidates.some((c) => c.kind === 'class')) out.push('A class in this list stands for its constructor.');
+  if (CONSTRUCTOR.test(name)) out.push('If the class has no constructor of its own, the answer is the class it inherits one from.');
+  else if (out.length > 1 && (item.form === 'named' || item.form === 'off-line')) out.push(`Where \`${name}\` is a class, the answer is that class, also if it inherits its constructor.`);
+  return out.join(' ');
+}
 // Never shown to a labeller: subject outputs, answer keys, and agent instructions or tool configs.
 const HIDE = new Set(['.git', '.codegraph', '.graph-assay', 'node_modules', FIXTURE_INSTALL, 'expect.json', 'case.json', 'snapshot.json', 'index.scip.json',
   'CLAUDE.md', 'AGENTS.md', '.mcp.json', '.claude', '.codex', '.agents', '.cursor',
@@ -79,27 +104,32 @@ export function repoCopy(src) {
 /** {prompt, letters: {A: "<file>:<line>", ..., X/Y/Z: fixed}} for one item. */
 export function question(item, repoDir) {
   const lineText = (f, l) => { try { return fs.readFileSync(path.join(repoDir, f), 'utf8').split('\n')[l - 1]?.trim() ?? ''; } catch { return ''; } };
-  // A..V for candidates: W..Z are the fixed answers. Item builders cap candidates at 22.
-  if (item.candidates.length > 22) throw new Error(`${item.id}: ${item.candidates.length} candidates, at most 22`);
+  // A..V for candidates: W..Z are the fixed answers. Item builders cap candidates at 22, or at 21 where V is fixed too.
+  const unjudged = item.form !== undefined; const cap = unjudged ? 21 : 22;
+  if (item.candidates.length > cap) throw new Error(`${item.id}: ${item.candidates.length} candidates, at most ${cap}`);
+  const note = unjudged ? FORM_NOTES.get(item.form) : '';
+  if (note === undefined) throw new Error(`${item.id}: no question is written for the form '${item.form}'`);
   const letters: Record<string, any> = {};
   const rows = order(item.id, item.candidates).map((c, i) => {
     const L = String.fromCharCode(65 + i);
     letters[L] = key(c);
     return `${L}) ${c.file}:${c.line}  ${lineText(c.file, c.line).slice(0, 140)}`;
   });
+  if (unjudged) letters.V = NO_CALL;
   for (const [L, v] of Object.entries(FIXED)) letters[L] = v;
+  const name = item.form === 'unnamed' ? item.site.name : `\`${item.site.name}\``; // a description, not a name
   const prompt = `You are labelling one call site in the repository in the current directory.
 
 Call site: ${item.site.file}, line ${item.site.line}:
     ${lineText(item.site.file, item.site.line)}
-The called name is \`${item.site.name}\`.
+${!unjudged ? `The called name is ${name}.` : item.form === 'unnamed' ? 'The function asked about has no name in the source: a candidate line is where one starts.' : `The name asked about is ${name}.${note}`}
 
-Question: when this line runs, which definition does the call to \`${item.site.name}\` execute?
-
+${unjudged ? `Question: if the statement on this line calls ${name}, which definition does that call execute?` : `Question: when this line runs, which definition does the call to ${name} execute?`}
+${unjudged ? `\n${rules(item)}\n` : ''}
 ${rows.join('\n')}
-W) A definition in this repository that is not listed above (put its file:line in evidence)
+${unjudged ? 'V) No such call: nothing in the statement on this line calls it\n' : ''}W) A definition in this repository that is not listed above (put its file:line in evidence)
 X) Something outside this repository (a builtin, the standard library, or an installed package)
-Y) A local binding: a parameter, local variable, or closure inside the calling function
+Y) A local binding: a parameter, local variable, or closure inside the calling function${unjudged ? ', unless the only definition it can hold is listed above' : ''}
 Z) Cannot tell from the code
 
 Read whatever you need; follow imports. Answer with only one line of JSON:

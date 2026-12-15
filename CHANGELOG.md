@@ -30,6 +30,21 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).
+  When the two replays of a pull request's build split between the guess and an ERROR, the change counted as only
+  one class. ERROR first and the guess on the rerun was no decoy hit, so `fail-on: decoys` passed a build that made
+  the guess; the reverse was no regression, so `fail-on: regressions` passed a build that failed to index. It now
+  counts as both, as a split with a lost caller already did.
+- **A sandboxed Codex labeller reads the code when your `TMPDIR` is outside `/tmp`** (#262). The sandbox leaves such a
+  directory read-only, Codex's own shell sandbox could not start in it, and the model answered from the question alone
+  while its row still read `ok`. Labellers in the sandbox now get `TMPDIR=/tmp`, the sandbox's own writable directory.
+- **The fixture reducer reports crashes and failed writes, and keeps every byte** (`tools/reduce.ts`, #220). The summary
+  counts candidates that made the check error, so a run where every candidate errored no longer reads as a plain "done".
+  A candidate that errors and also fails a normal condition is not interesting without a recheck of the last accepted
+  state, which saves a step. A result that cannot be written leaves `--out` with only `steps.jsonl` and names the write
+  error, also after a step cap, where the error used to escape. An empty source no longer costs a step. `__init__.py`
+  and `setup.py` now lose blocks and lines like other sources (they are still never removed whole), and sources that are
+  not valid UTF-8 keep their bytes.
 - **A sandboxed Codex labeller no longer loses your login** (#129). Codex saves a rotated login by renaming a new file over
   `auth.json`. In the sandbox that failed, so the run spent your refresh token and left the old one on disk. Codex now
   works on a copy there that is kept in step with your `auth.json`, so parallel labellers and your own Codex get a rotated
@@ -62,6 +77,9 @@ All notable changes to this project are recorded here. The format follows
 - **A method and a sampler for precision on the edges the oracle cannot judge** (#258). `labels/UNJUDGED.md` fixes, before
   any label exists, how a labelled random sample of them would give a secondary precision estimate beside the headline.
   `labels/sample-unjudged.ts` draws that sample from a finished run. Nothing has been labelled and no number changes.
+- **The labelling question for those edges** (#258): a fixed answer "no such call", one neutral sentence by how the
+  called name shows on the line, and rules for what counts as a call, a listed class and a local. The sampler asks about an
+  edge to a constructor the same way whichever name the tool recorded, and leaves one unresolved where the line does not construct its class by name or another class shares that name. The question the pinned protocol covers is unchanged, word for word.
 - **The answer track: what each tool's CLI answers, scored** (SPEC v8.7, #242, a minor step that moves no number).
   `answers/capture.ts` records each CLI's answers to "who calls F" and "what does F call", with hashes of everything
   scoring reads, and `answers/score.ts` compares them and the tool's stored edges with the sampled compiler pairs under
@@ -289,7 +307,7 @@ All notable changes to this project are recorded here. The format follows
   innermost function on that line; right edges other than calls/instantiates are an error (exit 2),
   and Go checks also compile test files and syntax-check files a build tag excludes.
   Runs on temporary copies, supports `--build` and `--json`, and distinguishes rejected candidates
-  (exit 1) from usage or tool errors (exit 2). The reducer remains future work.
+  (exit 1) from usage or tool errors (exit 2). The reducer, phase B, is listed above.
 - **Scored build diff** (`graph-assay scored <base> <head>`, `differential/scored.ts`, #190): joins two finished oracle
   runs of the same repos, one per build of a tool, and classes each changed call site by SPEC §5's strict variant as
   fixed, regressed, still wrong or unverified (plus moved, gained and lost for subject edges), regressions listed first.

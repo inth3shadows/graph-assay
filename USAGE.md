@@ -37,26 +37,30 @@ the tool changed recently, and run the compiler comparison on it.
    example that still shows it, and check that example against the tool's latest version.
    `node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go>` checks that the
    subject is still BROKEN, the compiler oracle confirms every right edge, and the code compiles
-   (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks a
-   candidate you have reduced by hand; `--build <codegraph.js>` selects a build and `--json <file>`
-   records the conditions and wall time. Compilation requires the repository's offline sandbox.
+   (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks one
+   candidate, reduced by hand or by `tools/reduce.ts` (below); `--build <codegraph.js>` selects a
+   build and `--json <file>` records the conditions and wall time. Compilation requires the
+   repository's offline sandbox.
    For TypeScript, `--against <input dir>` tolerates an unresolved single-line static package import
    already present in the input. It also catches a reduction that loses the input’s JSX type declarations. For Python, `--against <input dir>` names the fixture the
    candidate came from: the candidate then fails only on a name or import problem the input does not
    have, or on a name it still uses whose binding was deleted (without it, every problem fails,
    including a third-party import that is not installed).
-   `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the shrinking:
-   it computes the TypeScript or Python baseline automatically and removes files, then top-level
-   blocks, then lines, keeping each removal the check still accepts,
-   and writes the result (exactly the tree the check last accepted), the expectation it was checked
-   against and a log of every step (`steps.jsonl`) to an empty `--out` outside the input. Each step
-   re-runs the check (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here),
-   so it stops after `--max-steps` (default 200) with the smallest result so far (exit 1). A check
-   error on a candidate counts as "not interesting" when the last accepted result still passes;
-   when that fails too, the environment broke, and the reducer stops with that result written
-   (exit 2). A candidate with symbolic links is refused where `--check` would copy them, and what the
-   check never sees (`.git`, `.env*`, `AGENTS.md`, ...) is left out of the result. Read the
-   result before committing it as a fixture.
+   `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the
+   shrinking: it computes the TypeScript or Python baseline automatically and removes files, then
+   top-level blocks, then lines, keeping each removal the check still accepts, and writes the result
+   (exactly the tree the check last accepted), the expectation it was checked against and a log of
+   every step (`steps.jsonl`) to an empty `--out` outside the input. Each step re-runs the check
+   (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here), so it stops after
+   `--max-steps` (default 200) with the smallest result so far (exit 1). A check error on a
+   candidate counts as "not interesting" when another condition failed or the last accepted result
+   still passes, and the summary counts those candidates; when the last accepted result fails too,
+   the environment broke, and the reducer stops with that result written (exit 2). A count of
+   candidates that made the check error in a run that still ends "done" can also mean the
+   environment broke. If writing the result fails, `--out` keeps only `steps.jsonl` and the summary
+   says why (exit 2). A candidate with symbolic links is refused where `--check` would copy them,
+   and what the check never sees (`.git`, `.env*`, `AGENTS.md`, ...) is left out of the result. Read
+   the result before committing it as a fixture.
 5. Search the tool's existing issues, open and closed, before filing anything new.
 
 **Review a change to the tool.** Index the same pinned projects with the build before the change
@@ -131,7 +135,9 @@ right edge, so CHANGED means a right edge was lost or the caller left the graph.
 `fail-on: decoys` fails on) is a decoy fixture, which marks a guess a change should not make, FIXED on the merge
 base and BROKEN, GUESSED or CHANGED on the pull request's build (CHANGED only when its caller guesses a renamed copy
 of its target; a decoy whose caller left the graph is a regression), unless its rerun there is FIXED. It is labelled as a decoy hit, not as a regression: the change makes a
-wrong guess, it does not undo a fix. The step exits 2, "could not compare", with the reason
+wrong guess, it does not undo a fix. When the two replays of the pull request's build disagree, one making the guess
+and the other losing the caller or failing to index, the change counts as both a decoy hit and a regression, in
+either order, so no `fail-on` choice lets it pass. The step exits 2, "could not compare", with the reason
 in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
 whole set, or either build fails to index every fixture even after error reruns (a broken build or a Node it cannot load in);
 under `fail-on: none` too, since nothing was compared. A fixture that fails to index on both builds is

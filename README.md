@@ -4,8 +4,8 @@
 
 Accuracy testing for the code graphs AI agents query. graph-assay finds wrong and missing edges in a
 code-graph tool by checking its graph against the compiler, helps turn each confirmed finding into a
-minimal repro for an upstream issue (minimizing is a manual step today), and scores tools on a
-published spec ([SPEC.md](SPEC.md)).
+minimal repro for an upstream issue (a person confirms the finding, then `tools/reduce.ts` shrinks the
+candidate fixture for TypeScript, Python and Go), and scores tools on a published spec ([SPEC.md](SPEC.md)).
 
 A code-graph tool (an MCP server or CLI that answers "who calls this?", "what breaks if I change
 this?") is only as good as its edges. A call linked to the wrong definition makes every answer

@@ -115,12 +115,16 @@ export const droppedForUrlCredentials = (env: Record<string, string | undefined>
 
 /** A CHANGED row that is no relink: for a decoy, its caller left the graph (lib/fixture.ts scoreFixture). */
 const lostCaller = (r: Row | undefined) => r?.verdict === 'CHANGED' && !r.detail.startsWith(DECOY_RELINKED);
-/** A decoy whose caller is lost on either replay of this build: a regression, whichever replay came first (#231). */
-const lostOnEither = (c: Change, again: Row | undefined) => !!c.to.decoy && (lostCaller(c.to) || lostCaller(again));
-/** A decoy hit on either replay of this build: the first, or the rerun when the first lost the caller. A split
- *  between a hit and a lost caller counts in both classes, so no `fail-on` choice lets it pass (#233 G1). */
+/** A replay that says nothing about the guess: the caller left the graph, or the build failed to index (#262). */
+const lostOrFailed = (r: Row | undefined) => lostCaller(r) || r?.verdict === 'ERROR';
+/** A decoy whose caller is lost, or whose build fails to index, on either replay of this build: a regression,
+ *  whichever replay came first (#231, #262). */
+const lostOnEither = (c: Change, again: Row | undefined) => !!c.to.decoy && (lostOrFailed(c.to) || lostOrFailed(again));
+/** A decoy hit on either replay of this build: the first, or the rerun when the first lost the caller or failed to
+ *  index. A split between a hit and a lost caller or an ERROR counts in both classes, so no `fail-on` choice lets it
+ *  pass (#233 G1, #262). */
 const hitOnEither = (c: Change, again: Row | undefined) => !!c.from
-  && (decoyHit(c.from, c.to) || (!!again && lostCaller(c.to) && decoyHit(c.from, { ...again, decoy: c.to.decoy })));
+  && (decoyHit(c.from, c.to) || (!!again && lostOrFailed(c.to) && decoyHit(c.from, { ...again, decoy: c.to.decoy })));
 
 /**
  * Whether a change fails `fail-on regressions`, given the fixture's rerun on this build (`again`):
@@ -139,7 +143,8 @@ export function isRegression(c: Change, again: Row | undefined): boolean {
  * Whether a change fails `fail-on decoys` (#216): a decoy that read FIXED on the merge base reads BROKEN, GUESSED or
  * CHANGED by a relink on this build (it makes the guess the decoy guards against; decoyHit), unless the rerun on this
  * build is FIXED. An unstable change counts too, and so does a hit on the rerun when the first replay lost the
- * caller: a split between a hit and a lost caller is both a decoy hit and a regression (#231, #233 G1).
+ * caller or failed to index: a split between a hit and a lost caller or an ERROR is both a decoy hit and a regression
+ * (#231, #233 G1, #262).
  */
 export function isDecoyHit(c: Change, again: Row | undefined): boolean {
   return hitOnEither(c, again) && again?.verdict !== 'FIXED';

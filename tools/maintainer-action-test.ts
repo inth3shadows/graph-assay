@@ -572,6 +572,26 @@ process.exit(results.some((r) => r.verdict === 'ERROR') ? 1 : 0);
     assert.match(sum('regressions,decoys'), /- fail-on: regressions,decoys \(failing: a regression and a decoy hit\)/);
     assert.match(sum('none'), /\| unstable \(reruns disagree\); rerun on this build: CHANGED: `caller not in graph: caller`: `decoy relinked: /);
   });
+  check('#262: a split between a decoy hit and an ERROR on the two replays of this build counts as both, in either order', () => {
+    const dec = (verdict: string, detail = '') => ({ name: 'dec', issue: 3555, verdict, detail, decoy: true, note: 'n' });
+    const err = dec('ERROR', 'index failed: exit 1'); const guessed = dec('GUESSED', 'caller -references-> t');
+    const relink = dec('CHANGED', 'decoy relinked: no edge to a.php:T.t, but the caller guesses a node named like it: x');
+    const un = (to: any) => ({ name: 'dec', issue: 3555, kind: 'unstable' as const, from: dec('FIXED'), to });
+    const both = (to: any, again: any) => [isRegression(un(to), again), isDecoyHit(un(to), again)];
+    assert.deepEqual(both(err, guessed), [true, true], 'ERROR first, GUESSED on the rerun');
+    assert.deepEqual(both(guessed, err), [true, true], 'GUESSED first, ERROR on the rerun');
+    assert.deepEqual(both(err, relink), [true, true]); assert.deepEqual(both(relink, err), [true, true]);
+    // unchanged: an ERROR on both replays is a regression and no hit; a rerun reading FIXED clears both
+    assert.deepEqual(both(err, err), [true, false]); assert.deepEqual(both(err, dec('FIXED')), [false, false]);
+    // under each fail-on value the summary names the split by the classes that fail
+    const sum = (failOn: string, to: any, again: any) => summarize({ prev: [dec('FIXED')], next: [to], changes: [un(to)], again: new Map([['dec', again]]), failOn });
+    for (const [to, again] of [[err, guessed], [guessed, err]]) {
+      assert.match(sum('regressions', to, again), /\| REGRESSION \(unstable/);
+      assert.match(sum('decoys', to, again), /\| DECOY HIT \(unstable/);
+      assert.match(sum('regressions,decoys', to, again), /\| REGRESSION and DECOY HIT \(unstable/);
+      assert.doesNotMatch(sum('none', to, again), /failing:/);
+    }
+  });
   check('#231 R2-3: the summary prints fail-on normalized', () => {
     const dec = (verdict: string) => ({ name: 'dec', issue: 3555, verdict, detail: '', decoy: true, note: 'n' });
     const md = (failOn: string) => summarize({ prev: [dec('FIXED')], next: [dec('FIXED')], changes: [], again: new Map(), failOn });

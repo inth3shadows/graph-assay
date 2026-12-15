@@ -51,28 +51,43 @@ a draw on a run that counts, the old sample is kept and the reason is published.
 
 ## 4. The question to the labellers
 
-One question per call site and called name. The existing question (`labels/questions.ts`) asks which definition "the call to
-`NAME`" on the line executes. Many unjudged edges have no such call, so it gets two changes, to be made and tested before
-the first draw on a run that counts:
+One question per call site and called name. `labels/questions.ts` builds it. The existing question asks which definition "the
+call to `NAME`" on the line executes. Many unjudged edges have no such call, so an item with a `form` is asked differently in
+six places. Its question reads "if the statement on this line calls `NAME`, which definition does that call execute?", which does
+not say that there is a call. An item without one is asked as before, word for word.
 
 1. A fixed answer **V: "No such call: nothing in the statement on this line calls it"**. Without it the labellers could only say
    "cannot tell", which never counts, and edges to calls that do not exist would drop out of the rate.
-2. One neutral sentence, by how the name shows at the site (the item's `form`):
+2. One neutral sentence, by how the name shows at the site (the item's `form`). None says that there is a call, and the question
+   speaks of "the name asked about", not "the called name":
 
 | `form` | When | What the question says |
 |---|---|---|
 | `named` | the name is on the line | nothing more |
-| `constructor` | the edge links a constructor, and the line neither constructs its class by name nor writes the constructor's name (`x: Base = make()`) | asks which constructor the line runs; where the class made has none of its own, the one it inherits |
-| `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name |
-| `implicit` | an operator method (`__getitem__`) whose name is not on the line | the call can be made by an operator or a statement such as `with` |
-| `off-line` | any other name that is not on the line | the call can be on a later line of the same statement, or go through another name for it |
+| `constructor` | the question is about a constructor by its own name, not written on the line: the line does not construct the class by name (`x: Base = make()`), or another class has that name; always unread (below) | not on the line; if the statement runs a constructor, that is by making an object of a class or by `super(...)` |
+| `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name; a candidate line is where one starts |
+| `implicit` | an operator method (`__getitem__`) whose name is not on the line | not on the line; if the statement calls it, that is through other syntax: an operator, an attribute, `with` or `for`, calling an object, or a built-in that stands for it (`len(x)` calls `__len__`) |
+| `off-line` | any other name that is not on the line | not on the line; if the statement calls it, that is on a later line or through another name for it |
 
-An edge to a constructor whose class the line constructs by name is asked about by the class's name, and is `named`. That
-holds for `Helper` in `super().__init__(Helper())` too. An explicit `Base.__init__(self)` is asked about as `__init__`. Where
-the subject records the name it read at the site (`cls`, an alias), the question uses that name.
+3. What counts as a call: one that the statement makes, on this line, on a later line of it, or in the body of a callback
+   passed in it. The lines of a block under the statement (`with`, `if`, `def`) are not part of it. A call made inside another function that the statement runs does not count (`x: Base = make()`
+   does not call `Base`), and passing a function along is no call. In Go a conversion (`T(x)`) or a composite literal (`T{}`)
+   is no call (SPEC §1).
+4. What a class in the list stands for, outside Go: its constructor. Where the question's name is a class, the answer is that
+   class, also if it inherits its constructor. Where the question's name is a constructor and the class has none of its own,
+   the answer is the class it inherits one from.
+5. Y (a local binding) does not cover a local that can only be one listed definition. A parameter that callers give several
+   functions is Y, also where one of them is listed, so an edge from such a call to one of them is wrong.
+
+An edge to a constructor is asked about by the line and the class alone, never by the name a subject recorded there, so the same
+edge gets the same question from every subject. Where the line constructs the class by name and no other class has that name, the
+question uses the class's name and is `named`; that holds for `Helper` in `super().__init__(Helper())` too. Every other edge to a
+constructor is asked about by the constructor's name and marked `constructor` (below): it counts as unresolved. An edge to the class itself is another definition and may get
+another question. For an edge to anything but a constructor, the question uses the name the subject read at the site (an alias),
+where it recorded one.
 
 - **Candidates:** every definition any subject links for that name at that site, and definitions with the same name, at most 21,
-  shuffled and unattributed. Y (a local binding) covers only a local that is not listed. The linked definitions of sampled
+  shuffled and unattributed. The linked definitions of sampled
   edges come first. Should one question have more than 21 of those, it is asked in parts, each with its own candidates.
 - **One callee, one candidate** (SPEC §4). Edges and candidates are both listed as: a constructor, its class (the question
   says so); a Python `@overload` stub, its set's implementation, or the last stub where the set has none (a `Protocol`).
@@ -90,6 +105,16 @@ whatever the answer is, so they cannot move the rate either way:
 - `shared-line`: an answer is a line, and a subject starts several definitions on the linked one's
   (`a = bind(x), b = bind(y)`). The edge is still read when the question's name is the linked definition's and no other's
   there, or when both the question and only that definition there have no name.
+- `constructor`: the question is about a constructor by its own name (`__init__`, `constructor`, `__new__`), because the line
+  does not construct the linked constructor's class by name, another class has that name, or the line writes the constructor's
+  name (`Base.__init__(self)`). Which constructor such a line runs has no answer one question can pin down: an inherited one,
+  `cls()`, `raise B from C()`, `B(C())` across lines, `super().__init__(...)`. Every edge on that question is marked, an edge to
+  the class included, whichever subject made it. The question is still written to the sample: labelling it is wasted, and its
+  answers do not count in the labellers' agreement (§6).
+
+  Rules 3 to 5 of the question say what such an edge would need to be right, but it is not read: an edge to a constructor that
+  the line never runs (`f(Base, "x")`), which would be wrong, is unresolved like the others. Every report shows how many edges
+  this marks per subject and repository (`frame.json`, `unread`), and the estimate's range with all of them wrong or right.
 - `typescript`: the linked definition is in a TypeScript file of a repository in another language, such as a declaration file
   beside the JavaScript that runs.
 
@@ -145,7 +170,7 @@ Beside the headline and its bounds, never in their place, marked "secondary" and
    compared between subjects: one that records the name it read at the site has `named` where another has `off-line` for the
    same aliased call.
 3. The sample size, the resolved edges and the right ones, for every repository.
-4. Labeller agreement, and how often the third one decided.
+4. Labeller agreement, and how often the third one decided, over the questions with at least one edge that is read.
 
 No rank is made from it, and no interval for the difference between two subjects.
 
@@ -157,13 +182,19 @@ All of it is published whatever it shows, whether or not it is near the headline
 - It covers these repositories, not others: no repository resampling.
 - An edge on the first line of a statement whose call is on a later line counts as right. The oracle leaves such edges unjudged
   rather than wrong, and so this estimate says nothing about how exact a subject's lines are.
+- A listed variable that only binds an import (`var Router = require('router')`) can be answered as that line or as something
+  outside the repository. The question has no rule for it yet; the qualification shows whether labellers split on it.
+- A question is about a line. `Derived(Base())` linked to `Base.__init__` is right for the `Base()` there, whichever of the two calls
+  the subject meant.
 - A line that calls the same name twice gets one question. An edge to the call the labellers did not pick reads as wrong.
 
 ## 8. Order of work
 
 1. This text and the sampler (#258). Nothing labelled.
-2. The question's changes and their tests, tried on the dev run only.
-3. A new labelling protocol and the qualification of each labeller.
+2. The question's changes and their tests (done), tried on the dev run only: its questions were built and read, none was asked. Until
+   step 3, `labels/run.ts` refuses these items and `labels/protocol.ts` counts a pinned `.jsonl` file holding one as a problem and will not pin one, so no answer to
+   the question exists under a protocol that does not pin its wording.
+3. A new labelling protocol that pins the question, and the qualification of each labeller; a pilot on the dev run first.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.
 

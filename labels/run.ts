@@ -37,8 +37,16 @@ if (!itemsFile || !outDir || labellers.some((l) => !LABELLERS[l])) {
   console.error(`usage: run.ts <items.jsonl> <out dir> [--labellers ${Object.keys(LABELLERS).join(',')}] [--jobs N] [--limit N] [--unsafe-host]`);
   process.exit(2);
 }
-fs.mkdirSync(outDir, { recursive: true });
 let items = fs.readFileSync(itemsFile, 'utf8').split('\n').filter(Boolean).map(JSON.parse as (s: string) => any);
+// An item with a `form` asks the unjudged-edge question (labels/UNJUDGED.md §4), which labels/protocol.json does not pin
+// yet: no such item is labelled until a protocol pins its question (§8 step 3), so that no answer to it exists under
+// another protocol's identity. All of the file is checked, whatever --limit says.
+const formed = items.filter((i) => i.form !== undefined).length;
+if (formed) {
+  console.error(`labels/run.ts: ${formed} item${formed === 1 ? ' asks' : 's ask'} the unjudged-edge question, which no labelling protocol pins yet (labels/UNJUDGED.md §8 step 3)`);
+  process.exit(2);
+}
+fs.mkdirSync(outDir, { recursive: true });
 if (limit) items = items.slice(0, limit);
 if (tiebreak) {
   const ans = (l) => new Map(fs.readFileSync(path.join(outDir, `${l}.jsonl`), 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x)).filter((r) => r.ok).map((r) => [r.id, r.answer]));
