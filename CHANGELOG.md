@@ -183,7 +183,9 @@ All notable changes to this project are recorded here. The format follows
   it; step 1 removes that package from `package.json` and changes no source file. On codegraph `f72c9d2` the
   update leaves the call unresolved where a fresh index links it to the binding (DRIFT); a version bump of the same
   dependency reads UNCHANGED and a new unrelated file SAME. code-review-graph and code-graph-rag read SAME. Found by
-  the 2026-12-15 `sync-fleet` dev run (express `8cb53ea`, the commit that drops the `setprototypeof` polyfill).
+  the 2026-12-15 `sync-fleet` dev run: express `8cb53ea` drops the `setprototypeof` polyfill, and the file-by-file
+  lane drifts at the step that applies only its `package.json` change, while `lib/application.js` still binds and calls
+  `setPrototypeOf`.
 - **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
   each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
   at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each
