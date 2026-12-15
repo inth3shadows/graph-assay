@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
+  each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
+  at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each
+  tool gets its own history cache, and the summary counts out-of-memory kills per tool.
+
 ### Security
 - **A sandboxed Codex labeller can no longer read your `config.toml`** (#129). The labeller sandbox bound the whole
   file, which can hold tokens for MCP servers and model providers, and SECURITY.md said it did not. Codex now runs with
