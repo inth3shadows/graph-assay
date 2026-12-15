@@ -190,7 +190,9 @@ summary counts out-of-memory kills per tool. Any kill, or a count that could not
 new container starts after that, every process of every tool is signalled (SIGKILL after 30 seconds for one still
 running as the same process), the run's containers are removed once none has been created for 5 seconds, and the
 run exits 2. If the fleet itself is killed outright (SIGKILL), no tool can start another container, but nothing is
-cleaned up: a container already running finishes its step, still capped, and the tool then fails. On Docker Desktop the plan uses this machine's total memory and
+cleaned up: a container already running finishes its step, still capped, and each tool logs the windows it has
+left as FAILED. A run that was stopped or killed leaves `.running` in `--out`: the next run there reruns the windows
+not evaluated, as `--retry` does, and a run refuses an `--out` whose fleet is still running. On Docker Desktop the plan uses this machine's total memory and
 the Docker VM's, not free memory, which neither reports in a form the fleet can use.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take

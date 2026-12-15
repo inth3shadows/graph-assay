@@ -22,20 +22,24 @@
 //
 // Stopping (SIGINT, SIGTERM, SIGHUP or SIGQUIT to the fleet, or the end of the run):
 //   1. gate: every job's wrapper refuses `docker run` once the run's stop file exists or the fleet process is
-//      gone, whoever asks (an orphaned --disturb driver included), so no container starts after a stop, and a
-//      fleet killed outright (SIGKILL) leaves jobs that can start no new container;
+//      gone (no process with its pid and start time), whoever asks (an orphaned --disturb driver included), so no
+//      container starts after a stop, and a fleet killed outright (SIGKILL) leaves jobs that can start none;
 //   2. stop set: on a signal, every process of every job (descendants first, collected before any is signalled)
-//      is recorded with its start time and signalled; descendants a live job starts later join the set; after
-//      STOP_GRACE_MS, SIGKILL goes to those still running as the same process (same pid and start time), so a
-//      pid reused by an unrelated process is never hit. Pid 1 and below, the fleet and its ancestors are never
-//      signalled;
+//      is recorded with its start time and signalled; what a job or a process of the set starts meanwhile joins
+//      it; after STOP_GRACE_MS, SIGKILL goes to those still running as the same process (same pid and start time),
+//      so a pid reused by an unrelated process is never hit. Pid 1 and below, the fleet and its ancestors are never
+//      signalled. Without `ps`, only the jobs the fleet started and has not reaped are signalled (their pids
+//      cannot have been reused), and SIGKILLed after the grace;
 //   3. settle: once the jobs have ended, the run's containers are removed until two listings in a row are empty
 //      and no container of the run was created for QUIET_MS, counted from the later of the last `create` event
 //      and the gate closing; a run that cannot get there in 60 s exits 2.
 // Jobs stay in the fleet's process group, so a terminal's Ctrl-C or hangup and a `timeout` reach them directly.
 // A job stopped by the fleet reads not clean whatever it exited with. Writes to a terminal that hung up fail
 // with EIO: the fleet ignores output errors, so a hangup cannot crash it before the steps above. A fleet killed
-// outright cleans nothing up: containers already running finish their step, still capped (a known limit).
+// outright cleans nothing up: containers already running finish their step, still capped, and its jobs log the
+// windows they have left as FAILED (a known limit). The fleet keeps <out>/.running (its run id, pid and start
+// time) from start until a run that no one stopped has ended: a fleet that finds one left behind reruns the
+// windows not evaluated (as --retry does), and refuses while that fleet is still running.
 //
 // <out>/<subject>.json, .jsonl (sync-history's --log; the same --out again resumes it, and with --retry also
 // reruns the windows with a step not evaluated) and .log for each subject; <out>/fleet.json for the run.
@@ -68,6 +72,8 @@ export const DISTURB_HELPERS = 2;
 export const STOP_GRACE_MS = 30_000;
 /** The signals that stop the fleet. */
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
+/** The file in --out that marks a fleet running there, or one that did not finish. */
+export const RUNNING = '.running';
 /** How long no container of the run may have been created before the settle step may end. */
 export const QUIET_MS = 5_000;
 
@@ -132,19 +138,22 @@ export function memoryPlan(b: Budget): Plan {
 }
 
 /** The `docker` wrapper for one subject: `run` gets the memory cap (no swap) and the fleet label, and is refused
- * once `stopFile` exists or the process `fleetPid` is gone; every other command goes through unchanged.
- * Values are checked and written into the script, so nothing is read from the environment when it runs. */
-export function shimScript(realDocker: string, memBytes: number, label: string, stopFile: string, fleetPid: number): string {
+ * once `stopFile` exists or no process has pid `fleet.pid` and start time `fleet.start` (`ps -o lstart`, C
+ * locale); every other command goes through unchanged. Values are checked and written into the script, so
+ * nothing is read from the environment when it runs. */
+export function shimScript(realDocker: string, memBytes: number, label: string, stopFile: string, fleet: Proc): string {
   if (!path.isAbsolute(realDocker) || /['\n\r]/.test(realDocker)) throw new Error(`docker path not usable in a wrapper: ${JSON.stringify(realDocker)}`);
   if (!path.isAbsolute(stopFile) || /['\n\r]/.test(stopFile)) throw new Error(`stop file not usable in a wrapper: ${JSON.stringify(stopFile)}`);
   if (!Number.isSafeInteger(memBytes) || memBytes < 6 * MIB) throw new Error(`--mem must be at least 6m (Docker's minimum): ${memBytes}`);
   if (!/^[A-Za-z0-9._/-]+$/.test(label)) throw new Error(`label not usable in a wrapper: ${JSON.stringify(label)}`);
-  if (!Number.isSafeInteger(fleetPid) || fleetPid <= 1) throw new Error(`fleet pid not usable in a wrapper: ${fleetPid}`);
+  if (!Number.isSafeInteger(fleet.pid) || fleet.pid <= 1) throw new Error(`fleet pid not usable in a wrapper: ${fleet.pid}`);
+  if (!/^[A-Za-z0-9: ]+$/.test(fleet.start)) throw new Error(`fleet start time not usable in a wrapper: ${JSON.stringify(fleet.start)}`);
   return [
     '#!/bin/sh',
     `# graph-assay sync-fleet (#289): caps every container this job starts at ${memBytes} bytes, swap off`,
     `if [ "$1" = ${PROBE} ]; then echo '${label}'; exit 0; fi`,
-    `if [ "$1" = run ] && { [ -e '${stopFile}' ] || ! kill -0 ${fleetPid} 2>/dev/null; }; then echo 'graph-assay sync-fleet: stopped, no new container' >&2; exit 125; fi`,
+    `if [ "$1" = run ]; then case "$(LC_ALL=C ps -o lstart= -p ${fleet.pid} 2>/dev/null)" in *'${fleet.start}'*) ;; *) echo 'graph-assay sync-fleet: the fleet is gone, no new container' >&2; exit 125;; esac; fi`,
+    `if [ "$1" = run ] && [ -e '${stopFile}' ]; then echo 'graph-assay sync-fleet: stopped, no new container' >&2; exit 125; fi`,
     `if [ "$1" = run ]; then shift; exec '${realDocker}' run --memory ${memBytes} --memory-swap ${memBytes} --label '${LABEL}=${label}' "$@"; fi`,
     `exec '${realDocker}' "$@"`,
     '',
@@ -163,7 +172,7 @@ export function findDocker(pathVar: string, skip?: string): string | null {
   return null;
 }
 
-export type JobSpec = { subjects: string[]; args: string[]; out: string; runId: string; mem: number; heapMiB: number; retry: boolean; realDocker: string; pathVar: string; cacheRoot: string; fleetPid?: number };
+export type JobSpec = { subjects: string[]; args: string[]; out: string; runId: string; mem: number; heapMiB: number; retry: boolean; realDocker: string; pathVar: string; cacheRoot: string; fleet: Proc };
 
 /** The file whose existence makes every wrapper of the run refuse `docker run`. */
 export const stopFile = (out: string, runId: string) => path.join(out, '.bin', runId, 'STOP');
@@ -175,7 +184,7 @@ export function makeJobs(o: JobSpec): Job[] {
   return o.subjects.map((subject) => {
     const bin = path.join(o.out, '.bin', o.runId, subject);
     fs.mkdirSync(bin, { recursive: true });
-    fs.writeFileSync(path.join(bin, 'docker'), shimScript(o.realDocker, o.mem, `${o.runId}/${subject}`, stopFile(o.out, o.runId), o.fleetPid ?? process.pid), { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'docker'), shimScript(o.realDocker, o.mem, `${o.runId}/${subject}`, stopFile(o.out, o.runId), o.fleet), { mode: 0o755 });
     const log = path.join(o.out, `${subject}.jsonl`);
     // --retry needs --resume, and --resume needs a log: a subject with no log yet starts fresh
     const again = fs.existsSync(log) ? ['--resume', ...(o.retry ? ['--retry'] : [])] : [];
@@ -263,31 +272,54 @@ export function stopSet(roots: number[], table: ProcTable, self = process.pid): 
 export const survivors = (set: Proc[], table: ProcTable) => set.filter((p) => table.get(p.pid)?.start === p.start);
 
 const send = (procs: Proc[], signal: NodeJS.Signals) => { for (const p of procs) { if (p.pid > 1) { try { process.kill(p.pid, signal); } catch { /* gone */ } } } };
+const sendPids = (pids: number[], signal: NodeJS.Signals) => send(pids.map((pid) => ({ pid, start: '' })), signal);
 
-/** Signal every process of each root, keep adding what a live root starts, and after `graceMs` send SIGKILL to
- * the set's survivors; resolves when none is left. Only processes verified by pid and start time are signalled. */
-export async function stopTrees(roots: number[], signal: NodeJS.Signals, graceMs = STOP_GRACE_MS, pollMs = 250, self = process.pid): Promise<{ killed: number; error?: string }> {
-  const first = processTable();
-  if (!first) return { killed: 0, error: 'ps failed: nothing signalled' };
-  const set = stopSet(roots, first, self);
-  const rootSet = set.filter((p) => roots.includes(p.pid));
-  send(set, signal);
+/** Signal every process of each job `live()` returns (the jobs the fleet started and has not reaped), keep adding
+ * what a job or a process of the set starts, and after `graceMs` send SIGKILL to the set's survivors (same pid and
+ * start time) and to the jobs still live; resolves when none is left. Without a process table, only `live()` is
+ * signalled: an unreaped child's pid cannot belong to anything else. */
+export async function stopTrees(live: () => number[], signal: NodeJS.Signals, graceMs = STOP_GRACE_MS, pollMs = 250, self = process.pid): Promise<{ killed: number; error?: string }> {
   const end = Date.now() + graceMs;
+  const set: Proc[] = [];
+  let error: string | undefined;
+  const add = (table: ProcTable, roots: number[]) => {
+    const fresh = stopSet(roots, table, self).filter((p) => !set.some((x) => x.pid === p.pid && x.start === p.start));
+    set.push(...fresh); send(fresh, signal);
+  };
+  const first = processTable();
+  if (first) add(first, live());
+  else { error = 'ps failed: only the jobs themselves were signalled'; sendPids(live(), signal); }
   for (;;) {
     await new Promise((r) => setTimeout(r, pollMs));
+    const past = Date.now() >= end;
     const now = processTable();
-    if (!now) continue;
-    // a live root can still start processes: they join the set and get the same signal
-    const born = stopSet(survivors(rootSet, now).map((p) => p.pid), now, self).filter((p) => !set.some((x) => x.pid === p.pid && x.start === p.start));
-    if (born.length) { set.push(...born); send(born, signal); }
+    if (!now) {
+      error ??= 'ps failed during the stop: only the jobs themselves were killed';
+      if (!past) continue;
+      const own = live(); sendPids(own, 'SIGKILL');
+      return { killed: own.length, error };
+    }
+    // what a job, or any process of the set, starts meanwhile joins the set and gets the same signal
+    add(now, [...live(), ...survivors(set, now).map((p) => p.pid)]);
     const left = survivors(set, now);
-    if (!left.length) return { killed: 0 };
-    if (Date.now() >= end) {
-      const still = survivors(left, processTable() ?? now);
-      send(still, 'SIGKILL');
-      return { killed: still.length };
+    if (!left.length && !live().length) return { killed: 0, ...(error ? { error } : {}) };
+    if (past) {
+      const own = live().filter((pid) => !left.some((p) => p.pid === pid));
+      send(left, 'SIGKILL'); sendPids(own, 'SIGKILL');
+      return { killed: left.length + own.length, ...(error ? { error } : {}) };
     }
   }
+}
+
+/** What the marker `<out>/.running` says about the last fleet there: `none`, `live` (a process with its pid and
+ * start time is running) or `unfinished` (it died or was stopped). */
+export function priorRun(out: string, table: ProcTable): { state: 'none' | 'live' | 'unfinished'; runId?: string } {
+  let text: string;
+  try { text = fs.readFileSync(path.join(out, RUNNING), 'utf8'); } catch { return { state: 'none' }; }
+  let m: { runId?: string; pid?: number; start?: string } = {};
+  try { m = JSON.parse(text); } catch { /* unreadable: the fleet that wrote it did not finish */ }
+  const live = typeof m.pid === 'number' && m.pid > 1 && table.get(m.pid)?.start === m.start;
+  return { state: live ? 'live' : 'unfinished', runId: m.runId };
 }
 
 /** Run the jobs, at most `jobs` at once, in order; `done` resolves when all have ended. `stop` starts no more
@@ -468,13 +500,26 @@ if (isMain(import.meta.url)) {
   const runId = randomBytes(6).toString('hex');
   const realDocker = findDocker(process.env.PATH ?? '');
   if (!realDocker) { console.error('no docker on PATH'); process.exit(2); }
+  // the fleet's own pid and start time: the wrappers' gate, and the marker a later fleet reads
+  const table = processTable();
+  const fleet: Proc | null = table?.get(process.pid) ? { pid: process.pid, start: table.get(process.pid).start } : null;
+  if (!table || !fleet) { console.error('sync-fleet: `ps -eo pid=,ppid=,lstart=` failed: the stop handling needs it'); process.exit(2); }
   let list: Job[];
+  let again = retry;
   try {
     fs.mkdirSync(out, { recursive: true });
-    list = makeJobs({ subjects, args, out, runId, mem, heapMiB, retry, realDocker, pathVar: process.env.PATH ?? '', cacheRoot: config.oracleCache });
+    const prior = priorRun(out, table);
+    if (prior.state === 'live') { console.error(`sync-fleet: another fleet (run ${prior.runId}) is still running on ${out}`); process.exit(2); }
+    if (prior.state === 'unfinished') {
+      again = true;
+      console.error(`sync-fleet: the last fleet on ${out} (run ${prior.runId ?? 'unknown'}) did not finish: its windows not evaluated run again, as with --retry`);
+    }
+    list = makeJobs({ subjects, args, out, runId, mem, heapMiB, retry: again, realDocker, pathVar: process.env.PATH ?? '', cacheRoot: config.oracleCache, fleet });
   } catch (e) { console.error(`sync-fleet: cannot set up ${out}: ${e.message}`); process.exit(2); }
   const problems = list.map(wrapperProblem).filter(Boolean);
   if (problems.length) { for (const m of problems) console.error(`sync-fleet: ${m}`); console.error('sync-fleet: refusing: containers would start uncapped'); process.exit(2); }
+  const marker = path.join(out, RUNNING);
+  try { fs.writeFileSync(marker, `${JSON.stringify({ runId, ...fleet })}\n`); } catch (e) { console.error(`sync-fleet: cannot write ${marker}: ${e.message}`); process.exit(2); }
 
   // a terminal that hung up fails every write with EIO: that must not crash the fleet before it cleans up
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
@@ -489,7 +534,7 @@ if (isMain(import.meta.url)) {
   for (const s of STOP_SIGNALS) {
     process.on(s, () => {
       closeGate(); queue.stop();
-      stopping ??= stopTrees(queue.pids(), s);
+      stopping ??= stopTrees(() => queue.pids(), s);
       console.error(`sync-fleet: ${s}, stopping the jobs`);
     });
   }
@@ -503,8 +548,11 @@ if (isMain(import.meta.url)) {
   const rows = results.map((r) => ({ ...r, oomKills: watched ? (ooms.counts.get(r.subject) ?? 0) : null }));
   const code = fleetExit(rows, !left.error);
   try {
-    fs.writeFileSync(path.join(out, 'fleet.json'), `${JSON.stringify({ runId, args, subjects, retry, mem, heapMiB, reserve, plan, jobs: rows, stop, leftovers: left, exit: code }, null, 1)}\n`);
+    fs.writeFileSync(path.join(out, 'fleet.json'), `${JSON.stringify({ runId, args, subjects, retry: again, mem, heapMiB, reserve, plan, jobs: rows, stop, leftovers: left, exit: code }, null, 1)}\n`);
   } catch (e) { console.error(`sync-fleet: fleet.json not written: ${e.message}`); process.exitCode = 2; }
+  // a stopped run keeps its marker: windows its stop cut short may be logged FAILED, and the next run reruns them
+  const finished = !rows.some((r) => r.stopped);
+  if (finished) { try { fs.rmSync(marker, { force: true }); } catch { /* the next run reruns what is not evaluated */ } }
   console.log(`sync-fleet ${runId}: ${plan.jobs} at once, containers capped at ${gib(mem)}`);
   for (const r of rows) {
     console.log(`  ${r.subject.padEnd(18)} exit ${r.status ?? r.signal ?? 'none'}${r.stopped ? ' (stopped)' : ''}  ${r.minutes.toFixed(1)} min  OOM kills ${r.oomKills ?? 'unknown'}${r.error ? `  (${r.error})` : ''}`);
@@ -515,6 +563,7 @@ if (isMain(import.meta.url)) {
   if (left.error) console.log(`  containers of this run may still be running (${left.error}): docker ps --filter label=${LABEL}`);
   if (!watched) console.log(`  OOM kills unknown: the docker events watch stopped (${ooms.why || 'no reason given'})`);
   if (rows.some((r) => r.oomKills)) console.log('  a container hit the cap, so the run is not clean: raise --mem and rerun with the same --out and --retry');
+  if (!finished) console.log(`  stopped: the next run on this --out reruns the windows not evaluated`);
   console.log(`  ${out}`);
   process.exit(Math.max(code, Number(process.exitCode ?? 0)));
 }
