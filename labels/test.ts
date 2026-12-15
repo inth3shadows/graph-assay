@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { HARNESS_TOOLS, LABELLERS, boxedArgs, cli, codexSystem, isolation, labelRow, parseProbe, probe, pythonCli, sandboxWorks, toolList } from './labellers.ts';
 import { config } from '../lib/config.ts';
 import { correct, parseAnswer, question, repoCopy, unstub } from './questions.ts';
+import { FORMS, MAX_CANDIDATES, UNNAMED } from './sample-unjudged.ts';
 import { noiseGate, wilson } from './score.ts';
 import { stratumCounts } from './strata.ts';
 
@@ -35,6 +36,48 @@ const q1 = question(item, dir); const q2 = question({ ...item, candidates: [...c
 check('shuffle: independent of input order', JSON.stringify(q1.letters) === JSON.stringify(q2.letters));
 check('shuffle: differs across items', [...Array(8)].some((_, i) => JSON.stringify(question({ ...item, id: `y${i}` }, dir).letters) !== JSON.stringify(q1.letters)));
 check('prompt: shows the site line, hides nothing it should not', q1.prompt.includes('export function g() { f(); }') && !/codegraph|SCIP|subject/i.test(q1.prompt));
+// The unjudged-edge question (#258, labels/UNJUDGED.md §4): an item with a `form`.
+{
+  const ask = (form: string, name = 'f', candidates: any[] = cands) => question({ ...item, form, site: { ...item.site, name }, candidates }, dir);
+  const threw = (f: () => unknown, re: RegExp) => { try { f(); return false; } catch (e) { return re.test((e as Error).message); } };
+  const lines = (p: string) => p.split('\n');
+  check('unjudged question: V is "no such call", and parses', ask('named').letters.V === 'no-call' && /^V\) No such call: nothing in the statement on this line calls it$/m.test(ask('named').prompt) && parseAnswer('{"choice":"V"}', ask('named').letters)?.answer === 'no-call');
+  check('unjudged question: an item without a form has no V, in letters or prompt', !('V' in q1.letters) && !/^V\)/m.test(q1.prompt) && parseAnswer('{"choice":"V"}', q1.letters) === null);
+  check('unjudged question: Y leaves out a local that can only be a listed definition, and the pinned question does not', FORMS.every((f) => /^Y\) A local binding: a parameter, local variable, or closure inside the calling function, unless the only definition it can hold is listed above$/m.test(ask(f).prompt)) && !/unless/.test(q1.prompt));
+  // Exact text: labellers answer these words, so a change to any of them is meant.
+  const counts = 'Count a call that the statement on this line makes: on this line, on a later line of the statement, or in the body of a function passed as an argument in it (a callback). Where the statement has a block of its own (`if`, `for`, `with`, `def`, `class`), the lines of the block are not part of it. A call made inside another function that the statement runs does not count, and passing a function along without calling it is no call.';
+  const standsFor = 'A class in this list stands for its constructor.'; const inherited = 'If the class has no constructor of its own, the answer is the class it inherits one from.';
+  const classed = (name: string) => `Where \`${name}\` is a class, the answer is that class, also if it inherits its constructor.`;
+  const absent = 'It is not written on this line.';
+  let asked = '';
+  /** [what is said about the name, what is said after the question] */
+  const parts = (form: string, name = 'f', candidates: any[] = cands, lang = 'python') => {
+    const l = lines(question({ ...item, lang, form, site: { ...item.site, name }, candidates }, dir).prompt);
+    const q = l.findIndex((x) => x.startsWith('Question: ')); asked = l[q]; return [l[q - 2], l.slice(q + 1, l.findIndex((x) => x.startsWith('A) '))).filter(Boolean).join(' ')];
+  };
+  const classes = [{ file: 'a.ts', line: 1, kind: 'class' }, { file: 'b.ts', line: 1, kind: 'method' }];
+  const exact = (what: string, got: unknown, want: unknown) => { const same = JSON.stringify(got) === JSON.stringify(want); if (!same) console.log(got); check(`unjudged question: ${what}`, same); };
+  exact('named', parts('named'), ['The name asked about is `f`.', counts]);
+  exact('the question does not say that there is a call', asked, 'Question: if the statement on this line calls `f`, which definition does that call execute?');
+  parts('unnamed', UNNAMED); exact('nor for a function without a name', asked, `Question: if the statement on this line calls ${UNNAMED}, which definition does that call execute?`);
+  check('the pinned question is unchanged', lines(q1.prompt).includes('The called name is `f`.') && lines(q1.prompt).includes('Question: when this line runs, which definition does the call to `f` execute?'));
+  exact('off-line says "if", not that there is a call', parts('off-line'), [`The name asked about is \`f\`. ${absent} If the statement calls it, that is on a later line or through another name for it.`, counts]);
+  exact('implicit names the syntax that can call it', parts('implicit', '__len__'), [`The name asked about is \`__len__\`. ${absent} If the statement calls it, that is through other syntax: an operator, reading an attribute, a statement such as \`with\` or \`for\`, calling an object, or a built-in function that stands for it (\`len(x)\` calls \`__len__\`).`, counts]);
+  exact('unnamed is no name', parts('unnamed', UNNAMED), ['The function asked about has no name in the source: a candidate line is where one starts.', counts]);
+  exact('constructor: the inherited one where the class has none', parts('constructor', '__init__', classes), [`The name asked about is \`__init__\`. ${absent} If the statement runs a constructor, that is by making an object of a class (calling it, \`new\`, raising it) or by \`super(...)\`.`, `${counts} ${standsFor} ${inherited}`]);
+  for (const c of ['__init__', 'constructor', '__new__']) exact(`a ${c} written on the line has the same rule`, parts('named', c, classes), [`The name asked about is \`${c}\`.`, `${counts} ${standsFor} ${inherited}`]);
+  for (const f of ['named', 'off-line']) exact(`${f}: a class called by its name, or another name for it, is the answer`, parts(f, 'f', classes)[1], `${counts} ${standsFor} ${classed('f')}`);
+  exact('implicit and unnamed: a listed class only stands for its constructor', ['implicit', 'unnamed'].map((f) => parts(f, '__call__', classes)[1]), [`${counts} ${standsFor}`, `${counts} ${standsFor}`]);
+  const types = ['struct', 'interface', 'class'].map((kind, i) => ({ file: `${i}.go`, line: 1, kind }));
+  exact('Go: no constructors, and a conversion is no call', parts('named', 'T', types, 'go'), ['The name asked about is `T`.', `${counts} In Go a conversion (\`T(x)\`) or a composite literal (\`T{}\`) is no call.`]);
+  check('unjudged question: every form the sampler writes has a question', FORMS.every((f) => !threw(() => ask(f), /./)));
+  check('unjudged question: a form nobody wrote a sentence for is refused', threw(() => ask('toString'), /toString/) && threw(() => ask(''), /form/));
+  check('unjudged question: none names a tool', FORMS.every((f) => !/codegraph|SCIP|subject|oracle|edge|unjudged/i.test(ask(f, 'f', classes).prompt)));
+  check('question: without a form, a listed class or the language changes nothing', question({ ...item, lang: 'go', candidates: cands.map((c) => ({ ...c, kind: 'class' })) }, dir).prompt === q1.prompt);
+  const crowd = (k: number) => Array.from({ length: k }, (_, i) => ({ file: `z${i}.ts`, line: 1 }));
+  check('unjudged question: 21 candidates fill A to U, and 22 are refused', Object.keys(ask('named', 'f', crowd(MAX_CANDIDATES)).letters).join('') === 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' && threw(() => ask('named', 'f', crowd(MAX_CANDIDATES + 1)), /at most 21/));
+  check('question: without a form, 22 candidates still fit', question({ ...item, candidates: crowd(22) }, dir).letters.V !== 'no-call');
+}
 fs.rmSync(dir, { recursive: true, force: true });
 
 const [lo, hi] = wilson(8, 10);
@@ -182,6 +225,35 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   bad.files['labels/data/v1/opus.jsonl'] = '0'.repeat(64);
   fs.writeFileSync(path.join(tmp, 'p.json'), JSON.stringify(bad));
   check('protocol: a file changed after pinning is a problem', loadProtocol(path.join(tmp, 'p.json')).problems.some((x) => x.includes('labels/data/v1/opus.jsonl')));
+  // #258: a pinned labelling file asking the unjudged-edge question is a problem, whatever its name, so noise.ts --protocol
+  // refuses it; --update refuses before writing (below)
+  const asked = path.join(tmp, 'sample-u.jsonl'); fs.writeFileSync(asked, `${JSON.stringify({ id: 'u1', form: 'named', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] })}\n`);
+  const withAsked = JSON.parse(fs.readFileSync(path.join(here, 'protocol.json'), 'utf8'));
+  const rel = path.relative(path.join(here, '..'), asked); withAsked.files[rel] = createHash('sha256').update(fs.readFileSync(asked)).digest('hex');
+  fs.writeFileSync(path.join(tmp, 'asked.json'), JSON.stringify(withAsked));
+  check('protocol: a pinned labelling file asking the unjudged-edge question is a problem, whatever its name (#258)', loadProtocol(path.join(tmp, 'asked.json')).problems.some((x) => x.startsWith(`${rel} holds 1 item asking the unjudged-edge question`)));
+  {
+    // --update with such a file under labels/data/ exits 1 and leaves protocol.json as it was. Run on a copy of labels/
+    // and lib/ so the real protocol.json is never at risk
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-protocol-copy-'));
+    try {
+      for (const d of ['labels', 'lib', 'oracle', 'package.json']) fs.cpSync(path.join(here, '..', d), path.join(copy, d), { recursive: true, verbatimSymlinks: true });
+      fs.symlinkSync(path.join(here, '..', 'node_modules'), path.join(copy, 'node_modules'));
+      fs.mkdirSync(path.join(copy, 'labels', 'data', 'zz-unjudged')); fs.copyFileSync(asked, path.join(copy, 'labels', 'data', 'zz-unjudged', 'sample.jsonl'));
+      const before = fs.readFileSync(path.join(copy, 'labels', 'protocol.json'));
+      const u = spawnSync(process.execPath, [path.join(copy, 'labels', 'protocol.ts'), '--update'], { encoding: 'utf8' });
+      check('protocol: --update refuses a labelling file asking the unjudged-edge question, before writing (#258)', u.status === 1 && /labels\/data\/zz-unjudged\/sample\.jsonl holds 1 item asking/.test(u.stdout) && before.equals(fs.readFileSync(path.join(copy, 'labels', 'protocol.json'))));
+    } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+  }
+  {
+    // a pinned answer file with a truncated or null line is a problem to report, not a crash (#258)
+    const broken = path.join(tmp, 'broken.jsonl'); fs.writeFileSync(broken, '{"id":"a","ok":true}\nnull\n{"id":"b","ok":tr');
+    const withBroken = JSON.parse(fs.readFileSync(path.join(here, 'protocol.json'), 'utf8'));
+    const rb = path.relative(path.join(here, '..'), broken); withBroken.files[rb] = createHash('sha256').update(fs.readFileSync(broken)).digest('hex');
+    fs.writeFileSync(path.join(tmp, 'broken.json'), JSON.stringify(withBroken));
+    let problems: string[] = []; try { problems = loadProtocol(path.join(tmp, 'broken.json')).problems; } catch (e) { problems = [`threw ${(e as Error).message}`]; }
+    check('protocol: a pinned file with an unreadable line is a problem, not a crash (#258)', problems.some((x) => x === `${rb} line 3 is not JSON`) && !problems.some((x) => x.startsWith('threw')));
+  }
   check('protocol: the prompt hash is the template, not the item', promptTemplateSha256() === good.protocol.prompt.templateSha256);
   const noise = (proto) => spawnSync(process.execPath, [path.join(here, 'noise.ts'), path.join(here, 'data/v1/items.jsonl'), path.join(here, 'data/v1'), '--protocol', proto, '--json', path.join(tmp, 'n.json')], { encoding: 'utf8' });
   const ok = noise(path.join(here, 'protocol.json'));
@@ -286,6 +358,15 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   let threw = ''; try { boxedArgs(['/bin/true'], tmp, [os.homedir()], []); } catch (e) { threw = (e as Error).message; }
   check('sandbox: a path it may not bind ($HOME) fails the labeller instead of running without it', /not bound into the labeller sandbox/.test(threw));
   // the gate: forced isolation values, and no labelling on the host without the caller's word
+  // #258: the unjudged-edge question is not pinned by labels/protocol.json yet, so its items are refused before any labeller
+  // starts or any file is made. PATH holds no labeller CLI, so a regression cannot start a real one
+  {
+    const plain = { id: 'p1', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] };
+    const formed = path.join(tmp, 'formed.jsonl'); fs.writeFileSync(formed, `${JSON.stringify(plain)}\n${JSON.stringify({ ...plain, id: 'u1', form: null })}\n`);
+    const out = path.join(tmp, 'formed-out');
+    const no = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), formed, out, '--labellers', 'opus', '--limit', '1'], { encoding: 'utf8', env: { ...process.env, PATH: '', GRAPH_ASSAY_LABEL_SANDBOX: '1' } });
+    check('run: items with a form are refused while no protocol pins their question, whatever --limit says (#258)', no.status === 2 && /1 item asks the unjudged-edge question/.test(no.stderr) && !fs.existsSync(out));
+  }
   const run = (env) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'none.jsonl'), path.join(tmp, 'out')], { encoding: 'utf8', env: { ...process.env, ...env } });
   const h = run({ GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '' });
   check('gate: without the sandbox and without GRAPH_ASSAY_LABEL_SANDBOX or --unsafe-host it refuses, naming the cause', h.status === 2 && /GRAPH_ASSAY_LABEL_ISOLATION=none turns the labeller sandbox off/.test(h.stderr));

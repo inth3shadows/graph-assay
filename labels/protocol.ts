@@ -21,7 +21,8 @@ export const PROTOCOL = path.join(qa, 'labels', 'protocol.json');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const readJsonl = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-/** The prompt for a fixed item with no repository: changes exactly when the template does. */
+/** The prompt for a fixed item with no repository and no `form`: changes exactly when that template does. The unjudged-edge
+ * question (an item with a `form`, labels/UNJUDGED.md §4) is not covered: labels/run.ts refuses its items, and a pinned items file holding one is a problem, until a protocol pins it. */
 export function promptTemplateSha256() {
   const { prompt } = question({ id: 'protocol', site: { file: 'site.ext', line: 1, name: 'NAME' }, candidates: [{ file: 'c.ext', line: 1 }] }, '/nonexistent');
   return sha(prompt);
@@ -34,6 +35,24 @@ function pinnedFiles() {
 }
 
 /** Check the protocol against the repository; {sha256, problems, protocol, qualification}. */
+/** The unjudged-edge question (an item with a `form`) is in no hash here (promptTemplateSha256), so no labelling file that
+ * holds one may be pinned: a problem for each, whatever the file is named. */
+function asking(files: string[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    const abs = path.join(qa, f);
+    if (!f.endsWith('.jsonl') || !fs.existsSync(abs)) continue;
+    let n = 0;
+    fs.readFileSync(abs, 'utf8').split('\n').forEach((l, k) => {
+      if (!l.trim()) return;
+      let row; try { row = JSON.parse(l); } catch { out.push(`${f} line ${k + 1} is not JSON`); return; }
+      if (row && typeof row === 'object' && row.form !== undefined) n++;
+    });
+    if (n) out.push(`${f} holds ${n} item${n === 1 ? '' : 's'} asking the unjudged-edge question, whose wording this protocol does not pin`);
+  }
+  return out;
+}
+
 export function loadProtocol(file = PROTOCOL) {
   const text = fs.readFileSync(file, 'utf8');
   const p = JSON.parse(text);
@@ -51,6 +70,7 @@ export function loadProtocol(file = PROTOCOL) {
     if (!fs.existsSync(abs)) problems.push(`${f} is pinned but missing`);
     else if (sha(fs.readFileSync(abs)) !== h) problems.push(`${f} differs from the pinned sha256`);
   }
+  problems.push(...asking(Object.keys(p.files)));
   return { sha256: sha(text), problems, protocol: p, qualification: qualification(p) };
 }
 
@@ -71,6 +91,9 @@ function qualification(p) {
 
 if (isMain(import.meta.url)) {
   if (process.argv.includes('--update')) {
+    // refused before anything is written: a protocol.json pinning such a file must never exist, even uncommitted
+    const refused = asking(pinnedFiles());
+    if (refused.length) { for (const x of refused) console.log(`PROBLEM ${x}`); console.log('labels/protocol.json not updated'); process.exit(1); }
     const p = JSON.parse(fs.readFileSync(PROTOCOL, 'utf8'));
     p.prompt.templateSha256 = promptTemplateSha256();
     p.files = Object.fromEntries(pinnedFiles().map((f) => [f, sha(fs.readFileSync(path.join(qa, f)))]));
