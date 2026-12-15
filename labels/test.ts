@@ -436,6 +436,19 @@ fs.writeFileSync(out, read());
             check('codex: a login the user renews reaches a labeller that runs (#129)', (await first).text === 'NEWER');
             check('codex: no copy of the login is left (#129)', left(both).length === 0 && fs.readFileSync(real, 'utf8') === 'NEWER');
           } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; }
+          // #262: a TMPDIR outside /tmp is read-only in the sandbox, and codex's own shell sandbox cannot start there: the model
+          // then answers without reading the code. The labeller gets the sandbox's own /tmp
+          const away = fs.mkdtempSync(path.join(path.dirname(repo), 'cgqa-l9-tmpdir-')); // beside the repository copy, outside /tmp
+          process.env.TMPDIR = away;
+          fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], t = process.env.TMPDIR;
+let w = 'writable'; try { fs.writeFileSync(path.join(t, 'probe'), ''); } catch (e) { w = e.code; }
+fs.writeFileSync(out, t + ' ' + w);
+`);
+          try {
+            const t = await LABELLERS.sol.ask(repo, 'q');
+            check('codex: a TMPDIR outside /tmp is the sandbox\'s writable /tmp for the labeller (#262)', t.ok && t.text === '/tmp writable');
+          } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; fs.rmSync(away, { recursive: true, force: true }); }
           // a run stopped by a signal stops codex first, the process behind an npm wrapper too, then puts a rotated login back
           fs.writeFileSync(path.join(tmp, 'items.jsonl'), '');
           for (const [mode, sig, code] of [['bwrap', 'SIGINT', 130], ['bwrap', 'SIGHUP', 129], ['bwrap', 'SIGQUIT', 131], ['none', 'SIGTERM', 143]] as const) {
