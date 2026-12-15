@@ -39,13 +39,14 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    is closed only by a fix or by the maintainer's ruling. Both reviewers then verify the fixes. A high finding in a fix
    needs another round; a fix for anything less needs a check that fails without it where it changes code or a workflow.
    The PR names every commit made after the last review, whatever it is for, as not reviewed.
-   A PR is clear when the latest round, on its head, leaves no high or medium finding open: a fix counts once a round
-   has verified it. Clear is needed for step 8, not enough. A low finding may be fixed; one that is not is a known limit
-   in the ledger and the PR, and moves to its harm-class issue at close-out (step 9). A vulnerability, at any severity,
-   goes to the maintainer as above. Rounds count from the first review (round 1); each verify round is one more. When
-   round 2 still leaves a high or medium open, decide the approach with `/coach` (keep fixing, redesign, split; without
-   that skill, ask the maintainer) before the next fix, and record the call in the ledger and the PR. A call that leaves
-   such a finding unfixed, or changes what counts as clear, is a ruling only the maintainer gives.
+   A PR is clear when the latest round leaves no high or medium finding open: a fix counts once a round has verified it,
+   and a commit after that round is named as not reviewed (above). Clear is needed for step 8, not enough. A low finding
+   may be fixed; one that is not is a known limit in the ledger and the PR, and moves to its harm-class issue at
+   close-out (step 9). A vulnerability, at any severity, goes to the maintainer as above. Rounds count from the first
+   review (round 1); each verify round is one more. When round 2 does not leave the PR clear, decide the approach with
+   `/coach` (keep fixing, redesign, split; without that skill, the session weighs them itself) before the next fix, and
+   record the call in the ledger and the PR. A call that leaves such a finding unfixed, or changes what counts as clear,
+   is a ruling only the maintainer gives.
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
    A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
    two weeks (below), fixture verdicts included, stay out of PRs, issues and commit messages.
