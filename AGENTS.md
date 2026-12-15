@@ -39,9 +39,11 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    is closed only by a fix or by the maintainer's ruling. Both reviewers then verify the fixes. A high finding in a fix
    needs another round; a fix for anything less needs a check that fails without it where it changes code or a workflow.
    The PR names every commit made after the last review, whatever it is for, as not reviewed.
-   A PR is clear when no high or medium finding is open; a low one goes to its harm-class issue (below). When the second
-   round still leaves one open, run `/coach` on the approach (keep fixing, change what counts as clear, redesign, split)
-   before the next fix, and record its call in the ledger.
+   A PR is clear when no high or medium finding is open. A low one is a known limit of the PR, and moves to its
+   harm-class issue at close-out (step 9); a vulnerability, at any severity, goes to the maintainer as above. When the
+   second round (the first review and one verify round) still leaves a high or medium open, run `/coach` on the approach
+   (keep fixing, redesign, split) before the next fix, and record its call in the ledger. A call that leaves such a
+   finding unfixed, or changes what counts as clear, is a ruling only the maintainer gives.
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
    A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
    two weeks (below), fixture verdicts included, stay out of PRs, issues and commit messages.
