@@ -184,15 +184,13 @@ capped at `--mem` with no swap, so a tool that needs more is killed inside its c
 cap comes from a `docker` wrapper put first on each tool's PATH, and the fleet refuses to start if `docker` does not
 resolve to it (an `--out` on a `noexec` mount, say). Each tool gets its own history cache. Output goes to `--out`
 (default under the oracle cache): `<tool>.json`, `<tool>.jsonl` and `<tool>.log` per tool, and `fleet.json`. The
-same `--out` again resumes each tool's log, and `--retry` also reruns the windows with a step not evaluated. The
-summary counts out-of-memory kills per tool. Any kill, or a count that could not be kept, makes the exit 2: raise
-`--mem` and rerun with the same `--out` and `--retry`. Ctrl-C, SIGTERM, a hangup or SIGQUIT stops the run: no
+same `--out` again resumes each tool's log and reruns the windows with a step not evaluated. The summary counts
+out-of-memory kills per tool. Any kill, or a count that could not be kept, makes the exit 2: raise `--mem` and rerun
+with the same `--out`. Ctrl-C, SIGTERM, a hangup or SIGQUIT stops the run: no
 new container starts after that, every process of every tool is signalled (SIGKILL after 30 seconds for one still
 running as the same process), the run's containers are removed once none has been created for 5 seconds, and the
-run exits 2. If the fleet itself is killed outright (SIGKILL), no tool can start another container, but nothing is
-cleaned up: a container already running finishes its step, still capped, and each tool logs the windows it has
-left as FAILED. A run that was stopped or killed leaves `.running` in `--out`: the next run there reruns the windows
-not evaluated, as `--retry` does, and a run refuses an `--out` whose fleet is still running. On Docker Desktop the plan uses this machine's total memory and
+run exits 2. If the fleet itself is killed outright (SIGKILL), nothing is cleaned up: its tools run on to their end,
+every container still capped. A fleet refuses to start while a tool still writes to one of its logs. On Docker Desktop the plan uses this machine's total memory and
 the Docker VM's, not free memory, which neither reports in a form the fleet can use.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take

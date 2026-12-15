@@ -8,7 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as sandbox from '../lib/sandbox.ts';
-import { cgroupHeadroom, descendants, DISTURB_HELPERS, parseTable, priorRun, processTable, protectedPids, RUNNING, type Proc, settleLeftovers, stopFile, stopSet, stopTrees, survivors, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
+import { cgroupHeadroom, descendants, DISTURB_HELPERS, parseTable, processTable, protectedPids, writersOf, settleLeftovers, stopFile, stopSet, stopTrees, survivors, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
 
 const FLEET = fileURLToPath(new URL('./sync-fleet.ts', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-fleet-test-'));
@@ -23,9 +23,6 @@ const script = (dir: string, name: string, body: string) => {
 };
 // a stand-in for the real docker: prints each argument on its own line
 const echoDocker = script(path.join(tmp, 'real'), 'docker', 'for a in "$@"; do printf "%s\\n" "$a"; done');
-/** This test process, as the fleet: its pid and its start time from `ps`. */
-const SELF: Proc = { pid: process.pid, start: processTable()?.get(process.pid)?.start ?? '' };
-assert.ok(SELF.start, 'ps gives this process a start time');
 const sleepFor = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /** Wait up to `ms` for `pid` to go; SIGKILL it if it has not (only pids these tests started), and say whether it went. */
@@ -101,7 +98,7 @@ await check('the memory plan fits jobs on both the Docker and the host side, or 
 await check('the wrapper caps `docker run` with no swap and its label, and passes every other command through', () => {
   const bin = path.join(tmp, 'shim1');
   const stop = path.join(tmp, 'shim1-STOP');
-  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, 4 * GIB, 'abc/codegraph', stop, SELF), { mode: 0o755 });
+  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, 4 * GIB, 'abc/codegraph', stop), { mode: 0o755 });
   const run = (...a: string[]) => spawnSync(path.join(bin, 'docker'), a, { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
   assert.deepEqual(run('run', '--rm', 'img', 'a b', '$HOME'),
     ['run', '--memory', String(4 * GIB), '--memory-swap', String(4 * GIB), '--label', `${LABEL}=abc/codegraph`, '--rm', 'img', 'a b', '$HOME']);
@@ -112,35 +109,16 @@ await check('the wrapper caps `docker run` with no swap and its label, and passe
   assert.equal(refused.status, 125, 'after a stop, no container starts, whoever asks');
   assert.equal(refused.stdout, ''); assert.match(refused.stderr, /stopped, no new container/);
   assert.deepEqual(run('rm', '-f', 'x'), ['rm', '-f', 'x'], 'removal still works after a stop');
-  assert.throws(() => shimScript(echoDocker, GIB, 'a/b', 'STOP', SELF), /stop file not usable/);
-  assert.throws(() => shimScript('docker', GIB, 'a/b', '/s', SELF), /not usable/);
-  assert.throws(() => shimScript("/x/it's/docker", GIB, 'a/b', '/s', SELF), /not usable/);
-  assert.throws(() => shimScript(echoDocker, GIB, "a/b' ; rm -rf ~", '/s', SELF), /label not usable/);
-  assert.throws(() => shimScript(echoDocker, MIB, 'a/b', '/s', SELF), /at least 6m/);
-  assert.throws(() => shimScript(echoDocker, GIB, 'a/b', '/s', { pid: 1, start: SELF.start }), /fleet pid not usable/);
-  assert.throws(() => shimScript(echoDocker, GIB, 'a/b', '/s', { pid: SELF.pid, start: "x'; rm -rf ~" }), /start time not usable/);
-});
-
-await check('once the fleet process is gone (killed outright, its pid free or reused), its wrappers start no container', () => {
-  const dead = spawnSync('/bin/sh', ['-c', 'echo $$'], { encoding: 'utf8' });
-  const deadPid = Number(dead.stdout.trim());
-  assert.ok(deadPid > 1 && !alive(deadPid));
-  const bin = path.join(tmp, 'shim-orphan');
-  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, GIB, 'abc/x', path.join(tmp, 'no-stop-o'), { pid: deadPid, start: SELF.start }), { mode: 0o755 });
-  const r = spawnSync(path.join(bin, 'docker'), ['run', 'img'], { encoding: 'utf8' });
-  assert.equal(r.status, 125); assert.equal(r.stdout, ''); assert.match(r.stderr, /fleet is gone/);
-  // the fleet's pid now belongs to another process (here: this one, which started at another time)
-  const reused = path.join(tmp, 'shim-reused');
-  fs.mkdirSync(reused); fs.writeFileSync(path.join(reused, 'docker'), shimScript(echoDocker, GIB, 'abc/x', path.join(tmp, 'no-stop-o'), { pid: SELF.pid, start: 'Thu Jan  1 00:00:00 1970' }), { mode: 0o755 });
-  const r2 = spawnSync(path.join(reused, 'docker'), ['run', 'img'], { encoding: 'utf8' });
-  assert.equal(r2.status, 125, 'a reused pid does not open the gate');
-  const rm = spawnSync(path.join(bin, 'docker'), ['rm', '-f', 'c1'], { encoding: 'utf8' });
-  assert.equal(rm.stdout, 'rm\n-f\nc1\n', 'every other command still goes through');
+  assert.throws(() => shimScript(echoDocker, GIB, 'a/b', 'STOP'), /stop file not usable/);
+  assert.throws(() => shimScript('docker', GIB, 'a/b', '/s'), /not usable/);
+  assert.throws(() => shimScript("/x/it's/docker", GIB, 'a/b', '/s'), /not usable/);
+  assert.throws(() => shimScript(echoDocker, GIB, "a/b' ; rm -rf ~", '/s'), /label not usable/);
+  assert.throws(() => shimScript(echoDocker, MIB, 'a/b', '/s'), /at least 6m/);
 });
 
 await check('the sandbox\'s docker client resolves the wrapper from PATH, so every container it starts is capped', () => {
   const bin = path.join(tmp, 'shim2');
-  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, GIB, 'abc/x', path.join(tmp, 'no-stop'), SELF), { mode: 0o755 });
+  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, GIB, 'abc/x', path.join(tmp, 'no-stop')), { mode: 0o755 });
   const saved = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${saved}`;
   try {
@@ -201,6 +179,15 @@ await check('the stop set: descendants first, never pid 1, the fleet or its ance
   assert.deepEqual(stopSet([10], t, 60)[0], { pid: 12, start: 'Mon Dec 14 10:00:05 2026' });
   const later = parseTable([' 12    11 Mon Dec 14 11:30:00 2026', ' 11    10 Mon Dec 14 10:00:04 2026'].join('\n'));
   assert.deepEqual(survivors(stopSet([10], t, 60), later).map((p) => p.pid), [11], 'pid 12 is another process now: never signalled');
+});
+
+await check('start times read the same whatever time zone the fleet runs in', () => {
+  const saved = process.env.TZ;
+  try {
+    process.env.TZ = 'Asia/Tokyo'; const tokyo = processTable()?.get(process.pid)?.start;
+    process.env.TZ = 'America/Chicago'; const chicago = processTable()?.get(process.pid)?.start;
+    assert.ok(tokyo); assert.equal(tokyo, chicago);
+  } finally { if (saved == null) delete process.env.TZ; else process.env.TZ = saved; }
 });
 
 await check('a stop reaches every process of a job, also those a dying parent would leave behind', async () => {
@@ -332,16 +319,18 @@ await check('a stop whose ps fails part way still ends, and kills the jobs after
   assert.equal(done[0].signal, 'SIGKILL'); assert.match(r.error, /ps failed during the stop/);
 });
 
-await check('a fleet that did not finish leaves a marker: the next run reruns what it left, and none runs beside a live one', () => {
-  const out = path.join(tmp, 'marker'); fs.mkdirSync(out);
-  const t = processTable();
-  assert.deepEqual(priorRun(out, t), { state: 'none' });
-  fs.writeFileSync(path.join(out, RUNNING), JSON.stringify({ runId: 'r9', ...SELF }));
-  assert.deepEqual(priorRun(out, t), { state: 'live', runId: 'r9' });
-  fs.writeFileSync(path.join(out, RUNNING), JSON.stringify({ runId: 'r9', pid: SELF.pid, start: 'Thu Jan  1 00:00:00 1970' }));
-  assert.deepEqual(priorRun(out, t), { state: 'unfinished', runId: 'r9' }, 'its pid now belongs to another process');
-  fs.writeFileSync(path.join(out, RUNNING), 'garbage');
-  assert.equal(priorRun(out, t).state, 'unfinished');
+await check('a fleet refuses to start while sync-history still writes to one of its logs, and nothing else counts', () => {
+  const log = '/o/codegraph.jsonl';
+  const listing = [
+    `  101 node --max-old-space-size=1024 /r/differential/sync-history.ts --subject codegraph default ky --log ${log} --resume`,
+    `  102 node /r/differential/sync-history.ts --subject codegraph default ky --json x --log ${log}`,
+    `  103 tail -f ${log}`,
+    `  106 some-tool --log ${log}`,
+    '  104 node /r/differential/sync-history.ts --subject codegraph default ky --log /o/codegraph.jsonl.old',
+    '  105 node /r/differential/sync-history.ts --subject codegraph default ky --log /other/codegraph.jsonl',
+  ].join('\n');
+  assert.deepEqual(writersOf([log, '/o/x.jsonl'], listing).map((l) => l.split(' ')[0]), ['101', '102']);
+  assert.deepEqual(writersOf([log], ''), []);
 });
 
 await check('the run exit is the worst job\'s: 0, 1 for drift, else 2; a cap kill or an unknown count is 2', () => {
@@ -450,10 +439,10 @@ esac`);
   assert.equal(fleetExit([row], true), 0);
 });
 
-await check('each job gets its wrapper first on PATH, its own history cache, Docker isolation, and --resume (with --retry) only over a log', () => {
+await check('each job gets its wrapper first on PATH, its own history cache, Docker isolation, and --resume --retry only over a log', () => {
   const out = path.join(tmp, 'jobs-out'); fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'codegraph.jsonl'), '');
-  const spec = { subjects: ['codegraph', 'code-graph-rag'], args: ['ky', '--steps', '1'], out, runId: 'r1', mem: GIB, heapMiB: 512, retry: true, realDocker: echoDocker, pathVar: '/usr/bin:/bin', cacheRoot: '/cache', fleet: SELF };
+  const spec = { subjects: ['codegraph', 'code-graph-rag'], args: ['ky', '--steps', '1'], out, runId: 'r1', mem: GIB, heapMiB: 512, realDocker: echoDocker, pathVar: '/usr/bin:/bin', cacheRoot: '/cache' };
   const [cg, cgr] = makeJobs(spec);
   assert.equal(cg.env.PATH, `${path.join(out, '.bin', 'r1', 'codegraph')}${path.delimiter}/usr/bin:/bin`);
   assert.equal(cg.env.ORACLE_CACHE, path.join('/cache', 'fleet', 'codegraph'));
@@ -462,8 +451,6 @@ await check('each job gets its wrapper first on PATH, its own history cache, Doc
   assert.deepEqual(cg.argv.slice(1, 2), ['--max-old-space-size=512']);
   assert.deepEqual(cg.argv.slice(3), ['--subject', 'codegraph', 'default', 'ky', '--steps', '1', '--json', path.join(out, 'codegraph.json'), '--log', path.join(out, 'codegraph.jsonl'), '--resume', '--retry']);
   assert.ok(!cgr.argv.includes('--resume') && !cgr.argv.includes('--retry'), 'no log yet: sync-history refuses --retry without --resume');
-  const [plain] = makeJobs({ ...spec, subjects: ['codegraph'], retry: false, runId: 'r2' });
-  assert.deepEqual(plain.argv.slice(-1), ['--resume']);
   assert.equal(wrapperProblem(cg), null, 'docker resolves to the wrapper');
   assert.match(fs.readFileSync(path.join(out, '.bin', 'r1', 'codegraph', 'docker'), 'utf8'), new RegExp(`-e '${stopFile(out, 'r1')}'`), 'the wrapper watches the run\'s stop file');
 });
@@ -471,7 +458,7 @@ await check('each job gets its wrapper first on PATH, its own history cache, Doc
 await check('a wrapper that cannot run, or a PATH entry a delimiter split, is caught before any job starts', () => {
   const out = path.join(tmp, 'noexec-out'); fs.mkdirSync(out);
   const real = path.dirname(echoDocker);
-  const [job] = makeJobs({ subjects: ['codegraph'], args: ['ky'], out, runId: 'r3', mem: GIB, heapMiB: 512, retry: false, realDocker: echoDocker, pathVar: real, cacheRoot: '/cache', fleet: SELF });
+  const [job] = makeJobs({ subjects: ['codegraph'], args: ['ky'], out, runId: 'r3', mem: GIB, heapMiB: 512, realDocker: echoDocker, pathVar: real, cacheRoot: '/cache' });
   assert.equal(wrapperProblem(job), null);
   fs.chmodSync(path.join(out, '.bin', 'r3', 'codegraph', 'docker'), 0o644); // as on a noexec mount: the lookup skips it
   assert.match(wrapperProblem(job), /does not resolve to the fleet's wrapper/);
@@ -485,6 +472,7 @@ await check('arguments the fleet owns, unknown subjects and a missing repository
     [['dev', '--json', 'x.json'], /the fleet sets --json/],
     [['dev', '--subject', 'codegraph'], /the fleet sets --subject/],
     [['dev', '--resume'], /the fleet sets --resume/],
+    [['dev', '--retry'], /the fleet sets --retry/],
     [['--subjects', 'codegraph,nope', 'dev'], /not nope/],
     [['--subjects', 'codegraph,codegraph', 'dev'], /distinct/],
     [['--mem', '1m', 'dev'], /--mem/],
@@ -504,10 +492,14 @@ await check('setup refusals exit 2 and start nothing: a Docker that cannot cap, 
   const fresh = path.join(tmp, 'never-made');
   let r = cli(unable, '--out', fresh, 'ky');
   assert.equal(r.status, 2); assert.match(r.stderr, /cannot cap memory/);
+  // a sync-history of a fleet killed outright, still writing to this --out's log
   const busy = path.join(tmp, 'busy-out'); fs.mkdirSync(busy);
-  fs.writeFileSync(path.join(busy, RUNNING), JSON.stringify({ runId: 'r7', ...SELF }));
-  r = cli(capable, '--out', busy, '--mem', '64m', 'ky');
-  assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /another fleet \(run r7\) is still running/);
+  const writer = spawnSync('/bin/sh', ['-c', `sh -c 'sleep 30' sync-history.ts --log ${path.join(busy, 'codegraph.jsonl')} >/dev/null 2>&1 & echo $!`], { encoding: 'utf8' });
+  const writerPid = Number(writer.stdout.trim()); assert.ok(writerPid > 1);
+  try {
+    r = cli(capable, '--out', busy, '--mem', '64m', 'ky');
+    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /still writing to a log/);
+  } finally { if (alive(writerPid)) process.kill(writerPid, 'SIGKILL'); }
   r = cli(capable, '--out', fresh, '--mem', '100000g', 'ky');
   assert.equal(r.status, 2); assert.match(r.stderr, /no job fits/);
   assert.ok(!fs.existsSync(fresh), 'nothing written before the plan fits');
