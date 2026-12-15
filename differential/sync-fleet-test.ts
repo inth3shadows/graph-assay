@@ -8,7 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as sandbox from '../lib/sandbox.ts';
-import { cgroupHeadroom, DISTURB_HELPERS, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
+import { cgroupHeadroom, descendants, guard, DISTURB_HELPERS, settleLeftovers, signalTrees, stopFile, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
 
 const FLEET = fileURLToPath(new URL('./sync-fleet.ts', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-fleet-test-'));
@@ -78,22 +78,29 @@ await check('the memory plan fits jobs on both the Docker and the host side, or 
 
 await check('the wrapper caps `docker run` with no swap and its label, and passes every other command through', () => {
   const bin = path.join(tmp, 'shim1');
-  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, 4 * GIB, 'abc/codegraph'), { mode: 0o755 });
+  const stop = path.join(tmp, 'shim1-STOP');
+  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, 4 * GIB, 'abc/codegraph', stop), { mode: 0o755 });
   const run = (...a: string[]) => spawnSync(path.join(bin, 'docker'), a, { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
   assert.deepEqual(run('run', '--rm', 'img', 'a b', '$HOME'),
     ['run', '--memory', String(4 * GIB), '--memory-swap', String(4 * GIB), '--label', `${LABEL}=abc/codegraph`, '--rm', 'img', 'a b', '$HOME']);
   assert.deepEqual(run('ps', 'run'), ['ps', 'run'], 'only a leading run is changed');
   assert.deepEqual(run(PROBE), ['abc/codegraph'], 'the probe is answered by the wrapper, never passed on');
+  fs.writeFileSync(stop, '');
+  const refused = spawnSync(path.join(bin, 'docker'), ['run', 'img'], { encoding: 'utf8' });
+  assert.equal(refused.status, 125, 'after a stop, no container starts, whoever asks');
+  assert.equal(refused.stdout, ''); assert.match(refused.stderr, /stopped, no new container/);
+  assert.deepEqual(run('rm', '-f', 'x'), ['rm', '-f', 'x'], 'removal still works after a stop');
+  assert.throws(() => shimScript(echoDocker, GIB, 'a/b', 'STOP'), /stop file not usable/);
   assert.deepEqual(run('rm', '-f', 'x'), ['rm', '-f', 'x']);
-  assert.throws(() => shimScript('docker', GIB, 'a/b'), /not usable/);
-  assert.throws(() => shimScript("/x/it's/docker", GIB, 'a/b'), /not usable/);
-  assert.throws(() => shimScript(echoDocker, GIB, "a/b' ; rm -rf ~"), /label not usable/);
-  assert.throws(() => shimScript(echoDocker, MIB, 'a/b'), /at least 6m/);
+  assert.throws(() => shimScript('docker', GIB, 'a/b', '/s'), /not usable/);
+  assert.throws(() => shimScript("/x/it's/docker", GIB, 'a/b', '/s'), /not usable/);
+  assert.throws(() => shimScript(echoDocker, GIB, "a/b' ; rm -rf ~", '/s'), /label not usable/);
+  assert.throws(() => shimScript(echoDocker, MIB, 'a/b', '/s'), /at least 6m/);
 });
 
 await check('the sandbox\'s docker client resolves the wrapper from PATH, so every container it starts is capped', () => {
   const bin = path.join(tmp, 'shim2');
-  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, GIB, 'abc/x'), { mode: 0o755 });
+  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'docker'), shimScript(echoDocker, GIB, 'abc/x', path.join(tmp, 'no-stop')), { mode: 0o755 });
   const saved = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${saved}`;
   try {
@@ -137,6 +144,25 @@ await check('jobs stay in the fleet\'s process group, so a terminal\'s hangup or
   const ours = spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim();
   assert.equal(fs.readFileSync(pidFile, 'utf8').trim(), ours);
   assert.deepEqual([...STOP_SIGNALS].sort(), ['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGTERM']);
+});
+
+await check('a stop reaches every process of a job, also those a dying parent would leave behind', async () => {
+  assert.deepEqual(descendants(10, '10 1\n11 10\n12 11\n13 10\n20 1\n21 20\n'), [12, 11, 13]);
+  assert.deepEqual(descendants(10, 'garbage\n'), []);
+  const pidFile = path.join(tmp, 'tree.pid');
+  // sync-history's shape: a node process whose child (`docker run`) does not die with it
+  const job: Job = { subject: 't', log: path.join(tmp, 't.log'), env: process.env,
+    argv: ['/bin/sh', '-c', `sh -c 'echo $$ > ${pidFile}; exec sleep 30' & wait`] };
+  const q = runQueue([job], 1, undefined, 60_000);
+  for (let i = 0; i < 100 && !(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim()); i++) await new Promise((r) => setTimeout(r, 20));
+  const grandchild = Number(fs.readFileSync(pidFile, 'utf8'));
+  q.stop('SIGTERM');
+  await q.done;
+  let gone = false;
+  for (let i = 0; i < 100 && !gone; i++) { try { process.kill(grandchild, 0); await new Promise((r) => setTimeout(r, 20)); } catch { gone = true; } }
+  if (!gone) process.kill(grandchild, 'SIGKILL');
+  assert.ok(gone, 'the job\'s child outlived the stop');
+  signalTrees([], 'SIGTERM'); // nothing to do is not an error
 });
 
 await check('a job that ignores the stop is killed after the grace period and reads stopped, never clean', async () => {
@@ -239,6 +265,46 @@ esac`);
   assert.match(removeLeftovers('run1', broken).error, /daemon down/);
 });
 
+await check('after the jobs end, removal goes on until two listings in a row are empty, or reports what is left', async () => {
+  const dir = path.join(tmp, 'settle'); const count = path.join(dir, 'n');
+  // the first listing finds nothing, a container appears on the second (it was still being created), then none
+  const docker = script(dir, 'docker', `n=$(cat ${count} 2>/dev/null || echo 0); case "$1" in
+  ps) n=$((n+1)); echo $n > ${count}; [ $n -eq 2 ] && echo "c9 run1/codegraph"; true;;
+  rm) ;;
+esac`);
+  assert.deepEqual(await settleLeftovers('run1', docker, 5000, 10), { removed: 1 });
+  assert.equal(fs.readFileSync(count, 'utf8').trim(), '4', 'empty, found, then two empty listings');
+  const stuck = script(path.join(tmp, 'settle2'), 'docker', 'case "$1" in ps) echo "c1 run1/x";; rm) ;; esac');
+  const r = await settleLeftovers('run1', stuck, 100, 10);
+  assert.match(r.error, /still listed/);
+  const row = { subject: 's', status: 0, signal: null, minutes: 0, oomKills: 0 };
+  assert.equal(fleetExit([row], false), 2, 'containers that could not be removed are not a clean run');
+  assert.equal(fleetExit([row], true), 0);
+});
+
+await check('a guardian cleans up after a fleet that died without doing so, and does nothing after a clean end', async () => {
+  const { PassThrough } = await import('node:stream');
+  const out = path.join(tmp, 'guard-out'); fs.mkdirSync(path.join(out, '.bin', 'g1'), { recursive: true });
+  const rmLog = path.join(tmp, 'guard-rm.txt'); const count = path.join(tmp, 'guard-n');
+  const docker = script(path.join(tmp, 'guard-docker'), 'docker', `n=$(cat ${count} 2>/dev/null || echo 0); case "$1" in
+  ps) n=$((n+1)); echo $n > ${count}; [ $n -eq 1 ] && echo "c1 g1/codegraph"; true;;
+  rm) shift; echo "$@" >> ${rmLog};;
+esac`);
+  const job = spawnSync('/bin/sh', ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' });
+  const pid = Number(job.stdout.trim());
+  const died = new PassThrough(); died.end(`pid ${pid}\n`); // the pipe closes with no done: the fleet died
+  const r = await guard('g1', out, docker, died, 200);
+  let gone = false; try { process.kill(pid, 0); } catch { gone = true; }
+  if (!gone) process.kill(pid, 'SIGKILL');
+  assert.ok(gone, 'the job outlived its fleet');
+  assert.ok(fs.existsSync(stopFile(out, 'g1')), 'the gate is closed');
+  assert.equal(fs.readFileSync(rmLog, 'utf8').trim(), '-f -- c1');
+  assert.equal(r.cleaned, true);
+  const ok = new PassThrough(); ok.end('pid 1\ndone\n');
+  assert.deepEqual(await guard('g2', out, docker, ok), { cleaned: false });
+  assert.ok(!fs.existsSync(stopFile(out, 'g2')));
+});
+
 await check('each job gets its wrapper first on PATH, its own history cache, Docker isolation, and --resume (with --retry) only over a log', () => {
   const out = path.join(tmp, 'jobs-out'); fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'codegraph.jsonl'), '');
@@ -254,6 +320,7 @@ await check('each job gets its wrapper first on PATH, its own history cache, Doc
   const [plain] = makeJobs({ ...spec, subjects: ['codegraph'], retry: false, runId: 'r2' });
   assert.deepEqual(plain.argv.slice(-1), ['--resume']);
   assert.equal(wrapperProblem(cg), null, 'docker resolves to the wrapper');
+  assert.match(fs.readFileSync(path.join(out, '.bin', 'r1', 'codegraph', 'docker'), 'utf8'), new RegExp(`-e '${stopFile(out, 'r1')}'`), 'the wrapper watches the run\'s stop file');
 });
 
 await check('a wrapper that cannot run, or a PATH entry a delimiter split, is caught before any job starts', () => {

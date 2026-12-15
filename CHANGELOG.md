@@ -11,7 +11,8 @@ All notable changes to this project are recorded here. The format follows
   each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
   at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each
   tool gets its own history cache. The summary counts out-of-memory kills per tool, and any kill makes the exit 2.
-  Ctrl-C, SIGTERM or a hangup stops every tool and removes the containers the run left.
+  Ctrl-C, SIGTERM or a hangup stops every tool, starts no further container and removes the run's containers; a
+  guardian does the same if the fleet itself is killed.
 
 ### Security
 - **A sandboxed Codex labeller can no longer read your `config.toml`** (#129). The labeller sandbox bound the whole
