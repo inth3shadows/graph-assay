@@ -198,22 +198,27 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   };
   // The tree the check last accepted, and the expectation it was checked against. It is written into a staging
-  // directory inside --out and only then moved up, so a failed write (a full disk) leaves --out with the log alone,
-  // and the result says why (#220). Never throws.
+  // directory inside --out and its entries are then moved up (renames in one directory, so they need no space).
+  // A failed write (a full disk) moves back out what was moved and leaves --out with the log alone, and the
+  // result says why (#220). Not atomic: a process killed between the renames leaves part of the result and the
+  // staging directory. Cleanup errors are reported, never thrown.
   const finish = (exitCode: number, detail: string, written = ''): ReduceResult => {
-    const crashes = crashed ? `; ${crashed} candidate${crashed === 1 ? '' : 's'} crashed the check (see steps.jsonl)` : '';
+    const crashes = crashed ? `; ${crashed} candidate${crashed === 1 ? '' : 's'} made the check error (exit 2; see steps.jsonl)` : '';
     const result = { steps, cached, crashed, before, after: size(state) };
+    const tryRm = (p: string) => { try { fs.rmSync(p, { recursive: true, force: true }); return ''; } catch (c) { return (c as Error).message; } };
     let stage = ''; const moved: string[] = [];
     try {
       stage = fs.mkdtempSync(path.join(out, '.reduce-staging-'));
       materialize(input, sources, state, stage);
       fs.writeFileSync(path.join(stage, 'expect.json'), `${JSON.stringify(expect, null, 1)}\n`);
-      for (const e of fs.readdirSync(stage)) { fs.renameSync(path.join(stage, e), path.join(out, e)); moved.push(e); }
-      return { ...result, exitCode, detail: `${detail}${written}${crashes}` };
+      for (const e of fs.readdirSync(stage).sort()) { fs.renameSync(path.join(stage, e), path.join(out, e)); moved.push(e); }
     } catch (w) {
-      for (const e of moved) fs.rmSync(path.join(out, e), { recursive: true, force: true });
-      return { ...result, exitCode: 2, detail: `${detail}${crashes}; writing the result failed: ${(w as Error).message}; --out holds only steps.jsonl` };
-    } finally { if (stage) fs.rmSync(stage, { recursive: true, force: true }); }
+      const left = [...moved.map((e) => tryRm(path.join(out, e))), stage ? tryRm(stage) : ''].filter(Boolean);
+      const holds = left.length ? `cleaning up --out failed too (${left[0]}), so it may hold part of the result` : '--out holds only steps.jsonl';
+      return { ...result, exitCode: 2, detail: `writing the result failed: ${(w as Error).message}; ${holds} (the run: ${detail}${crashes})` };
+    }
+    const left = tryRm(stage);
+    return { ...result, exitCode, detail: `${detail}${written}${crashes}${left ? `; the staging directory ${stage} is left: ${left}` : ''}` };
   };
   // Only a state the check accepted is ever written to --out: until the input passes, every way out
   // (refused, check error, thrown error) writes only the log, which says why.
@@ -234,6 +239,7 @@ export function reduce(input: string, expect: Expectation, lang: Language, out: 
           const lines = state.get(f);
           const units = level === 'blocks' ? blocks(lines) : lines.map((_, i) => [i]);
           if (units.length < 2 && level === 'blocks') continue;
+          if (lines.length === 1 && lines[0] === '') continue; // an empty file: nothing to remove, so no step (#220)
           ddmin(units, (keep) => {
             const idx = new Set(keep.flat());
             return test(new Map([...state].map(([g, l]) => [g, g === f ? lines.filter((_, i) => idx.has(i)) : l])), level, `${f} keep ${keep.length}/${units.length} (pass ${pass})`);
