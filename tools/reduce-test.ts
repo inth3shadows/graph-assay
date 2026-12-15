@@ -170,6 +170,67 @@ try {
   assert.equal(reduce(later, expect, 'ts', laterOut, lateNeeded, 500).exitCode, 0);
   assert.ok(!fs.existsSync(path.join(laterOut, 'late.ts')), 'late.ts removed once nothing imports it');
 
+  // #220 (1): a failed final write leaves only the log in --out and reports the write error with the run's own outcome.
+  // An input file that becomes unreadable after the last step makes the final copy fail, as a full disk would.
+  // Root reads any file, so the case is skipped there.
+  if (process.getuid?.() !== 0) {
+    for (const [tag, max, expectDetail] of [['cap', 6, /step cap 6 hit/], ['error', 500, /ENOSPC/]] as const) {
+      const src = path.join(root, `write-fails-in-${tag}`); fs.cpSync(input, src, { recursive: true });
+      const data = path.join(src, 'data.txt'); fs.writeFileSync(data, 'x\n'); let calls = 0;
+      const lockAt: Check = (dir) => {
+        if (++calls === 6) { fs.chmodSync(data, 0o000); if (tag === 'error') throw new Error('ENOSPC: no space left on device'); }
+        return check(dir);
+      };
+      const wOut = path.join(root, `write-fails-${tag}`);
+      try {
+        const w = reduce(src, expect, 'ts', wOut, lockAt, max);
+        assert.equal(w.exitCode, 2, w.detail); assert.match(w.detail, expectDetail); assert.match(w.detail, /EACCES/);
+        assert.deepEqual(fs.readdirSync(wOut), ['steps.jsonl'], `${tag}: no partial result in --out`);
+      } finally { fs.chmodSync(data, 0o644); }
+    }
+  } else console.log('skip  #220 (1): root reads an unreadable file');
+
+  // #220 (2): candidates that crash the check are counted, so a run where every one crashes does not read as a plain "done".
+  const allCrashIn = path.join(root, 'all-crash'); fs.cpSync(input, allCrashIn, { recursive: true });
+  const same = (dir: string) => fs.readdirSync(allCrashIn).every((f) => !f.endsWith('.ts') || read(dir, f) === read(allCrashIn, f)) && fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).length === fs.readdirSync(allCrashIn).filter((f) => f.endsWith('.ts')).length;
+  const allCrash: Check = (dir) => (same(dir) ? check(dir) : { exitCode: 2, ms: 1, conditions: { subject: { ok: false, error: true, detail: 'indexer crashed' } } });
+  const ac = reduce(allCrashIn, expect, 'ts', path.join(root, 'all-crash-out'), allCrash, 500);
+  assert.ok(ac.exitCode === 0 || ac.exitCode === 1, ac.detail); assert.equal(ac.after, ac.before);
+  assert.ok(ac.crashed > 0); assert.match(ac.detail, new RegExp(`${ac.crashed} candidates crashed the check`));
+  assert.match(crashed.detail, /\d+ candidates? crashed the check/, 'a run with some crashing candidates says so');
+
+  // #220 (3): a crash in a candidate that already failed a normal condition needs no recheck.
+  const crashAndFail: Check = (dir) => (read(dir, 'caller.ts') && !/import \{ helper \}/.test(read(dir, 'caller.ts'))
+    ? { exitCode: 2, ms: 1, conditions: { subject: { ok: false, error: true, detail: 'indexer crashed' }, compile: { ok: false, detail: 'helper is not defined' } } } : check(dir));
+  const cfOut = path.join(root, 'crash-fail-out'); const cf = reduce(input, expect, 'ts', cfOut, crashAndFail, 500);
+  assert.equal(cf.exitCode, 0, cf.detail);
+  assert.ok(!read(cfOut, 'steps.jsonl').includes('"phase":"recheck"'), 'no recheck when a normal condition failed');
+
+  // #220 (5): project files that are sources (__init__.py) are shrunk too, though never removed whole.
+  const pyPkg = path.join(root, 'py-pkg'); fs.mkdirSync(path.join(pyPkg, 'pkg'), { recursive: true });
+  const pyPad = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `def ${tag}${i}():\n    return ${i}\n`).join('\n');
+  fs.writeFileSync(path.join(pyPkg, 'pkg/__init__.py'), `${pyPad(4, 'p')}\nclass Target:\n    def run(self):\n        pass\n`);
+  fs.writeFileSync(path.join(pyPkg, 'main.py'), 'from pkg import Target\n\nTarget().run()\n');
+  fs.mkdirSync(path.join(pyPkg, 'other')); fs.writeFileSync(path.join(pyPkg, 'other/__init__.py'), pyPad(2, 'o'));
+  const pyExpect: Expectation = { issue: null, wrong: [{ from: 'main.py', kind: 'calls', to: 'pkg/__init__.py:Target::run' }], right: [] };
+  const pyCheck: Check = (dir) => {
+    const ok = /class Target:\n    def run\(self\):\n        pass/.test(read(dir, 'pkg/__init__.py')) && /Target\(\)\.run\(\)/.test(read(dir, 'main.py')) && /from pkg import Target/.test(read(dir, 'main.py'));
+    return { exitCode: ok ? 0 : 1, ms: 1, conditions: { subject: { ok, detail: ok ? 'BROKEN' : 'FIXED' } } };
+  };
+  const pyOut = path.join(root, 'py-pkg-out'); const rp = reduce(pyPkg, pyExpect, 'python', pyOut, pyCheck, 500);
+  assert.equal(rp.exitCode, 0, rp.detail); assert.ok(!/def p\d/.test(read(pyOut, 'pkg/__init__.py')), `__init__.py shrunk: ${read(pyOut, 'pkg/__init__.py')}`);
+  assert.ok(fs.existsSync(path.join(pyOut, 'other/__init__.py')), 'an __init__.py the check does not need is emptied, never removed');
+  assert.ok(!/def o\d/.test(read(pyOut, 'other/__init__.py')));
+
+  // #220 (6): a source that is not valid UTF-8 keeps its bytes.
+  const latin = path.join(root, 'latin'); fs.cpSync(input, latin, { recursive: true });
+  const latinBytes = Buffer.concat([Buffer.from('// caf'), Buffer.from([0xe9]), Buffer.from('\n'), fs.readFileSync(path.join(input, 'wrong.ts'))]);
+  fs.writeFileSync(path.join(latin, 'wrong.ts'), latinBytes);
+  const hasByte = (dir: string) => fs.existsSync(path.join(dir, 'wrong.ts')) && fs.readFileSync(path.join(dir, 'wrong.ts')).includes(Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+  const byteCheck: Check = (dir) => (hasByte(dir) ? check(dir) : { exitCode: 1, ms: 1, conditions: { compile: { ok: false, detail: 'latin-1 byte lost' } } });
+  const latinOut = path.join(root, 'latin-out'); const rl = reduce(latin, expect, 'ts', latinOut, byteCheck, 500);
+  assert.equal(rl.exitCode, 0, rl.detail); assert.ok(hasByte(latinOut), 'the byte 0xE9 is written back as it was');
+
   // CLI.
   assert.throws(() => parseArgs([input, 'e.json', 'ts']), /usage/);
   assert.throws(() => parseArgs([input, 'e.json', 'rust', '--out', 'o']), /usage/);

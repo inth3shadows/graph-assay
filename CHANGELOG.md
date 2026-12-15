@@ -24,6 +24,13 @@ All notable changes to this project are recorded here. The format follows
 - **A sandboxed Codex labeller reads the code when your `TMPDIR` is outside `/tmp`** (#262). The sandbox leaves such a
   directory read-only, Codex's own shell sandbox could not start in it, and the model answered from the question alone
   while its row still read `ok`. Labellers in the sandbox now get `TMPDIR=/tmp`, the sandbox's own writable directory.
+- **The fixture reducer reports crashes and failed writes, and keeps every byte** (`tools/reduce.ts`, #220). The summary
+  counts candidates that made the check error, so a run where every candidate crashed no longer reads as a plain
+  "done". A candidate that errors and also fails a normal condition is not interesting without a recheck of the last
+  accepted state, which saves a step. A result that cannot be written leaves `--out` with only `steps.jsonl` and names
+  the write error, also after a step cap, where the error used to escape. `__init__.py` and `setup.py` now lose blocks
+  and lines like other sources (they are still never removed whole), and sources that are not valid UTF-8 keep their
+  bytes.
 - **A sandboxed Codex labeller no longer loses your login** (#129). Codex saves a rotated login by renaming a new file over
   `auth.json`. In the sandbox that failed, so the run spent your refresh token and left the old one on disk. Codex now
   works on a copy there that is kept in step with your `auth.json`, so parallel labellers and your own Codex get a rotated
