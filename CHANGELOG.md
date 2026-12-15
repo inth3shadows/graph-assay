@@ -21,6 +21,11 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).
+  When the two replays of a pull request's build split between the guess and an ERROR, the change counted as only
+  one class. ERROR first and the guess on the rerun was no decoy hit, so `fail-on: decoys` passed a build that made
+  the guess; the reverse was no regression, so `fail-on: regressions` passed a build that failed to index. It now
+  counts as both, as a split with a lost caller already did.
 - **A sandboxed Codex labeller reads the code when your `TMPDIR` is outside `/tmp`** (#262). The sandbox leaves such a
   directory read-only, Codex's own shell sandbox could not start in it, and the model answered from the question alone
   while its row still read `ok`. Labellers in the sandbox now get `TMPDIR=/tmp`, the sandbox's own writable directory.

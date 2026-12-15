@@ -132,7 +132,9 @@ right edge, so CHANGED means a right edge was lost or the caller left the graph.
 `fail-on: decoys` fails on) is a decoy fixture, which marks a guess a change should not make, FIXED on the merge
 base and BROKEN, GUESSED or CHANGED on the pull request's build (CHANGED only when its caller guesses a renamed copy
 of its target; a decoy whose caller left the graph is a regression), unless its rerun there is FIXED. It is labelled as a decoy hit, not as a regression: the change makes a
-wrong guess, it does not undo a fix. The step exits 2, "could not compare", with the reason
+wrong guess, it does not undo a fix. When the two replays of the pull request's build disagree, one making the guess
+and the other losing the caller or failing to index, the change counts as both a decoy hit and a regression, in
+either order, so no `fail-on` choice lets it pass. The step exits 2, "could not compare", with the reason
 in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
 whole set, or either build fails to index every fixture even after error reruns (a broken build or a Node it cannot load in);
 under `fail-on: none` too, since nothing was compared. A fixture that fails to index on both builds is
