@@ -35,6 +35,19 @@ function pinnedFiles() {
 }
 
 /** Check the protocol against the repository; {sha256, problems, protocol, qualification}. */
+/** The unjudged-edge question (an item with a `form`) is in no hash here (promptTemplateSha256), so no labelling file that
+ * holds one may be pinned: a problem for each, whatever the file is named. */
+function asking(files: string[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    const abs = path.join(qa, f);
+    if (!f.endsWith('.jsonl') || !fs.existsSync(abs)) continue;
+    const n = readJsonl(abs).filter((i) => i.form !== undefined).length;
+    if (n) out.push(`${f} holds ${n} item${n === 1 ? '' : 's'} asking the unjudged-edge question, whose wording this protocol does not pin`);
+  }
+  return out;
+}
+
 export function loadProtocol(file = PROTOCOL) {
   const text = fs.readFileSync(file, 'utf8');
   const p = JSON.parse(text);
@@ -51,12 +64,8 @@ export function loadProtocol(file = PROTOCOL) {
     const abs = path.join(qa, f);
     if (!fs.existsSync(abs)) problems.push(`${f} is pinned but missing`);
     else if (sha(fs.readFileSync(abs)) !== h) problems.push(`${f} differs from the pinned sha256`);
-    // the unjudged-edge question is in no hash here (promptTemplateSha256): answers to it are never pinned by this protocol
-    if (f.endsWith('items.jsonl') && fs.existsSync(abs)) {
-      const n = readJsonl(abs).filter((i) => i.form !== undefined).length;
-      if (n) problems.push(`${f} holds ${n} item${n === 1 ? '' : 's'} asking the unjudged-edge question, whose wording this protocol does not pin`);
-    }
   }
+  problems.push(...asking(Object.keys(p.files)));
   return { sha256: sha(text), problems, protocol: p, qualification: qualification(p) };
 }
 
@@ -77,6 +86,9 @@ function qualification(p) {
 
 if (isMain(import.meta.url)) {
   if (process.argv.includes('--update')) {
+    // refused before anything is written: a protocol.json pinning such a file must never exist, even uncommitted
+    const refused = asking(pinnedFiles());
+    if (refused.length) { for (const x of refused) console.log(`PROBLEM ${x}`); console.log('labels/protocol.json not updated'); process.exit(1); }
     const p = JSON.parse(fs.readFileSync(PROTOCOL, 'utf8'));
     p.prompt.templateSha256 = promptTemplateSha256();
     p.files = Object.fromEntries(pinnedFiles().map((f) => [f, sha(fs.readFileSync(path.join(qa, f)))]));

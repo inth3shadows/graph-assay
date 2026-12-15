@@ -192,7 +192,7 @@ All of it is published whatever it shows, whether or not it is near the headline
 
 1. This text and the sampler (#258). Nothing labelled.
 2. The question's changes and their tests (done), tried on the dev run only: its questions were built and read, none was asked. Until
-   step 3, `labels/run.ts` refuses these items and `labels/protocol.ts` counts a pinned one as a problem, so no answer to
+   step 3, `labels/run.ts` refuses these items and `labels/protocol.ts` counts a pinned file holding one as a problem and will not pin one, so no answer to
    the question exists under a protocol that does not pin its wording.
 3. A new labelling protocol that pins the question, and the qualification of each labeller; a pilot on the dev run first.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.

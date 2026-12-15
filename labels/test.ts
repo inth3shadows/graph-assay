@@ -225,12 +225,24 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   bad.files['labels/data/v1/opus.jsonl'] = '0'.repeat(64);
   fs.writeFileSync(path.join(tmp, 'p.json'), JSON.stringify(bad));
   check('protocol: a file changed after pinning is a problem', loadProtocol(path.join(tmp, 'p.json')).problems.some((x) => x.includes('labels/data/v1/opus.jsonl')));
-  // #258: a pinned items file asking the unjudged-edge question is a problem, so --update cannot pin answers to it
-  const asked = path.join(tmp, 'items.jsonl'); fs.writeFileSync(asked, `${JSON.stringify({ id: 'u1', form: 'named', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] })}\n`);
+  // #258: a pinned labelling file asking the unjudged-edge question is a problem, whatever its name, so noise.ts --protocol
+  // refuses it; --update refuses before writing (below)
+  const asked = path.join(tmp, 'sample-u.jsonl'); fs.writeFileSync(asked, `${JSON.stringify({ id: 'u1', form: 'named', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] })}\n`);
   const withAsked = JSON.parse(fs.readFileSync(path.join(here, 'protocol.json'), 'utf8'));
   const rel = path.relative(path.join(here, '..'), asked); withAsked.files[rel] = createHash('sha256').update(fs.readFileSync(asked)).digest('hex');
   fs.writeFileSync(path.join(tmp, 'asked.json'), JSON.stringify(withAsked));
-  check('protocol: a pinned items file asking the unjudged-edge question is a problem (#258)', loadProtocol(path.join(tmp, 'asked.json')).problems.some((x) => x.startsWith(`${rel} holds 1 item asking the unjudged-edge question`)));
+  check('protocol: a pinned labelling file asking the unjudged-edge question is a problem, whatever its name (#258)', loadProtocol(path.join(tmp, 'asked.json')).problems.some((x) => x.startsWith(`${rel} holds 1 item asking the unjudged-edge question`)));
+  {
+    // --update with such a file under labels/data/ exits 1 and leaves protocol.json as it was. Run on a copy of labels/
+    // and lib/ so the real protocol.json is never at risk
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-protocol-copy-'));
+    for (const d of ['labels', 'lib', 'oracle', 'node_modules', 'package.json']) fs.cpSync(path.join(here, '..', d), path.join(copy, d), { recursive: true, verbatimSymlinks: true, filter: (s) => !s.includes(`${path.sep}repos${path.sep}`) });
+    fs.mkdirSync(path.join(copy, 'labels', 'data', 'zz-unjudged')); fs.copyFileSync(asked, path.join(copy, 'labels', 'data', 'zz-unjudged', 'sample.jsonl'));
+    const before = fs.readFileSync(path.join(copy, 'labels', 'protocol.json'));
+    const u = spawnSync(process.execPath, [path.join(copy, 'labels', 'protocol.ts'), '--update'], { encoding: 'utf8' });
+    check('protocol: --update refuses a labelling file asking the unjudged-edge question, before writing (#258)', u.status === 1 && /labels\/data\/zz-unjudged\/sample\.jsonl holds 1 item asking/.test(u.stdout) && before.equals(fs.readFileSync(path.join(copy, 'labels', 'protocol.json'))));
+    fs.rmSync(copy, { recursive: true, force: true });
+  }
   check('protocol: the prompt hash is the template, not the item', promptTemplateSha256() === good.protocol.prompt.templateSha256);
   const noise = (proto) => spawnSync(process.execPath, [path.join(here, 'noise.ts'), path.join(here, 'data/v1/items.jsonl'), path.join(here, 'data/v1'), '--protocol', proto, '--json', path.join(tmp, 'n.json')], { encoding: 'utf8' });
   const ok = noise(path.join(here, 'protocol.json'));
