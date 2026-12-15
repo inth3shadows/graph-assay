@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **A sandboxed Codex labeller reads the code when your `TMPDIR` is outside `/tmp`** (#262). The sandbox leaves such a
+  directory read-only, Codex's own shell sandbox could not start in it, and the model answered from the question alone
+  while its row still read `ok`. Labellers in the sandbox now get `TMPDIR=/tmp`, the sandbox's own writable directory.
 - **A sandboxed Codex labeller no longer loses your login** (#129). Codex saves a rotated login by renaming a new file over
   `auth.json`. In the sandbox that failed, so the run spent your refresh token and left the old one on disk. Codex now
   works on a copy there that is kept in step with your `auth.json`, so parallel labellers and your own Codex get a rotated
