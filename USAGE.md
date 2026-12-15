@@ -39,7 +39,8 @@ the tool changed recently, and run the compiler comparison on it.
    subject is still BROKEN, the compiler oracle confirms every right edge, and the code compiles
    (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks one
    candidate, reduced by hand or by `tools/reduce.ts` (below); `--build <codegraph.js>` selects a
-   build and `--json <file>` records the conditions and wall time. Compilation requires the repository's offline sandbox.
+   build and `--json <file>` records the conditions and wall time. Compilation requires the
+   repository's offline sandbox.
    For TypeScript, `--against <input dir>` tolerates an unresolved single-line static package import
    already present in the input. It also catches a reduction that loses the input’s JSX type declarations. For Python, `--against <input dir>` names the fixture the
    candidate came from: the candidate then fails only on a name or import problem the input does not
