@@ -34,20 +34,14 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
 5. **Verify.** `node bin/graph-assay check`, last line quoted. On a busy machine, a step killed by its timeout or a failed
    limit on elapsed time is load if your change does not touch what it runs: say so and let CI decide. Any other failure
    is real.
-6. **Review.** Two independent reviewers on the exact commit, each told the rules the code must obey: that is round 1,
-   and each round in which both verify the fixes is one more. Record every finding in
-   `.review/<branch, with - for />.md` (git-ignored) as fixed, known limit or ruling, rated high, medium or low (a
-   reviewer's `important` is high or medium; `nit` and `pre_existing` are low). A high or medium one is closed only by a
-   fix that a later round has verified, or by the maintainer's ruling. A high finding in a fix needs another round; a
-   fix for anything less needs a check that fails without it where it changes code or a workflow. A PR is clear when no
-   high or medium finding is open and every commit that changes code or a workflow has been through a round; step 8
-   needs it clear. The PR names every other commit made after the last round as not reviewed. A low finding may be
-   fixed; one that is not is a known limit in the ledger and the PR, and moves to its harm-class issue at close-out
-   (step 9). A vulnerability, at any severity, goes only to the maintainer (above), never into the PR or an issue. When
-   round 2 does not leave the PR clear, decide the approach with `/coach` before the next fix: keep fixing, redesign, or
-   split the open part, with its finding, into a PR of its own (without that skill, the session weighs them itself).
-   Record the call in the ledger and the PR. Only the maintainer's ruling leaves a high or medium unfixed or changes
-   what counts as clear.
+6. **Review.** Two independent reviewers on the exact commit, each told the rules the code must obey. Record every
+   finding in `.review/<branch, with - for />.md` (git-ignored) as fixed, known limit or ruling. A high or medium one
+   is closed only by a fix or by the maintainer's ruling. Both reviewers then verify the fixes. A high finding in a fix
+   needs another round; a fix for anything less needs a check that fails without it where it changes code or a workflow.
+   The PR names every commit made after the last review, whatever it is for, as not reviewed.
+   A PR is clear when no high or medium finding is open (a reviewer's `important` counts as one); a low one left open is
+   a review leftover (below). When the first verify round does not leave the PR clear, decide with `/coach`, or without
+   it on your own, whether to keep fixing or to redesign before the next fix, and record the call in the ledger.
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
    A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
    two weeks (below), fixture verdicts included, stay out of PRs, issues and commit messages.
