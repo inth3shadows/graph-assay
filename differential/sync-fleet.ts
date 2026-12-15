@@ -20,8 +20,10 @@
 // Docker's out-of-memory events are counted per subject, because a step the cap killed reads FAILED, never
 // DRIFT, and a run whose steps the cap killed is under-provisioned, not clean.
 //
-// Each job runs in its own process group. SIGINT or SIGTERM to the fleet reaches every job's group, and when the
-// jobs have ended, any container still labelled with this run is removed.
+// Jobs stay in the fleet's process group, so a terminal's Ctrl-C or hangup and a `timeout` reach them as they
+// reach the fleet. SIGINT, SIGTERM, SIGHUP or SIGQUIT to the fleet alone is passed on to every job, then SIGKILL
+// after STOP_GRACE_MS; a job stopped that way reads not clean whatever it exited with. When the jobs have ended,
+// any container still labelled with this run is removed (a killed sync-history leaves its container running).
 //
 // <out>/<subject>.json, .jsonl (sync-history's --log; the same --out again resumes it, and with --retry also
 // reruns the windows with a step not evaluated) and .log for each subject; <out>/fleet.json for the run.
@@ -50,6 +52,10 @@ const OWNED = ['--subject', '--json', '--log', '--resume'];
 export const PROBE = '--graph-assay-fleet-probe';
 /** Under --disturb, the node processes each update adds besides sync-history: the driver and the supervisor. */
 export const DISTURB_HELPERS = 2;
+/** How long a stopped job gets before SIGKILL. */
+export const STOP_GRACE_MS = 30_000;
+/** The signals that stop the fleet. */
+export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
 
 /** `4g`, `512m`, `1.5g` or plain bytes, in bytes; NaN when it is not a size. */
 export function parseSize(s: string): number {
@@ -89,18 +95,22 @@ export function cgroupHeadroom(procCgroup: string, root = '/sys/fs/cgroup'): num
   return least;
 }
 
-export type Budget = { available: number; headroom: number | null; reserve: number; mem: number; heap: number; containers: number; helpers: number; want: number };
+export type Budget = { available: number; daemon: number | null; headroom: number | null; reserve: number; mem: number; heap: number; containers: number; helpers: number; want: number };
 export type Plan = { jobs: number; perJobDocker: number; perJobHost: number; why: string };
 
-/** How many jobs fit. Every job's Docker side (containers × mem) and host side (heap + overhead, plus overhead per helper)
- * must fit in MemAvailable less the reserve, and the host sides also in the cgroup's headroom. */
+/** How many jobs fit. `available` is this host's free memory. When the containers run on this host (`daemon`
+ * null), every job's Docker side (containers × mem) and host side (heap + overhead, plus overhead per helper)
+ * share it, less the reserve. When they run in a VM or elsewhere (`daemon` = that machine's memory), the host
+ * sides must fit in `available` and the Docker sides in `daemon`, each less the reserve. The host sides must
+ * also fit in the cgroup's headroom. */
 export function memoryPlan(b: Budget): Plan {
   const perJobDocker = b.containers * b.mem;
   const perJobHost = b.heap + NODE_OVERHEAD + b.helpers * NODE_OVERHEAD;
-  const byHost = Math.floor((b.available - b.reserve) / (perJobDocker + perJobHost));
+  const byHost = b.daemon == null ? Math.floor((b.available - b.reserve) / (perJobDocker + perJobHost))
+    : Math.min(Math.floor((b.available - b.reserve) / perJobHost), Math.floor((b.daemon - b.reserve) / perJobDocker));
   const byCgroup = b.headroom == null ? Infinity : Math.floor(b.headroom / perJobHost);
   const jobs = Math.max(0, Math.min(b.want, byHost, byCgroup));
-  const why = `MemAvailable ${gib(b.available)} − reserve ${gib(b.reserve)} fits ${Math.max(0, byHost)} job(s) of ${gib(perJobDocker)} in Docker`
+  const why = (b.daemon == null ? '' : `Docker's memory ${gib(b.daemon)} (another machine or a VM); `) + `free ${gib(b.available)} − reserve ${gib(b.reserve)} fits ${Math.max(0, byHost)} job(s) of ${gib(perJobDocker)} in Docker`
     + ` (${b.containers} × ${gib(b.mem)}) + ${gib(perJobHost)} on the host (${b.heap / MIB} MiB heap + ${NODE_OVERHEAD / MIB} MiB${b.helpers ? ` + ${b.helpers} helper(s) × ${NODE_OVERHEAD / MIB} MiB` : ''})`
     + (b.headroom == null ? '; no cgroup limit' : `; cgroup headroom ${gib(b.headroom)} fits ${Math.max(0, byCgroup)}`)
     + `; ${b.want} wanted`;
@@ -173,23 +183,23 @@ export function wrapperProblem(job: Job): string | null {
 }
 
 export type Job = { subject: string; argv: string[]; env: NodeJS.ProcessEnv; log: string };
-export type JobResult = { subject: string; status: number | null; signal: string | null; minutes: number; error?: string };
+export type JobResult = { subject: string; status: number | null; signal: string | null; minutes: number; error?: string; stopped?: true };
 
 export type Queue = { done: Promise<JobResult[]>; stop: (signal: NodeJS.Signals) => void };
 
 /** Run the jobs, at most `jobs` at once, in order; `done` resolves when all have ended. `stop` starts no more
- * jobs (each reads `not started`) and sends `signal` to the running ones. `onStart` sees the running count,
- * for the tests. */
-export function runQueue(list: Job[], jobs: number, onStart?: (running: number) => void): Queue {
+ * jobs (each reads `not started`), sends `signal` to the running ones and SIGKILL to any still running
+ * `graceMs` later; each reads `stopped`. `onStart` sees the running count, for the tests. */
+export function runQueue(list: Job[], jobs: number, onStart?: (running: number) => void, graceMs = STOP_GRACE_MS): Queue {
   if (!(jobs >= 1)) throw new Error(`jobs must be at least 1: ${jobs}`);
   const results: JobResult[] = new Array(list.length);
-  const live = new Set<ReturnType<typeof spawn>>();
-  let next = 0; let running = 0; let stopped = false;
+  const live = new Map<ReturnType<typeof spawn>, number>(); // child -> index
+  let next = 0; let running = 0; let stopped = false; let killer: NodeJS.Timeout | undefined;
   let launch: () => void;
   const done = new Promise<JobResult[]>((resolve) => {
     launch = () => {
       if (stopped) for (; next < list.length; next++) results[next] = { subject: list[next].subject, status: null, signal: null, minutes: 0, error: 'not started: the fleet was stopped' };
-      if (next >= list.length && running === 0) { resolve(results); return; }
+      if (next >= list.length && running === 0) { clearTimeout(killer); resolve(results); return; }
       while (running < jobs && next < list.length) {
         const i = next++; const j = list[i];
         const started = Date.now();
@@ -201,26 +211,31 @@ export function runQueue(list: Job[], jobs: number, onStart?: (running: number) 
         running++; onStart?.(running);
         const done = (status: number | null, signal: string | null, error?: string) => {
           if (results[i]) return;
-          results[i] = { subject: j.subject, status, signal, minutes: (Date.now() - started) / 60_000, ...(error ? { error } : {}) };
+          results[i] = { subject: j.subject, status, signal, minutes: (Date.now() - started) / 60_000, ...(error ? { error } : {}), ...(stopped ? { stopped: true as const } : {}) };
           try { fs.closeSync(fd); } catch { /* closed */ }
           running--; launch();
         };
         try {
-          // its own process group: a stop reaches sync-history and the docker clients it started
-          const child = spawn(j.argv[0], j.argv.slice(1), { env: j.env, stdio: ['ignore', fd, fd], detached: true });
-          live.add(child);
+          // in the fleet's own process group: a terminal's Ctrl-C or hangup reaches it as it reaches the fleet
+          const child = spawn(j.argv[0], j.argv.slice(1), { env: j.env, stdio: ['ignore', fd, fd] });
+          live.set(child, i);
           child.on('error', (e) => { live.delete(child); done(null, null, e.message); });
           child.on('exit', (status, signal) => { live.delete(child); done(status, signal); });
         } catch (e) { done(null, null, e.message); }
       }
-      if (next >= list.length && running === 0) resolve(results);
+      if (next >= list.length && running === 0) { clearTimeout(killer); resolve(results); }
     };
     launch();
   });
-  const signalGroup = (c: ReturnType<typeof spawn>, signal: NodeJS.Signals) => {
-    try { process.kill(-c.pid, signal); } catch { c.kill(signal); }
+  return {
+    done,
+    stop: (signal) => {
+      stopped = true;
+      for (const c of live.keys()) c.kill(signal);
+      killer ??= setTimeout(() => { for (const c of live.keys()) c.kill('SIGKILL'); }, graceMs);
+      launch();
+    },
   };
-  return { done, stop: (signal) => { stopped = true; for (const c of live) signalGroup(c, signal); launch(); } };
 }
 
 /** Docker out-of-memory events for one run, counted per subject. `alive` is false once the watch has stopped
@@ -228,9 +243,12 @@ export function runQueue(list: Job[], jobs: number, onStart?: (running: number) 
 export function watchOoms(runId: string, docker = 'docker') {
   const counts = new Map<string, number>();
   let alive = true; let why = '';
-  const child = spawn(docker, ['events', '--filter', 'event=oom', '--filter', `label=${LABEL}`, '--format', `{{index .Actor.Attributes "${LABEL}"}}`],
-    // its own process group, so a Ctrl-C meant for the jobs does not end the count
-    { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  // In its own process group, so a Ctrl-C meant for the jobs does not end the count (the Docker CLI turns an
+  // ignored SIGINT back on, so it cannot simply ignore one). Out of the fleet's group, nothing would end it if
+  // the fleet died, so a shell holds the fleet's end of a pipe on fd 3 and ends `docker events` when it closes.
+  const child = spawn('/bin/sh', ['-c', 'exec 3<&0; "$0" "$@" </dev/null & w=$!; (read _ <&3; kill $w 2>/dev/null) & r=$!; wait $w; s=$?; kill $r 2>/dev/null; exit $s',
+    docker, 'events', '--filter', 'event=oom', '--filter', `label=${LABEL}`, '--format', `{{index .Actor.Attributes "${LABEL}"}}`],
+  { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   let buf = '';
   child.stdout.on('data', (d) => {
     buf += d; const lines = buf.split('\n'); buf = lines.pop();
@@ -246,17 +264,22 @@ export function watchOoms(runId: string, docker = 'docker') {
   return {
     counts, child,
     get alive() { return alive; }, get why() { return why.trim(); },
-    stop() { stopping = true; child.kill(); },
+    stop() { stopping = true; try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } },
   };
 }
 
+/** spawnSync options for a process group of its own: Node honours `detached` here (verified: the child's pgid is
+ * its pid), though its types leave it out. */
+const OWN_GROUP = { detached: true } as {};
+
 /** Remove every container still labelled with this run (one a stopped job left behind); how many, or why not. */
 export function removeLeftovers(runId: string, docker = 'docker'): { removed: number; error?: string } {
-  const ls = spawnSync(docker, ['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.ID}} {{.Label "${LABEL}"}}`], { encoding: 'utf8', timeout: 30_000 });
+  // in their own process group: a second Ctrl-C must not cut the removal short
+  const ls = spawnSync(docker, ['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.ID}} {{.Label "${LABEL}"}}`], { encoding: 'utf8', timeout: 30_000, ...OWN_GROUP });
   if (ls.status !== 0) return { removed: 0, error: `docker ps: ${(ls.stderr || ls.error?.message || '').trim()}` };
   const ids = ls.stdout.split('\n').map((l) => l.trim().split(' ')).filter(([id, label]) => id && label?.startsWith(`${runId}/`)).map(([id]) => id);
   if (!ids.length) return { removed: 0 };
-  const rm = spawnSync(docker, ['rm', '-f', '--', ...ids], { encoding: 'utf8', timeout: 60_000 });
+  const rm = spawnSync(docker, ['rm', '-f', '--', ...ids], { encoding: 'utf8', timeout: 60_000, ...OWN_GROUP });
   if (rm.status === 0) return { removed: ids.length };
   // a stopped job's own `docker run --rm` may already be removing it, or have removed it: either way it is going
   const errors = (rm.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -266,9 +289,10 @@ export function removeLeftovers(runId: string, docker = 'docker'): { removed: nu
 }
 
 /** Exit code for the run: 0 when every job exited 0, 1 when the worst was 1, else 2. A container that hit the
- * cap, or a count that is unknown (null), makes it 2: a tool that survives a killed child can still exit 0. */
+ * cap, or a count that is unknown (null), makes it 2: a tool that survives a killed child can still exit 0. So
+ * does a job the fleet stopped, whatever it exited with. */
 export const fleetExit = (rows: (JobResult & { oomKills: number | null })[]) =>
-  rows.some((r) => r.oomKills !== 0) ? 2
+  rows.some((r) => r.oomKills !== 0 || r.stopped) ? 2
     : rows.every((r) => r.status === 0) ? 0 : rows.every((r) => r.status === 0 || r.status === 1) ? 1 : 2;
 
 if (isMain(import.meta.url)) {
@@ -312,11 +336,13 @@ if (isMain(import.meta.url)) {
   try { meminfo = fs.readFileSync('/proc/meminfo', 'utf8'); } catch { /* not Linux */ }
   let procCgroup = '';
   try { procCgroup = fs.readFileSync('/proc/self/cgroup', 'utf8'); } catch { /* not Linux */ }
-  // The containers run where the daemon runs: in a VM (Docker Desktop) that is the VM's memory, never this
-  // host's free memory. Where both are known, the smaller.
-  const sizes = [memAvailable(meminfo), Number(daemonTotal) > 0 ? Number(daemonTotal) : null].filter((n): n is number => n != null);
+  // On Linux the containers share this host's memory (a daemon reporting less, the smaller). Elsewhere (Docker
+  // Desktop) they run in a VM: the jobs' own processes must fit this host's free memory and the containers the
+  // VM's. Docker reports the VM's total, not what is free in it (a known limit).
+  const total = Number(daemonTotal) > 0 ? Number(daemonTotal) : null;
+  const linux = memAvailable(meminfo);
   const plan = memoryPlan({
-    available: sizes.length ? Math.min(...sizes) : 0, headroom: cgroupHeadroom(procCgroup), reserve, mem, heap: heapMiB * MIB,
+    available: linux != null ? Math.min(linux, total ?? Infinity) : os.freemem(), daemon: linux != null ? null : total ?? 0, headroom: cgroupHeadroom(procCgroup), reserve, mem, heap: heapMiB * MIB,
     containers: disturb === 'concurrent' ? 2 : 1, helpers: disturb ? DISTURB_HELPERS : 0, want: Math.min(jobsWanted, subjects.length),
   });
   console.error(`sync-fleet: ${plan.why} → ${plan.jobs} at once`);
@@ -337,7 +363,7 @@ if (isMain(import.meta.url)) {
   process.once('exit', () => ooms.stop());
   for (const j of list) console.error(`sync-fleet: ${j.subject} → ${j.log}`);
   const queue = runQueue(list, plan.jobs);
-  for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => { console.error(`sync-fleet: ${s}, stopping the jobs`); queue.stop(s); });
+  for (const s of STOP_SIGNALS) process.on(s, () => { console.error(`sync-fleet: ${s}, stopping the jobs`); queue.stop(s); });
   const results = await queue.done;
   // a job stopped by a signal can leave its container running: remove what this run left
   const left = removeLeftovers(runId, realDocker);
@@ -350,7 +376,7 @@ if (isMain(import.meta.url)) {
   } catch (e) { console.error(`sync-fleet: fleet.json not written: ${e.message}`); process.exitCode = 2; }
   console.log(`sync-fleet ${runId}: ${plan.jobs} at once, containers capped at ${gib(mem)}`);
   for (const r of rows) {
-    console.log(`  ${r.subject.padEnd(18)} exit ${r.status ?? r.signal ?? 'none'}  ${r.minutes.toFixed(1)} min  OOM kills ${r.oomKills ?? 'unknown'}${r.error ? `  (${r.error})` : ''}`);
+    console.log(`  ${r.subject.padEnd(18)} exit ${r.status ?? r.signal ?? 'none'}${r.stopped ? ' (stopped)' : ''}  ${r.minutes.toFixed(1)} min  OOM kills ${r.oomKills ?? 'unknown'}${r.error ? `  (${r.error})` : ''}`);
   }
   if (left.removed) console.log(`  removed ${left.removed} container(s) a stopped job left running`);
   if (left.error) console.log(`  could not check for containers left running: ${left.error}`);

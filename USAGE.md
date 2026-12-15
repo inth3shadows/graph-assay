@@ -186,8 +186,10 @@ resolve to it (an `--out` on a `noexec` mount, say). Each tool gets its own hist
 (default under the oracle cache): `<tool>.json`, `<tool>.jsonl` and `<tool>.log` per tool, and `fleet.json`. The
 same `--out` again resumes each tool's log, and `--retry` also reruns the windows with a step not evaluated. The
 summary counts out-of-memory kills per tool. Any kill, or a count that could not be kept, makes the exit 2: raise
-`--mem` and rerun with the same `--out` and `--retry`. Ctrl-C or SIGTERM stops every tool, and any container the
-run left behind is removed.
+`--mem` and rerun with the same `--out` and `--retry`. Ctrl-C, SIGTERM, a hangup or SIGQUIT stops every tool
+(SIGKILL after 30 seconds for one that does not stop), the run exits 2, and any container it left behind is
+removed. On Docker Desktop the tools' own processes are fitted to this machine's free memory and the containers
+to the Docker VM's total, since Docker does not report what is free in the VM.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take
 `--disturb crash` or `--disturb concurrent`. Crash mode starts an update, waits a seeded fraction of the previous

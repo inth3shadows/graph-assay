@@ -8,7 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as sandbox from '../lib/sandbox.ts';
-import { cgroupHeadroom, DISTURB_HELPERS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
+import { cgroupHeadroom, DISTURB_HELPERS, STOP_SIGNALS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
 
 const FLEET = fileURLToPath(new URL('./sync-fleet.ts', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-fleet-test-'));
@@ -56,7 +56,7 @@ await check('cgroup headroom is the least any limited ancestor still allows', ()
 });
 
 await check('the memory plan fits jobs on both the Docker and the host side, or refuses', () => {
-  const base = { available: 22 * GIB, headroom: 9.5 * GIB, reserve: 4 * GIB, mem: 4 * GIB, heap: 1024 * MIB, containers: 1, helpers: 0, want: 3 };
+  const base = { available: 22 * GIB, daemon: null, headroom: 9.5 * GIB, reserve: 4 * GIB, mem: 4 * GIB, heap: 1024 * MIB, containers: 1, helpers: 0, want: 3 };
   const per = 4 * GIB + 1024 * MIB + NODE_OVERHEAD;
   assert.equal(memoryPlan(base).jobs, Math.min(3, Math.floor(18 * GIB / per)));
   assert.equal(memoryPlan({ ...base, want: 10 }).jobs, Math.floor(18 * GIB / per), 'MemAvailable bounds it');
@@ -68,7 +68,12 @@ await check('the memory plan fits jobs on both the Docker and the host side, or 
   assert.equal(memoryPlan({ ...base, available: 5 * GIB }).jobs, 0, 'nothing fits: refused');
   assert.equal(memoryPlan({ ...base, available: 2 * GIB }).jobs, 0, 'less than the reserve is never negative');
   assert.equal(memoryPlan({ ...base, headroom: null, want: 10 }).jobs, Math.floor(18 * GIB / per));
-  assert.match(memoryPlan(base).why, /MemAvailable 22\.0 GiB − reserve 4\.0 GiB/);
+  assert.match(memoryPlan(base).why, /free 22\.0 GiB − reserve 4\.0 GiB/);
+  // Docker in a VM: the jobs' processes fit this host's free memory, the containers the VM's
+  const vm = { ...base, daemon: 12 * GIB, mem: 2 * GIB, headroom: null };
+  assert.equal(memoryPlan({ ...vm, available: 3 * GIB }).jobs, 0, 'a host with 3 GiB free and a 4 GiB reserve runs nothing, however big the VM');
+  assert.equal(memoryPlan({ ...vm, available: 3 * GIB, reserve: 0 }).jobs, 2, 'host side: 3 GiB / 1.25 GiB');
+  assert.equal(memoryPlan({ ...vm, available: 30 * GIB, daemon: 4 * GIB, reserve: 0 }).jobs, 2, 'Docker side: 4 GiB / 2 GiB');
 });
 
 await check('the wrapper caps `docker run` with no swap and its label, and passes every other command through', () => {
@@ -125,19 +130,25 @@ await check('the queue never runs more than its jobs at once, starts them in ord
   assert.throws(() => runQueue([], 0), /at least 1/);
 });
 
-await check('a stop reaches each job\'s whole process group, so the docker clients a job started end too', async () => {
-  const pidFile = path.join(tmp, 'grandchild.pid');
-  // the job starts a child of its own (as sync-history starts `docker run`) and ignores nothing
-  const job: Job = { subject: 'g', log: path.join(tmp, 'g.log'), env: process.env,
-    argv: ['/bin/sh', '-c', `sleep 30 & echo $! > ${pidFile}; wait`] };
-  const q = runQueue([job], 1);
-  for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 20));
-  const grandchild = Number(fs.readFileSync(pidFile, 'utf8'));
+await check('jobs stay in the fleet\'s process group, so a terminal\'s hangup or a `timeout` reaches them too', async () => {
+  const pidFile = path.join(tmp, 'job.pgid');
+  const job: Job = { subject: 'g', log: path.join(tmp, 'g.log'), env: process.env, argv: ['/bin/sh', '-c', `ps -o pgid= -p $$ > ${pidFile}`] };
+  await runQueue([job], 1).done;
+  const ours = spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(fs.readFileSync(pidFile, 'utf8').trim(), ours);
+  assert.deepEqual([...STOP_SIGNALS].sort(), ['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGTERM']);
+});
+
+await check('a job that ignores the stop is killed after the grace period and reads stopped, never clean', async () => {
+  const job: Job = { subject: 'deaf', log: path.join(tmp, 'deaf.log'), env: process.env, argv: ['/bin/sh', '-c', 'trap "" TERM INT; exec sleep 20'] };
+  const q = runQueue([job], 1, undefined, 300);
+  await new Promise((r) => setTimeout(r, 200));
+  const t0 = Date.now();
   q.stop('SIGTERM');
-  await q.done;
-  let gone = false;
-  for (let i = 0; i < 100 && !gone; i++) { try { process.kill(grandchild, 0); await new Promise((r) => setTimeout(r, 20)); } catch { gone = true; } }
-  assert.ok(gone, `the job's own child ${grandchild} outlived the stop`);
+  const [res] = await q.done;
+  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
+  assert.equal(res.signal, 'SIGKILL'); assert.equal(res.stopped, true);
+  assert.equal(fleetExit([{ ...res, status: 0, signal: null, oomKills: 0 }]), 2, 'a stopped job that exits 0 is still not clean');
 });
 
 await check('a stop starts no more jobs and passes the signal to the running ones', async () => {
@@ -149,6 +160,7 @@ await check('a stop starts no more jobs and passes the signal to the running one
   const res = await q.done;
   assert.ok(Date.now() - t0 < 10_000, 'the running jobs ended');
   assert.deepEqual(res.map((r) => r.signal), ['SIGTERM', 'SIGTERM', null]);
+  assert.deepEqual(res.map((r) => r.stopped ?? false), [true, true, false]);
   assert.match(res[2].error, /not started/);
 });
 
@@ -186,6 +198,21 @@ await check('the out-of-memory watch runs in its own process group, out of reach
   w.stop();
 });
 
+await check('the out-of-memory watch ends when the fleet dies, even by SIGKILL', async () => {
+  const pidFile = path.join(tmp, 'events.pid');
+  const events = script(path.join(tmp, 'events3'), 'docker', `echo $$ > ${pidFile}; exec sleep 30`);
+  const lib = new URL('./sync-fleet.ts', import.meta.url).href;
+  const fleet = spawnSync('/bin/sh', ['-c', `"$0" -e 'import(process.argv[1]).then((m) => { m.watchOoms("r", process.argv[2]); setTimeout(() => {}, 60000); })' '${lib}' '${events}' >/dev/null 2>&1 & echo $!`, process.execPath], { encoding: 'utf8' });
+  const fleetPid = Number(fleet.stdout.trim());
+  for (let i = 0; i < 200 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 25));
+  const watcher = Number(fs.readFileSync(pidFile, 'utf8'));
+  process.kill(fleetPid, 'SIGKILL');
+  let gone = false;
+  for (let i = 0; i < 200 && !gone; i++) { try { process.kill(watcher, 0); await new Promise((r) => setTimeout(r, 25)); } catch { gone = true; } }
+  if (!gone) process.kill(watcher, 'SIGKILL');
+  assert.ok(gone, 'docker events outlived the fleet');
+});
+
 await check('containers this run left behind are removed, and no other run\'s', () => {
   const dir = path.join(tmp, 'leftovers'); const rmLog = path.join(dir, 'rm.txt');
   const docker = script(dir, 'docker', `case "$1" in
@@ -193,6 +220,11 @@ await check('containers this run left behind are removed, and no other run\'s', 
   rm) shift; echo "$@" > ${rmLog};;
 esac`);
   assert.deepEqual(removeLeftovers('run1', docker), { removed: 2 });
+  const pg = path.join(dir, 'pgid.txt');
+  const own = script(path.join(tmp, 'leftovers6'), 'docker', `ps -o pgid= -p $$ > ${pg}; case "$1" in ps) printf "c1 run1/x\\n";; esac`);
+  removeLeftovers('run1', own);
+  const ours = spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim();
+  assert.notEqual(fs.readFileSync(pg, 'utf8').trim(), ours, 'the removal runs out of reach of a second Ctrl-C');
   assert.equal(fs.readFileSync(rmLog, 'utf8').trim(), '-f -- c1 c3');
   const none = script(path.join(tmp, 'leftovers2'), 'docker', 'case "$1" in ps) printf "c2 other/x\\n";; rm) exit 7;; esac');
   assert.deepEqual(removeLeftovers('run1', none), { removed: 0 });
