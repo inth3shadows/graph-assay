@@ -187,9 +187,10 @@ resolve to it (an `--out` on a `noexec` mount, say). Each tool gets its own hist
 same `--out` again resumes each tool's log, and `--retry` also reruns the windows with a step not evaluated. The
 summary counts out-of-memory kills per tool. Any kill, or a count that could not be kept, makes the exit 2: raise
 `--mem` and rerun with the same `--out` and `--retry`. Ctrl-C, SIGTERM, a hangup or SIGQUIT stops the run: no
-new container starts after that, every process of every tool is signalled (SIGKILL after 30 seconds for one that
-does not stop), the run's containers are removed, and the run exits 2. If the fleet itself is killed outright, a
-small guardian process it leaves does the same. On Docker Desktop the plan uses this machine's total memory and
+new container starts after that, every process of every tool is signalled (SIGKILL after 30 seconds for one still
+running as the same process), the run's containers are removed once none has been created for 5 seconds, and the
+run exits 2. If the fleet itself is killed outright (SIGKILL), no tool can start another container, but nothing is
+cleaned up: a container already running finishes its step, still capped, and the tool then fails. On Docker Desktop the plan uses this machine's total memory and
 the Docker VM's, not free memory, which neither reports in a form the fleet can use.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take
