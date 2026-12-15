@@ -438,7 +438,8 @@ fs.writeFileSync(out, read());
           } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; }
           // #262: a TMPDIR outside /tmp is read-only in the sandbox, and codex's own shell sandbox cannot start there: the model
           // then answers without reading the code. The labeller gets the sandbox's own /tmp
-          const away = fs.mkdtempSync(path.join(path.dirname(repo), 'cgqa-l9-tmpdir-')); // beside the repository copy, outside /tmp process.env.TMPDIR = away;
+          const away = fs.mkdtempSync(path.join(path.dirname(repo), 'cgqa-l9-tmpdir-')); // beside the repository copy, outside /tmp
+          process.env.TMPDIR = away;
           fs.writeFileSync(path.join(cb, 'codex'), `#!/usr/bin/env node
 const fs = require('fs'), path = require('path'), a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], t = process.env.TMPDIR;
 let w = 'writable'; try { fs.writeFileSync(path.join(t, 'probe'), ''); } catch (e) { w = e.code; }
