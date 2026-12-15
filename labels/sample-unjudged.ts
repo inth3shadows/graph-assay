@@ -40,17 +40,20 @@ const constructs = (text: string, owner: string) => new RegExp(`(?<![\\w$])(?:ne
 
 /** The name the question uses. `name` is the oracle's name for the site (the member the edge refers to, or the
  * target's own where the subject records no reference), `target` the linked definition's, `owner` the class when that
- * is a constructor, `coined` whether the subject made the target's name up (it is nowhere in the definition). */
-export function shownName(text: string, name: string, target: string, { owner = null as string | null, coined = false } = {}): string {
-  // `Foo()` linked to `Foo.__init__`: the call names the class. The line may also call a constructor by its own name
-  // (`super().__init__(Foo())`); Foo's edge is still the call of Foo, as in oracle/forward.ts. A class the line only
-  // mentions (`x: Foo = make()`) is not what the line calls. Where the line does not name the constructor's class
-  // (`Derived()` linked to the `__init__` it inherits, `cls()`), the question is about the constructor, whatever name the
-  // subject recorded: the same edge gets the same question from every subject.
-  if (owner && CTOR.test(target)) return constructs(text, owner) || (name === owner && holds(text, name)) ? owner : target;
+ * is a constructor, `twins` whether another class has the owner's name, `coined` whether the subject made the target's name
+ * up (it is nowhere in the definition). */
+export function shownName(text: string, name: string, target: string, { owner = null as string | null, twins = false, coined = false } = {}): string {
+  // An edge to a constructor: the line and the class decide, not the name the subject recorded, so every subject's edge to it
+  // gets the same question. `Foo()` linked to `Foo.__init__` is the call of Foo, also in `super().__init__(Foo())`, as in
+  // oracle/forward.ts. Any other line is asked which constructor it runs: the class is not named (`cls()`, `Derived()` linked
+  // to the one it inherits), only mentioned (`x: Foo = make()`), or `Foo` can be another class of that name.
+  if (owner && CTOR.test(target)) return constructs(text, owner) && !twins ? owner : target;
   if (!CTOR.test(name) && holds(text, name)) return name;
   return coined && name === target ? UNNAMED : name;
 }
+/** Whether a line may make more than one call: `name(`, `name<T>(`, `)(`, `](`, and `new Foo` without parentheses. A keyword
+ * before a parenthesis is none. Counting one too many only leaves an edge unread. */
+export const severalCalls = (text: string) => (text.match(/(?<![\w$])(?!(?:if|elif|while|for|switch|catch|return|yield|await|in|is|not|and|or|raise|throw|assert|typeof|with|except)(?![\w$]))[\w$]+\s*(?:<[^()]*>\s*)?\(|[)\]]\s*\(|(?<![\w$])new\s+[\w$.]+(?!\s*[\w$.(<])/g) ?? []).length > 1;
 /** How that name shows at the site. A function of the question alone, so one question has one form. */
 export function formOf(text: string, shown: string): Form {
   if (shown === UNNAMED) return 'unnamed';
@@ -97,7 +100,7 @@ export function overloadEnd(lines: string[], start: number, name: string): numbe
 }
 
 /** Why an edge's answer cannot be read, known before any label (UNJUDGED.md §4). */
-type Unread = 'shared-line' | 'typescript';
+type Unread = 'shared-line' | 'several-calls' | 'typescript';
 interface Edge { reason: string; form: Form; target: string; unread: Unread | null; rank: string; question: string }
 const suffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);
 /** codegraph keeps no snapshot file in a run: read its database from a copy, since opening it in place writes beside it. */
@@ -178,6 +181,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
     }
     const ownerOf = (x: SnapshotNode) => (CTOR.test(x.name) ? (classes.get(x.file) ?? []).filter((c) => c.start <= x.start && x.start <= c.end)
       .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0] ?? null : null);
+    const isTwin = (name: string) => new Set((byName.get(name) ?? []).filter((c) => CLASS_KINDS.has(c.kind)).map(at)).size > 1;
     const textOf = (x: SnapshotNode) => linesOf(x.file).slice(x.start - 1, x.end).join('\n');
     /** The one definition SPEC §4 makes of it: a constructor's class, a Python overload set's implementation. */
     const canon = (x: SnapshotNode): SnapshotNode => {
@@ -206,13 +210,13 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
         const node = nodeAt.get(s.target);
         if (!node) throw new Error(`${repo}: the edge at ${s.site} links ${s.target}, which its subject's snapshot does not hold`);
         const [file, line] = splitAt(s.site); const text = linesOf(file)[line - 1] ?? '';
-        const name = shownName(text, s.name, node.name, { owner: ownerOf(node)?.name ?? null, coined: coined(node) });
+        const owner = ownerOf(node); const name = shownName(text, s.name, node.name, { owner: owner?.name ?? null, twins: !!owner && isTwin(owner.name), coined: coined(node) });
         const id = `u:${repo}:${s.site}:${name}`; const to = canon(node);
         if (!questions.has(id)) {
           questions.set(id, { repo, site: s.site, name, form: formOf(text, name), linked: new Map(), same: () => new Map((name === UNNAMED ? [] : byName.get(name) ?? []).map(canon).map((x) => [at(x), x])) });
         }
         const q = questions.get(id)!; if (!q.linked.has(at(to))) q.linked.set(at(to), to);
-        return { id, form: q.form, target: at(to), unread: unread(to, name) };
+        return { id, form: q.form, target: at(to), unread: unread(to, name) ?? (q.form === 'constructor' && severalCalls(text) ? 'several-calls' as const : null) };
       };
       for (const s of sites) claim(s); // judged edges too: what they link is a candidate
       const seen = new Map<string, number>();

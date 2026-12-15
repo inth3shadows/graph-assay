@@ -62,13 +62,13 @@ five places. An item without one is asked as before, word for word.
 | `form` | When | What the question says |
 |---|---|---|
 | `named` | the name is on the line | nothing more |
-| `constructor` | the edge links a constructor, and the line neither constructs its class by name nor writes the constructor's name (`x: Base = make()`) | not on the line; if the statement runs a constructor, that is by making an object |
+| `constructor` | the edge links a constructor whose name is not on the line, and the line does not construct its class by name (`x: Base = make()`), or another class has that name | not on the line; if the statement runs a constructor, that is by making an object of a class or by `super(...)` |
 | `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name; a candidate line is where one starts |
 | `implicit` | an operator method (`__getitem__`) whose name is not on the line | not on the line; if the statement calls it, that is through other syntax: an operator, an attribute, `with` or `for`, calling an object, or a built-in that stands for it (`len(x)` calls `__len__`) |
 | `off-line` | any other name that is not on the line | not on the line; if the statement calls it, that is on a later line or through another name for it |
 
-3. What counts as a call: one that the statement makes, on this line, on a later line of it, or in the body of a callback or a
-   lambda written inside it. A call made inside another function that the statement runs does not count (`x: Base = make()`
+3. What counts as a call: one that the statement makes, on this line, on a later line of it, or in the body of a callback
+   passed in it. The lines of a block under the statement (`with`, `if`, `def`) are not part of it. A call made inside another function that the statement runs does not count (`x: Base = make()`
    does not call `Base`), and passing a function along is no call. In Go a conversion (`T(x)`) or a composite literal (`T{}`)
    is no call (SPEC §1).
 4. What a class in the list stands for, outside Go: its constructor. Where the question's name is a class, the answer is that
@@ -77,11 +77,13 @@ five places. An item without one is asked as before, word for word.
 5. Y (a local binding) does not cover a local that can only be one listed definition. A parameter that callers give several
    functions is Y, also where one of them is listed, so an edge from such a call to one of them is wrong.
 
-An edge to a constructor whose class the line constructs by name is asked about by the class's name, and is `named`. That
-holds for `Helper` in `super().__init__(Helper())` too. An explicit `Base.__init__(self)` is asked about as `__init__`. So is an
-edge to a constructor whose class the line does not name: `Derived()` linked to the `Base.__init__` it inherits, or `cls()`.
-The name a subject recorded there does not matter, so the same edge gets the same question from every subject. For an edge to
-anything else, the question uses the name the subject read at the site (an alias), where it recorded one.
+An edge to a constructor is asked about by the line and the class alone, never by the name a subject recorded there, so the same
+edge gets the same question from every subject. Where the line constructs the class by name, the question uses the class's name
+and is `named`; that holds for `Helper` in `super().__init__(Helper())` too. Any other line is asked which constructor it runs: an
+explicit `Base.__init__(self)`, `cls()`, `Derived()` linked to the `Base.__init__` it inherits, or a `Client()` where two
+classes have that name. An edge to the class itself is another definition and may get another question: `Derived()` is right
+for `Derived`, and for the `Base.__init__` that it runs. For an edge to anything but a constructor, the question uses the name
+the subject read at the site (an alias), where it recorded one.
 
 - **Candidates:** every definition any subject links for that name at that site, and definitions with the same name, at most 21,
   shuffled and unattributed. The linked definitions of sampled
@@ -102,6 +104,8 @@ whatever the answer is, so they cannot move the rate either way:
 - `shared-line`: an answer is a line, and a subject starts several definitions on the linked one's
   (`a = bind(x), b = bind(y)`). The edge is still read when the question's name is the linked definition's and no other's
   there, or when both the question and only that definition there have no name.
+- `several-calls`: the question is which constructor the line runs (form `constructor`), and the line may make more than one call, so
+  more than one answer can be true (`a = B(C())`).
 - `typescript`: the linked definition is in a TypeScript file of a repository in another language, such as a declaration file
   beside the JavaScript that runs.
 
@@ -171,6 +175,8 @@ All of it is published whatever it shows, whether or not it is near the headline
   rather than wrong, and so this estimate says nothing about how exact a subject's lines are.
 - A listed variable that only binds an import (`var Router = require('router')`) can be answered as that line or as something
   outside the repository. The question has no rule for it yet; the qualification shows whether labellers split on it.
+- A question is about a line. `Derived(Base())` linked to `Base.__init__` is right for the `Base()` there, whichever of the two calls
+  the subject meant.
 - A line that calls the same name twice gets one question. An edge to the call the labellers did not pick reads as wrong.
 
 ## 8. Order of work

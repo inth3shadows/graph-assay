@@ -19,7 +19,7 @@ export const NO_CALL = 'no-call';
 const ABSENT = ' It is not written on this line.';
 const FORM_NOTES = new Map<string, string>([
   ['named', ''],
-  ['constructor', `${ABSENT} If the statement runs a constructor, that is by making an object of a class.`],
+  ['constructor', `${ABSENT} If the statement runs a constructor, that is by making an object of a class (calling it, \`new\`, raising it) or by \`super(...)\`.`],
   ['unnamed', ' The source gives it no name: a candidate line is where one starts.'],
   ['implicit', `${ABSENT} If the statement calls it, that is through other syntax: an operator, reading an attribute, a statement such as \`with\` or \`for\`, calling an object, or a built-in function that stands for it (\`len(x)\` calls \`__len__\`).`],
   ['off-line', `${ABSENT} If the statement calls it, that is on a later line or through another name for it.`],
@@ -28,7 +28,7 @@ const CONSTRUCTOR = /^(__init__|constructor|__new__)$/;
 /** What such a question counts as a call, and what a listed class stands for (SPEC §1, §4; Go has no constructors). */
 function rules(item): string {
   const { name } = item.site;
-  const counts = 'Count a call that the statement on this line makes: on this line, on a later line of the statement, or in the body of a function written inside it (a callback, a lambda). A call made inside another function that the statement runs does not count, and passing a function along without calling it is no call.';
+  const counts = 'Count a call that the statement on this line makes: on this line, on a later line of the statement, or in the body of a function passed as an argument in it (a callback). Where the statement has a block of its own (`if`, `for`, `with`, `def`, `class`), the lines of the block are not part of it. A call made inside another function that the statement runs does not count, and passing a function along without calling it is no call.';
   if (item.lang === 'go') return `${counts} In Go a conversion (\`T(x)\`) or a composite literal (\`T{}\`) is no call.`;
   const out = [counts];
   if (item.candidates.some((c) => c.kind === 'class')) out.push('A class in this list stands for its constructor.');
