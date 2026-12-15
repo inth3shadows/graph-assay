@@ -225,6 +225,12 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   bad.files['labels/data/v1/opus.jsonl'] = '0'.repeat(64);
   fs.writeFileSync(path.join(tmp, 'p.json'), JSON.stringify(bad));
   check('protocol: a file changed after pinning is a problem', loadProtocol(path.join(tmp, 'p.json')).problems.some((x) => x.includes('labels/data/v1/opus.jsonl')));
+  // #258: a pinned items file asking the unjudged-edge question is a problem, so --update cannot pin answers to it
+  const asked = path.join(tmp, 'items.jsonl'); fs.writeFileSync(asked, `${JSON.stringify({ id: 'u1', form: 'named', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] })}\n`);
+  const withAsked = JSON.parse(fs.readFileSync(path.join(here, 'protocol.json'), 'utf8'));
+  const rel = path.relative(path.join(here, '..'), asked); withAsked.files[rel] = createHash('sha256').update(fs.readFileSync(asked)).digest('hex');
+  fs.writeFileSync(path.join(tmp, 'asked.json'), JSON.stringify(withAsked));
+  check('protocol: a pinned items file asking the unjudged-edge question is a problem (#258)', loadProtocol(path.join(tmp, 'asked.json')).problems.some((x) => x.startsWith(`${rel} holds 1 item asking the unjudged-edge question`)));
   check('protocol: the prompt hash is the template, not the item', promptTemplateSha256() === good.protocol.prompt.templateSha256);
   const noise = (proto) => spawnSync(process.execPath, [path.join(here, 'noise.ts'), path.join(here, 'data/v1/items.jsonl'), path.join(here, 'data/v1'), '--protocol', proto, '--json', path.join(tmp, 'n.json')], { encoding: 'utf8' });
   const ok = noise(path.join(here, 'protocol.json'));
@@ -330,13 +336,13 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   check('sandbox: a path it may not bind ($HOME) fails the labeller instead of running without it', /not bound into the labeller sandbox/.test(threw));
   // the gate: forced isolation values, and no labelling on the host without the caller's word
   // #258: the unjudged-edge question is not pinned by labels/protocol.json yet, so its items are refused before any labeller
-  // starts, unless the run says it is a pilot whose answers count for nothing
+  // starts or any file is made. PATH holds no labeller CLI, so a regression cannot start a real one
   {
-    const formed = path.join(tmp, 'formed.jsonl'); fs.writeFileSync(formed, `${JSON.stringify({ id: 'u1', form: 'named', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] })}\n`);
-    const go = (...a: string[]) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), formed, path.join(tmp, 'formed-out'), ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_LABEL_SANDBOX: '1' } });
-    const no = go('--labellers', 'opus'); const pilot = go('--unpinned', '--labellers', 'nobody');
-    check('run: items with a form are refused while no protocol pins their question (#258)', no.status === 2 && /1 item asks? the unjudged-edge question.*--unpinned/.test(no.stderr) && !fs.existsSync(path.join(tmp, 'formed-out', 'probe-opus.json')));
-    check('run: --unpinned lets them through to the usual checks (#258)', pilot.status === 2 && /^usage: /m.test(pilot.stderr) && !/unjudged-edge/.test(pilot.stderr));
+    const plain = { id: 'p1', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] };
+    const formed = path.join(tmp, 'formed.jsonl'); fs.writeFileSync(formed, `${JSON.stringify(plain)}\n${JSON.stringify({ ...plain, id: 'u1', form: null })}\n`);
+    const out = path.join(tmp, 'formed-out');
+    const no = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), formed, out, '--labellers', 'opus', '--limit', '1'], { encoding: 'utf8', env: { ...process.env, PATH: '', GRAPH_ASSAY_LABEL_SANDBOX: '1' } });
+    check('run: items with a form are refused while no protocol pins their question, whatever --limit says (#258)', no.status === 2 && /1 item asks the unjudged-edge question/.test(no.stderr) && !fs.existsSync(out));
   }
   const run = (env) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'none.jsonl'), path.join(tmp, 'out')], { encoding: 'utf8', env: { ...process.env, ...env } });
   const h = run({ GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '' });
