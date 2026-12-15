@@ -8,7 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as sandbox from '../lib/sandbox.ts';
-import { cgroupHeadroom, fleetExit, findDocker, gib, LABEL, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, runQueue, shimScript, watchOoms, type Job } from './sync-fleet.ts';
+import { cgroupHeadroom, DISTURB_HELPERS, fleetExit, findDocker, gib, LABEL, makeJobs, memAvailable, memoryPlan, NODE_OVERHEAD, parseSize, PROBE, removeLeftovers, runQueue, shimScript, watchOoms, wrapperProblem, type Job } from './sync-fleet.ts';
 
 const FLEET = fileURLToPath(new URL('./sync-fleet.ts', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-fleet-test-'));
@@ -56,11 +56,14 @@ await check('cgroup headroom is the least any limited ancestor still allows', ()
 });
 
 await check('the memory plan fits jobs on both the Docker and the host side, or refuses', () => {
-  const base = { available: 22 * GIB, headroom: 9.5 * GIB, reserve: 4 * GIB, mem: 4 * GIB, heap: 1024 * MIB, containers: 1, want: 3 };
+  const base = { available: 22 * GIB, headroom: 9.5 * GIB, reserve: 4 * GIB, mem: 4 * GIB, heap: 1024 * MIB, containers: 1, helpers: 0, want: 3 };
   const per = 4 * GIB + 1024 * MIB + NODE_OVERHEAD;
   assert.equal(memoryPlan(base).jobs, Math.min(3, Math.floor(18 * GIB / per)));
   assert.equal(memoryPlan({ ...base, want: 10 }).jobs, Math.floor(18 * GIB / per), 'MemAvailable bounds it');
   assert.equal(memoryPlan({ ...base, containers: 2, want: 10 }).jobs, Math.floor(18 * GIB / (8 * GIB + 1024 * MIB + NODE_OVERHEAD)), 'concurrent updates count two containers');
+  const small = { ...base, mem: 512 * MIB, heap: 256 * MIB, headroom: null, want: 100 }; // 1 GiB a job before helpers
+  assert.equal(memoryPlan(small).jobs, 18);
+  assert.equal(memoryPlan({ ...small, helpers: DISTURB_HELPERS }).jobs, 12, 'a disturbance\'s driver and supervisor count');
   assert.equal(memoryPlan({ ...base, headroom: 2 * GIB, want: 10 }).jobs, Math.floor(2 * GIB / (1024 * MIB + NODE_OVERHEAD)), 'the cgroup bounds the host side');
   assert.equal(memoryPlan({ ...base, available: 5 * GIB }).jobs, 0, 'nothing fits: refused');
   assert.equal(memoryPlan({ ...base, available: 2 * GIB }).jobs, 0, 'less than the reserve is never negative');
@@ -75,6 +78,7 @@ await check('the wrapper caps `docker run` with no swap and its label, and passe
   assert.deepEqual(run('run', '--rm', 'img', 'a b', '$HOME'),
     ['run', '--memory', String(4 * GIB), '--memory-swap', String(4 * GIB), '--label', `${LABEL}=abc/codegraph`, '--rm', 'img', 'a b', '$HOME']);
   assert.deepEqual(run('ps', 'run'), ['ps', 'run'], 'only a leading run is changed');
+  assert.deepEqual(run(PROBE), ['abc/codegraph'], 'the probe is answered by the wrapper, never passed on');
   assert.deepEqual(run('rm', '-f', 'x'), ['rm', '-f', 'x']);
   assert.throws(() => shimScript('docker', GIB, 'a/b'), /not usable/);
   assert.throws(() => shimScript("/x/it's/docker", GIB, 'a/b'), /not usable/);
@@ -95,10 +99,11 @@ await check('the sandbox\'s docker client resolves the wrapper from PATH, so eve
   } finally { process.env.PATH = saved; }
 });
 
-await check('the real docker is found by its real path, never the wrapper', () => {
+await check('the real docker is found by the path it is called by, never the wrapper', () => {
   const shimDir = path.join(tmp, 'shim3'); script(shimDir, 'docker', 'exit 9');
   const linkDir = path.join(tmp, 'link'); fs.mkdirSync(linkDir); fs.symlinkSync(echoDocker, path.join(linkDir, 'docker'));
-  assert.equal(findDocker([shimDir, linkDir].join(path.delimiter), shimDir), fs.realpathSync(echoDocker));
+  // the link itself, not its target: a snap's docker link runs `snap`, which reads the name it was called by
+  assert.equal(findDocker([shimDir, linkDir].join(path.delimiter), shimDir), path.join(linkDir, 'docker'));
   assert.equal(findDocker([path.join(tmp, 'none'), shimDir].join(path.delimiter), shimDir), null);
 });
 
@@ -120,6 +125,21 @@ await check('the queue never runs more than its jobs at once, starts them in ord
   assert.throws(() => runQueue([], 0), /at least 1/);
 });
 
+await check('a stop reaches each job\'s whole process group, so the docker clients a job started end too', async () => {
+  const pidFile = path.join(tmp, 'grandchild.pid');
+  // the job starts a child of its own (as sync-history starts `docker run`) and ignores nothing
+  const job: Job = { subject: 'g', log: path.join(tmp, 'g.log'), env: process.env,
+    argv: ['/bin/sh', '-c', `sleep 30 & echo $! > ${pidFile}; wait`] };
+  const q = runQueue([job], 1);
+  for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 20));
+  const grandchild = Number(fs.readFileSync(pidFile, 'utf8'));
+  q.stop('SIGTERM');
+  await q.done;
+  let gone = false;
+  for (let i = 0; i < 100 && !gone; i++) { try { process.kill(grandchild, 0); await new Promise((r) => setTimeout(r, 20)); } catch { gone = true; } }
+  assert.ok(gone, `the job's own child ${grandchild} outlived the stop`);
+});
+
 await check('a stop starts no more jobs and passes the signal to the running ones', async () => {
   const long = (subject: string): Job => ({ subject, log: path.join(tmp, `${subject}.log`), env: process.env, argv: [process.execPath, '-e', 'setTimeout(() => {}, 30000)'] });
   const q = runQueue([long('s1'), long('s2'), long('s3')], 2);
@@ -132,12 +152,14 @@ await check('a stop starts no more jobs and passes the signal to the running one
   assert.match(res[2].error, /not started/);
 });
 
-await check('the run exit is the worst job\'s: 0, 1 for drift, else 2', () => {
-  const r = (status: number | null) => ({ subject: 's', status, signal: null, minutes: 0 });
+await check('the run exit is the worst job\'s: 0, 1 for drift, else 2; a cap kill or an unknown count is 2', () => {
+  const r = (status: number | null, oomKills: number | null = 0) => ({ subject: 's', status, signal: null, minutes: 0, oomKills });
   assert.equal(fleetExit([r(0), r(0)]), 0);
   assert.equal(fleetExit([r(0), r(1)]), 1);
   assert.equal(fleetExit([r(1), r(2)]), 2);
   assert.equal(fleetExit([r(0), r(null)]), 2, 'a job killed by a signal is not clean');
+  assert.equal(fleetExit([r(0), r(0, 1)]), 2, 'a tool that survived its child\'s kill still exited 0');
+  assert.equal(fleetExit([r(0, null), r(0, null)]), 2, 'an unknown count is not a clean run');
 });
 
 await check('out-of-memory events count for this run\'s subjects only, and a watch that stops reads unknown', async () => {
@@ -153,6 +175,64 @@ await check('out-of-memory events count for this run\'s subjects only, and a wat
   await new Promise((r) => q.child.once('exit', r));
   await new Promise((r) => setImmediate(r));
   assert.equal(q.alive, false); assert.match(q.why, /cannot connect/);
+});
+
+await check('the out-of-memory watch runs in its own process group, out of reach of a Ctrl-C meant for the jobs', async () => {
+  const events = script(path.join(tmp, 'events2'), 'docker', 'exec sleep 30');
+  const w = watchOoms('r', events);
+  await new Promise((r) => setTimeout(r, 100));
+  const pgid = spawnSync('ps', ['-o', 'pgid=', '-p', String(w.child.pid)], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(pgid, String(w.child.pid));
+  w.stop();
+});
+
+await check('containers this run left behind are removed, and no other run\'s', () => {
+  const dir = path.join(tmp, 'leftovers'); const rmLog = path.join(dir, 'rm.txt');
+  const docker = script(dir, 'docker', `case "$1" in
+  ps) printf "c1 run1/codegraph\\nc2 other/codegraph\\nc3 run1/code-graph-rag\\nc4\\n";;
+  rm) shift; echo "$@" > ${rmLog};;
+esac`);
+  assert.deepEqual(removeLeftovers('run1', docker), { removed: 2 });
+  assert.equal(fs.readFileSync(rmLog, 'utf8').trim(), '-f -- c1 c3');
+  const none = script(path.join(tmp, 'leftovers2'), 'docker', 'case "$1" in ps) printf "c2 other/x\\n";; rm) exit 7;; esac');
+  assert.deepEqual(removeLeftovers('run1', none), { removed: 0 });
+  const racing = script(path.join(tmp, 'leftovers4'), 'docker', `case "$1" in
+  ps) printf "c1 run1/codegraph\\nc3 run1/x\\n";;
+  rm) echo "Error response from daemon: removal of container c1 is already in progress" >&2; echo "Error response from daemon: No such container: c3" >&2; exit 1;;
+esac`);
+  assert.deepEqual(removeLeftovers('run1', racing), { removed: 2 }, 'a container its own --rm is already removing is not an error');
+  const rmFails = script(path.join(tmp, 'leftovers5'), 'docker', `case "$1" in ps) printf "c1 run1/codegraph\\n";; rm) echo "permission denied" >&2; exit 1;; esac`);
+  assert.match(removeLeftovers('run1', rmFails).error, /permission denied/);
+  const broken = script(path.join(tmp, 'leftovers3'), 'docker', 'echo "daemon down" >&2; exit 1');
+  assert.match(removeLeftovers('run1', broken).error, /daemon down/);
+});
+
+await check('each job gets its wrapper first on PATH, its own history cache, Docker isolation, and --resume (with --retry) only over a log', () => {
+  const out = path.join(tmp, 'jobs-out'); fs.mkdirSync(out);
+  fs.writeFileSync(path.join(out, 'codegraph.jsonl'), '');
+  const spec = { subjects: ['codegraph', 'code-graph-rag'], args: ['ky', '--steps', '1'], out, runId: 'r1', mem: GIB, heapMiB: 512, retry: true, realDocker: echoDocker, pathVar: '/usr/bin:/bin', cacheRoot: '/cache' };
+  const [cg, cgr] = makeJobs(spec);
+  assert.equal(cg.env.PATH, `${path.join(out, '.bin', 'r1', 'codegraph')}${path.delimiter}/usr/bin:/bin`);
+  assert.equal(cg.env.ORACLE_CACHE, path.join('/cache', 'fleet', 'codegraph'));
+  assert.equal(cgr.env.ORACLE_CACHE, path.join('/cache', 'fleet', 'code-graph-rag'));
+  assert.equal(cg.env.GRAPH_ASSAY_ISOLATION, 'docker');
+  assert.deepEqual(cg.argv.slice(1, 2), ['--max-old-space-size=512']);
+  assert.deepEqual(cg.argv.slice(3), ['--subject', 'codegraph', 'default', 'ky', '--steps', '1', '--json', path.join(out, 'codegraph.json'), '--log', path.join(out, 'codegraph.jsonl'), '--resume', '--retry']);
+  assert.ok(!cgr.argv.includes('--resume') && !cgr.argv.includes('--retry'), 'no log yet: sync-history refuses --retry without --resume');
+  const [plain] = makeJobs({ ...spec, subjects: ['codegraph'], retry: false, runId: 'r2' });
+  assert.deepEqual(plain.argv.slice(-1), ['--resume']);
+  assert.equal(wrapperProblem(cg), null, 'docker resolves to the wrapper');
+});
+
+await check('a wrapper that cannot run, or a PATH entry a delimiter split, is caught before any job starts', () => {
+  const out = path.join(tmp, 'noexec-out'); fs.mkdirSync(out);
+  const real = path.dirname(echoDocker);
+  const [job] = makeJobs({ subjects: ['codegraph'], args: ['ky'], out, runId: 'r3', mem: GIB, heapMiB: 512, retry: false, realDocker: echoDocker, pathVar: real, cacheRoot: '/cache' });
+  assert.equal(wrapperProblem(job), null);
+  fs.chmodSync(path.join(out, '.bin', 'r3', 'codegraph', 'docker'), 0o644); // as on a noexec mount: the lookup skips it
+  assert.match(wrapperProblem(job), /does not resolve to the fleet's wrapper/);
+  const split = { ...job, env: { ...job.env, PATH: `${path.join(tmp, 'a')}:b/.bin${path.delimiter}${real}` } };
+  assert.match(wrapperProblem(split), /does not resolve/);
 });
 
 await check('arguments the fleet owns, unknown subjects and a missing repository list are refused before anything runs', () => {
@@ -171,6 +251,23 @@ await check('arguments the fleet owns, unknown subjects and a missing repository
     assert.equal(r.status, 2, `${a.join(' ')}: ${r.stderr}`);
     assert.match(r.stderr, re);
   }
+});
+
+await check('setup refusals exit 2 and start nothing: a Docker that cannot cap, no job fitting, an --out with a delimiter or that cannot be made', () => {
+  const capable = path.join(tmp, 'docker-ok'); script(capable, 'docker', `case "$1" in info) echo "true true ${64 * GIB}";; *) exit 1;; esac`);
+  const unable = path.join(tmp, 'docker-no'); script(unable, 'docker', 'case "$1" in info) echo "false true 0";; *) exit 1;; esac');
+  const cli = (dir: string, ...a: string[]) => spawnSync(process.execPath, [FLEET, ...a], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}${path.delimiter}/usr/bin:/bin` } });
+  const fresh = path.join(tmp, 'never-made');
+  let r = cli(unable, '--out', fresh, 'ky');
+  assert.equal(r.status, 2); assert.match(r.stderr, /cannot cap memory/);
+  r = cli(capable, '--out', fresh, '--mem', '100000g', 'ky');
+  assert.equal(r.status, 2); assert.match(r.stderr, /no job fits/);
+  assert.ok(!fs.existsSync(fresh), 'nothing written before the plan fits');
+  r = cli(capable, '--out', path.join(tmp, 'a:b'), 'ky');
+  assert.equal(r.status, 2); assert.match(r.stderr, /may not contain ':'/);
+  const file = path.join(tmp, 'a-file'); fs.writeFileSync(file, '');
+  r = cli(capable, '--out', file, '--mem', '64m', 'ky');
+  assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /cannot set up/);
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });

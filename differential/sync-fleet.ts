@@ -7,18 +7,26 @@
 //
 // Before anything starts, the number of subjects that run at once is worked out from the memory there is:
 // each job may use `containers` x --mem inside Docker (2 containers under --disturb concurrent, else 1) and
-// a sync-history process of at most --heap MiB of old space, plus an estimated overhead, on the host. Jobs = the most that fit both in MemAvailable less --reserve and in what this process's cgroup
+// a sync-history process of at most --heap MiB of old space, plus an estimated overhead, on the host; under
+// --disturb, two more node processes (the driver and the supervisor) at the overhead estimate, uncapped: their
+// heap cannot be capped through NODE_OPTIONS, which codegraph's adapter passes into its container. Jobs = the most that fit both in MemAvailable less --reserve and in what this process's cgroup
 // still allows; none fitting is a refusal (exit 2) that prints the numbers.
 //
 // Every container a job starts gets --memory and --memory-swap at --mem, from a `docker` wrapper first on
-// that job's PATH (dockerEnv() takes the client's PATH from the process). lib/sandbox.ts is left alone: it is
+// that job's PATH (dockerEnv() takes the client's PATH from the process), and no job starts unless `docker`
+// resolves to its wrapper in that job's environment. lib/sandbox.ts is left alone: it is
 // part of every adapter's hash (lib/provenance.ts ADAPTER_SHARED), frozen until #109 publishes. Each subject
 // gets its own ORACLE_CACHE (<oracle cache>/fleet/<subject>), so no two jobs fetch into one bare repository.
 // Docker's out-of-memory events are counted per subject, because a step the cap killed reads FAILED, never
 // DRIFT, and a run whose steps the cap killed is under-provisioned, not clean.
 //
-// <out>/<subject>.json, .jsonl (sync-history's --log; the same --out again resumes it) and .log for each
-// subject; <out>/fleet.json for the run. Exit 0 when every job exited 0, 1 when the worst was 1, else 2.
+// Each job runs in its own process group. SIGINT or SIGTERM to the fleet reaches every job's group, and when the
+// jobs have ended, any container still labelled with this run is removed.
+//
+// <out>/<subject>.json, .jsonl (sync-history's --log; the same --out again resumes it, and with --retry also
+// reruns the windows with a step not evaluated) and .log for each subject; <out>/fleet.json for the run.
+// Exit 0 when every job exited 0, 1 when the worst was 1, else 2; 2 also when a container hit the cap or the
+// out-of-memory count is unknown, since a tool can survive a killed child and still exit 0.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -38,6 +46,10 @@ export const NODE_OVERHEAD = 256 * MIB;
 export const LABEL = 'graph-assay.fleet';
 /** sync-history options the fleet sets for each job, which the caller may not pass. */
 const OWNED = ['--subject', '--json', '--log', '--resume'];
+/** The argument the wrapper answers with its label, so the fleet can see that `docker` resolves to it. */
+export const PROBE = '--graph-assay-fleet-probe';
+/** Under --disturb, the node processes each update adds besides sync-history: the driver and the supervisor. */
+export const DISTURB_HELPERS = 2;
 
 /** `4g`, `512m`, `1.5g` or plain bytes, in bytes; NaN when it is not a size. */
 export function parseSize(s: string): number {
@@ -77,19 +89,19 @@ export function cgroupHeadroom(procCgroup: string, root = '/sys/fs/cgroup'): num
   return least;
 }
 
-export type Budget = { available: number; headroom: number | null; reserve: number; mem: number; heap: number; containers: number; want: number };
+export type Budget = { available: number; headroom: number | null; reserve: number; mem: number; heap: number; containers: number; helpers: number; want: number };
 export type Plan = { jobs: number; perJobDocker: number; perJobHost: number; why: string };
 
-/** How many jobs fit. Every job's Docker side (containers × mem) and host side (heap + overhead)
+/** How many jobs fit. Every job's Docker side (containers × mem) and host side (heap + overhead, plus overhead per helper)
  * must fit in MemAvailable less the reserve, and the host sides also in the cgroup's headroom. */
 export function memoryPlan(b: Budget): Plan {
   const perJobDocker = b.containers * b.mem;
-  const perJobHost = b.heap + NODE_OVERHEAD;
+  const perJobHost = b.heap + NODE_OVERHEAD + b.helpers * NODE_OVERHEAD;
   const byHost = Math.floor((b.available - b.reserve) / (perJobDocker + perJobHost));
   const byCgroup = b.headroom == null ? Infinity : Math.floor(b.headroom / perJobHost);
   const jobs = Math.max(0, Math.min(b.want, byHost, byCgroup));
   const why = `MemAvailable ${gib(b.available)} − reserve ${gib(b.reserve)} fits ${Math.max(0, byHost)} job(s) of ${gib(perJobDocker)} in Docker`
-    + ` (${b.containers} × ${gib(b.mem)}) + ${gib(perJobHost)} on the host (${b.heap / MIB} MiB heap + ${NODE_OVERHEAD / MIB} MiB)`
+    + ` (${b.containers} × ${gib(b.mem)}) + ${gib(perJobHost)} on the host (${b.heap / MIB} MiB heap + ${NODE_OVERHEAD / MIB} MiB${b.helpers ? ` + ${b.helpers} helper(s) × ${NODE_OVERHEAD / MIB} MiB` : ''})`
     + (b.headroom == null ? '; no cgroup limit' : `; cgroup headroom ${gib(b.headroom)} fits ${Math.max(0, byCgroup)}`)
     + `; ${b.want} wanted`;
   return { jobs, perJobDocker, perJobHost, why };
@@ -105,20 +117,59 @@ export function shimScript(realDocker: string, memBytes: number, label: string):
   return [
     '#!/bin/sh',
     `# graph-assay sync-fleet (#289): caps every container this job starts at ${memBytes} bytes, swap off`,
+    `if [ "$1" = ${PROBE} ]; then echo '${label}'; exit 0; fi`,
     `if [ "$1" = run ]; then shift; exec '${realDocker}' run --memory ${memBytes} --memory-swap ${memBytes} --label '${LABEL}=${label}' "$@"; fi`,
     `exec '${realDocker}' "$@"`,
     '',
   ].join('\n');
 }
 
-/** The first executable `docker` on `pathVar`, by its real path, skipping `skip`. */
+/** The first executable `docker` on `pathVar`, as an absolute path (not resolved: a snap's `docker` link runs
+ * `snap`, which picks the program by the name it was called by), skipping the directory `skip`. */
 export function findDocker(pathVar: string, skip?: string): string | null {
+  const real = (d: string) => { try { return fs.realpathSync(d); } catch { return path.resolve(d); } };
   for (const d of pathVar.split(path.delimiter).filter(Boolean)) {
-    if (skip && path.resolve(d) === path.resolve(skip)) continue;
-    const f = path.join(d, 'docker');
-    try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return fs.realpathSync(f); } catch { /* next */ }
+    if (skip && real(d) === real(skip)) continue;
+    const f = path.resolve(d, 'docker');
+    try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return f; } catch { /* next */ }
   }
   return null;
+}
+
+export type JobSpec = { subjects: string[]; args: string[]; out: string; runId: string; mem: number; heapMiB: number; retry: boolean; realDocker: string; pathVar: string; cacheRoot: string };
+
+/** One job per subject: its wrapper written under <out>/.bin/<run id>/<subject>, its sync-history command and
+ * its environment. The wrappers stay after the run: deleting one while its job runs would put the real docker
+ * first on that job's PATH, and every container after that would run uncapped. */
+export function makeJobs(o: JobSpec): Job[] {
+  return o.subjects.map((subject) => {
+    const bin = path.join(o.out, '.bin', o.runId, subject);
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'docker'), shimScript(o.realDocker, o.mem, `${o.runId}/${subject}`), { mode: 0o755 });
+    const log = path.join(o.out, `${subject}.jsonl`);
+    // --retry needs --resume, and --resume needs a log: a subject with no log yet starts fresh
+    const again = fs.existsSync(log) ? ['--resume', ...(o.retry ? ['--retry'] : [])] : [];
+    return {
+      subject, log: path.join(o.out, `${subject}.log`),
+      argv: [process.execPath, `--max-old-space-size=${o.heapMiB}`, HISTORY, '--subject', subject, 'default', ...o.args,
+        '--json', path.join(o.out, `${subject}.json`), '--log', log, ...again],
+      env: {
+        ...process.env, PATH: `${bin}${path.delimiter}${o.pathVar}`, GRAPH_ASSAY_ISOLATION: 'docker',
+        ORACLE_CACHE: path.join(o.cacheRoot, 'fleet', subject),
+      },
+    };
+  });
+}
+
+/** Why `docker`, looked up as lib/sandbox.ts looks it up (by name, with the job's PATH), is not the job's
+ * wrapper; null when it is. A wrapper that cannot run (an --out on a noexec mount) or a PATH entry split by a
+ * delimiter in --out would otherwise let every container start uncapped, silently. */
+export function wrapperProblem(job: Job): string | null {
+  const label = new RegExp(`/${job.subject}$`);
+  const r = spawnSync('docker', [PROBE], { env: { PATH: job.env.PATH }, encoding: 'utf8', timeout: 10_000 });
+  const said = (r.stdout ?? '').trim();
+  if (r.status === 0 && label.test(said)) return null;
+  return `${job.subject}: \`docker\` does not resolve to the fleet's wrapper (${r.error?.message ?? (said || (r.stderr ?? '').trim().split('\n')[0] || `exit ${r.status}`)}); is --out on a noexec mount?`;
 }
 
 export type Job = { subject: string; argv: string[]; env: NodeJS.ProcessEnv; log: string };
@@ -155,7 +206,8 @@ export function runQueue(list: Job[], jobs: number, onStart?: (running: number) 
           running--; launch();
         };
         try {
-          const child = spawn(j.argv[0], j.argv.slice(1), { env: j.env, stdio: ['ignore', fd, fd] });
+          // its own process group: a stop reaches sync-history and the docker clients it started
+          const child = spawn(j.argv[0], j.argv.slice(1), { env: j.env, stdio: ['ignore', fd, fd], detached: true });
           live.add(child);
           child.on('error', (e) => { live.delete(child); done(null, null, e.message); });
           child.on('exit', (status, signal) => { live.delete(child); done(status, signal); });
@@ -165,7 +217,10 @@ export function runQueue(list: Job[], jobs: number, onStart?: (running: number) 
     };
     launch();
   });
-  return { done, stop: (signal) => { stopped = true; for (const c of live) c.kill(signal); launch(); } };
+  const signalGroup = (c: ReturnType<typeof spawn>, signal: NodeJS.Signals) => {
+    try { process.kill(-c.pid, signal); } catch { c.kill(signal); }
+  };
+  return { done, stop: (signal) => { stopped = true; for (const c of live) signalGroup(c, signal); launch(); } };
 }
 
 /** Docker out-of-memory events for one run, counted per subject. `alive` is false once the watch has stopped
@@ -174,7 +229,8 @@ export function watchOoms(runId: string, docker = 'docker') {
   const counts = new Map<string, number>();
   let alive = true; let why = '';
   const child = spawn(docker, ['events', '--filter', 'event=oom', '--filter', `label=${LABEL}`, '--format', `{{index .Actor.Attributes "${LABEL}"}}`],
-    { stdio: ['ignore', 'pipe', 'pipe'] });
+    // its own process group, so a Ctrl-C meant for the jobs does not end the count
+    { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let buf = '';
   child.stdout.on('data', (d) => {
     buf += d; const lines = buf.split('\n'); buf = lines.pop();
@@ -194,9 +250,26 @@ export function watchOoms(runId: string, docker = 'docker') {
   };
 }
 
-/** Exit code for the run: 0 when every job exited 0, 1 when the worst was 1, else 2. */
-export const fleetExit = (results: JobResult[]) =>
-  results.every((r) => r.status === 0) ? 0 : results.every((r) => r.status === 0 || r.status === 1) ? 1 : 2;
+/** Remove every container still labelled with this run (one a stopped job left behind); how many, or why not. */
+export function removeLeftovers(runId: string, docker = 'docker'): { removed: number; error?: string } {
+  const ls = spawnSync(docker, ['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.ID}} {{.Label "${LABEL}"}}`], { encoding: 'utf8', timeout: 30_000 });
+  if (ls.status !== 0) return { removed: 0, error: `docker ps: ${(ls.stderr || ls.error?.message || '').trim()}` };
+  const ids = ls.stdout.split('\n').map((l) => l.trim().split(' ')).filter(([id, label]) => id && label?.startsWith(`${runId}/`)).map(([id]) => id);
+  if (!ids.length) return { removed: 0 };
+  const rm = spawnSync(docker, ['rm', '-f', '--', ...ids], { encoding: 'utf8', timeout: 60_000 });
+  if (rm.status === 0) return { removed: ids.length };
+  // a stopped job's own `docker run --rm` may already be removing it, or have removed it: either way it is going
+  const errors = (rm.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const going = /removal of container \S+ is already in progress|No such container/;
+  if (!rm.error && errors.length && errors.every((l) => going.test(l))) return { removed: ids.length };
+  return { removed: 0, error: `docker rm: ${(rm.stderr || rm.error?.message || '').trim()}` };
+}
+
+/** Exit code for the run: 0 when every job exited 0, 1 when the worst was 1, else 2. A container that hit the
+ * cap, or a count that is unknown (null), makes it 2: a tool that survives a killed child can still exit 0. */
+export const fleetExit = (rows: (JobResult & { oomKills: number | null })[]) =>
+  rows.some((r) => r.oomKills !== 0) ? 2
+    : rows.every((r) => r.status === 0) ? 0 : rows.every((r) => r.status === 0 || r.status === 1) ? 1 : 2;
 
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
@@ -205,6 +278,7 @@ if (isMain(import.meta.url)) {
     if (v == null || v.startsWith('--')) { console.error(`${k} needs a value`); process.exit(2); }
     args.splice(i, 2); return v;
   };
+  const flag = (k: string) => { const i = args.indexOf(k); if (i < 0) return false; args.splice(i, 1); return true; };
   const known = Object.keys(SYNC_SUBJECTS).sort();
   const subjects = (opt('--subjects') ?? known.join(',')).split(',');
   const jobsArg = opt('--jobs');
@@ -212,7 +286,8 @@ if (isMain(import.meta.url)) {
   const heapMiB = Number(opt('--heap') ?? 1024);
   const reserve = parseSize(opt('--reserve') ?? '4g');
   const out = path.resolve(opt('--out') ?? path.join(config.oracleCache, 'fleet', 'runs', new Date().toISOString().replace(/[:.]/g, '-')));
-  const usage = `usage: node differential/sync-fleet.ts [--subjects ${known.join(',')}] [--jobs N] [--mem 4g] [--heap MiB] [--reserve 4g] [--out dir] <sync-history args: repo ... | dev, --steps N, --lanes ..., --budget MIN, ...>`;
+  const retry = flag('--retry');
+  const usage = `usage: node differential/sync-fleet.ts [--subjects ${known.join(',')}] [--jobs N] [--mem 4g] [--heap MiB] [--reserve 4g] [--out dir [--retry]] <sync-history args: repo ... | dev, --steps N, --lanes ..., --budget MIN, ...>`;
   const bad = (m: string) => { console.error(m); console.error(usage); process.exit(2); };
   if (!args.length) bad('no sync-history arguments (repositories, or dev)');
   const owned = args.filter((a) => OWNED.includes(a));
@@ -224,64 +299,63 @@ if (isMain(import.meta.url)) {
   if (!(mem >= 6 * MIB)) bad('--mem must be a size of at least 6m, e.g. 4g');
   if (!Number.isInteger(heapMiB) || heapMiB < 64) bad('--heap must be a whole number of MiB, at least 64');
   if (!(reserve >= 0)) bad('--reserve must be a size, e.g. 4g');
+  if (out.includes(path.delimiter)) bad(`--out may not contain '${path.delimiter}': the wrapper directory under it goes on PATH`);
   const di = args.indexOf('--disturb');
   const disturb = di >= 0 ? args[di + 1] : null;
 
-  const info = spawnSync('docker', ['info', '--format', '{{.MemoryLimit}} {{.SwapLimit}}'], { encoding: 'utf8', timeout: 30_000 });
+  const info = spawnSync('docker', ['info', '--format', '{{.MemoryLimit}} {{.SwapLimit}} {{.MemTotal}}'], { encoding: 'utf8', timeout: 30_000 });
   if (info.status !== 0) { console.error(`docker info failed: ${(info.stderr || info.error?.message || '').trim()}`); process.exit(2); }
-  if (info.stdout.trim() !== 'true true') { console.error(`this Docker cannot cap memory and swap (MemoryLimit SwapLimit = ${info.stdout.trim()}): refusing, a cap is the point`); process.exit(2); }
+  const [memLimit, swapLimit, daemonTotal] = info.stdout.trim().split(/\s+/);
+  if (memLimit !== 'true' || swapLimit !== 'true') { console.error(`this Docker cannot cap memory and swap (MemoryLimit ${memLimit}, SwapLimit ${swapLimit}): refusing, a cap is the point`); process.exit(2); }
 
   let meminfo = '';
   try { meminfo = fs.readFileSync('/proc/meminfo', 'utf8'); } catch { /* not Linux */ }
   let procCgroup = '';
   try { procCgroup = fs.readFileSync('/proc/self/cgroup', 'utf8'); } catch { /* not Linux */ }
+  // The containers run where the daemon runs: in a VM (Docker Desktop) that is the VM's memory, never this
+  // host's free memory. Where both are known, the smaller.
+  const sizes = [memAvailable(meminfo), Number(daemonTotal) > 0 ? Number(daemonTotal) : null].filter((n): n is number => n != null);
   const plan = memoryPlan({
-    available: memAvailable(meminfo) ?? os.freemem(), headroom: cgroupHeadroom(procCgroup), reserve, mem, heap: heapMiB * MIB,
-    containers: disturb === 'concurrent' ? 2 : 1, want: Math.min(jobsWanted, subjects.length),
+    available: sizes.length ? Math.min(...sizes) : 0, headroom: cgroupHeadroom(procCgroup), reserve, mem, heap: heapMiB * MIB,
+    containers: disturb === 'concurrent' ? 2 : 1, helpers: disturb ? DISTURB_HELPERS : 0, want: Math.min(jobsWanted, subjects.length),
   });
   console.error(`sync-fleet: ${plan.why} → ${plan.jobs} at once`);
   if (plan.jobs < 1) { console.error('sync-fleet: no job fits: lower --mem or --heap, or free memory'); process.exit(2); }
 
-  fs.mkdirSync(out, { recursive: true });
   const runId = randomBytes(6).toString('hex');
-  // The wrappers stay in the output dir after the run. Deleting them while a job still runs would put the real
-  // docker first on its PATH, and every container after that would run uncapped.
-  const shims = path.join(out, '.bin', runId);
   const realDocker = findDocker(process.env.PATH ?? '');
   if (!realDocker) { console.error('no docker on PATH'); process.exit(2); }
-  const list: Job[] = subjects.map((subject) => {
-    const bin = path.join(shims, subject);
-    fs.mkdirSync(bin, { recursive: true });
-    fs.writeFileSync(path.join(bin, 'docker'), shimScript(realDocker, mem, `${runId}/${subject}`), { mode: 0o755 });
-    const log = path.join(out, `${subject}.jsonl`);
-    return {
-      subject, log: path.join(out, `${subject}.log`),
-      argv: [process.execPath, `--max-old-space-size=${heapMiB}`, HISTORY, '--subject', subject, 'default', ...args,
-        '--json', path.join(out, `${subject}.json`), '--log', log, ...(fs.existsSync(log) ? ['--resume'] : [])],
-      env: {
-        ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`, GRAPH_ASSAY_ISOLATION: 'docker',
-        ORACLE_CACHE: path.join(config.oracleCache, 'fleet', subject),
-      },
-    };
-  });
+  let list: Job[];
+  try {
+    fs.mkdirSync(out, { recursive: true });
+    list = makeJobs({ subjects, args, out, runId, mem, heapMiB, retry, realDocker, pathVar: process.env.PATH ?? '', cacheRoot: config.oracleCache });
+  } catch (e) { console.error(`sync-fleet: cannot set up ${out}: ${e.message}`); process.exit(2); }
+  const problems = list.map(wrapperProblem).filter(Boolean);
+  if (problems.length) { for (const m of problems) console.error(`sync-fleet: ${m}`); console.error('sync-fleet: refusing: containers would start uncapped'); process.exit(2); }
+
   const ooms = watchOoms(runId, realDocker);
   process.once('exit', () => ooms.stop());
   for (const j of list) console.error(`sync-fleet: ${j.subject} → ${j.log}`);
   const queue = runQueue(list, plan.jobs);
-  // A stop reaches the jobs (each ends its own containers, as sync-history does alone), then the summary is written.
   for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => { console.error(`sync-fleet: ${s}, stopping the jobs`); queue.stop(s); });
   const results = await queue.done;
+  // a job stopped by a signal can leave its container running: remove what this run left
+  const left = removeLeftovers(runId, realDocker);
   ooms.stop();
   const watched = ooms.alive;
   const rows = results.map((r) => ({ ...r, oomKills: watched ? (ooms.counts.get(r.subject) ?? 0) : null }));
-  const code = fleetExit(results);
-  fs.writeFileSync(path.join(out, 'fleet.json'), `${JSON.stringify({ runId, args, subjects, mem, heapMiB, reserve, plan, jobs: rows, exit: code }, null, 1)}\n`);
+  const code = fleetExit(rows);
+  try {
+    fs.writeFileSync(path.join(out, 'fleet.json'), `${JSON.stringify({ runId, args, subjects, retry, mem, heapMiB, reserve, plan, jobs: rows, leftovers: left, exit: code }, null, 1)}\n`);
+  } catch (e) { console.error(`sync-fleet: fleet.json not written: ${e.message}`); process.exitCode = 2; }
   console.log(`sync-fleet ${runId}: ${plan.jobs} at once, containers capped at ${gib(mem)}`);
   for (const r of rows) {
     console.log(`  ${r.subject.padEnd(18)} exit ${r.status ?? r.signal ?? 'none'}  ${r.minutes.toFixed(1)} min  OOM kills ${r.oomKills ?? 'unknown'}${r.error ? `  (${r.error})` : ''}`);
   }
+  if (left.removed) console.log(`  removed ${left.removed} container(s) a stopped job left running`);
+  if (left.error) console.log(`  could not check for containers left running: ${left.error}`);
   if (!watched) console.log(`  OOM kills unknown: the docker events watch stopped (${ooms.why || 'no reason given'})`);
-  if (rows.some((r) => r.oomKills)) console.log('  a container hit the cap: its steps read FAILED, not clean; raise --mem and rerun with the same --out to resume');
+  if (rows.some((r) => r.oomKills)) console.log('  a container hit the cap, so the run is not clean: raise --mem and rerun with the same --out and --retry');
   console.log(`  ${out}`);
-  process.exit(code);
+  process.exit(Math.max(code, Number(process.exitCode ?? 0)));
 }

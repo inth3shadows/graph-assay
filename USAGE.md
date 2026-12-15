@@ -178,13 +178,16 @@ history command at a time to avoid git locks in the shared cache, or use `sync-f
 **Several tools at once.** `graph-assay sync-fleet [--subjects codegraph,code-review-graph,code-graph-rag] <repo ... | dev> [sync-history options]`
 runs `sync-history` for each tool side by side (#289). Before it starts, it works out how many fit in memory: each
 needs `--mem` (default 4g) per container, twice that under `--disturb concurrent`, plus `--heap` MiB (default 1024)
-for its own process, all within the memory available less `--reserve` (default 4g) and within the limit of the
+for its own process and an estimate for the two helper processes `--disturb` adds, all within the memory available less `--reserve` (default 4g) and within the limit of the
 cgroup it runs in. If none fits it refuses and prints the numbers; `--jobs N` lowers the count. Every container is
-capped at `--mem` with no swap, so a tool that needs more is killed inside its container, not the machine. Each
-tool gets its own history cache. Output goes to `--out` (default under the oracle cache): `<tool>.json`,
-`<tool>.jsonl` and `<tool>.log` per tool, and `fleet.json`. The same `--out` again resumes each tool's log. The
-summary counts out-of-memory kills per tool: a step a kill stopped reads FAILED, so any kill means raise `--mem`,
-not that the run was clean.
+capped at `--mem` with no swap, so a tool that needs more is killed inside its container, not the machine. The
+cap comes from a `docker` wrapper put first on each tool's PATH, and the fleet refuses to start if `docker` does not
+resolve to it (an `--out` on a `noexec` mount, say). Each tool gets its own history cache. Output goes to `--out`
+(default under the oracle cache): `<tool>.json`, `<tool>.jsonl` and `<tool>.log` per tool, and `fleet.json`. The
+same `--out` again resumes each tool's log, and `--retry` also reruns the windows with a step not evaluated. The
+summary counts out-of-memory kills per tool. Any kill, or a count that could not be kept, makes the exit 2: raise
+`--mem` and rerun with the same `--out` and `--retry`. Ctrl-C or SIGTERM stops every tool, and any container the
+run left behind is removed.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take
 `--disturb crash` or `--disturb concurrent`. Crash mode starts an update, waits a seeded fraction of the previous
