@@ -270,18 +270,15 @@ class Scan(ast.NodeVisitor):
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_comprehension_node
 
     def visit_target(self, t):
-        """A comprehension target: its names are the frame's; an attribute or subscript binds no name,
-        but what it is taken from is read."""
+        """A comprehension target: its names are the frame's; an attribute or subscript binds no name in
+        the comprehension, but stays a store that outlives it, visited as one outside a comprehension."""
         if isinstance(t, (ast.Tuple, ast.List)):
             for e in t.elts:
                 self.visit_target(e)
         elif isinstance(t, ast.Starred):
             self.visit_target(t.value)
-        elif isinstance(t, ast.Attribute):
-            self.visit(t.value)
-        elif isinstance(t, ast.Subscript):
-            self.visit(t.value)
-            self.visit(t.slice)
+        elif isinstance(t, (ast.Attribute, ast.Subscript)):
+            self.visit(t)
 
     def visit_Attribute(self, n):
         if isinstance(n.ctx, ast.Store):

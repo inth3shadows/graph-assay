@@ -573,6 +573,15 @@ try {
     { name: 'py-comprehension-own-iterable', files: { 'a.py': 'a = [1]\nr = [x for x in x]\n' }, base: { 'a.py': 'a = [1]\nx = a\nr = [x for x in x]\n' }, code: 1, detail: /'x' is still read but a binding of it in the module was deleted/ },
     { name: 'py-lambda-default-walrus', files: { 'a.py': 'def f():\n    return y\n' }, base: { 'a.py': 'def f():\n    g = lambda v=(y := 1): v\n    return y\n' }, code: 1, detail: /'y' is still read but a binding of it in f was deleted/ },
     { name: 'py-lambda-body-walrus', files: { 'a.py': 'g = lambda: (y := 1) + y\n' }, base: { 'a.py': 'y = 0\ng = lambda: (y := 1) + y\n' }, code: 0 },
+    // An attribute or subscript target binds no name in the comprehension but is still a store that outlives it.
+    { name: 'py-attr-target', files: { 'a.py': 'class O:\n    pass\no = O()\nr = [0 for o.v in range(2)]\nprint(o.v)\n' }, base: { 'a.py': 'class O:\n    pass\no = O()\no.v = 1\nr = [0 for o.v in range(2)]\nprint(o.v)\n' }, code: 0 },
+    { name: 'py-starred-attr-target-deleted', files: { 'a.py': 'class O:\n    pass\no = O()\nprint(o.v)\n' }, base: { 'a.py': 'class O:\n    pass\no = O()\nr = [0 for *o.v, in [(1, 2)]]\nprint(o.v)\n' }, code: 1, detail: /'v' is still referenced as an attribute or string/ },
+    ...Object.entries({ starred: 'a, *b', tuple: '(a, b)', list: '[a, b]' }).map(([shape, target]) => ({ name: `py-${shape}-target-binds-in-comprehension`,
+      files: { 'a.py': `pairs = [(1, 2)]\nr = [b for ${target} in pairs]\n` }, base: { 'a.py': `pairs = [(1, 2)]\nb = 0\nr = [b for ${target} in pairs]\n` }, code: 0 })),
+    { name: 'py-lambda-default-reads-comprehension', files: { 'a.py': 'a = [1]\nfs = [lambda v=x: v for x in a]\n' }, base: { 'a.py': 'a = [1]\nx = 0\nfs = [lambda v=x: v for x in a]\n' }, code: 0 },
+    { name: 'py-lambda-default-reads-module', files: { 'a.py': 'f = lambda x=x: x\n' }, base: { 'a.py': 'x = 1\nf = lambda x=x: x\n' }, code: 1, detail: /'x' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-comprehension-lambda-comprehension', files: { 'a.py': 'a = [1]\nfs = [lambda: [x + y for y in a] for x in a]\n' }, base: { 'a.py': 'a = [1]\nx = 0\ny = 0\nfs = [lambda: [x + y for y in a] for x in a]\n' }, code: 0 },
+    { name: 'py-class-comprehension-iterable', files: { 'a.py': 'class C:\n    ys = [i for i in range(n)]\n' }, base: { 'a.py': 'class C:\n    n = 2\n    ys = [i for i in range(n)]\n' }, code: 1, detail: /'n' is still read but a binding of it in C was deleted/ },
     { name: 'py-target-shapes', files: { 'a.py': 'class O:\n    v = 0\no = O()\nd = {}\npairs = [(1, 2)]\nt = [a for (a, b) in pairs]\nl = [a for [a, b] in pairs]\ns = [b for a, *b in pairs]\nat = [o.v for o.v in range(2)]\nsu = [d[0] for d[0] in range(2)]\nlam = lambda p, /, q, *r, s=1, **t: (p, q, r, s, t)\n' }, base: 'self', code: 0 },
   ];
   const write = (dir: string, files: Record<string, string>) => { for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); } return dir; };
