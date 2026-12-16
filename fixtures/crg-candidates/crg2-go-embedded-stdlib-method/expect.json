@@ -1,0 +1,12 @@
+{
+ "issue": 1292,
+ "note": "Pins tirth8205/code-review-graph#1292: s.Lock() on a Store that embeds sync.Mutex calls (*sync.Mutex).Lock, outside the repo, not the repo's Locker.Lock in package lock, which store.go imports.",
+ "wrong": [
+  {
+   "from": "Save",
+   "kind": "calls",
+   "to": "lock/lock.go:Locker::Lock"
+  }
+ ],
+ "right": []
+}

@@ -324,7 +324,7 @@ try {
     assert.match(fs.readFileSync(path.join(out, 'App.vue'), 'utf8'), new RegExp(`</script>\\n\\n<!-- ${c.marker} -->\\n$`));
   });
   check('every committed fixture has a source the canary can annotate (the reproduction replays them all)', () => {
-    const sets = ['oracle-candidates', 'cgr-candidates', 'cbm-candidates'];
+    const sets = ['oracle-candidates', 'cgr-candidates', 'cbm-candidates', 'crg-candidates'];
     const bad = [];
     for (const set of sets) for (const name of fs.readdirSync(path.join(qa, 'fixtures', set))) {
       const dir = path.join(qa, 'fixtures', set, name);

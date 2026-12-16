@@ -1,0 +1,23 @@
+{
+ "issue": 1290,
+ "note": "Pins tirth8205/code-review-graph#1290: app(A::class)->execute(1) in App\\Http names App\\Http\\A, which the file does not import. A second class A in App\\Actions and an imported B, each with execute, must not take the call.",
+ "wrong": [
+  {
+   "from": "Controller::handle",
+   "kind": "calls",
+   "to": "app/Actions/B.php:B::execute"
+  },
+  {
+   "from": "Controller::handle",
+   "kind": "calls",
+   "to": "app/Actions/A.php:A::execute"
+  }
+ ],
+ "right": [
+  {
+   "from": "Controller::handle",
+   "kind": "calls",
+   "to": "app/Http/A.php:A::execute"
+  }
+ ]
+}

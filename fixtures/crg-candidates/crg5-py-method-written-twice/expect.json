@@ -1,0 +1,12 @@
+{
+ "issue": 1297,
+ "note": "Pins tirth8205/code-review-graph#1297: Maker defines make twice in one class body, -> Pool then -> Other; Python keeps the later one, so conn.urlopen(url) in use is Other.urlopen. Pool.urlopen is not listed as wrong: with a wrong edge listed, a build that links nothing would read CHANGED, not BROKEN.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "Maker::use",
+   "kind": "calls",
+   "to": "models.py:Other::urlopen"
+  }
+ ]
+}
