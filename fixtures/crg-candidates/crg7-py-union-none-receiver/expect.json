@@ -1,0 +1,12 @@
+{
+ "issue": 1303,
+ "note": "Pins tirth8205/code-review-graph#1303: a parameter annotated Union[Pool, None] is a Pool when it is not None, as Optional[Pool] is, so x.urlopen(url) in use_union is Pool.urlopen. use_pipe (Pool | Other) is in the repro but not pinned: #1303 accepts either links to both methods or no link, and a fixture cannot pin one answer or the other.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "use_union",
+   "kind": "calls",
+   "to": "m.py:Pool::urlopen"
+  }
+ ]
+}

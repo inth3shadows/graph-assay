@@ -24,7 +24,7 @@ repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 
 guessed edge it guards, not a bug it reproduces (#186). Adapters for
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures
-(codebase-memory-mcp also has 2 repros of its own; code-review-graph 5 repros); they have run on the
+(codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros); they have run on the
 dev split, and their held-out results come from the next blind run (codebase-memory-mcp records no call-site
 lines, so it is scored on function pairs only). Their maintainers see their results first, two weeks before anything about their tool
 is published.

@@ -1,0 +1,12 @@
+{
+ "issue": 1302,
+ "note": "Pins tirth8205/code-review-graph#1302: a receiver annotated with the built-in type[Pool] is the class Pool, as typing.Type[Pool] is, so cls.create() in use_builtin is Pool.create. Other also defines a create classmethod, so linking by the method's name alone cannot pass.",
+ "wrong": [],
+ "right": [
+  {
+   "from": "use_builtin",
+   "kind": "calls",
+   "to": "m.py:Pool::create"
+  }
+ ]
+}
