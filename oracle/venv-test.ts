@@ -160,7 +160,7 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
    // S2 (PR #180 review): an index of this very commit made without the mask tag (as run.sh made before v8.2) is never
    // reused for the masked clone. run.sh's own text with the tag removed, run as run.sh ($0, so qa resolves).
    const script = fs.readFileSync(path.join(here, 'run.sh'), 'utf8');
-   const untagged = script.replace(' $venv_state $mask_tag | sha256', ' $venv_state | sha256');
+   const untagged = script.replace(' $venv_state $mask_tag $npm_tag | sha256', ' $venv_state $npm_tag | sha256');
    assert.notEqual(untagged, script, 'the key line moved: update this test');
    fs.rmSync(path.join(tmp, 'scip-cache'), { recursive: true, force: true });
    const env = { ...process.env, NODE_NO_WARNINGS: '1', CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'),
