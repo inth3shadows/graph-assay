@@ -29,11 +29,11 @@ check('seeds 2..9 on 64 nodes are pinned', digest === '2abb70fbda41f5712f4fb1517
 
 const all = [{ label: '' }, ...others];
 check('a plain run tries every order', same(ordersToTry(all, false), all));
-check('a mutation run tries the own and the reversed order only', same(ordersToTry(all, true).map((o) => o.label), ['', 'nodes reversed']));
+check('a mutation run tries the own order only', same(ordersToTry(all, true).map((o) => o.label), ['']));
 check('a mutation run of a case with no "shuffle" tries its one order', same(ordersToTry([{ label: '' }], true), [{ label: '' }]));
 
 // run.ts as it calls ordersToTry: one "shuffle": 4 case, one rule disabled that the case survives (a Python rule on a
-// TS case, so both its orders run). --dump prints each order's sites, and a label before every order but the own one;
+// TS case, so its order runs to the end). --dump prints each order's sites, and a label before every order but the own one;
 // the first site line repeats once per order, so its count is the number of orders run.
 const run = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts');
 const rule = 'noise:pytest-fixture-param';
@@ -48,7 +48,7 @@ const plain = pass(cut < 0 ? lines : lines.slice(0, cut)); const mutated = pass(
 const allLabels = ['(nodes reversed)', '(nodes shuffled, seed 2)', '(nodes shuffled, seed 3)', '(nodes shuffled, seed 4)'];
 check(`run.ts plain pass passes and reaches the mutation pass (${r.status === null ? r.signal : `exit ${r.status}`})`, lines.includes('ok    ts-tnode-order 6/6') && cut >= 0 && lines.some((l) => l.startsWith(`SURVIVED  ${rule}`)));
 check(`run.ts plain pass runs all 5 orders (ran ${plain.runs}: own, ${plain.labels.join(', ')})`, plain.runs === 5 && same(plain.labels, allLabels));
-check(`run.ts with a rule disabled runs the own and reversed orders only (ran ${mutated.runs}: own, ${mutated.labels.join(', ')})`, mutated.runs === 2 && same(mutated.labels, ['(nodes reversed)']));
+check(`run.ts with a rule disabled runs the own order only (ran ${mutated.runs}: own, ${mutated.labels.join(', ')})`, mutated.runs === 1 && same(mutated.labels, []));
 
 console.log(`\n${n - failed}/${n} passed`);
 process.exit(failed ? 1 : 0);
