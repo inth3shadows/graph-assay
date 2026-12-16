@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lockTree } from '../lib/npm-tree.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The stand-in scip-python records each run outside any sandbox mount; isolation is sandboxed-test.ts's.
@@ -16,9 +17,11 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-venv-'))
 try {
   const put = (f: string, t = '', mode = 0o644) => { const p = path.join(tmp, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, { mode }); return p; };
   const configs = path.join(tmp, 'configs'); fs.mkdirSync(configs);
-  put('tools/node_modules/@sourcegraph/scip-python/package.json', '{"version":"0.0.0"}');
+  // in the npm tree of this checkout's lock, where oracle/run.sh reads it (lib/npm-tree.ts)
+  const tree = `tools/${lockTree()}/node_modules`;
+  put(`${tree}/@sourcegraph/scip-python/package.json`, '{"version":"0.0.0"}');
   // Records the project it was given and each run.
-  put('tools/node_modules/.bin/scip-python', `#!/usr/bin/env node
+  put(`${tree}/.bin/scip-python`, `#!/usr/bin/env node
 const fs=require('node:fs');const a=process.argv;fs.writeFileSync(a[a.indexOf('--output')+1],'index');
 const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).length+'.json',JSON.stringify({cfg:JSON.parse(fs.readFileSync('pyrightconfig.json','utf8')),files:fs.readdirSync('.')}));
 `, 0o755);

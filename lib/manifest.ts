@@ -9,6 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { config } from './config.ts';
+import { npmTree } from './npm-tree.ts';
 import { adapterHash } from './provenance.ts';
 import { SPEC_VERSION } from './spec.ts';
 import * as codegraph from './subjects/codegraph.ts';
@@ -104,9 +105,14 @@ function filesystemList(root: string, specs: string[]): string {
   return [...out].join('\n');
 }
 
+/** The oracle tools and their versions (SPEC §10). `npmTree` names the tree scip-typescript and scip-python are read
+ * from (lib/npm-tree.ts: the hash of the lock they were installed from, #173); null when it cannot be named. */
 export function tools() {
-  const ver = (pkg) => { try { return JSON.parse(fs.readFileSync(path.join(config.tools, 'node_modules', pkg, 'package.json'), 'utf8')).version; } catch { return null; } };
+  let tree: string | null = null;
+  try { tree = npmTree(); } catch { /* no lock to name it by: unknown */ }
+  const ver = (pkg) => { if (!tree) return null; try { return JSON.parse(fs.readFileSync(path.join(config.tools, tree, 'node_modules', pkg, 'package.json'), 'utf8')).version; } catch { return null; } };
   return {
+    npmTree: tree,
     'scip-typescript': ver('@sourcegraph/scip-typescript'),
     'scip-python': ver('@sourcegraph/scip-python'),
     scip: sh(config.scipBin, ['--version']),
