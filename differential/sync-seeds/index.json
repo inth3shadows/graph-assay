@@ -11,6 +11,22 @@
     "upstream": null,
     "about": "Control for fx-go: model() and openT arrive in the same step."
   },
+  "fx-js-cb": {
+    "upstream": null,
+    "about": "JavaScript: test/app.render.js passes tmpl (bound from require('./support/tmpl'), whose module.exports is function renderFile) to app.engine() and reads a free variable count, which examples/view-locals/index.js declares as a function; lib/application.js defines a getter with Object.defineProperty. Step 1 deletes lib/application.js's unused require('setprototypeof') line."
+  },
+  "fx-js-cb-comment": {
+    "upstream": null,
+    "about": "Control for fx-js-cb: step 1 appends a comment to lib/application.js instead of deleting the require."
+  },
+  "fx-js-cb-getter": {
+    "upstream": null,
+    "about": "Control for fx-js-cb: init() assigns this.router instead of defining a getter."
+  },
+  "fx-js-cb-name": {
+    "upstream": null,
+    "about": "Control for fx-js-cb: the example's function is named tally, so nothing declares count."
+  },
   "fx-py": {
     "upstream": null,
     "about": "Python: t.py does `from top import sub` and calls sub.b(); step 1 makes top/sub/__init__.py re-export b as well as a."

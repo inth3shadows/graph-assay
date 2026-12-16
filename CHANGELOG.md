@@ -175,6 +175,18 @@ All notable changes to this project are recorded here. The format follows
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
   fixtures/crg-candidates`. README's status counts them, and the canary check covers the set. Verdicts are added
   after the notice period ends on 2026-12-21.
+- **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): five repros of bugs filed upstream on
+  2026-12-15 (tirth8205/code-review-graph#1290, #1292, #1294, #1296 and #1297), one directory each with the issue's
+  sources and an `expect.json`. Replay with `--subject code-review-graph --root fixtures/crg-candidates`. README's
+  status counts them, and the canary check covers the set. Verdicts are added after the notice period ends on 2026-12-21.
+- **Sync seed `fx-js-cb`** (#297): a test passes `tmpl`, bound from a module whose export is function `renderFile`,
+  to `app.engine()`; step 1 deletes an unused `require` line from `lib/application.js`. A fresh index of code-graph-rag
+  0.7.180 records a `calls` edge from the test's `createApp` to `renderFile` at that argument; the update loses it
+  (DRIFT). It needs three things at once: the test reads a free variable `count`, another file declares a function
+  `count`, and `lib/application.js` defines a getter with `Object.defineProperty`. A control seed drops each one
+  (`fx-js-cb-name`, `fx-js-cb-getter`) or replaces the step with a comment (`fx-js-cb-comment`); all three read SAME,
+  and codegraph and code-review-graph read SAME on all four. Reduced from express `e162764`..`8cb53ea`, where the
+  2026-12-15 `sync-fleet` dev run found the same edge lost in 59 of 63 steps.
 - **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
   each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
   at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each

@@ -49,3 +49,6 @@ nodes
 edges
 unresolved_refs
 VALUES
+# Named function expressions in sync seeds, not calls (differential/sync-seeds/fx-js-cb*, #297).
+getrouter
+renderFile
