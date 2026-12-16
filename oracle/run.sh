@@ -37,6 +37,9 @@ subject=${CGQA_SUBJECT:-codegraph}
 if [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w-$name
 else build=${CGQA_BUILD:-$(node "$qa/lib/subjects/index.ts" "$subject" default-build)}; w=$(cfg work)/w-$name-$subject; fi
 tools=$(cfg tools)
+# absolute before the cd below: a relative ORACLE_TOOLS names the directory run.sh was started from
+case $tools in /*) ;; *) tools=$PWD/$tools ;; esac
+export ORACLE_TOOLS=$tools
 # The npm tools' tree, resolved once from this checkout's lock and exported: this run, and everything it starts
 # (scip-python.sh, the oracle's TypeScript in oracle/ts-ast.ts), reads one tree from start to end (#173).
 ORACLE_NPM_TREE=$(node "$qa/lib/npm-tree.ts" --lock); export ORACLE_NPM_TREE

@@ -14,7 +14,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { config } from '../../lib/config.ts';
-import { npmTree } from '../../lib/npm-tree.ts';
+import { lockTree } from '../../lib/npm-tree.ts';
 import { loadScip } from '../../lib/scip.ts';
 import { writeSnapshot } from '../../lib/snapshot.ts';
 import { subject } from '../../lib/subjects/index.ts';
@@ -58,7 +58,7 @@ for (const name of cases) {
     } else {
       // as oracle/run.sh: a case with no tsconfig / jsconfig is indexed through oracle/ts-infer.ts's allowJs project
       const infer = fs.existsSync(path.join(repo, 'tsconfig.json')) || fs.existsSync(path.join(repo, 'jsconfig.json')) ? [] : [writeInferred(repo)];
-      run(process.execPath, [path.join(config.tools, npmTree(), 'node_modules/.bin/scip-typescript'), 'index', ...infer, '--output', scip], { cwd: repo });
+      run(process.execPath, [path.join(config.tools, lockTree(), 'node_modules/.bin/scip-typescript'), 'index', ...infer, '--output', scip], { cwd: repo });
       for (const p of infer) fs.rmSync(p, { force: true });
     }
     fs.writeFileSync(path.join(dir, 'index.scip.json'), JSON.stringify(loadScip(scip)));

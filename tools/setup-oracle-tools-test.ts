@@ -61,6 +61,12 @@ function main() {
   fs.writeFileSync('node_modules/typescript/index.js', "module.exports={ScriptKind:{},ScriptTarget:{},createSourceFile(){throw new Error('stub typescript at '+__dirname)}};");
   fs.writeFileSync('node_modules/.lock-sha256', crypto.createHash('sha256').update(raw).digest('hex'));
   fs.rmSync('node_modules/.partial');
+  // NPM_PUBLISH_FIRST=<dir>[:<scip-python version>]: the name appears while this install runs, empty or as an install
+  if (process.env.NPM_PUBLISH_FIRST) {
+    const [dir, py] = process.env.NPM_PUBLISH_FIRST.split(':');
+    fs.mkdirSync(dir, { recursive: true });
+    if (py) { const d = dir + '/node_modules/@sourcegraph/scip-python'; fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(d + '/package.json', JSON.stringify({ version: py })); }
+  }
 }
 main();
 `, 0o755);
@@ -101,7 +107,7 @@ const toolsDir = () => {
 const { ORACLE_NPM_TREE: _unset, ...outer } = process.env;
 const env = (tools: string, more: Record<string, string> = {}) => ({ ...outer, PATH: `${bin}:${process.env.PATH}`, ORACLE_TOOLS: tools, SCIP_BIN: path.join(tools, 'scip'),
   NPM_LOG: npmLog, XDG_CONFIG_HOME: path.join(tmp, 'cfg'), NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', ...more });
-const setup = (qa: string, tools: string) => spawnSync('bash', [path.join(qa, 'tools/setup-oracle-tools.sh')], { encoding: 'utf8', env: env(tools) });
+const setup = (qa: string, tools: string, more: Record<string, string> = {}) => spawnSync('bash', [path.join(qa, 'tools/setup-oracle-tools.sh')], { encoding: 'utf8', env: env(tools, more) });
 const setupOk = (qa: string, tools: string) => { const r = setup(qa, tools); assert.equal(r.status, 0, r.stdout + r.stderr); return r; };
 const setupAsync = (qa: string, tools: string, more: Record<string, string>) => {
   const c = spawn('bash', [path.join(qa, 'tools/setup-oracle-tools.sh')], { env: env(tools, more) });
@@ -132,16 +138,16 @@ const oracleRun = (qa: string, tools: string, cache: string) => {
   return { tree, madeBy, indexer: idx.length > before ? idx.at(-1) : null };
 };
 /** lib/manifest.ts tools(), what a reproduction's manifest records, from the checkout `qa`. */
-const manifestTools = (qa: string, tools: string) => {
+const manifestTools = (qa: string, tools: string, more: Record<string, string> = {}) => {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(pathToFileURL(path.join(qa, 'lib/manifest.ts')).href)}); console.log(JSON.stringify(m.tools()));`],
-    { encoding: 'utf8', env: env(tools) });
+    { encoding: 'utf8', env: env(tools, more) });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 };
 /** Where oracle/ts-ast.ts loads TypeScript from: the stand-in's error names its directory. */
-const tsFrom = (qa: string, tools: string) => {
+const tsFrom = (qa: string, tools: string, more: Record<string, string> = {}) => {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(pathToFileURL(path.join(qa, 'oracle/ts-ast.ts')).href)});
-try { m.tsBindings(() => 'const x = 1;\\n')('a.ts', 1, 6); console.log('the repo\\'s own typescript'); } catch (e) { console.log(e.message); }`], { encoding: 'utf8', env: env(tools) });
+try { m.tsBindings(() => 'const x = 1;\\n')('a.ts', 1, 6); console.log('the repo\\'s own typescript'); } catch (e) { console.log(e.message); }`], { encoding: 'utf8', env: env(tools, more) });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
 };
@@ -290,6 +296,36 @@ try {
     assert.equal(tsFrom(qa, mounted), `stub typescript at ${path.join(mounted, t, 'node_modules/typescript')}`);
     const run = oracleRun(qa, mounted, path.join(tmp, 'scip-cache-mounted'));
     assert.equal(run.tree, t); assert.ok(run.indexer?.startsWith(path.join(mounted, t)), `the indexer runs from the mounted tree: ${run.indexer}`);
+  });
+  await check('a name that appears during npm ci is never renamed over: an install is checked against the pins, anything else is not an install', () => {
+    const qa = checkout(); const t = lockTree(qa);
+    // empty, as a stray directory would be: rename(2) would replace it
+    const tools = toolsDir(); const r = setup(qa, tools, { NPM_PUBLISH_FIRST: path.join(tools, t) });
+    assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, /is not an install/);
+    assert.deepEqual(fs.readdirSync(path.join(tools, t)), [], 'the directory is left as it was'); assert.deepEqual(leftovers(tools), []);
+    // an install published meanwhile whose versions disagree: the pins error, not "keeping it"
+    const tools2 = toolsDir(); const r2 = setup(qa, tools2, { NPM_PUBLISH_FIRST: `${path.join(tools2, t)}:0.0.1` });
+    assert.equal(r2.status, 1, r2.stdout + r2.stderr); assert.match(r2.stderr, /the lock and the pins disagree/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tools2, t, 'node_modules/@sourcegraph/scip-python/package.json'), 'utf8')).version, '0.0.1', 'and is left as it was');
+    assert.deepEqual(leftovers(tools2), []);
+  });
+
+  await check('outside a run, the manifest and ts-ast name the lock\'s tree; a missing tree is recorded as absent; a bad ORACLE_NPM_TREE is an error', () => {
+    const qa = checkout(); const tools = toolsDir(); const t = lockTree(qa);
+    assert.deepEqual(manifestTools(qa, tools).npmTree, null, 'no tree installed: recorded as absent, not by name');
+    setupOk(qa, tools);
+    const other = `npm-${'0'.repeat(16)}`; fs.mkdirSync(path.join(tools, other));
+    const m = manifestTools(qa, tools, { ORACLE_NPM_TREE: other });
+    assert.equal(m.npmTree, t, 'the manifest names the lock\'s tree, whatever the caller\'s ORACLE_NPM_TREE'); pinned(m);
+    assert.match(tsFrom(qa, tools, { ORACLE_NPM_TREE: '../elsewhere' }), /ORACLE_NPM_TREE must be npm-<16 hex digits>/, 'ts-ast refuses a bad value rather than fall back');
+  });
+
+  await check('a relative ORACLE_TOOLS reaches the oracle run as the same directory', () => {
+    const qa = checkout(); const tools = toolsDir(); setupOk(qa, tools); const t = lockTree(qa);
+    const r = spawnSync('bash', [path.join(qa, 'oracle/run.sh'), 't', src, 'python'], { encoding: 'utf8', cwd: path.dirname(tools), env: env(path.basename(tools), {
+      SCIP_BIN: path.join(tools, 'scip'), CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work-rel'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache-rel'), ORACLE_REDACT: '' }) });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(lines(indexerLog).at(-1)?.startsWith(path.join(tools, t, 'node_modules')), `the indexer ran from the tree: ${lines(indexerLog).at(-1)}`);
   });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -7,7 +7,7 @@
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
-import { npmTree } from '../lib/npm-tree.ts';
+import { lockTree, npmTree } from '../lib/npm-tree.ts';
 
 export type Binding = 'callable' | 'module' | 'other';
 
@@ -17,7 +17,9 @@ export const TS_JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 let lib: any;
 function typescript(): any {
   if (lib) return lib;
-  for (const from of [() => path.join(config.tools, npmTree(), 'package.json'), () => import.meta.url]) {
+  // a run's tree (ORACLE_NPM_TREE), checked here: a value that names no tree is an error, never a fallback
+  const runTree = process.env.ORACLE_NPM_TREE ? npmTree() : null;
+  for (const from of [() => path.join(config.tools, runTree ?? lockTree(), 'package.json'), () => import.meta.url]) {
     try { lib = createRequire(from())('typescript'); return lib; } catch { /* next */ }
   }
   throw new Error('oracle: the typescript package is missing: run tools/setup-oracle-tools.sh (or npm ci in the repo)');

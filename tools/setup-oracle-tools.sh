@@ -39,6 +39,10 @@ have() { node -e 'try { console.log(JSON.parse(require("node:fs").readFileSync(p
 pinned() {
   local ts py; ts=$(have "$1" scip-typescript) py=$(have "$1" scip-python)
   [ "$ts" = "$TS" ] && [ "$py" = "$PY" ] && return
+  if [ -z "$ts" ] && [ -z "$py" ]; then
+    echo "setup-oracle-tools: $2 is not an install (neither scip-typescript nor scip-python is in it); nothing is written there: remove it by hand" >&2
+    exit 1
+  fi
   echo "setup-oracle-tools: the lock and the pins disagree: $2 holds scip-typescript ${ts:-(none)} and scip-python ${py:-(none)}; pins.env pins $TS and $PY" >&2
   exit 1
 }
@@ -51,10 +55,16 @@ else
   (cd "$npm_tmp" && exec npm ci --ignore-scripts --no-audit --no-fund) & npm_pid=$!
   wait "$npm_pid"; npm_pid=''
   pinned "$npm_tmp" "docker/package-lock.json"
-  # rename(2) publishes the whole tree or nothing. When another setup on the same lock published first, the name
-  # holds a complete tree (ENOTEMPTY, or EEXIST) and this copy is removed. Node's, since `mv` into an existing
-  # directory nests the copy inside it, and `mv -T` is GNU only.
-  node -e 'try { require("node:fs").renameSync(process.argv[1], process.argv[2]) } catch (e) { if (e.code !== "ENOTEMPTY" && e.code !== "EEXIST") throw e; console.error("setup-oracle-tools: " + process.argv[2] + " was installed meanwhile; keeping it") }' "$npm_tmp" "$tools/$tree"
+  # rename(2) publishes the whole tree or nothing (Node's, since `mv` into an existing directory nests the copy inside
+  # it, and `mv -T` is GNU only). A name that exists already (another setup's tree, or anything else) is checked as
+  # an existing tree, never renamed over: rename(2) would replace an empty directory. One that appears between that
+  # check and the rename fails it (ENOTEMPTY or EEXIST) and is checked the same way. This copy is then removed.
+  published=present
+  [ -e "$tree" ] || published=$(node -e 'try { require("node:fs").renameSync(process.argv[1], process.argv[2]); console.log("published") } catch (e) { if (e.code !== "ENOTEMPTY" && e.code !== "EEXIST") throw e; console.log("present") }' "$npm_tmp" "$tools/$tree")
+  if [ "$published" = present ]; then
+    pinned "$tree" "$tools/$tree (docker/package-lock.json)"
+    echo "setup-oracle-tools: $tools/$tree was installed meanwhile; keeping it" >&2
+  fi
   [ -e "$npm_tmp" ] || npm_tmp=''
 fi
 # Version checks read the output into a variable: `cmd | grep -q` under pipefail can fail on SIGPIPE.
