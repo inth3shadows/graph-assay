@@ -43,7 +43,9 @@ All notable changes to this project are recorded here. The format follows
   under a hash name is always complete: a setup stopped during `npm ci` leaves nothing, and two at once leave one tree.
   `oracle/run.sh` names the tree once per run and exports it (`ORACLE_NPM_TREE`), so scip-python and the
   TypeScript the oracle loads come from the same one, and a TS or Python SCIP index is cached per tree, so a run never
-  scores an index another tree made. The manifest's `tools` records it as `npmTree`. The image installs
+  scores an index another tree made. The manifest's `tools` records it as `npmTree`. The scored build diff refuses
+  two runs whose npm trees differ; against a manifest from before this change, which has no tree, it compares the
+  versions without it and notes "npm tree not recorded". The image installs
   into the same tree. A lock whose scip versions disagree with `pins.env` is now an error. An old
   `$ORACLE_TOOLS/node_modules` is left in place, unused; run `tools/setup-oracle-tools.sh` once after updating.
 - **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).

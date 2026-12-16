@@ -162,9 +162,18 @@ const ORACLE_CODE = (f: string) => (oracleFiles ??= oracleCode()).has(f);
 export function checkManifests(base, head) {
   if (!base || !head) return `not checked: ${!base && !head ? 'no manifest.json on either side' : `no manifest.json on the ${!base ? 'base' : 'head'} side`}`;
   const notes = [];
-  const tools = (m) => (m.versions?.tools ? JSON.stringify(m.versions.tools) : null);
-  if (tools(base) === null || tools(head) === null) notes.push('SCIP tool versions not recorded');
-  else if (tools(base) !== tools(head)) throw new Refused(`the SCIP tool versions differ: base ${tools(base)}, head ${tools(head)}`);
+  // The npm tree (#173: the lock the TS and Python indexers came from) is compared when both sides record it; a
+  // manifest from before it has none, and the versions are then compared without it.
+  const tb = base.versions?.tools; const th = head.versions?.tools;
+  if (!tb || !th) notes.push('SCIP tool versions not recorded');
+  else {
+    const hasTree = (t) => Object.hasOwn(t, 'npmTree');
+    const both = hasTree(tb) && hasTree(th);
+    const json = (t) => { const { npmTree: _tree, ...rest } = t; return JSON.stringify(rest); };
+    if (json(tb) !== json(th)) throw new Refused(`the SCIP tool versions differ: base ${json(tb)}, head ${json(th)}`);
+    if (both && tb.npmTree !== th.npmTree) throw new Refused(`the npm trees differ: base ${tb.npmTree ?? 'none'}, head ${th.npmTree ?? 'none'}`);
+    if (hasTree(tb) !== hasTree(th)) notes.push(`npm tree not recorded on the ${hasTree(tb) ? 'head' : 'base'} side`);
+  }
   const pins = new Map((base.repos ?? []).map((r) => [r.name, r.sha]));
   const shared = (head.repos ?? []).filter((r) => pins.has(r.name));
   const moved = shared.filter((r) => pins.get(r.name) !== r.sha).map((r) => r.name);
