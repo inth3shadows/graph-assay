@@ -18,7 +18,8 @@ about: A bug, a change or a new check that someone will build
 - **Size:** one PR, or how the work splits into PRs.
 - **Risk:** score, isolation, process (signals, files, containers) or output. Isolation and process work starts
   with a probe that runs, before the design is fixed.
-- **Round 0:** the design review's ledger and result (AGENTS.md step 2), or "skipped: each item states its fix".
+- **Round 0:** a link to the issue comment with the design review's findings and how each closed (AGENTS.md step 2),
+  or "skipped:" and why no item needs a design choice.
 - **Ready:** yes, with a link to the maintainer's go; or `needs-design:` and the one question to settle first (the
   issue then carries the `needs-design` label, removed with the go).
 
