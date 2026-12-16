@@ -28,7 +28,7 @@
 //   "shuffle": N also runs the case on N other orders of the snapshot's nodes (after "patch"): reversed, then
 //   N-1 seeded shuffles, the same on every run so a failure reproduces. In the plain pass (also the one --mutate
 //   starts with) every order must meet every expectation: a result that follows the snapshot's node order fails
-//   (#161). With a rule disabled (--mutate) only the case's own order and the reversed one run (orders.ts).
+//   (#161). With a rule disabled (--mutate) only the case's own order runs (orders.ts).
 // --dump: print every site's bucket per case (for writing expectations), and before each order but the case's own
 // its label ("nodes reversed", ...); without --mutate the run then ends.
 // --mutate: re-run every case once per rule in the modules oracle.ts imports (each `on('<rule>')`, see rules.ts) with that rule
@@ -119,7 +119,7 @@ function prepare(name) {
 
 // Run one case on each of its snapshots (one unless "shuffle"); returns the failed expectations of the order that
 // fails most, each prefixed with that order when it is not the snapshot's own. A mutation run tries only the
-// snapshot's own order and the reversed one (orders.ts), and stops at the first that fails.
+// snapshot's own order (orders.ts).
 function check(name, disable = '') {
   let worst = [];
   for (const { label, file } of ordersToTry<{ label: string, file: string }>(prepare(name).snapshots, !!disable)) {

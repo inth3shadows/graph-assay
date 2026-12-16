@@ -17,9 +17,11 @@ export function otherOrders<T>(nodes: T[], n: number): { label: string, nodes: T
 }
 
 // The orders a run tries, the snapshot's own first. A plain run tries every one. A mutation run tries the
-// snapshot's own order and the reversed one only: it re-runs every case once per rule, so each extra order costs
-// once per rule, and the plain pass that --mutate starts with has already held every order to every expectation.
-export const MUTATE_ORDERS = 2;
+// snapshot's own order only: it re-runs every case once per rule, so each extra order costs once per rule, and the
+// plain pass that --mutate starts with has already held every order to every expectation. With every order tried,
+// no rule was caught only by a reordered snapshot (31 rules on the 8 "shuffle" cases, #306), and CI's check timed
+// out with the reversed one kept.
+export const MUTATE_ORDERS = 1;
 export function ordersToTry<T>(orders: T[], mutating: boolean): T[] {
   return mutating ? orders.slice(0, MUTATE_ORDERS) : orders;
 }

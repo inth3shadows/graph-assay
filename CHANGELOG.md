@@ -67,7 +67,7 @@ All notable changes to this project are recorded here. The format follows
   `byId`, checked by `oracle/missing-test.ts`). Only the suffix, a triage label, can move: no found or missed status,
   cause, pair or total. The `ts-tnode-order*` self-tests pin each step of that order and run on reversed and shuffled
   node orders (the new `case.json` `"shuffle"`, now also on `ts-alias-tnode` and `py-ctor-class-tnode`; a `span` patch
-  can now set a node's id; with a rule disabled, `--mutate` runs only a case's own and reversed orders, to keep CI's
+  can now set a node's id; with a rule disabled, `--mutate` runs only a case's own order, to keep CI's
   time); `ts-tnode-order` fails on `main`. Rescored on the dev run (`runs/dev4-e31a6ec`, its 20 runs
   in missing mode, 37,804 sites, 8,152 with a suffix): no key changes. The 23 fixtures with a suffixed miss shape in
   `fixtures/known-shapes.json`, tagged again with its build before and after this change: the same shapes, so this
