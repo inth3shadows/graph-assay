@@ -13,7 +13,15 @@
   },
   "fx-js-dep": {
     "upstream": null,
-    "about": "JavaScript: lib/app.js binds setPrototypeOf from require('setprototypeof') and calls it in mount(); step 1 removes setprototypeof from package.json's dependencies and changes no source file. Controls (not committed): a version bump of the dependency, or a new unrelated file, in place of the removal."
+    "about": "JavaScript: lib/app.js binds setPrototypeOf from require('setprototypeof') and calls it in mount(); step 1 removes setprototypeof from package.json's dependencies and changes no source file."
+  },
+  "fx-js-dep-bump": {
+    "upstream": null,
+    "about": "Control for fx-js-dep: step 1 bumps setprototypeof's version in package.json instead of removing it."
+  },
+  "fx-js-dep-file": {
+    "upstream": null,
+    "about": "Control for fx-js-dep: step 1 adds an unrelated lib/other.js and leaves package.json alone."
   },
   "fx-py": {
     "upstream": null,

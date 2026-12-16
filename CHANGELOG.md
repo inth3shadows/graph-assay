@@ -182,7 +182,7 @@ All notable changes to this project are recorded here. The format follows
 - **Sync seed `fx-js-dep`** (#296): a JavaScript file binds `setPrototypeOf` from `require('setprototypeof')` and calls
   it; step 1 removes that package from `package.json` and changes no source file. On codegraph `f72c9d2` the
   update leaves the call unresolved where a fresh index links it to the binding (DRIFT); a version bump of the same
-  dependency reads UNCHANGED and a new unrelated file SAME. code-review-graph and code-graph-rag read SAME. Found by
+  dependency (control seed `fx-js-dep-bump`) reads UNCHANGED and a new unrelated file (`fx-js-dep-file`) SAME. code-review-graph and code-graph-rag read SAME. Found by
   the 2026-12-15 `sync-fleet` dev run: express `8cb53ea` drops the `setprototypeof` polyfill, and the file-by-file
   lane drifts at the step that applies only its `package.json` change, while `lib/application.js` still binds and calls
   `setPrototypeOf`.

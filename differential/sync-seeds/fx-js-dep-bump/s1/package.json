@@ -1,0 +1,8 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "main": "lib/app.js",
+  "dependencies": {
+    "setprototypeof": "1.2.1"
+  }
+}
