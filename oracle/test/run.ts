@@ -30,13 +30,15 @@
 //   expectation: a result that follows the snapshot's node order fails (#161).
 // --dump: print every site's bucket per case (for writing expectations), then exit.
 // --mutate: re-run every case once per rule in the modules oracle.ts imports (each `on('<rule>')`, see rules.ts) with that rule
-// disabled. A rule whose removal fails no expectation is untested; the run exits 1 if any is.
+// disabled. A rule whose removal fails no expectation is untested; the run exits 1 if any is. A "shuffle" case runs
+// every order in the plain pass that comes first, but under a disabled rule only its own order and the reversed one.
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { oracleRules } from './rules.ts';
+import { otherOrders, ordersToTry } from './orders.ts';
 import * as sandbox from '../../lib/sandbox.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -49,14 +51,6 @@ const cases = (only.length ? only : fs.readdirSync(here).filter((n) => fs.exists
 const FROZEN = new Set(['case.json', 'snapshot.json', 'index.scip.json']);
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'oracle-selftest-'));
-// A seeded Fisher-Yates shuffle (mulberry32), so "shuffle" gives the same orders on every run.
-function shuffled<T>(xs: T[], seed: number): T[] {
-  const out = [...xs];
-  let a = seed >>> 0;
-  const rand = () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
-  return out;
-}
 // Copy each case's sources once (the oracle reads source lines from them).
 const prepared = new Map();
 function prepare(name) {
@@ -108,12 +102,11 @@ function prepare(name) {
     snapshot = path.join(work, `${name}.snapshot.json`);
     fs.writeFileSync(snapshot, JSON.stringify(snap));
     snapshots[0].file = snapshot;
-    for (let k = 1; k <= (spec.shuffle ?? 0); k++) {
-      const label = k === 1 ? 'nodes reversed' : `nodes shuffled, seed ${k}`;
-      const file = path.join(work, `${name}.order-${k}.snapshot.json`);
-      fs.writeFileSync(file, JSON.stringify({ ...snap, nodes: k === 1 ? [...snap.nodes].reverse() : shuffled(snap.nodes, k) }));
+    otherOrders(snap.nodes, spec.shuffle ?? 0).forEach(({ label, nodes }, i) => {
+      const file = path.join(work, `${name}.order-${i + 1}.snapshot.json`);
+      fs.writeFileSync(file, JSON.stringify({ ...snap, nodes }));
       snapshots.push({ label, file });
-    }
+    });
   }
   const p = { spec, repo, scip: path.join(dir, 'index.scip.json'), snapshots };
   prepared.set(name, p);
@@ -121,11 +114,11 @@ function prepare(name) {
 }
 
 // Run one case on each of its snapshots (one unless "shuffle"); returns the failed expectations of the order that
-// fails most, each prefixed with that order when it is not the snapshot's own. A mutation run stops at the first
-// order that fails.
+// fails most, each prefixed with that order when it is not the snapshot's own. A mutation run tries only the
+// snapshot's own order and the reversed one (orders.ts), and stops at the first that fails.
 function check(name, disable = '') {
   let worst = [];
-  for (const { label, file } of prepare(name).snapshots) {
+  for (const { label, file } of ordersToTry<{ label: string, file: string }>(prepare(name).snapshots, !!disable)) {
     if (dump && label) console.log(`  (${label})`);
     const fails = checkOne(name, file, disable).map((f) => (label ? `${label}: ${f}` : f));
     if (fails.length > worst.length) worst = fails;
