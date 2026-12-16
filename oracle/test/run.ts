@@ -25,6 +25,9 @@
 //   its kind or name, as a subject that starts a decorated definition at its decorator does.
 //   NODE is { "name", "kind"?, "start"?, "file"? } and must match exactly one snapshot node (as patched
 //   so far); "kind", "start" and "file" narrow a name several nodes share, and an ambiguous NODE fails.
+//   "shuffle": N also runs the case on N other orders of the snapshot's nodes (after "patch"): reversed, then
+//   N-1 seeded shuffles, the same on every run so a failure reproduces. Every order must meet every
+//   expectation: a result that follows the snapshot's node order fails (#161).
 // --dump: print every site's bucket per case (for writing expectations), then exit.
 // --mutate: re-run every case once per rule in the modules oracle.ts imports (each `on('<rule>')`, see rules.ts) with that rule
 // disabled. A rule whose removal fails no expectation is untested; the run exits 1 if any is.
@@ -46,6 +49,14 @@ const cases = (only.length ? only : fs.readdirSync(here).filter((n) => fs.exists
 const FROZEN = new Set(['case.json', 'snapshot.json', 'index.scip.json']);
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'oracle-selftest-'));
+// A seeded Fisher-Yates shuffle (mulberry32), so "shuffle" gives the same orders on every run.
+function shuffled<T>(xs: T[], seed: number): T[] {
+  const out = [...xs];
+  let a = seed >>> 0;
+  const rand = () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
 // Copy each case's sources once (the oracle reads source lines from them).
 const prepared = new Map();
 function prepare(name) {
@@ -56,7 +67,9 @@ function prepare(name) {
   const repo = path.join(work, name);
   fs.cpSync(dir, repo, { recursive: true, filter: (p) => !FROZEN.has(path.basename(p)) });
   let snapshot = path.join(dir, 'snapshot.json');
-  if (spec.dropLines || spec.patch) {
+  const snapshots = [{ label: '', file: snapshot }];
+  if (spec.shuffle !== undefined && !(Number.isInteger(spec.shuffle) && spec.shuffle > 0)) throw new Error(`${name}: "shuffle" must be a positive integer`);
+  if (spec.dropLines || spec.patch || spec.shuffle) {
     const snap = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
     const node = (q) => {
       const ns = snap.nodes.filter((x) => x.name === q.name && (!q.kind || x.kind === q.kind) && (q.start === undefined || x.start === q.start)
@@ -88,15 +101,36 @@ function prepare(name) {
     }
     snapshot = path.join(work, `${name}.snapshot.json`);
     fs.writeFileSync(snapshot, JSON.stringify(snap));
+    snapshots[0].file = snapshot;
+    for (let k = 1; k <= (spec.shuffle ?? 0); k++) {
+      const label = k === 1 ? 'nodes reversed' : `nodes shuffled, seed ${k}`;
+      const file = path.join(work, `${name}.order-${k}.snapshot.json`);
+      fs.writeFileSync(file, JSON.stringify({ ...snap, nodes: k === 1 ? [...snap.nodes].reverse() : shuffled(snap.nodes, k) }));
+      snapshots.push({ label, file });
+    }
   }
-  const p = { spec, repo, scip: path.join(dir, 'index.scip.json'), snapshot };
+  const p = { spec, repo, scip: path.join(dir, 'index.scip.json'), snapshots };
   prepared.set(name, p);
   return p;
 }
 
-// Run one case; returns the list of failed expectations.
+// Run one case on each of its snapshots (one unless "shuffle"); returns the failed expectations of the order that
+// fails most, each prefixed with that order when it is not the snapshot's own. A mutation run stops at the first
+// order that fails.
 function check(name, disable = '') {
-  const { spec, repo, scip, snapshot } = prepare(name);
+  let worst = [];
+  for (const { label, file } of prepare(name).snapshots) {
+    if (dump && label) console.log(`  (${label})`);
+    const fails = checkOne(name, file, disable).map((f) => (label ? `${label}: ${f}` : f));
+    if (fails.length > worst.length) worst = fails;
+    if (disable && worst.length) break;
+  }
+  return worst;
+}
+
+// Run one case on one snapshot; returns the list of failed expectations.
+function checkOne(name, snapshot, disable) {
+  const { spec, repo, scip } = prepare(name);
   const out = path.join(work, `${name}.out.json`);
   const r = spawnSync(process.execPath, [oracle, repo, scip, out], {
     encoding: 'utf8', maxBuffer: 64 << 20,

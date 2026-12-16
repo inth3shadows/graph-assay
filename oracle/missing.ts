@@ -19,18 +19,18 @@
 import type { Context } from './context.ts';
 import { pairTrack } from './pairs.ts';
 import type { Tally } from './report.ts';
-import { reLit, scipKind, unctor } from './symbols.ts';
+import { defName, reLit, scipKind, unctor } from './symbols.ts';
 
 /** Whether a reference as the subject wrote it (`f`, `a.f`, `A::f`) names `name`. */
 export const namesIt = (ref: string | null | undefined, name: string) => !!ref && (ref === name || ref.endsWith(`.${name}`) || ref.endsWith(`::${name}`));
 
 export function missing(ctx: Context): Tally {
-  const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
+  const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const nodesByFile = new Map();
   for (const n of snap.nodes) {
     if (!LANGS.has(n.language) || n.kind === 'file') continue;
-    (nodesByFile.get(n.file) ?? nodesByFile.set(n.file, []).get(n.file)).push({ kind: n.kind, name: n.name, file: n.file, s: n.start, e: n.end });
+    (nodesByFile.get(n.file) ?? nodesByFile.set(n.file, []).get(n.file)).push({ id: n.id, kind: n.kind, name: n.name, file: n.file, s: n.start, e: n.end });
   }
   const indexed = new Set(snap.nodes.filter((n) => LANGS.has(n.language)).map((n) => n.file));
   const edgesAt = new Map();
@@ -69,6 +69,28 @@ export function missing(ctx: Context): Tally {
       else if (after[i] === ')' && --depth === 0) return /^\s*(?::[^=]*)?\{\s*$/.test(after.slice(i + 1));
     }
     return false;
+  };
+  // The node a miss key's `>kind` names, when several hold the definition: a fixed order, never the snapshot's (#161).
+  // Named like the call, then like the definition, then any holder; within that, a node in the definition's own file,
+  // one that holds a site of it without the definition slack, the innermost span, the kind's place in DEF_KINDS (other
+  // kinds after), then the id (as numbers when both are digits, else as text).
+  const kindRank = (k) => { const i = [...DEF_KINDS].indexOf(k); return i < 0 ? DEF_KINDS.size : i; };
+  const byId = (a, b) => {
+    const [x, y] = [String(a), String(b)];
+    if (/^\d+$/.test(x) && /^\d+$/.test(y)) { const [p, q] = [BigInt(x), BigInt(y)]; return p < q ? -1 : p > q ? 1 : 0; }
+    return x < y ? -1 : x > y ? 1 : 0;
+  };
+  const targetNode = (cands, call, sym, d) => {
+    const callee = defName(sym);
+    const rank = (n) => [n.name === call ? 0 : n.name === callee ? 1 : 2, n.file === d[0].file ? 0 : 1,
+      d.some((x) => x.file === n.file && n.s <= x.line && x.line <= n.e) ? 0 : 1, n.e - n.s, kindRank(n.kind)];
+    let best = null; let bestRank = null;
+    for (const n of cands) {
+      const r = rank(n);
+      const c = best ? r.findIndex((v, i) => v !== bestRank[i]) : -1;
+      if (!best || (c >= 0 ? r[c] < bestRank[c] : byId(n.id, best.id) < 0)) { best = n; bestRank = r; }
+    }
+    return best;
   };
   const langOf = (f) => (f.match(/\.(\w+)$/)?.[1] ?? '-').replace(/^(m|c)(js|ts)$/, '$2');
   const buckets: Record<string, number> = {};
@@ -171,10 +193,10 @@ export function missing(ctx: Context): Tally {
       // subject that keeps only an `@overload`ed function's implementation has the node (its miss is `no-ref`).
       // A node holds `D` by `found`'s own test (`holds`: §2 inTarget with its callee names, constructor clauses and
       // DEF_SLACK, and the §4 overload set), at any site of `D` (a §4 declaration sibling's too): `import { a as b };
-      // b()` is held by node `a`, a Python `__init__` by its class's node. A node named as the call is preferred.
+      // b()` is held by node `a`, a Python `__init__` by its class's node. Of several holders, `targetNode` picks one.
       const asEdge = (n) => ({ tname: n.name, tkind: n.kind, tfile: n.file, tstart: n.s, tend: n.e });
       const cands = [...new Set(d.map((x) => x.file))].flatMap((f) => nodesByFile.get(f) ?? []).filter((n) => holds(u, asEdge(n)));
-      const tnode = cands.find((n) => n.name === name) ?? cands[0];
+      const tnode = targetNode(cands, name, sym, d);
       if (recv) { cause = 'receiver-fallback'; cg = recv; }
       else if (wrong) { cause = 'wrong-edge'; cg = wrong; }
       else if (!indexed.has(file)) cause = 'file-not-indexed';

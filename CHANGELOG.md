@@ -49,6 +49,19 @@ All notable changes to this project are recorded here. The format follows
   versions without it and notes "npm tree not recorded". The image installs
   into the same tree. A lock whose scip versions disagree with `pins.env` is now an error. An old
   `$ORACLE_TOOLS/node_modules` is left in place, unused; run `tools/setup-oracle-tools.sh` once after updating.
+- **A miss key's `>kind` suffix no longer depends on the snapshot's node order** (#161). When several subject nodes
+  held a missed call's definition, the suffix came from the first in snapshot order unless one was named like the call,
+  so `>class` or `>constructor`, `>method` or `>function` could swap between two exports of one graph. The oracle now
+  picks one node by a fixed order: named like the call, then like the definition, then any holder; then a node in the
+  definition's own file, one that holds it without the definition slack, the innermost span, the kind's place in
+  `DEF_KINDS`, and the node id (`oracle/missing.ts`). Only the suffix, a triage label, can move: no found or missed
+  status, cause, pair or total. Self-tests `ts-tnode-order` and `ts-tnode-order-own-file` run on reversed and shuffled
+  node orders (the new `case.json` `"shuffle"`); the first fails on `main`. Rescored on the dev run
+  (`runs/dev4-e31a6ec`, its 20 runs in missing mode, 37,804 sites, 8,152 with a suffix): no key changes. The 23
+  fixtures with a suffixed miss shape in `fixtures/known-shapes.json`, tagged again with its build before and after:
+  the same shapes, so the file is unchanged.
+  Known limit, until earlier runs are scored again: their recorded outputs and new ones can split one miss bucket by
+  suffix (`>method` beside `>class`) in the same table; no number moves.
 - **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).
   When the two replays of a pull request's build split between the guess and an ERROR, the change counted as only
   one class. ERROR first and the guess on the rerun was no decoy hit, so `fail-on: decoys` passed a build that made
