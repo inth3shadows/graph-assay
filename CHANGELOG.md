@@ -49,6 +49,15 @@ All notable changes to this project are recorded here. The format follows
   versions without it and notes "npm tree not recorded". The image installs
   into the same tree. A lock whose scip versions disagree with `pins.env` is now an error. An old
   `$ORACLE_TOOLS/node_modules` is left in place, unused; run `tools/setup-oracle-tools.sh` once after updating.
+- **`shrink --check` no longer rejects a valid Python reduction because of a comprehension or lambda variable**
+  (`tools/py-check.py`, #230). Each comprehension and each lambda is now its own scope: its targets and parameters (of
+  every kind) no longer count as bindings of the function or module around it, and reads of them are not reads of that
+  scope. Deleting an unrelated `x = 1` beside `lambda x: x`, or one of two lambdas with the same parameter, passes. A
+  comprehension's first iterable and a lambda's defaults are read in the scope around it, which may be an outer
+  comprehension; a comprehension in a class body reads past the class; a walrus binds in the nearest lambda, else the
+  function or module. A deletion whose name a comprehension target used to keep "bound" is now rejected when the name is
+  still used. A Python file under a path part starting with `.` (`.hid.py`, `.d/x.py`) no longer makes the check
+  report an error: pyright 1.1.414 skips such files, so they leave its file count, and its errors in them are not seen.
 - **A miss key's `>kind` suffix no longer depends on the snapshot's node order** (#161). When several subject nodes
   held a missed call's definition, the suffix came from the first in snapshot order unless one was named like the call,
   so `>class` or `>constructor`, `>method` or `>function` could swap between two exports of one graph. The oracle now
