@@ -8,7 +8,8 @@
 # a fresh output dir writable ($HOME and /tmp empty scratch). Go modules are downloaded first, on the host.
 #
 # The repo is cloned at its HEAD commit (uncommitted changes are not seen).
-# SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool version, the TS covering or
+# SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool version, for TS and Python the npm
+# tree that indexer comes from (ORACLE_NPM_TREE: a lock change that moves no pin is another key, #173), the TS covering or
 # inferred project, the Python venv, oracle/scip-python.sh's hash, the list of tool config files oracle/mask.ts
 # removed, and for JVM repos the build tool and Maven arguments oracle/scip-java.sh passes), so a re-run against a new codegraph build only re-indexes codegraph.
 #
@@ -205,7 +206,9 @@ if [ "$lang" = jvm ]; then
   [ -n "$jvm_tool" ] && jvm_tag=build-tool-$jvm_tool
   [ -n "$jvm_args" ] && jvm_args_tag=maven-args-$(printf '%s' "$jvm_args" | sha256 | cut -c1-12)
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $jvm_tag $jvm_args_tag $cover $infer_tag $venv_state $mask_tag | sha256 | cut -c1-16)
+# TS and Python index with the npm tree's indexer: a cached index from another tree is not this run's (#173)
+npm_tag=; case $lang in ts|python) npm_tag=$ORACLE_NPM_TREE;; esac
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $jvm_tag $jvm_args_tag $cover $infer_tag $venv_state $mask_tag $npm_tag | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"

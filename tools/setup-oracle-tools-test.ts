@@ -29,9 +29,10 @@ const sha256 = (f: string) => createHash('sha256').update(fs.readFileSync(f)).di
 // --- stand-ins
 const bin = path.join(tmp, 'bin');
 const indexerLog = path.join(tmp, 'indexer.log'); // each stand-in indexer run: the file that ran
-const oracleLog = path.join(tmp, 'oracle.log'); // each `scip print` the oracle ran: the ORACLE_NPM_TREE it saw
+const oracleLog = path.join(tmp, 'oracle.log'); // each `scip print` the oracle ran: the ORACLE_NPM_TREE it saw, and the index's maker
 const npmLog = path.join(tmp, 'npm.log'); // each `npm ci`: the directory it installed into
-const INDEXER = `const fs=require('node:fs');const a=process.argv;fs.writeFileSync(a[a.indexOf('--output')+1],'index');
+// the index it writes names the indexer that made it, so a run that reads a cached index shows which tree built it
+const INDEXER = `const fs=require('node:fs');const a=process.argv;fs.writeFileSync(a[a.indexOf('--output')+1],fs.realpathSync(__filename));
 fs.appendFileSync(${JSON.stringify(indexerLog)},fs.realpathSync(__filename)+'\\n');\n`;
 // npm ci: installs what ./package-lock.json pins; NPM_HANG (a file): writes part of the tree, says its pid there and
 // waits to be killed; NPM_BARRIER (a directory): waits until two installs are under way
@@ -65,7 +66,7 @@ main();
 `, 0o755);
 const scip = put(path.join(tmp, 'scip'), `#!/bin/sh
 if [ "$1" = --version ]; then echo "scip ${pins.SCIP_VERSION}"; exit 0; fi
-printf '%s\\n' "\${ORACLE_NPM_TREE:-}" >> ${JSON.stringify(oracleLog)}; echo '{"documents":[]}'
+printf '%s\\t%s\\n' "\${ORACLE_NPM_TREE:-}" "$(cat "$3")" >> ${JSON.stringify(oracleLog)}; echo '{"documents":[]}'
 `, 0o755);
 const build = put(path.join(tmp, 'codegraph.js'), 'process.exit(1);\n');
 const src = path.join(tmp, 'src');
@@ -119,14 +120,16 @@ const trees = (tools: string) => fs.readdirSync(tools).filter((e) => e.startsWit
 const leftovers = (tools: string) => fs.readdirSync(tools).filter((e) => !e.startsWith('npm-') && !['scip', 'scip-go', 'node_modules', 'package.json', 'package-lock.json'].includes(e));
 const lines = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []);
 let runs = 0;
-/** oracle/run.sh on the Python repo: returns the ORACLE_NPM_TREE the oracle saw and the indexer that ran, if one did. */
-const oracleRun = (qa: string, tools: string, cache = path.join(tmp, 'scip-cache')) => {
+/** oracle/run.sh on the Python repo: returns the ORACLE_NPM_TREE the oracle saw, the indexer that made the index it
+ * scored (this run's or a cached one's), and the indexer that ran, if one did. */
+const oracleRun = (qa: string, tools: string, cache: string) => {
   const before = lines(indexerLog).length;
   const r = spawnSync('bash', [path.join(qa, 'oracle/run.sh'), 't', src, 'python'], { encoding: 'utf8', env: env(tools, {
     CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, `work${runs++}`), ORACLE_SCIP_CACHE: cache, ORACLE_REDACT: '' }) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const idx = lines(indexerLog);
-  return { tree: lines(oracleLog).at(-1), indexer: idx.length > before ? idx.at(-1) : null };
+  const [tree, madeBy] = (lines(oracleLog).at(-1) ?? '').split('\t');
+  return { tree, madeBy, indexer: idx.length > before ? idx.at(-1) : null };
 };
 /** lib/manifest.ts tools(), what a reproduction's manifest records, from the checkout `qa`. */
 const manifestTools = (qa: string, tools: string) => {
@@ -146,15 +149,15 @@ const pinned = (t: Record<string, unknown>) => { assert.equal(t['scip-typescript
 
 try {
   await check('a lock change that moves no pin installs a new tree, and the next oracle run and the manifest use it', () => {
-    const qa = checkout(); const tools = toolsDir();
+    const qa = checkout(); const tools = toolsDir(); const cache = path.join(tmp, 'scip-cache-lock-change');
     setupOk(qa, tools);
-    const first = oracleRun(qa, tools);
+    const first = oracleRun(qa, tools, cache);
     const f = path.join(qa, 'docker/package-lock.json'); const lock = JSON.parse(fs.readFileSync(f, 'utf8')); moveGlob('99.0.0')(lock);
     fs.writeFileSync(f, `${JSON.stringify(lock, null, 2)}\n`);
     const installs = lines(npmLog).length;
     setupOk(qa, tools);
     assert.equal(lines(npmLog).length, installs + 1, 'the next setup installs');
-    const after = oracleRun(qa, tools); const m = manifestTools(qa, tools);
+    const after = oracleRun(qa, tools, cache); const m = manifestTools(qa, tools);
     assert.match(m.npmTree ?? '', /^npm-[0-9a-f]{16}$/, 'the manifest names a tree');
     const t2 = lockTree(qa); const t1 = lockTree(real); // the copy's lock was this checkout's
     assert.notEqual(t2, t1, 'the changed lock names another tree');
@@ -165,22 +168,32 @@ try {
     assert.equal(fs.readFileSync(path.join(tools, t2, 'node_modules/.lock-sha256'), 'utf8'), sha256(f), 'the new tree holds the changed lock\'s install');
     assert.notEqual(fs.readFileSync(path.join(tools, t1, 'node_modules/.lock-sha256'), 'utf8'), sha256(f));
     assert.equal(after.tree, t2, 'the next oracle run reads the new tree');
+    // the same SCIP cache: the index the old tree made is not reused (the tree is in the cache key)
+    assert.ok(after.indexer?.startsWith(path.join(tools, t2, 'node_modules')), `the next run's indexer ran from the new tree: ${after.indexer}`);
+    assert.ok(after.madeBy.startsWith(path.join(tools, t2, 'node_modules')), `the index it scored was made by the new tree: ${after.madeBy}`);
     assert.equal(m.npmTree, t2, 'the manifest names the new tree'); pinned(m);
   });
 
   await check('two worktrees on different locks: setup and an oracle run twice each, no reinstall, each manifest names its own tree', () => {
     const tools = toolsDir(); const a = checkout(); const b = checkout(moveGlob('98.0.0'));
     const installs = lines(npmLog).length;
-    const seen: Record<string, (string | undefined)[]> = { [a]: [], [b]: [] };
+    const cache = path.join(tmp, 'scip-cache-worktrees'); // one SCIP cache, as on a host
+    const seen: Record<string, ReturnType<typeof oracleRun>[]> = { [a]: [], [b]: [] };
     for (let round = 0; round < 2; round++) {
-      for (const qa of [a, b]) { setupOk(qa, tools); seen[qa].push(oracleRun(qa, tools).tree); }
+      for (const qa of [a, b]) { setupOk(qa, tools); seen[qa].push(oracleRun(qa, tools, cache)); }
     }
     const ma = manifestTools(a, tools); const mb = manifestTools(b, tools);
     assert.ok(ma.npmTree && mb.npmTree && ma.npmTree !== mb.npmTree, `each manifest names its own checkout's tree: ${ma.npmTree}, ${mb.npmTree}`);
     assert.equal(lines(npmLog).length, installs + 2, 'one install per lock, none after');
     const ta = lockTree(a); const tb = lockTree(b);
     assert.equal(ma.npmTree, ta); assert.equal(mb.npmTree, tb); pinned(ma); pinned(mb);
-    assert.deepEqual(seen[a], [ta, ta], 'every run in a reads a\'s tree'); assert.deepEqual(seen[b], [tb, tb], 'every run in b reads b\'s tree');
+    for (const [qa, t] of [[a, ta], [b, tb]]) {
+      const w = qa === a ? 'a' : 'b';
+      assert.deepEqual(seen[qa].map((r) => r.tree), [t, t], `every run in ${w} reads ${w}'s tree`);
+      // the first run indexes with its own tree (no reuse of the other worktree's index); the second reuses its own
+      assert.ok(seen[qa][0].indexer?.startsWith(path.join(tools, t, 'node_modules')), `${w}'s first run indexed with ${w}'s tree: ${seen[qa][0].indexer}`);
+      for (const r of seen[qa]) assert.ok(r.madeBy.startsWith(path.join(tools, t, 'node_modules')), `every run in ${w} scored an index ${w}'s tree made: ${r.madeBy}`);
+    }
     assert.deepEqual(trees(tools), [ta, tb].sort());
   });
 
