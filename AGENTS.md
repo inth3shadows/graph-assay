@@ -19,8 +19,8 @@ an approval of theirs on record, never a reviewer's or another agent's output. N
 however found, goes to the maintainer first: never into an issue, a PR or its Known limits (SECURITY.md).
 
 1. **Open.** `git fetch`, then read epic #71: its "Next planned item" line, then P0 before P1 before P2. Skip an item
-   that waits on a date or another issue, or that an open PR or a worktree already covers. Work here is on graph-assay,
-   not on fixes to the measured tools.
+   that waits on a date, another issue or the maintainer's go on its Build brief (step 2), or that an open PR or a
+   worktree already covers. Work here is on graph-assay, not on fixes to the measured tools.
 2. **Start.** One issue, one branch `<type>/<issue>-<slug>` from `origin/main` (a small docs or CI change may have no
    issue; its PR says why it is needed), in its own worktree beside the others, never in `/tmp`, since the review ledger
    lives in it. Reproduce the problem on `main`, and read what SPEC.md says about it before believing the issue: an issue
