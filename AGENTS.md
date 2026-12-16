@@ -76,7 +76,7 @@ maintainer sees their results two weeks, counted from the day they are sent, bef
   kind, a node named like the target but not it, outside the caller's own span unless the caller is a file (a renamed
   or moved target, #217). Validate with
   `node bin/graph-assay expect`. codegraph fixtures go in `fixtures/oracle-candidates/`; other tools'
-  in their own set (`fixtures/cgr-candidates/`).
+  in their own set (`fixtures/cgr-candidates/`, `fixtures/cbm-candidates/`, `fixtures/crg-candidates/`).
 - Linking fixtures upstream: after a codegraph fixture PR merges, run `node tools/fixture-links.ts`
   (exit 1 lists open upstream issues and PRs a fixture covers whose thread links no fixture) and link each
   by hand: our issue's body gets a dated `Edit` line, someone else's PR gets a comment. It posts nothing. It leaves

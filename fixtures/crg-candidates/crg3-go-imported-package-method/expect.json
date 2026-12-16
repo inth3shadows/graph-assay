@@ -1,0 +1,12 @@
+{
+ "issue": 1294,
+ "note": "Pins tirth8205/code-review-graph#1294: req.Header.Set(...) calls http.Header.Set, outside the repo, not web.Context.Set in package web, which mw.go imports.",
+ "wrong": [
+  {
+   "from": "Handle",
+   "kind": "calls",
+   "to": "web/context.go:Context::Set"
+  }
+ ],
+ "right": []
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // README's Status counts match fixtures/ (#63): codegraph repros in oracle-candidates/, how many name
 // an upstream issue or PR (expect.json `issue`) and how many distinct, code-graph-rag's and
-// codebase-memory-mcp's repro counts, and code-review-graph's "none yet". A fixture is a committed
+// codebase-memory-mcp's and code-review-graph's repro counts ("none yet" while a set is empty). A fixture is a committed
 // `fixtures/<set>/<name>/expect.json` (git ls-files, as `check` scopes everything; one level, as
 // fixtures/replay.mts reads them). `issue` 0 or null names no upstream issue (t2-ts-typed-instance-member).
 import { fileURLToPath } from 'node:url';

@@ -22,8 +22,9 @@ prints one verdict per bug:
 - CHANGED: the wrong answer is gone, but something else moved: the right one doesn't appear either, the caller is
   gone from the graph, or (for a decoy) the caller guesses a renamed copy of the guessed-onto node. Look at it by hand.
 
-Run this before a release, or after merging upstream changes. code-graph-rag's examples are a
-separate set; the README in their folder (fixtures/cgr-candidates) gives the command that replays them.
+Run this before a release, or after merging upstream changes. code-graph-rag's, codebase-memory-mcp's and code-review-graph's examples are
+separate sets; the README in each folder (fixtures/cgr-candidates, fixtures/cbm-candidates, fixtures/crg-candidates)
+gives the command that replays them.
 
 **Find new bugs in a real project.** Pick a project you have checked out, preferably in a language
 the tool changed recently, and run the compiler comparison on it.

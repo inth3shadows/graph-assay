@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): five repros of bugs filed upstream on
+  2026-12-15 (tirth8205/code-review-graph#1290, #1292, #1294, #1296 and #1297), one directory each with the issue's
+  sources and an `expect.json`. Replay with `--subject code-review-graph --root fixtures/crg-candidates`. README's
+  status counts them, and the canary check covers the set. Verdicts are added after the notice period ends on 2026-12-21.
 - **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
   each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
   at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each
