@@ -187,7 +187,9 @@ function run(cmd: string, args: string[], { cwd, ro = [], rw = [], ...o }: ShOpt
   if (isolation.mode === 'host') return sh(cmd, args, { cwd, ...o }).then((r) => r.code ? { ...r, hint: emptyHomeHint(cmd) } : r);
   try {
     const c = cmd === 'python3' ? pythonCli() : cli(cmd);
-    return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw), { cwd, ...o });
+    // the sandbox's /tmp is its only writable temp directory: a TMPDIR elsewhere is read-only there, and codex's own shell
+    // sandbox cannot start in it, so the model would answer without reading the code (#262)
+    return sh('bwrap', boxedArgs([...c.argv, ...args], cwd, [...c.ro, ...ro], rw), { cwd, ...o, env: { ...(o.env ?? process.env), TMPDIR: '/tmp' } });
   } catch (e) { return failed(e); }
 }
 const home = () => process.env.HOME ?? os.homedir();

@@ -117,6 +117,18 @@ check('manifests: SCIP versions, shared repo pins and the oracle code must agree
   assert.equal(checkManifests(null, null), 'not checked: no manifest.json on either side');
 });
 
+check('manifests: the npm tree (#173) is compared when both sides record it, and noted when one does not', () => {
+  const man = (tools: Record<string, unknown>) => ({ versions: { tools: { ...tools, 'scip-python': '0.6.8' } }, repos: [{ name: 'r', sha: 'a' }], files: { 'oracle/forward.ts': '1' } });
+  const ok = 'checked: same SCIP tool versions, repo pins and oracle code';
+  assert.equal(checkManifests(man({ npmTree: 'npm-0123456789abcdef' }), man({ npmTree: 'npm-0123456789abcdef' })), ok);
+  assert.throws(() => checkManifests(man({ npmTree: 'npm-0123456789abcdef' }), man({ npmTree: 'npm-fedcba9876543210' })), /the npm trees differ: base npm-0123456789abcdef, head npm-fedcba9876543210/);
+  assert.throws(() => checkManifests(man({ npmTree: null }), man({ npmTree: 'npm-fedcba9876543210' })), /the npm trees differ: base none, head npm-fedcba9876543210/);
+  // a manifest from before #173 has no npmTree: the versions are compared without it, and that is said
+  assert.equal(checkManifests(man({}), man({ npmTree: 'npm-0123456789abcdef' })), `${ok}; npm tree not recorded on the base side`);
+  assert.equal(checkManifests(man({ npmTree: 'npm-0123456789abcdef' }), man({})), `${ok}; npm tree not recorded on the head side`);
+  assert.throws(() => checkManifests(man({}), { ...man({ npmTree: 'npm-0123456789abcdef' }), versions: { tools: { npmTree: 'npm-0123456789abcdef', 'scip-python': '0.6.9' } } }), /SCIP tool versions differ/);
+});
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-scored-'));
 function run(name, dirs, manifest = null) {
   const root = path.join(tmp, name); const work = manifest ? path.join(root, 'work') : root;

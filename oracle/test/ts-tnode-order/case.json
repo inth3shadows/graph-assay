@@ -1,0 +1,25 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "shuffle": 4,
+ "patch": [
+  { "op": "drop", "at": "use.ts:7" },
+  { "op": "drop", "at": "use.ts:8" },
+  { "op": "drop", "at": "use.ts:9" },
+  { "op": "drop", "at": "use.ts:10" },
+  { "op": "drop", "at": "use.ts:11" },
+  { "op": "drop", "at": "use.ts:12" },
+  { "op": "span", "node": { "name": "constructor", "file": "ctor.ts" }, "name": "Foo", "kind": "constructor" },
+  { "op": "span", "node": { "name": "constructor", "file": "box.ts" }, "end": 10 },
+  { "op": "span", "node": { "name": "get", "start": 12 }, "kind": "function" },
+  { "op": "span", "node": { "name": "put", "start": 20 }, "kind": "function" }
+ ],
+ "expect": [
+  { "at": "use.ts:7", "name": "Foo", "key": "missing|no-ref|ts|type>class" },
+  { "at": "use.ts:8", "name": "b", "key": "missing|no-ref|ts|method>function" },
+  { "at": "use.ts:9", "name": "pick", "key": "missing|no-ref|ts|method>function" },
+  { "at": "use.ts:10", "name": "get", "key": "missing|no-ref|ts|method>method" },
+  { "at": "use.ts:11", "name": "run", "key": "missing|no-ref|ts|method>method" },
+  { "at": "use.ts:12", "name": "put", "key": "missing|no-ref|ts|method>function" }
+ ]
+}

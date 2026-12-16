@@ -1,0 +1,23 @@
+{
+ "issue": 1296,
+ "note": "Pins tirth8205/code-review-graph#1296: a parameter annotated asyncio.Task or pkg.shapes.Task is not the Task class in the caller's own file. stop's task.cancel() is asyncio's (outside the repo); stop_shape's is pkg/shapes.py's.",
+ "wrong": [
+  {
+   "from": "stop",
+   "kind": "calls",
+   "to": "pkg/runner.py:Task::cancel"
+  },
+  {
+   "from": "stop_shape",
+   "kind": "calls",
+   "to": "pkg/runner.py:Task::cancel"
+  }
+ ],
+ "right": [
+  {
+   "from": "stop_shape",
+   "kind": "calls",
+   "to": "pkg/shapes.py:Task::cancel"
+  }
+ ]
+}

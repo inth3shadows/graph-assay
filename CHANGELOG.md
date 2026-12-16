@@ -6,6 +6,20 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): eight repros of bugs filed upstream on
+  2026-12-15 and 2026-12-16 (tirth8205/code-review-graph#1290, #1292, #1294, #1296, #1297, #1302, #1303 and #1304),
+  one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
+  fixtures/crg-candidates`. README's status counts them, and the canary check covers the set. Verdicts are added
+  after the notice period ends on 2026-12-21.
+- **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
+  each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
+  at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each
+  tool gets its own history cache. The summary counts out-of-memory kills per tool, and any kill makes the exit 2.
+  Ctrl-C, SIGTERM or a hangup stops every tool, starts no further container and removes the run's containers. The
+  same `--out` again resumes each tool's log, and with `--retry` also reruns the windows not evaluated; the summary
+  names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
+
 ### Security
 - **A sandboxed Codex labeller can no longer read your `config.toml`** (#129). The labeller sandbox bound the whole
   file, which can hold tokens for MCP servers and model providers, and SECURITY.md said it did not. Codex now runs with
@@ -21,6 +35,61 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **A host's oracle tools follow the lock, even when no pin moves** (#173). `tools/setup-oracle-tools.sh` reinstalled
+  scip-typescript and scip-python only when a version in `pins.env` changed, so a `docker/package-lock.json` change
+  that moved no pin (#172's glob override) never reached a host that had already run setup, while the image got it.
+  Each lock now gets its own tree, `$ORACLE_TOOLS/npm-<hash>`, the hash of `docker/package.json` and
+  `docker/package-lock.json` (`lib/npm-tree.ts`). Worktrees on different locks each use their own tree and never
+  reinstall over each other. Setup installs into a temporary directory and publishes it with one rename, so a tree
+  under a hash name is always complete: a setup stopped during `npm ci` leaves nothing, and two at once leave one tree.
+  `oracle/run.sh` names the tree once per run and exports it (`ORACLE_NPM_TREE`), so scip-python and the
+  TypeScript the oracle loads come from the same one, and a TS or Python SCIP index is cached per tree, so a run never
+  scores an index another tree made. The manifest's `tools` records it as `npmTree`. The scored build diff refuses
+  two runs whose npm trees differ; against a manifest from before this change, which has no tree, it compares the
+  versions without it and notes "npm tree not recorded". The image installs
+  into the same tree. A lock whose scip versions disagree with `pins.env` is now an error. An old
+  `$ORACLE_TOOLS/node_modules` is left in place, unused; run `tools/setup-oracle-tools.sh` once after updating.
+- **`shrink --check` no longer rejects a valid Python reduction because of a comprehension or lambda variable**
+  (`tools/py-check.py`, #230). Each comprehension and each lambda is now its own scope: its targets and parameters (of
+  every kind) no longer count as bindings of the function or module around it, and reads of them are not reads of that
+  scope. Deleting an unrelated `x = 1` beside `lambda x: x`, or one of two lambdas with the same parameter, passes. A
+  comprehension's first iterable and a lambda's defaults are read in the scope around it, which may be an outer
+  comprehension; a comprehension in a class body reads past the class; a walrus binds in the nearest lambda, else the
+  function or module. A deletion whose name a comprehension target used to keep "bound" is now rejected when the name is
+  still used. A Python file under a path part starting with `.` (`.hid.py`, `.d/x.py`) no longer makes the check
+  report an error: pyright 1.1.414 skips such files, so they leave its file count, and its errors in them are not seen.
+- **A miss key's `>kind` suffix no longer depends on the snapshot's node order** (#161). When several subject nodes
+  held a missed call's definition, the suffix came from the first in snapshot order unless one was named like the call,
+  so `>class` or `>constructor`, `>method` or `>function` could swap between two exports of one graph. The oracle now
+  picks one node by a fixed order: named like the call, then like the definition, then any holder; then a node in the
+  definition's own file, one that holds it without the definition slack, the innermost span, the kind's place in
+  `DEF_KINDS`, and the node id: all-digit ids first by value, then by text, then other ids by text (`oracle/missing.ts`
+  `byId`, checked by `oracle/missing-test.ts`). Only the suffix, a triage label, can move: no found or missed status,
+  cause, pair or total. The `ts-tnode-order*` self-tests pin each step of that order and run on reversed and shuffled
+  node orders (the new `case.json` `"shuffle"`, now also on `ts-alias-tnode` and `py-ctor-class-tnode`; a `span` patch
+  can now set a node's id; with a rule disabled, `--mutate` runs only a case's own and reversed orders, to keep CI's
+  time); `ts-tnode-order` fails on `main`. Rescored on the dev run (`runs/dev4-e31a6ec`, its 20 runs
+  in missing mode, 37,804 sites, 8,152 with a suffix): no key changes. The 23 fixtures with a suffixed miss shape in
+  `fixtures/known-shapes.json`, tagged again with its build before and after this change: the same shapes, so this
+  change adds no difference to the file. The file is already out of date against `main`'s oracle in other keys
+  (logged in #266).
+  Known limit, until earlier runs are scored again: their recorded outputs and new ones can split one miss bucket by
+  suffix (`>method` beside `>class`) in the same table; no number moves.
+- **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).
+  When the two replays of a pull request's build split between the guess and an ERROR, the change counted as only
+  one class. ERROR first and the guess on the rerun was no decoy hit, so `fail-on: decoys` passed a build that made
+  the guess; the reverse was no regression, so `fail-on: regressions` passed a build that failed to index. It now
+  counts as both, as a split with a lost caller already did.
+- **A sandboxed Codex labeller reads the code when your `TMPDIR` is outside `/tmp`** (#262). The sandbox leaves such a
+  directory read-only, Codex's own shell sandbox could not start in it, and the model answered from the question alone
+  while its row still read `ok`. Labellers in the sandbox now get `TMPDIR=/tmp`, the sandbox's own writable directory.
+- **The fixture reducer reports crashes and failed writes, and keeps every byte** (`tools/reduce.ts`, #220). The summary
+  counts candidates that made the check error, so a run where every candidate errored no longer reads as a plain "done".
+  A candidate that errors and also fails a normal condition is not interesting without a recheck of the last accepted
+  state, which saves a step. A result that cannot be written leaves `--out` with only `steps.jsonl` and names the write
+  error, also after a step cap, where the error used to escape. An empty source no longer costs a step. `__init__.py`
+  and `setup.py` now lose blocks and lines like other sources (they are still never removed whole), and sources that are
+  not valid UTF-8 keep their bytes.
 - **A sandboxed Codex labeller no longer loses your login** (#129). Codex saves a rotated login by renaming a new file over
   `auth.json`. In the sandbox that failed, so the run spent your refresh token and left the old one on disk. Codex now
   works on a copy there that is kept in step with your `auth.json`, so parallel labellers and your own Codex get a rotated
@@ -53,6 +122,9 @@ All notable changes to this project are recorded here. The format follows
 - **A method and a sampler for precision on the edges the oracle cannot judge** (#258). `labels/UNJUDGED.md` fixes, before
   any label exists, how a labelled random sample of them would give a secondary precision estimate beside the headline.
   `labels/sample-unjudged.ts` draws that sample from a finished run. Nothing has been labelled and no number changes.
+- **The labelling question for those edges** (#258): a fixed answer "no such call", one neutral sentence by how the
+  called name shows on the line, and rules for what counts as a call, a listed class and a local. The sampler asks about an
+  edge to a constructor the same way whichever name the tool recorded, and leaves one unresolved where the line does not construct its class by name or another class shares that name. The question the pinned protocol covers is unchanged, word for word.
 - **The answer track: what each tool's CLI answers, scored** (SPEC v8.7, #242, a minor step that moves no number).
   `answers/capture.ts` records each CLI's answers to "who calls F" and "what does F call", with hashes of everything
   scoring reads, and `answers/score.ts` compares them and the tool's stored edges with the sampled compiler pairs under
@@ -280,7 +352,7 @@ All notable changes to this project are recorded here. The format follows
   innermost function on that line; right edges other than calls/instantiates are an error (exit 2),
   and Go checks also compile test files and syntax-check files a build tag excludes.
   Runs on temporary copies, supports `--build` and `--json`, and distinguishes rejected candidates
-  (exit 1) from usage or tool errors (exit 2). The reducer remains future work.
+  (exit 1) from usage or tool errors (exit 2). The reducer, phase B, is listed above.
 - **Scored build diff** (`graph-assay scored <base> <head>`, `differential/scored.ts`, #190): joins two finished oracle
   runs of the same repos, one per build of a tool, and classes each changed call site by SPEC §5's strict variant as
   fixed, regressed, still wrong or unverified (plus moved, gained and lost for subject edges), regressions listed first.

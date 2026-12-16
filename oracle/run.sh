@@ -8,7 +8,8 @@
 # a fresh output dir writable ($HOME and /tmp empty scratch). Go modules are downloaded first, on the host.
 #
 # The repo is cloned at its HEAD commit (uncommitted changes are not seen).
-# SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool version, the TS covering or
+# SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool version, for TS and Python the npm
+# tree that indexer comes from (ORACLE_NPM_TREE: a lock change that moves no pin is another key, #173), the TS covering or
 # inferred project, the Python venv, oracle/scip-python.sh's hash, the list of tool config files oracle/mask.ts
 # removed, and for JVM repos the build tool and Maven arguments oracle/scip-java.sh passes), so a re-run against a new codegraph build only re-indexes codegraph.
 #
@@ -18,7 +19,9 @@
 #   CGQA_BUILD         a non-codegraph subject's build (default: the subject's own)
 #   ORACLE_WORK        work dirs, w-<name>/   (default ${XDG_CACHE_HOME:-~/.cache}/graph-assay/oracle/work)
 #   ORACLE_SCIP_CACHE  cached .scip files     (default ${XDG_CACHE_HOME:-~/.cache}/graph-assay/oracle/scip)
-#   ORACLE_TOOLS       scip-typescript/python/go install (default: lib/config.ts tools)
+#   ORACLE_TOOLS       scip-typescript/python/go install (default: lib/config.ts tools); scip-typescript, scip-python
+#                      and the TypeScript the oracle loads come from its npm-<hash> tree for this checkout's lock
+#                      (lib/npm-tree.ts, tools/setup-oracle-tools.sh), resolved once and exported as ORACLE_NPM_TREE
 #   ORACLE_GOMODCACHE  Go modules scip-go reads offline (default: lib/config.ts goModCache)
 #   ORACLE_INDEX_MEMORY  each SCIP indexer's memory limit (systemd user scope; default 16g)
 #   ORACLE_JVM_BUILD_TOOL  scip-java's --build-tool (maven, gradle, ...; default: its own pick, maven when both)
@@ -34,6 +37,13 @@ subject=${CGQA_SUBJECT:-codegraph}
 if [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w-$name
 else build=${CGQA_BUILD:-$(node "$qa/lib/subjects/index.ts" "$subject" default-build)}; w=$(cfg work)/w-$name-$subject; fi
 tools=$(cfg tools)
+# absolute before the cd below: a relative ORACLE_TOOLS names the directory run.sh was started from
+case $tools in /*) ;; *) tools=$PWD/$tools ;; esac
+export ORACLE_TOOLS=$tools
+# The npm tools' tree, resolved once from this checkout's lock and exported: this run, and everything it starts
+# (scip-python.sh, the oracle's TypeScript in oracle/ts-ast.ts), reads one tree from start to end (#173).
+ORACLE_NPM_TREE=$(node "$qa/lib/npm-tree.ts" --lock); export ORACLE_NPM_TREE
+npm_tools=$tools/$ORACLE_NPM_TREE
 scip_cache=$(cfg scipCache)
 # an indexer runs sandboxed: its executable by its real path (that directory readable, wherever it is), its
 # output in a fresh dir of its own, which must hold a plain file when it is done
@@ -48,6 +58,7 @@ take_scip() {
 }
 [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
 case $lang in ts|python|go|jvm) ;; *) echo "$name: language must be ts, python, go or jvm" >&2; exit 2;; esac
+case $lang in ts|python) [ -d "$npm_tools" ] || { echo "$name: no oracle tools for this checkout's docker/package-lock.json at $npm_tools: run tools/setup-oracle-tools.sh" >&2; exit 1; };; esac
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
 logtail() { if [ "${ORACLE_REDACT:-}" = 1 ]; then echo "  (log withheld: $1)"; else tail -5 "$1"; fi; }
 
@@ -92,8 +103,8 @@ fi
 if [ -n "$failed" ] || [ "$subject" != codegraph ]; then export ORACLE_SNAPSHOT=$w/snapshot.json; fi
 
 case $lang in
-  ts) tool_ver=$(node -p "require('$tools/node_modules/@sourcegraph/scip-typescript/package.json').version");;
-  python) tool_ver=$(node -p "require('$tools/node_modules/@sourcegraph/scip-python/package.json').version");;
+  ts) tool_ver=$(node -p "require('$npm_tools/node_modules/@sourcegraph/scip-typescript/package.json').version");;
+  python) tool_ver=$(node -p "require('$npm_tools/node_modules/@sourcegraph/scip-python/package.json').version");;
   go) tool_ver=$("$tools/scip-go" --version 2>&1 | head -1);;
   jvm) tool_ver=$(grep -o 'scip-java:[0-9.]*' "$qa/oracle/scip-java.sh");;
 esac
@@ -198,7 +209,9 @@ if [ "$lang" = jvm ]; then
   [ -n "$jvm_tool" ] && jvm_tag=build-tool-$jvm_tool
   [ -n "$jvm_args" ] && jvm_args_tag=maven-args-$(printf '%s' "$jvm_args" | sha256 | cut -c1-12)
 fi
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $jvm_tag $jvm_args_tag $cover $infer_tag $venv_state $mask_tag | sha256 | cut -c1-16)
+# TS and Python index with the npm tree's indexer: a cached index from another tree is not this run's (#173)
+npm_tag=; case $lang in ts|python) npm_tag=$ORACLE_NPM_TREE;; esac
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $jvm_tag $jvm_args_tag $cover $infer_tag $venv_state $mask_tag $npm_tag | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
@@ -228,7 +241,7 @@ elif [ "$lang" = ts ]; then
     | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
   "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} -- \
-    "$node_bin" --max-old-space-size=6000 "$tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
+    "$node_bin" --max-old-space-size=6000 "$npm_tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
   take_scip scip-typescript "$w/scip-out/index.scip"
 elif [ "$lang" = go ]; then

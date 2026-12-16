@@ -16,7 +16,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-unjudged-'));
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 
 test('shownName and formOf: what a question calls the callee, and how that shows at the site', () => {
-  const at = (text: string, name: string, target = name, o: { owner?: string; coined?: boolean } = {}) => { const s = shownName(text, name, target, o); return [s, formOf(text, s)]; };
+  const at = (text: string, name: string, target = name, o: { owner?: string; coined?: boolean; twins?: boolean } = {}) => { const s = shownName(text, name, target, o); return [s, formOf(text, s)]; };
   assert.deepEqual(at('x = run(1)', 'run'), ['run', 'named']);
   assert.deepEqual(at('x = rerun(1)', 'run'), ['run', 'off-line']);
   assert.deepEqual(at('r.$get(1)', '$get'), ['$get', 'named']);
@@ -24,7 +24,15 @@ test('shownName and formOf: what a question calls the callee, and how that shows
   // a constructor, by its class where the line names it
   assert.deepEqual(at('a = D(1)', '__init__', '__init__', { owner: 'D' }), ['D', 'named']);
   assert.deepEqual(at('throw new E(1)', 'constructor', 'constructor', { owner: 'E' }), ['E', 'named']);
-  assert.deepEqual(at('cls = D; cls(1)', 'cls', '__init__', { owner: 'D' }), ['cls', 'named']);
+  // an edge to a constructor: the line and the class decide, never the name the subject recorded there
+  const same = (text: string, owner: string, want: [string, string], o = {}) => { for (const read of [owner, '__init__', 'cls', 'Derived']) assert.deepEqual(at(text, read, '__init__', { owner, ...o }), want, `${text} read as ${read}`); };
+  same('cls = D; cls(1)', 'D', ['__init__', 'constructor']); same('x = Derived()', 'Base', ['__init__', 'constructor']);
+  same('x: D = make()', 'D', ['__init__', 'constructor']); same('if isinstance(x, D): y = cls()', 'D', ['__init__', 'constructor']); same('raise D', 'D', ['__init__', 'constructor']);
+  same('D.__init__(self)', 'D', ['__init__', 'named']); same('x = Derived(D())', 'D', ['D', 'named']);
+  // another class has that name: the line's `D()` may make that one, so its name settles nothing
+  same('x = D()', 'D', ['__init__', 'constructor'], { twins: true });
+  same('x = new ns.D()', 'D', ['D', 'named']); same('x = mod.D()', 'D', ['D', 'named']);
+  assert.deepEqual(at('cls(1)', 'cls', 'D'), ['cls', 'named']); // linked to the class itself
   assert.deepEqual(at('D.__init__(self)', '__init__', '__init__', { owner: 'D' }), ['__init__', 'named']);
   assert.deepEqual(at('super().__init__()', '__init__', '__init__', { owner: 'D' }), ['__init__', 'named']);
   assert.deepEqual(at('a = D[int](1)', '__init__', '__init__', { owner: 'D' }), ['D', 'named']);
@@ -199,18 +207,40 @@ test('overloadEnd: the oracle\'s rule for a Python overload set', () => {
 
 test('questions: an edge whose answer could mean several definitions on one line is marked before any label', () => {
   const src = { 'm.js': ['const a = () => 1, b = () => 2;', 'var c = bind(x), d = bind(y);', 'o = { a: { get() {} }, b: { get() {} } };', 'const ky = (i) => go(i, () => 1);', 'all(function () {}).all(function () {});', 'go(function () {});', 'class E { constructor() {} }',
-    ...Array(10).fill('a(); b(); d(); o.b.get(); ky(); cb(); new E(); go(); new cls()')] };
+    ...Array(10).fill('a(); b(); d(); o.b.get(); ky(); cb(); new E(); go(); new cls()'), 'new cls()'] };
   const f = (name: string, line: number, kind = 'function', qname = name) => node('m.js', name, kind, line, line, qname);
   const nodes = [f('a', 1), f('b', 1), f('c', 2, 'variable'), f('d', 2, 'variable'), f('get', 3, 'method', 'a::get'), f('get', 3, 'method', 'b::get'), f('ky', 4), f('anonymous_3_24', 4), f('anonymous_4_4', 5), f('anonymous_4_24', 5), f('anonymous_5_3', 6), f('E', 7, 'class'), f('constructor', 7, 'method', 'E::constructor')];
   const un: Site[] = [['m.js:8', 'b', UN, 'm.js:a:1'], ['m.js:9', 'b', UN, 'm.js:b:1'], ['m.js:8', 'd', UN, 'm.js:c:2'], ['m.js:8', 'get', UN, 'm.js:a::get:3'], ['m.js:8', 'ky', UN, 'm.js:ky:4'], ['m.js:10', 'anonymous_3_24', UN, 'm.js:anonymous_3_24:4'], ['m.js:8', 'cb', UN, 'm.js:anonymous_3_24:4'],
     ['m.js:11', 'anonymous_4_4', UN, 'm.js:anonymous_4_4:5'], ['m.js:12', 'anonymous_5_3', UN, 'm.js:anonymous_5_3:6'], ['m.js:8', 'E', UN, 'm.js:E:7'],
     // another name for the only definition on its line
-    ['m.js:8', 'go', UN, 'm.js:anonymous_5_3:6'], ['m.js:8', 'cls', UN, 'm.js:E::constructor:7']];
+    ['m.js:8', 'go', UN, 'm.js:anonymous_5_3:6'], ['m.js:18', 'cls', UN, 'm.js:E::constructor:7']];
   const { items, frame } = drawSample(makeRun('line', { alpha: { app: [['m.js:17', 'b', OK, 'm.js:b:1'], ...un] } }, undefined, { src, nodes }));
   const marked = Object.fromEntries(items.map((i) => [`${i.site.line} ${i.site.name}`, i.meta.edges[0].unread ?? 'read']));
-  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'read', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'shared-line', [`12 ${UNNAMED}`]: 'read', '8 E': 'read', '8 go': 'read', '8 cls': 'read' });
-  assert.equal(frame.subjects.alpha.app.unread, 5);
+  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'read', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'shared-line', [`12 ${UNNAMED}`]: 'read', '8 E': 'read', '8 go': 'read', '18 constructor': 'constructor' });
+  assert.equal(frame.subjects.alpha.app.unread, 6);
   for (const i of items) { const { meta, ...open } = i; assert.ok(meta); assert.doesNotMatch(JSON.stringify(open), /anonymous/); }
+});
+
+test('questions: an edge to a constructor whose class the line does not name is marked unread, whatever name its subject recorded', () => {
+  const src = { 'b.py': ['class C:', '    def __init__(self): pass'], 'm.py': ['class C(b.C): pass', 'x = C()', 'x = C(C())', 'x = C(y, (1, 2))', 'if (C()): pass', 'class E:', '    def __init__(self): pass', 'e = E(E())'] };
+  const nodes = [node('b.py', 'C', 'class', 1, 2), node('b.py', '__init__', 'method', 2, 2, 'C::__init__'), node('m.py', 'C', 'class', 1, 1), node('m.py', 'E', 'class', 6, 7), node('m.py', '__init__', 'method', 7, 7, 'E::__init__')];
+  const to = 'b.py:C::__init__:2'; const edges = (name: string): Site[] => [['m.py:3', 'C', OK, 'm.py:C:1'], ...[2, 3, 4, 5].map((l): Site => [`m.py:${l}`, name, UN, to]), ['m.py:8', name, UN, 'm.py:E::__init__:7']];
+  // alpha records the name on the line, beta none: one question for both
+  const { items } = drawSample(makeRun('inherit', { alpha: { app: edges('C') }, beta: { app: edges('__init__') } }, undefined, { src, nodes }));
+  assert.deepEqual(items.map((i) => `${i.site.line} ${i.site.name} ${i.form} ${i.meta.edges.map((e) => `${e.subject} ${e.target} ${e.unread ?? 'read'}`).join(', ')}`).sort(), [
+    '2 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor', '3 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor',
+    '4 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor', '5 __init__ constructor alpha b.py:1 constructor, beta b.py:1 constructor', '8 E named alpha m.py:6 read, beta m.py:6 read']);
+  // the line names the class, and no other class has that name: read
+  const one = { 'm.py': ['class E:', '    def __init__(self): pass', 'e = E()', 'super().__init__(E())', 'E.__init__(self)'] };
+  const own = [node('m.py', 'E', 'class', 1, 2), node('m.py', '__init__', 'method', 2, 2, 'E::__init__')];
+  const r = drawSample(makeRun('own', { alpha: { app: [['m.py:3', 'E', OK, 'm.py:E:1'], ...[3, 4, 5].map((l): Site => [`m.py:${l}`, '__init__', UN, 'm.py:E::__init__:2'])] } }, undefined, { src: one, nodes: own }));
+  assert.deepEqual(r.items.map((i) => `${i.site.line} ${i.site.name} ${i.meta.edges[0].unread ?? 'read'}`).sort(), ['3 E read', '4 E read', '5 __init__ constructor']);
+  // one question, one mark: an edge to the class asked about as `__init__` is as unread as the constructor's
+  const both = drawSample(makeRun('both', { alpha: { app: [['m.py:3', 'E', OK, 'm.py:E:1'], ['m.py:5', '__init__', UN, 'm.py:E:1']] }, beta: { app: [['m.py:3', 'E', OK, 'm.py:E:1'], ['m.py:5', '__init__', UN, 'm.py:E::__init__:2']] } }, undefined, { src: one, nodes: own }));
+  assert.deepEqual(both.items.map((i) => i.meta.edges.map((e) => `${e.subject} ${e.unread ?? 'read'}`)), [['alpha constructor', 'beta constructor']]);
+  // a constructor with no class node: still by the question
+  const anon = drawSample(makeRun('anon', { alpha: { app: [['m.py:3', '__init__', OK, 'm.py:E::__init__:2'], ['m.py:5', '__init__', UN, 'm.py:E::__init__:2']] } }, undefined, { src: one, nodes: [own[1]] }));
+  assert.equal(anon.items[0].meta.edges[0].unread, 'constructor');
 });
 
 test('TypeScript: no repository of it is drawn from, and an edge into a declaration file is marked', () => {

@@ -4,8 +4,8 @@
 
 Accuracy testing for the code graphs AI agents query. graph-assay finds wrong and missing edges in a
 code-graph tool by checking its graph against the compiler, helps turn each confirmed finding into a
-minimal repro for an upstream issue (minimizing is a manual step today), and scores tools on a
-published spec ([SPEC.md](SPEC.md)).
+minimal repro for an upstream issue (a person confirms the finding, then `tools/reduce.ts` shrinks the
+candidate fixture for TypeScript, Python and Go), and scores tools on a published spec ([SPEC.md](SPEC.md)).
 
 A code-graph tool (an MCP server or CLI that answers "who calls this?", "what breaks if I change
 this?") is only as good as its edges. A call linked to the wrong definition makes every answer
@@ -24,7 +24,7 @@ repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 
 guessed edge it guards, not a bug it reproduces (#186). Adapters for
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures
-(codebase-memory-mcp also has 2 repros of its own; code-review-graph none yet); they have run on the
+(codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros); they have run on the
 dev split, and their held-out results come from the next blind run (codebase-memory-mcp records no call-site
 lines, so it is scored on function pairs only). Their maintainers see their results first, two weeks before anything about their tool
 is published.
@@ -98,7 +98,7 @@ variable or `~/.config/graph-assay/config.json`.
 | `lib/` | Shared code: paths (`config.ts`), the snapshot contract, one adapter per tool (`subjects/`), SCIP reading, fixture expectations, run manifests, adapter conformance |
 | `schema/` | JSON Schemas for snapshots and fixture expectations |
 | `oracle/` | The compiler oracle, per-language SCIP wrappers, and self-tests with a mutation pass (`oracle/test/`) |
-| `fixtures/` | Bug repros: `oracle-candidates/` (codegraph), `cgr-candidates/` (code-graph-rag), `cbm-candidates/` (codebase-memory-mcp) |
+| `fixtures/` | Bug repros: `oracle-candidates/` (codegraph), `cgr-candidates/` (code-graph-rag), `cbm-candidates/` (codebase-memory-mcp), `crg-candidates/` (code-review-graph) |
 | `metamorphic/`, `differential/` | Graph-must-not-change checks, execution-mode and build-vs-build diffs |
 | `corpus/` | The preregistered public corpus: pinned commits, licenses, dev / held-out split |
 | `benchmarks/`, `bench/` | Third-party benchmark scorers, tables, robustness and triage |
@@ -118,5 +118,6 @@ CGQA_SUBJECT -> oracle/run.sh
 --dry-run -> tools/setup.sh
 cgr-candidates -> fixtures/replay.mts
 cbm-candidates -> fixtures/replay.mts
+crg-candidates -> fixtures/replay.mts
 node:sqlite -> lib/subjects/codegraph.ts
 -->

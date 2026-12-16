@@ -174,7 +174,10 @@ class Scan(ast.NodeVisitor):
     """One file's bindings and references. binds: Counter of (scope, name), where scope is the tuple
     of enclosing def/class names, () for the module and ('.attr',) for attribute stores; loads: (scope,
     name) reads; attrs/strings: attribute names read and identifier strings; imported: (module, name)
-    of `from module import name`; stars: star imports; modrefs: module names imports mention."""
+    of `from module import name`; stars: star imports; modrefs: module names imports mention.
+    Each comprehension and lambda is its own scope (a frame, one per node, #230): its targets and
+    parameters bind only there and are neither binds nor loads; a name it reads that no frame binds is a
+    read of the def/class scope around it, past any class when a comprehension is on the way."""
 
     def __init__(self, rel=''):
         self.rel = rel
@@ -182,6 +185,7 @@ class Scan(ast.NodeVisitor):
         self.binds, self.stars = Counter(), Counter()
         self.loads, self.imported = [], []
         self.attrs, self.strings, self.modrefs, self.starred = set(), set(), set(), set()
+        self.frames = []  # ('comp' | 'lambda', names it binds), innermost last
 
     def bind(self, name):
         self.binds[((), name) if name in self.glob.get(self.scope, ()) else (self.scope, name)] += 1
@@ -213,11 +217,68 @@ class Scan(ast.NodeVisitor):
         self.bind(n.arg)
         self.generic_visit(n)
 
+    def read_scope(self):
+        """The scope a read here resolves in when no frame binds the name: a comprehension's body skips
+        the class scopes around it, to the enclosing function or module."""
+        sc = self.scope
+        if any(kind == 'comp' for kind, _ in self.frames):
+            while sc and self.kinds.get(sc) == 'class':
+                sc = sc[:-1]
+        return sc
+
     def visit_Name(self, n):
         if isinstance(n.ctx, ast.Load):
-            self.loads.append((self.scope, n.id))
+            if not any(n.id in names for _, names in self.frames):
+                self.loads.append((self.read_scope(), n.id))
         else:
             self.bind(n.id)
+
+    def visit_NamedExpr(self, n):
+        """A walrus binds in the nearest enclosing lambda, else in the function or module around the
+        comprehensions it is in (PEP 572), as an assignment there would."""
+        self.visit(n.value)
+        lam = next((names for kind, names in reversed(self.frames) if kind == 'lambda'), None)
+        if lam is not None:
+            lam.add(n.target.id)
+        else:
+            self.bind(n.target.id)
+
+    def visit_Lambda(self, n):
+        a = n.args
+        for d in a.defaults + a.kw_defaults:  # evaluated in the scope around the lambda
+            if d is not None:
+                self.visit(d)
+        params = {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x is not None}
+        self.frames.append(('lambda', params | lambda_walrus(n)))
+        self.visit(n.body)
+        self.frames.pop()
+
+    def visit_comprehension_node(self, n):
+        gens = n.generators
+        self.visit(gens[0].iter)  # evaluated in the scope around the comprehension
+        self.frames.append(('comp', set().union(*(target_names(g.target) for g in gens))))
+        for i, g in enumerate(gens):
+            self.visit_target(g.target)
+            if i:
+                self.visit(g.iter)
+            for c in g.ifs:
+                self.visit(c)
+        for e in (n.key, n.value) if isinstance(n, ast.DictComp) else (n.elt,):
+            self.visit(e)
+        self.frames.pop()
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_comprehension_node
+
+    def visit_target(self, t):
+        """A comprehension target: its names are the frame's; an attribute or subscript binds no name in
+        the comprehension, but stays a store that outlives it, visited as one outside a comprehension."""
+        if isinstance(t, (ast.Tuple, ast.List)):
+            for e in t.elts:
+                self.visit_target(e)
+        elif isinstance(t, ast.Starred):
+            self.visit_target(t.value)
+        elif isinstance(t, (ast.Attribute, ast.Subscript)):
+            self.visit(t)
 
     def visit_Attribute(self, n):
         if isinstance(n.ctx, ast.Store):
@@ -268,6 +329,32 @@ class Scan(ast.NodeVisitor):
     def visit_Constant(self, n):
         if isinstance(n.value, str) and n.value.isidentifier():
             self.strings.add(n.value)
+
+
+def target_names(t):
+    """Names a comprehension target binds: Name, Tuple, List and Starred bind, Attribute and Subscript none."""
+    if isinstance(t, ast.Name):
+        return {t.id}
+    if isinstance(t, (ast.Tuple, ast.List)):
+        return set().union(*map(target_names, t.elts))
+    if isinstance(t, ast.Starred):
+        return target_names(t.value)
+    return set()
+
+
+def lambda_walrus(lam):
+    """Names a walrus binds in the lambda's own scope: one in its body, also inside a comprehension there
+    or in a nested lambda's defaults, but not in a nested lambda's body."""
+    out, stack = set(), [lam.body]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, ast.NamedExpr):
+            out.add(n.target.id)
+        if isinstance(n, ast.Lambda):
+            stack.extend(d for d in n.args.defaults + n.args.kw_defaults if d is not None)
+            continue
+        stack.extend(ast.iter_child_nodes(n))
+    return out
 
 
 SKIP_DIRS = {'__pycache__', 'node_modules', 'node_modules.fixture', '.git', '.codegraph'}

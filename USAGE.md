@@ -22,8 +22,9 @@ prints one verdict per bug:
 - CHANGED: the wrong answer is gone, but something else moved: the right one doesn't appear either, the caller is
   gone from the graph, or (for a decoy) the caller guesses a renamed copy of the guessed-onto node. Look at it by hand.
 
-Run this before a release, or after merging upstream changes. code-graph-rag's examples are a
-separate set; the README in their folder (fixtures/cgr-candidates) gives the command that replays them.
+Run this before a release, or after merging upstream changes. code-graph-rag's, codebase-memory-mcp's and code-review-graph's examples are
+separate sets; the README in each folder (fixtures/cgr-candidates, fixtures/cbm-candidates, fixtures/crg-candidates)
+gives the command that replays them.
 
 **Find new bugs in a real project.** Pick a project you have checked out, preferably in a language
 the tool changed recently, and run the compiler comparison on it.
@@ -37,26 +38,30 @@ the tool changed recently, and run the compiler comparison on it.
    example that still shows it, and check that example against the tool's latest version.
    `node tools/shrink.ts --check <candidate dir> <expect.json> <ts|python|go>` checks that the
    subject is still BROKEN, the compiler oracle confirms every right edge, and the code compiles
-   (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks a
-   candidate you have reduced by hand; `--build <codegraph.js>` selects a build and `--json <file>`
-   records the conditions and wall time. Compilation requires the repository's offline sandbox.
+   (exit 0; exit 1 rejects a candidate, exit 2 reports usage or execution errors). It checks one
+   candidate, reduced by hand or by `tools/reduce.ts` (below); `--build <codegraph.js>` selects a
+   build and `--json <file>` records the conditions and wall time. Compilation requires the
+   repository's offline sandbox.
    For TypeScript, `--against <input dir>` tolerates an unresolved single-line static package import
    already present in the input. It also catches a reduction that loses the input’s JSX type declarations. For Python, `--against <input dir>` names the fixture the
    candidate came from: the candidate then fails only on a name or import problem the input does not
    have, or on a name it still uses whose binding was deleted (without it, every problem fails,
    including a third-party import that is not installed).
-   `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the shrinking:
-   it computes the TypeScript or Python baseline automatically and removes files, then top-level
-   blocks, then lines, keeping each removal the check still accepts,
-   and writes the result (exactly the tree the check last accepted), the expectation it was checked
-   against and a log of every step (`steps.jsonl`) to an empty `--out` outside the input. Each step
-   re-runs the check (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here),
-   so it stops after `--max-steps` (default 200) with the smallest result so far (exit 1). A check
-   error on a candidate counts as "not interesting" when the last accepted result still passes;
-   when that fails too, the environment broke, and the reducer stops with that result written
-   (exit 2). A candidate with symbolic links is refused where `--check` would copy them, and what the
-   check never sees (`.git`, `.env*`, `AGENTS.md`, ...) is left out of the result. Read the
-   result before committing it as a fixture.
+   `node tools/reduce.ts <candidate dir> <expect.json> <ts|python|go> --out <dir>` does the
+   shrinking: it computes the TypeScript or Python baseline automatically and removes files, then
+   top-level blocks, then lines, keeping each removal the check still accepts, and writes the result
+   (exactly the tree the check last accepted), the expectation it was checked against and a log of
+   every step (`steps.jsonl`) to an empty `--out` outside the input. Each step re-runs the check
+   (one `--check` took about 12 s for TypeScript and Go and 22 s for Python here), so it stops after
+   `--max-steps` (default 200) with the smallest result so far (exit 1). A check error on a
+   candidate counts as "not interesting" when another condition failed or the last accepted result
+   still passes, and the summary counts those candidates; when the last accepted result fails too,
+   the environment broke, and the reducer stops with that result written (exit 2). A count of
+   candidates that made the check error in a run that still ends "done" can also mean the
+   environment broke. If writing the result fails, `--out` keeps only `steps.jsonl` and the summary
+   says why (exit 2). A candidate with symbolic links is refused where `--check` would copy them,
+   and what the check never sees (`.git`, `.env*`, `AGENTS.md`, ...) is left out of the result. Read
+   the result before committing it as a fixture.
 5. Search the tool's existing issues, open and closed, before filing anything new.
 
 **Review a change to the tool.** Index the same pinned projects with the build before the change
@@ -131,7 +136,9 @@ right edge, so CHANGED means a right edge was lost or the caller left the graph.
 `fail-on: decoys` fails on) is a decoy fixture, which marks a guess a change should not make, FIXED on the merge
 base and BROKEN, GUESSED or CHANGED on the pull request's build (CHANGED only when its caller guesses a renamed copy
 of its target; a decoy whose caller left the graph is a regression), unless its rerun there is FIXED. It is labelled as a decoy hit, not as a regression: the change makes a
-wrong guess, it does not undo a fix. The step exits 2, "could not compare", with the reason
+wrong guess, it does not undo a fix. When the two replays of the pull request's build disagree, one making the guess
+and the other losing the caller or failing to index, the change counts as both a decoy hit and a regression, in
+either order, so no `fail-on` choice lets it pass. The step exits 2, "could not compare", with the reason
 in the job summary, when an input is bad, the fixture set holds no fixture, a replay did not score the
 whole set, or either build fails to index every fixture even after error reruns (a broken build or a Node it cannot load in);
 under `fail-on: none` too, since nothing was compared. A fixture that fails to index on both builds is
@@ -173,7 +180,28 @@ Git commit and tree match. Fresh-index failures stay within the lane that encoun
 For a longer run, `--windows W` takes W windows from each repository and `--budget MIN` starts no lane after MIN
 minutes. `--log run.jsonl` records each finished lane. After a stop, the same command with `--resume` runs any lane
 the log lacks for that window and commit order. Add `--retry` to rerun lanes with an unevaluated step. Run one
-history command at a time to avoid git locks in the shared cache.
+history command at a time to avoid git locks in the shared cache, or use `sync-fleet` below.
+
+**Several tools at once.** `graph-assay sync-fleet [--subjects codegraph,code-review-graph,code-graph-rag] <repo ... | dev> [sync-history options]`
+runs `sync-history` for each tool side by side (#289). Before it starts, it works out how many fit in memory: each
+needs `--mem` (default 4g) per container, twice that under `--disturb concurrent`, plus `--heap` MiB (default 1024)
+for its own process and an estimate for the two helper processes `--disturb` adds, all within the memory available less `--reserve` (default 4g) and within the limit of the
+cgroup it runs in. If none fits it refuses and prints the numbers; `--jobs N` lowers the count. Every container is
+capped at `--mem` with no swap, so a tool that needs more is killed inside its container, not the machine. The
+cap comes from a `docker` wrapper put first on each tool's PATH, and the fleet refuses to start if `docker` does not
+resolve to it (an `--out` on a `noexec` mount, say). Each tool gets its own history cache. Output goes to `--out`
+(default under the oracle cache): `<tool>.json`, `<tool>.jsonl` and `<tool>.log` per tool, and `fleet.json`. The
+same `--out` again resumes each tool's log. It keeps the windows with a step not evaluated (FAILED, INCONCLUSIVE),
+as a stop leaves them, unless you add `--retry`; the summary names each tool that kept one. The summary counts
+out-of-memory kills per tool. Any kill, or a count that could not be kept, makes the exit 2: raise `--mem` and rerun
+with the same `--out` and `--retry`. Ctrl-C, SIGTERM, a hangup or SIGQUIT stops the run: no
+new container starts after that, every process of every tool gets SIGTERM once (SIGKILL after 30 seconds for one still
+running as the same process, and for what a tool started while stopping, such as `--disturb`'s cleanup), the run's
+containers are removed once none has been created for 5 seconds, and the
+run exits 2. If the fleet itself is killed outright (SIGKILL), nothing is cleaned up: its tools run on to their end,
+every container still capped. A fleet refuses to start while a `sync-history` runs with the history cache one of its
+tools would use (`<oracle cache>/fleet/<tool>`), whatever its `--out`. On Docker Desktop the plan uses this machine's total memory and
+the Docker VM's, not free memory, which neither reports in a form the fleet can use.
 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take
 `--disturb crash` or `--disturb concurrent`. Crash mode starts an update, waits a seeded fraction of the previous

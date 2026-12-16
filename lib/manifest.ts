@@ -9,6 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { config } from './config.ts';
+import { lockTree } from './npm-tree.ts';
 import { adapterHash } from './provenance.ts';
 import { SPEC_VERSION } from './spec.ts';
 import * as codegraph from './subjects/codegraph.ts';
@@ -104,9 +105,15 @@ function filesystemList(root: string, specs: string[]): string {
   return [...out].join('\n');
 }
 
+/** The oracle tools and their versions (SPEC §10). `npmTree` names the tree scip-typescript and scip-python are read
+ * from: the one this checkout's lock names, as oracle/run.sh resolves it (lib/npm-tree.ts, #173), whatever the
+ * caller's ORACLE_NPM_TREE; null when that tree is not installed. */
 export function tools() {
-  const ver = (pkg) => { try { return JSON.parse(fs.readFileSync(path.join(config.tools, 'node_modules', pkg, 'package.json'), 'utf8')).version; } catch { return null; } };
+  const named = lockTree();
+  const tree = fs.existsSync(path.join(config.tools, named)) ? named : null;
+  const ver = (pkg) => { if (!tree) return null; try { return JSON.parse(fs.readFileSync(path.join(config.tools, tree, 'node_modules', pkg, 'package.json'), 'utf8')).version; } catch { return null; } };
   return {
+    npmTree: tree,
     'scip-typescript': ver('@sourcegraph/scip-typescript'),
     'scip-python': ver('@sourcegraph/scip-python'),
     scip: sh(config.scipBin, ['--version']),
