@@ -33,12 +33,13 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    ruling, by date or link.
    **Round 0.** Before asking for the go, a brief that adds or changes a rule, an algorithm, a file format, an invariant,
    or a scoring or isolation path gets a design review; when in doubt, it does. Two independent reviewers get only the
-   issue, its brief and the rules the code must obey, not the author's reasoning, and each is asked for a concrete input
+   issue, its brief and the rules the code must obey, nothing else from the author, and each is asked for a concrete input
    or case that breaks the approach and for prior art the brief missed. A high or medium finding is closed by changing
    the brief or by the maintainer's ruling, never by the author alone, and a changed approach gets another round 0. The
    findings, how each closed and what the reviewers were given go in a comment on the issue that the brief's Round 0
-   line links, and the request for the go names any still open. A brief whose items need no design choice (a message, a
-   rename, a test for a rule already stated) says "Round 0: skipped" and why, and the maintainer's go covers that skip.
+   line links, and the request for the go names any still open. A finding that is a vulnerability goes to the
+   maintainer first, never into that comment. A brief whose items need no design choice (a message, a rename, a test
+   for a rule already stated) says "Round 0: skipped" and why, and the maintainer's go covers that skip.
 3. **Build.** Write the test that fails first, and quote both runs. Update CHANGELOG.md `[Unreleased]` when behaviour,
    output or a scoring rule changes, and TECHNICAL.md when a file's job does.
 4. **If a published number could move,** it is a major SPEC step (§12), even when a rescore shows no difference. Score the
