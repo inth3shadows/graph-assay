@@ -58,11 +58,12 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    needs another round; a fix for anything less needs a check that fails without it where it changes code or a workflow.
    The PR names every commit made after the last review, whatever it is for, as not reviewed.
    A PR is clear when both reviewers have verified the fixes and each high or medium finding is closed as above (rate a
-   reviewer's `important` high, its `nit` low, and a `pre_existing` one by its harm). A low one left open is a known
-   limit, and a review leftover (below) once the PR merges; a vulnerability, at any rating, goes to the maintainer as
-   above. When the first verify round does not leave the PR clear, decide the approach with `/coach` (on your own only
-   where it is unavailable) before the next fix, keeping within the PR's issue (step 8), and record the call in the
-   ledger and the PR.
+   reviewer's `important` high and its `nit` low). A `pre_existing` finding the change does not newly expose is low, as
+   one inside a ruled scope is: it goes to its harm-class issue (below), unless it is a vulnerability or breaks
+   isolation, and then the rules above and SECURITY.md apply. A low one left open is a known limit, and a review leftover
+   (below) once the PR merges. Decide the approach with `/coach` (on your own only where it is unavailable) when the
+   first verify round does not leave the PR clear, and when a fix would add a new mechanism or rule instead of
+   correcting the defect; do it before that fix, and record the call in the ledger and the PR.
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
    A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
    two weeks (below), fixture verdicts included, stay out of PRs, issues and commit messages.
