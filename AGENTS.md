@@ -57,6 +57,18 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    is closed only by a fix or by the maintainer's ruling. Both reviewers then verify the fixes. A high finding in a fix
    needs another round; a fix for anything less needs a check that fails without it where it changes code or a workflow.
    The PR names every commit made after the last review, whatever it is for, as not reviewed.
+   A PR is clear when both reviewers have verified the fixes and each high or medium finding is closed as above. A
+   reviewer's `important` is high and its `nit` low, except that a finding in an area the brief rules out of scope is
+   low, as above. A `pre_existing` finding is low too when the change does not newly expose it (no new caller or path to
+   it, and no worse result than on `main`); one the change does newly expose is rated on its merits. A low finding left
+   open is a known limit in the ledger and the PR, and a review leftover in its harm-class issue (below) once the PR
+   merges. None of this applies to a vulnerability or a break of isolation, whatever its tag: the maintainer gets it
+   first (above), SECURITY.md applies, and an open one blocks the merge until the maintainer rules. Decide the approach
+   with `/coach` before the next fix when the first verify round does not leave the PR clear, and before any fix that
+   would add a new mechanism or rule instead of correcting the defect; where the skill is not installed, make the call
+   yourself in its shape. Record the call in the ledger, and in the PR without any vulnerability or result still inside
+   its two weeks. The call is not the maintainer's ruling: it closes no finding, and a changed brief still needs their
+   go (steps 2 and 6).
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
    A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
    two weeks (below), fixture verdicts included, stay out of PRs, issues and commit messages.
