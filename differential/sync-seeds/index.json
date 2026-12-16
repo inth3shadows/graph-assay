@@ -27,6 +27,10 @@
     "upstream": null,
     "about": "Control for fx-js-cb: the example's function is named tally, so nothing declares count."
   },
+  "fx-js-cb-read": {
+    "upstream": null,
+    "about": "Control for fx-js-cb: the test no longer reads count."
+  },
   "fx-py": {
     "upstream": null,
     "about": "Python: t.py does `from top import sub` and calls sub.b(); step 1 makes top/sub/__init__.py re-export b as well as a."
