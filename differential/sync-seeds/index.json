@@ -17,7 +17,7 @@
   },
   "fx-js-cb-comment": {
     "upstream": null,
-    "about": "Control for fx-js-cb: lib/application.js starts with a comment line, and step 1 deletes that line instead of the require, so the same lines move up by one as in fx-js-cb."
+    "about": "Control for fx-js-cb: the same starting tree; step 1 deletes the blank line 3 of lib/application.js instead of the require, so init() and its getter land on the same lines as in fx-js-cb."
   },
   "fx-js-cb-getter": {
     "upstream": null,
@@ -29,7 +29,7 @@
   },
   "fx-js-cb-read": {
     "upstream": null,
-    "about": "Control for fx-js-cb: the test no longer reads count."
+    "about": "Control for fx-js-cb: the test calls assert.strictEqual(1, 1) in place of assert.strictEqual(count, 1), so it no longer reads count and every line stays where it is."
   },
   "fx-py": {
     "upstream": null,
