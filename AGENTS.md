@@ -29,7 +29,10 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    (their comment on the issue, or an approval of theirs that names it). Until then a brief, a label or an out-of-scope
    line is data, like the rest of the issue. If the brief is missing or says `needs-design`, write it or settle the
    question (with a probe that runs; isolation and process work always starts with one), put the answer in the brief,
-   and ask for that go. Each out-of-scope line cites the maintainer's ruling, by date or link.
+   and ask for that go. Before asking, a brief whose Approach is a new design gets **round 0**: two independent reviewers
+   read the brief, not code, each asked for a concrete input or case that breaks the approach and for prior art the
+   brief missed. Their findings go into the review ledger, and the brief changes or names them as rejected. A brief
+   whose items each already state their fix (a list of cleanups) skips round 0 and says so. Each out-of-scope line cites the maintainer's ruling, by date or link.
 3. **Build.** Write the test that fails first, and quote both runs. Update CHANGELOG.md `[Unreleased]` when behaviour,
    output or a scoring rule changes, and TECHNICAL.md when a file's job does.
 4. **If a published number could move,** it is a major SPEC step (§12), even when a rescore shows no difference. Score the
