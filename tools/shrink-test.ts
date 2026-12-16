@@ -559,6 +559,21 @@ try {
     { name: 'py-deleted-module-attribute', files: { 'lib.py': 'X = 1\n', 'a.py': 'import lib\nlib.func()\n' }, code: 1, detail: /"func" is not a known attribute of module "lib"/ },
     { name: 'py-own-submodule-kinds', files: { 'pkg/__init__.py': 'from . import _speedups, _c, sub, ns\n', 'pkg/_speedups.pyi': 'def f() -> int: ...\n', 'pkg/_c.cpython-312-x86_64-linux-gnu.so': '', 'pkg/sub/__init__.py': '', 'pkg/ns/m.py': '', 'main.py': 'import pkg\n' }, base: 'self', code: 0 },
     { name: 'py-own-submodule-kinds-strict', files: { 'pkg/__init__.py': 'from . import sub, ns\n', 'pkg/sub/__init__.py': '', 'pkg/ns/m.py': '', 'main.py': 'import pkg\n' }, code: 0 },
+    // #230: each comprehension and lambda is its own scope. Its targets and parameters bind only there, so deleting an
+    // unrelated binding of the same name is valid; its first iterable, a lambda's defaults and a walrus outside a lambda
+    // body belong to the scope around it.
+    ...Object.entries({ positional: 'x', 'positional-only': 'x, /', varargs: '*x', 'keyword-only': '*, x=1', kwargs: '**x' }).map(([kind, params]) => ({ name: `py-lambda-param-${kind}`,
+      files: { 'a.py': `f = lambda ${params}: x\n` }, base: { 'a.py': `x = 1\nf = lambda ${params}: x\n` }, code: 0 })),
+    { name: 'py-nested-comprehension-iterable', files: { 'a.py': 'a = [[1]]\nr = [[y for y in x] for x in a]\n' }, base: { 'a.py': 'a = [[1]]\nx = 0\nr = [[y for y in x] for x in a]\n' }, code: 0 },
+    { name: 'py-class-comprehension-reads-past-class', files: { 'a.py': 'x = 1\nclass C:\n    ys = [x for _ in range(2)]\n' }, base: { 'a.py': 'x = 1\nclass C:\n    x = 2\n    ys = [x for _ in range(2)]\n' }, code: 0 },
+    { name: 'py-dotfile-uncounted', files: { 'a.py': 'X = 1\n', '.hid.py': 'Y = 2\n' }, code: 0 },
+    { name: 'py-dot-directory-uncounted', files: { 'a.py': 'X = 1\n', '.d/b.py': 'Y = 2\n' }, code: 0 },
+    { name: 'py-two-lambdas-same-param', files: { 'a.py': 'def f():\n    g = lambda x: x\n    return g\n' }, base: { 'a.py': 'def f():\n    g = lambda x: x\n    h = lambda x: x + 1\n    return g\n' }, code: 0 },
+    { name: 'py-comprehension-walrus', files: { 'a.py': 'def f(a):\n    return y\n' }, base: { 'a.py': 'def f(a):\n    [(y := v) for v in a]\n    return y\n' }, code: 1, detail: /'y' is still read but a binding of it in f was deleted/ },
+    { name: 'py-comprehension-own-iterable', files: { 'a.py': 'a = [1]\nr = [x for x in x]\n' }, base: { 'a.py': 'a = [1]\nx = a\nr = [x for x in x]\n' }, code: 1, detail: /'x' is still read but a binding of it in the module was deleted/ },
+    { name: 'py-lambda-default-walrus', files: { 'a.py': 'def f():\n    return y\n' }, base: { 'a.py': 'def f():\n    g = lambda v=(y := 1): v\n    return y\n' }, code: 1, detail: /'y' is still read but a binding of it in f was deleted/ },
+    { name: 'py-lambda-body-walrus', files: { 'a.py': 'g = lambda: (y := 1) + y\n' }, base: { 'a.py': 'y = 0\ng = lambda: (y := 1) + y\n' }, code: 0 },
+    { name: 'py-target-shapes', files: { 'a.py': 'class O:\n    v = 0\no = O()\nd = {}\npairs = [(1, 2)]\nt = [a for (a, b) in pairs]\nl = [a for [a, b] in pairs]\ns = [b for a, *b in pairs]\nat = [o.v for o.v in range(2)]\nsu = [d[0] for d[0] in range(2)]\nlam = lambda p, /, q, *r, s=1, **t: (p, q, r, s, t)\n' }, base: 'self', code: 0 },
   ];
   const write = (dir: string, files: Record<string, string>) => { for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); } return dir; };
   // P13: use the image's interpreter under Docker and the host's under unshare.

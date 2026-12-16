@@ -447,7 +447,8 @@ export const runners: Runners = {
       if (input) copyFixture(opts.pyInput!, input);
       steps.push({ argv: [cmd, '-I', path.join(qa, 'tools/py-check.py'), ...(input ? ['--input', input] : []), '.', ...sources.map((f) => `./${f}`)], cwd: dir,
         problems: (out) => out.split('\n').filter(Boolean).map((l) => l.replace(/^\.\//, '').replace(/^(.*?):\d+: /, '$1: ')) });
-      steps.push(pyright(dir, work, files.filter((f) => /\.pyi?$/.test(f)).length));
+      // pyright 1.1.414 skips a file under a path part starting with `.`, even when listed in include (#230).
+      steps.push(pyright(dir, work, files.filter((f) => /\.pyi?$/.test(f) && !f.split(path.sep).some((p) => p.startsWith('.'))).length));
     }
     const home = path.join(work, 'compile-home'); fs.mkdirSync(home);
     // Compilation can load config/plugins (Go/cgo in particular), so use the existing subject
