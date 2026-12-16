@@ -1,6 +1,6 @@
 {
  "issue": 1302,
- "note": "Pins tirth8205/code-review-graph#1302: a receiver annotated with the built-in type[Pool] is the class Pool, as typing.Type[Pool] is, so cls.create() in use_builtin is Pool.create. Other also defines a create classmethod, so linking by the method's name alone cannot pass.",
+ "note": "Pins tirth8205/code-review-graph#1302: a receiver annotated with the built-in type[Pool] is the class Pool, as typing.Type[Pool] is, so cls.create() in use_builtin is Pool.create. Other also defines a create classmethod, so a build that links the only method of that name cannot pass; one that links every same-named method still has the right edge (wrong is empty for the reason crg5 gives).",
  "wrong": [],
  "right": [
   {
