@@ -17,7 +17,7 @@
   },
   "fx-js-cb-comment": {
     "upstream": null,
-    "about": "Control for fx-js-cb: step 1 inserts a comment line at the top of lib/application.js instead of deleting the require, so every later line moves by one as in fx-js-cb."
+    "about": "Control for fx-js-cb: lib/application.js starts with a comment line, and step 1 deletes that line instead of the require, so the same lines move up by one as in fx-js-cb."
   },
   "fx-js-cb-getter": {
     "upstream": null,

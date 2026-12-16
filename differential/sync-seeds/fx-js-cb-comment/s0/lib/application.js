@@ -1,3 +1,4 @@
+// lazily created router
 var setPrototypeOf = require('setprototypeof')
 var app = exports = module.exports = {};
 

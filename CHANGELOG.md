@@ -184,7 +184,7 @@ All notable changes to this project are recorded here. The format follows
   0.7.180 records a `calls` edge from the test's `createApp` to `renderFile` at that argument; the update loses it
   (DRIFT). It needs three things at once: the test reads a free variable `count`, another file declares a function
   `count`, and `lib/application.js` defines a getter with `Object.defineProperty`. A control seed drops each one
-  (`fx-js-cb-read`, `fx-js-cb-name`, `fx-js-cb-getter`) or replaces the deletion with a comment inserted above it, which moves the same lines (`fx-js-cb-comment`); all
+  (`fx-js-cb-read`, `fx-js-cb-name`, `fx-js-cb-getter`) or deletes a comment line above it in place of the `require`, which moves the same lines up (`fx-js-cb-comment`); all
   four read SAME, and codegraph and code-review-graph read SAME on all five. Reduced from express `e162764`..`8cb53ea`, where the
   2026-12-15 `sync-fleet` dev run found the same edge lost in 59 of 63 steps.
 - **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
