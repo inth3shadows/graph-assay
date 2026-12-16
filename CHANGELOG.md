@@ -54,12 +54,15 @@ All notable changes to this project are recorded here. The format follows
   so `>class` or `>constructor`, `>method` or `>function` could swap between two exports of one graph. The oracle now
   picks one node by a fixed order: named like the call, then like the definition, then any holder; then a node in the
   definition's own file, one that holds it without the definition slack, the innermost span, the kind's place in
-  `DEF_KINDS`, and the node id (`oracle/missing.ts`). Only the suffix, a triage label, can move: no found or missed
-  status, cause, pair or total. Self-tests `ts-tnode-order` and `ts-tnode-order-own-file` run on reversed and shuffled
-  node orders (the new `case.json` `"shuffle"`); the first fails on `main`. Rescored on the dev run
-  (`runs/dev4-e31a6ec`, its 20 runs in missing mode, 37,804 sites, 8,152 with a suffix): no key changes. The 23
-  fixtures with a suffixed miss shape in `fixtures/known-shapes.json`, tagged again with its build before and after:
-  the same shapes, so the file is unchanged.
+  `DEF_KINDS`, and the node id: all-digit ids first by value, then by text, then other ids by text (`oracle/missing.ts`
+  `byId`, checked by `oracle/missing-test.ts`). Only the suffix, a triage label, can move: no found or missed status,
+  cause, pair or total. The `ts-tnode-order*` self-tests pin each step of that order and run on reversed and shuffled
+  node orders (the new `case.json` `"shuffle"`, now also on `ts-alias-tnode` and `py-ctor-class-tnode`; a `span` patch
+  can now set a node's id); `ts-tnode-order` fails on `main`. Rescored on the dev run (`runs/dev4-e31a6ec`, its 20 runs
+  in missing mode, 37,804 sites, 8,152 with a suffix): no key changes. The 23 fixtures with a suffixed miss shape in
+  `fixtures/known-shapes.json`, tagged again with its build before and after this change: the same shapes, so this
+  change adds no difference to the file. The file is already out of date against `main`'s oracle in other keys
+  (logged in #266).
   Known limit, until earlier runs are scored again: their recorded outputs and new ones can split one miss bucket by
   suffix (`>method` beside `>class`) in the same table; no number moves.
 - **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).

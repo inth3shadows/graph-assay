@@ -21,8 +21,8 @@
 //   real subject makes on the case: { "op": "drop", "at": "file:line", "kind" } removes call edges;
 //   { "op": "retarget", "at", "to": NODE } points them at another node; { "op": "add", "from": NODE,
 //   "to": NODE, "line", "provenance"? } adds a call edge (a guessed one with "provenance");
-//   { "op": "span", "node": NODE, "start"?, "end"?, "kind"?, "name"? } moves a node's span or changes
-//   its kind or name, as a subject that starts a decorated definition at its decorator does.
+//   { "op": "span", "node": NODE, "start"?, "end"?, "kind"?, "name"?, "id"? } moves a node's span or changes
+//   its kind, name or id (its edges follow), as a subject that starts a decorated definition at its decorator does.
 //   NODE is { "name", "kind"?, "start"?, "file"? } and must match exactly one snapshot node (as patched
 //   so far); "kind", "start" and "file" narrow a name several nodes share, and an ambiguous NODE fails.
 //   "shuffle": N also runs the case on N other orders of the snapshot's nodes (after "patch"): reversed, then
@@ -86,9 +86,15 @@ function prepare(name) {
       else if (p.op === 'span') {
         if (!p.node) throw new Error(`${name}: patch: span needs "node"`);
         const n = node(p.node);
-        if (p.start === undefined && p.end === undefined && p.kind === undefined && p.name === undefined) throw new Error(`${name}: patch: span changes nothing`);
+        if (p.start === undefined && p.end === undefined && p.kind === undefined && p.name === undefined && p.id === undefined) throw new Error(`${name}: patch: span changes nothing`);
         for (const k of ['start', 'end']) if (p[k] !== undefined && !(Number.isInteger(p[k]) && p[k] > 0)) throw new Error(`${name}: patch: span ${k} must be a positive integer`);
-        for (const k of ['kind', 'name']) if (p[k] !== undefined && (typeof p[k] !== 'string' || !p[k])) throw new Error(`${name}: patch: span ${k} must be a non-empty string`);
+        for (const k of ['kind', 'name', 'id']) if (p[k] !== undefined && (typeof p[k] !== 'string' || !p[k])) throw new Error(`${name}: patch: span ${k} must be a non-empty string`);
+        if (p.id !== undefined && p.id !== n.id) {
+          if (snap.nodes.some((x) => x.id === p.id)) throw new Error(`${name}: patch: span id ${p.id} is another node's`);
+          for (const e of snap.edges) { if (e.src === n.id) e.src = p.id; if (e.dst === n.id) e.dst = p.id; }
+          for (const u of snap.unresolved ?? []) if (u.src === n.id) u.src = p.id;
+          n.id = p.id;
+        }
         n.start = p.start ?? n.start; n.end = p.end ?? n.end; n.kind = p.kind ?? n.kind; n.name = p.name ?? n.name;
         if (n.start > n.end) throw new Error(`${name}: patch: span gives ${n.name} start ${n.start} > end ${n.end}`);
       }

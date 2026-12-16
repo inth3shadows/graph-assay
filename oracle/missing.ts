@@ -24,6 +24,16 @@ import { defName, reLit, scipKind, unctor } from './symbols.ts';
 /** Whether a reference as the subject wrote it (`f`, `a.f`, `A::f`) names `name`. */
 export const namesIt = (ref: string | null | undefined, name: string) => !!ref && (ref === name || ref.endsWith(`.${name}`) || ref.endsWith(`::${name}`));
 
+/** Node ids in one total order (the last tie-break of a miss key's target node, #161): all-digit ids first, by
+ * value and then by text (`01` before `1`), then every other id by text. */
+export const byId = (a: unknown, b: unknown): number => {
+  const [x, y] = [String(a), String(b)];
+  const [dx, dy] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+  if (dx !== dy) return dx ? -1 : 1;
+  if (dx) { const [p, q] = [BigInt(x), BigInt(y)]; if (p !== q) return p < q ? -1 : 1; }
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
 export function missing(ctx: Context): Tally {
   const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
@@ -73,13 +83,8 @@ export function missing(ctx: Context): Tally {
   // The node a miss key's `>kind` names, when several hold the definition: a fixed order, never the snapshot's (#161).
   // Named like the call, then like the definition, then any holder; within that, a node in the definition's own file,
   // one that holds a site of it without the definition slack, the innermost span, the kind's place in DEF_KINDS (other
-  // kinds after), then the id (as numbers when both are digits, else as text).
+  // kinds after), then the id (`byId`).
   const kindRank = (k) => { const i = [...DEF_KINDS].indexOf(k); return i < 0 ? DEF_KINDS.size : i; };
-  const byId = (a, b) => {
-    const [x, y] = [String(a), String(b)];
-    if (/^\d+$/.test(x) && /^\d+$/.test(y)) { const [p, q] = [BigInt(x), BigInt(y)]; return p < q ? -1 : p > q ? 1 : 0; }
-    return x < y ? -1 : x > y ? 1 : 0;
-  };
   const targetNode = (cands, call, sym, d) => {
     const callee = defName(sym);
     const rank = (n) => [n.name === call ? 0 : n.name === callee ? 1 : 2, n.file === d[0].file ? 0 : 1,
