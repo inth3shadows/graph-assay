@@ -61,6 +61,7 @@ on:
       - bench/triage.ts
       - lib/expect.ts
       - lib/manifest.ts
+      - lib/npm-tree.ts
       - lib/scores.ts
       - lib/scip.ts
       - lib/spec.ts

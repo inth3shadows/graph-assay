@@ -29,8 +29,13 @@ ENV PATH="/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin" \
     CGQA_SUBJECTS=/opt/subjects GOTOOLCHAIN=local \
     CGQA_CGR_GO=/opt/subjects/cgr/go CGQA_CGR_GOMODCACHE=/opt/subjects/cgr/gomod
 
-COPY docker/package*.json /opt/oracle-tools/
-RUN cd /opt/oracle-tools && npm ci --ignore-scripts --no-audit --no-fund
+# scip-typescript, scip-python and the TypeScript the oracle loads, in $ORACLE_TOOLS/npm-<hash>: the tree lib/npm-tree.ts
+# names for docker/package*.json, as on a host (#173); the checkout copied below names the same one. Only the helper
+# and the lock are copied here, so a change elsewhere does not rebuild this layer.
+COPY docker/package*.json /opt/oracle-npm/docker/
+COPY lib/npm-tree.ts lib/package.json /opt/oracle-npm/lib/
+RUN t="$ORACLE_TOOLS/$(node /opt/oracle-npm/lib/npm-tree.ts --lock /opt/oracle-npm)" && mkdir -p "$t" && \
+    cp /opt/oracle-npm/docker/package*.json "$t/" && cd "$t" && npm ci --ignore-scripts --no-audit --no-fund && rm -rf /opt/oracle-npm
 ARG SCIP_GO_VERSION
 ARG SCIP_GO_SHA256
 ARG SCIP_VERSION

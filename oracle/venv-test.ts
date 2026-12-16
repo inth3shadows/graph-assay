@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lockTree } from '../lib/npm-tree.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The stand-in scip-python records each run outside any sandbox mount; isolation is sandboxed-test.ts's.
@@ -16,9 +17,11 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-venv-'))
 try {
   const put = (f: string, t = '', mode = 0o644) => { const p = path.join(tmp, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, { mode }); return p; };
   const configs = path.join(tmp, 'configs'); fs.mkdirSync(configs);
-  put('tools/node_modules/@sourcegraph/scip-python/package.json', '{"version":"0.0.0"}');
+  // in the npm tree of this checkout's lock, where oracle/run.sh reads it (lib/npm-tree.ts)
+  const tree = `tools/${lockTree()}/node_modules`;
+  put(`${tree}/@sourcegraph/scip-python/package.json`, '{"version":"0.0.0"}');
   // Records the project it was given and each run.
-  put('tools/node_modules/.bin/scip-python', `#!/usr/bin/env node
+  put(`${tree}/.bin/scip-python`, `#!/usr/bin/env node
 const fs=require('node:fs');const a=process.argv;fs.writeFileSync(a[a.indexOf('--output')+1],'index');
 const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).length+'.json',JSON.stringify({cfg:JSON.parse(fs.readFileSync('pyrightconfig.json','utf8')),files:fs.readdirSync('.')}));
 `, 0o755);
@@ -157,7 +160,7 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
    // S2 (PR #180 review): an index of this very commit made without the mask tag (as run.sh made before v8.2) is never
    // reused for the masked clone. run.sh's own text with the tag removed, run as run.sh ($0, so qa resolves).
    const script = fs.readFileSync(path.join(here, 'run.sh'), 'utf8');
-   const untagged = script.replace(' $venv_state $mask_tag | sha256', ' $venv_state | sha256');
+   const untagged = script.replace(' $venv_state $mask_tag $npm_tag | sha256', ' $venv_state $npm_tag | sha256');
    assert.notEqual(untagged, script, 'the key line moved: update this test');
    fs.rmSync(path.join(tmp, 'scip-cache'), { recursive: true, force: true });
    const env = { ...process.env, NODE_NO_WARNINGS: '1', CGQA_SUBJECT: '', CODEGRAPH_BUILD: build, ORACLE_WORK: path.join(tmp, 'work'),

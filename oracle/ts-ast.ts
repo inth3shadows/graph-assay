@@ -2,11 +2,12 @@
 // §5 `local-module-alias-binding`). A regex over the definition's lines could not tell a binding `=` from a
 // default parameter's, a type annotation's arrow from a value's, or code from a string or comment (review
 // of SPEC v7.0, rounds 1 and 2). The parser is the `typescript` package scip-typescript runs on: the oracle
-// tools install's copy (tools/setup-oracle-tools.sh, the Docker image), else the repo's pinned dev copy,
-// the same version.
+// tools install's copy, in the npm tree of this checkout's lock or of oracle/run.sh's run (lib/npm-tree.ts;
+// tools/setup-oracle-tools.sh, the Docker image), else the repo's pinned dev copy, the same version.
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
+import { lockTree, npmTree } from '../lib/npm-tree.ts';
 
 export type Binding = 'callable' | 'module' | 'other';
 
@@ -16,8 +17,10 @@ export const TS_JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 let lib: any;
 function typescript(): any {
   if (lib) return lib;
-  for (const from of [path.join(config.tools, 'package.json'), import.meta.url]) {
-    try { lib = createRequire(from)('typescript'); return lib; } catch { /* next */ }
+  // a run's tree (ORACLE_NPM_TREE), checked here: a value that names no tree is an error, never a fallback
+  const runTree = process.env.ORACLE_NPM_TREE ? npmTree() : null;
+  for (const from of [() => path.join(config.tools, runTree ?? lockTree(), 'package.json'), () => import.meta.url]) {
+    try { lib = createRequire(from())('typescript'); return lib; } catch { /* next */ }
   }
   throw new Error('oracle: the typescript package is missing: run tools/setup-oracle-tools.sh (or npm ci in the repo)');
 }

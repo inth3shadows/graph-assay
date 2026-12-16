@@ -16,6 +16,8 @@ venv=${3:-$repo/.venv}
 case $venv in /*) ;; *) venv=$PWD/$venv ;; esac # absolute before the cd below, `..` kept
 qa=$(cd "$(dirname "$0")/.." && pwd)
 tools=$(node "$qa/lib/config.ts" tools)
+# the npm tools' tree: oracle/run.sh's (ORACLE_NPM_TREE), else this checkout's lock's (lib/npm-tree.ts, #173)
+npm_tree=$(node "$qa/lib/npm-tree.ts")
 # under TMPDIR (its real path), or /tmp when TMPDIR is relative, missing, or somewhere the sandbox never
 # binds (/run, /proc, /dev, /sys)
 tmp=/tmp
@@ -73,6 +75,6 @@ cat > "$work/pyrightconfig.json" <<EOF
 EOF
 cd "$work"
 node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" "${ro[@]}" --rw "$box/out" -- \
-  "$node_bin" "$tools/node_modules/.bin/scip-python" index . --project-name "$(basename "$repo")" --project-version 0 --output "$box/out/index.scip"
+  "$node_bin" "$tools/$npm_tree/node_modules/.bin/scip-python" index . --project-name "$(basename "$repo")" --project-version 0 --output "$box/out/index.scip"
 { [ -f "$box/out/index.scip" ] && [ ! -L "$box/out/index.scip" ]; } || { echo "scip-python.sh: no SCIP index (or not a plain file)" >&2; exit 1; }
 mv "$box/out/index.scip" "$out"

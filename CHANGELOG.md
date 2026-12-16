@@ -35,6 +35,20 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **A host's oracle tools follow the lock, even when no pin moves** (#173). `tools/setup-oracle-tools.sh` reinstalled
+  scip-typescript and scip-python only when a version in `pins.env` changed, so a `docker/package-lock.json` change
+  that moved no pin (#172's glob override) never reached a host that had already run setup, while the image got it.
+  Each lock now gets its own tree, `$ORACLE_TOOLS/npm-<hash>`, the hash of `docker/package.json` and
+  `docker/package-lock.json` (`lib/npm-tree.ts`). Worktrees on different locks each use their own tree and never
+  reinstall over each other. Setup installs into a temporary directory and publishes it with one rename, so a tree
+  under a hash name is always complete: a setup stopped during `npm ci` leaves nothing, and two at once leave one tree.
+  `oracle/run.sh` names the tree once per run and exports it (`ORACLE_NPM_TREE`), so scip-python and the
+  TypeScript the oracle loads come from the same one, and a TS or Python SCIP index is cached per tree, so a run never
+  scores an index another tree made. The manifest's `tools` records it as `npmTree`. The scored build diff refuses
+  two runs whose npm trees differ; against a manifest from before this change, which has no tree, it compares the
+  versions without it and notes "npm tree not recorded". The image installs
+  into the same tree. A lock whose scip versions disagree with `pins.env` is now an error. An old
+  `$ORACLE_TOOLS/node_modules` is left in place, unused; run `tools/setup-oracle-tools.sh` once after updating.
 - **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).
   When the two replays of a pull request's build split between the guess and an ERROR, the change counted as only
   one class. ERROR first and the guess on the rerun was no decoy hit, so `fail-on: decoys` passed a build that made
