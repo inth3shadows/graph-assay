@@ -8,12 +8,32 @@
    "head": "fbc054d013cb2d40a4d743efa40cdda03ffd5c54",
    "sig": ""
   },
+  "1583": {
+   "head": "af4aba1a457b680bf3c8895081bdba79b8d6405a",
+   "sig": ""
+  },
   "1648": {
    "head": "be3bfade9c66f95ef98baae14b6e16f5e24cb831",
    "sig": ""
   },
+  "1717": {
+   "head": "03968c03a661b7e7a8d80e85bcddf8851acfb523",
+   "sig": ""
+  },
   "1875": {
    "head": "a2111da84920d2407626d53ee95d71cbf5289bc3",
+   "sig": ""
+  },
+  "1891": {
+   "head": "fa72c05c444f3db6c941a3e634633640f9dfda27",
+   "sig": ""
+  },
+  "1937": {
+   "head": "589f61d5642d4ef4dab89454eaf6dcfe0b7ea09f",
+   "sig": ""
+  },
+  "2009": {
+   "head": "5edd71d814a93bd01e30cc833f8fe6bf1ee9fe92",
    "sig": ""
   },
   "2076": {
@@ -24,6 +44,10 @@
    "head": "203f405b02443855b36af047b0a8919b6d9ba186",
    "sig": ""
   },
+  "2550": {
+   "head": "a37fadb638bd6ed9a66b9e3153184ff997170950",
+   "sig": ""
+  },
   "2646": {
    "head": "aba280084dd04fcff4099fca527b17ffbdd648fc",
    "sig": ""
@@ -32,9 +56,21 @@
    "head": "4cd15ee9bf1f44ba331a8b69c4906f2aaafe2a62",
    "sig": "pr-2754:fixed:FIXED\npr-2800:fixed:FIXED"
   },
+  "2779": {
+   "head": "3c5f0c7e318758a973ac3edee0b27a7d40504ab7",
+   "sig": ""
+  },
   "2800": {
    "head": "48f0d886faf8c8fa25c75b1b3db48d293b35f4a9",
    "sig": "pr-2754:edges:BROKEN:show -calls-> forwarded-import/a-decoy/lib.ts:presentUser; work -calls-> new-instance/app/logger.ts:Logger::info; work -calls-> new-instance/app/logger.ts:Logger::warn; start -calls-> wrapper/provisioner.ts:helperFirst; start -calls-> wrapper/job.ts:helperFirst; start -calls-> wrapper/svc.ts:first\npr-2800:fixed:FIXED"
+  },
+  "2815": {
+   "head": "d0ff7ae1ae8c5050badead2c2ab849942dbd18a7",
+   "sig": ""
+  },
+  "2877": {
+   "head": "0924f29fed33c7c208da44160af59d40e3ba7808",
+   "sig": ""
   },
   "3088": {
    "head": "75ae6eb4f39002af3ff53fcf93a1ab0b57f65458",
@@ -42,6 +78,10 @@
   },
   "3089": {
    "head": "63f6a24fc697e238f06c8e9a7151e6cc5d2deb84",
+   "sig": ""
+  },
+  "3091": {
+   "head": "aca6d77f47c04da3c1e4b5c557b7b703150c34be",
    "sig": ""
   },
   "3098": {
@@ -181,7 +221,7 @@
    "sig": "pr-3262:fixed:FIXED"
   },
   "3267": {
-   "head": "4bbe470a7bf6223cb76583a17b4892f4582222a0",
+   "head": "0f06ebaa984a851e5bfe4f41f5b29cd0dc8bef94",
    "sig": ""
   },
   "3268": {
@@ -221,7 +261,7 @@
    "sig": ""
   },
   "3376": {
-   "head": "ed2cdbc17f9839ea2f3f7c4377c73c8153934164",
+   "head": "a415490d1e5eb1a19b885e2f716c9dfe598cb992",
    "sig": ""
   },
   "3409": {
@@ -551,6 +591,22 @@
   "3801": {
    "head": "9b627ec064c74344542e71380690fc335d664a14",
    "sig": ""
+  },
+  "3802": {
+   "head": "43a0ead1c97a377cb0842646b308783d1df8baa1",
+   "sig": "issue-1258:fixed:FIXED"
+  },
+  "3804": {
+   "head": "898f6f81c5670f1196c17ed62f74f02204e5d000",
+   "sig": "issue-3724:fixed:FIXED"
+  },
+  "3805": {
+   "head": "7e87db7f2d477b3b3bade80616427c2ec9129606",
+   "sig": "issue-3723:fixed:FIXED"
+  },
+  "3806": {
+   "head": "459b488a2944ee976df922c2553714aa7fd6600c",
+   "sig": "issue-3722:fixed:FIXED"
   }
  }
 }
