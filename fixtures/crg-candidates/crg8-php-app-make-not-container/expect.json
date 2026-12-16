@@ -1,0 +1,12 @@
+{
+ "issue": 1304,
+ "note": "Pins tirth8205/code-review-graph#1304: App here is the repo's App\\Support\\App, not Laravel's facade, and its make returns a Report, so App::make(\\App\\Actions\\A::class)->execute(1) in Controller::handle is not A::execute.",
+ "wrong": [
+  {
+   "from": "Controller::handle",
+   "kind": "calls",
+   "to": "app/Actions/A.php:A::execute"
+  }
+ ],
+ "right": []
+}

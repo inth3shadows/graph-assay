@@ -16,6 +16,9 @@ upstream issue's repro, with an `expect.json` naming the edges it pins. They sta
 | `crg3-go-imported-package-method` | `req.Header.Set(...)` is `http.Header.Set`, not `web.Context.Set` in an imported package. | tirth8205/code-review-graph#1294 |
 | `crg4-py-dotted-annotation` | A parameter annotated `asyncio.Task` or `pkg.shapes.Task` is not the `Task` class in the caller's own file. | tirth8205/code-review-graph#1296 |
 | `crg5-py-method-written-twice` | A method defined twice in one class body: Python keeps the later definition, so its return annotation types the result. | tirth8205/code-review-graph#1297 |
+| `crg6-py-builtin-type-receiver` | A receiver annotated with the built-in `type[Pool]` is the class `Pool`, as `typing.Type[Pool]` is, so `cls.create()` is `Pool.create`; a second class with a `create` classmethod keeps a build that links the only method of that name from passing (one that links every same-named method still has the right edge). | tirth8205/code-review-graph#1302 |
+| `crg7-py-union-none-receiver` | A parameter annotated `Union[Pool, None]` is a `Pool` when it is not `None`, as `Optional[Pool]` is. The `Pool \| Other` case is in the repro but not pinned: the issue accepts links to both methods or no link. | tirth8205/code-review-graph#1303 |
+| `crg8-php-app-make-not-container` | `App::make(...)` where `App` is the repo's own class, not Laravel's facade: its `make` returns a `Report`, so the call is not `A::execute`. | tirth8205/code-review-graph#1304 |
 
 Verdicts per release are added after code-review-graph's notice period ends on 2026-12-21. Until then, the
 maintainers see graph-assay's results first.
