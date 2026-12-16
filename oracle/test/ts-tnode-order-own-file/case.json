@@ -1,0 +1,13 @@
+{
+ "inputs": "ts-dts-sibling-js",
+ "lang": "ts",
+ "mode": "missing",
+ "shuffle": 4,
+ "patch": [
+  { "op": "drop", "at": "test/a.js:8" },
+  { "op": "span", "node": { "name": "add", "file": "index.d.ts" }, "kind": "method" }
+ ],
+ "expect": [
+  { "at": "test/a.js:8", "name": "add", "key": "missing|no-ref|js|method>function" }
+ ]
+}

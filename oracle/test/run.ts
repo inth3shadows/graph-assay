@@ -4,7 +4,7 @@
 // runs on those, so these tests pin the oracle's rules, not codegraph's current behavior, and need
 // neither codegraph nor the scip binary (hermetic: CI runs them).
 //
-// Usage: node oracle/test/run.ts [--mutate] [case ...]
+// Usage: node oracle/test/run.ts [--mutate [--rule=NAME ...]] [--dump] [case ...]
 //   case.json: { "lang": "python"|"ts"|"go", "mode": "forward"|"missing", "exclude": [path prefixes], "waterfall": {...},
 //                "expect": [{ "at": "file:line", "name": "called name", "key": "bucket key prefix" },
 //                           { "at": "file:line", "name": "...", "absent": true }] }
@@ -21,19 +21,26 @@
 //   real subject makes on the case: { "op": "drop", "at": "file:line", "kind" } removes call edges;
 //   { "op": "retarget", "at", "to": NODE } points them at another node; { "op": "add", "from": NODE,
 //   "to": NODE, "line", "provenance"? } adds a call edge (a guessed one with "provenance");
-//   { "op": "span", "node": NODE, "start"?, "end"?, "kind"?, "name"? } moves a node's span or changes
-//   its kind or name, as a subject that starts a decorated definition at its decorator does.
+//   { "op": "span", "node": NODE, "start"?, "end"?, "kind"?, "name"?, "id"? } moves a node's span or changes
+//   its kind, name or id (its edges follow), as a subject that starts a decorated definition at its decorator does.
 //   NODE is { "name", "kind"?, "start"?, "file"? } and must match exactly one snapshot node (as patched
 //   so far); "kind", "start" and "file" narrow a name several nodes share, and an ambiguous NODE fails.
-// --dump: print every site's bucket per case (for writing expectations), then exit.
+//   "shuffle": N also runs the case on N other orders of the snapshot's nodes (after "patch"): reversed, then
+//   N-1 seeded shuffles, the same on every run so a failure reproduces. In the plain pass (also the one --mutate
+//   starts with) every order must meet every expectation: a result that follows the snapshot's node order fails
+//   (#161). With a rule disabled (--mutate) only the case's own order and the reversed one run (orders.ts).
+// --dump: print every site's bucket per case (for writing expectations), and before each order but the case's own
+// its label ("nodes reversed", ...); without --mutate the run then ends.
 // --mutate: re-run every case once per rule in the modules oracle.ts imports (each `on('<rule>')`, see rules.ts) with that rule
-// disabled. A rule whose removal fails no expectation is untested; the run exits 1 if any is.
+// disabled. A rule whose removal fails no expectation is untested; the run exits 1 if any is. --rule=NAME (repeatable)
+// disables only the rules named (orders-test.ts uses it to count the orders a disabled-rule run tries).
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { oracleRules } from './rules.ts';
+import { otherOrders, ordersToTry } from './orders.ts';
 import * as sandbox from '../../lib/sandbox.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -42,6 +49,8 @@ const args = process.argv.slice(2);
 const mutate = args.includes('--mutate');
 const dump = args.includes('--dump');
 const only = args.filter((a) => !a.startsWith('--'));
+const picked = args.filter((a) => a.startsWith('--rule=')).map((a) => a.slice('--rule='.length));
+if (picked.length && !mutate) { console.error('--rule needs --mutate'); process.exit(2); }
 const cases = (only.length ? only : fs.readdirSync(here).filter((n) => fs.existsSync(path.join(here, n, 'case.json')))).sort();
 const FROZEN = new Set(['case.json', 'snapshot.json', 'index.scip.json']);
 
@@ -56,7 +65,9 @@ function prepare(name) {
   const repo = path.join(work, name);
   fs.cpSync(dir, repo, { recursive: true, filter: (p) => !FROZEN.has(path.basename(p)) });
   let snapshot = path.join(dir, 'snapshot.json');
-  if (spec.dropLines || spec.patch) {
+  const snapshots = [{ label: '', file: snapshot }];
+  if (spec.shuffle !== undefined && !(Number.isInteger(spec.shuffle) && spec.shuffle > 0)) throw new Error(`${name}: "shuffle" must be a positive integer`);
+  if (spec.dropLines || spec.patch || spec.shuffle) {
     const snap = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
     const node = (q) => {
       const ns = snap.nodes.filter((x) => x.name === q.name && (!q.kind || x.kind === q.kind) && (q.start === undefined || x.start === q.start)
@@ -73,9 +84,15 @@ function prepare(name) {
       else if (p.op === 'span') {
         if (!p.node) throw new Error(`${name}: patch: span needs "node"`);
         const n = node(p.node);
-        if (p.start === undefined && p.end === undefined && p.kind === undefined && p.name === undefined) throw new Error(`${name}: patch: span changes nothing`);
+        if (p.start === undefined && p.end === undefined && p.kind === undefined && p.name === undefined && p.id === undefined) throw new Error(`${name}: patch: span changes nothing`);
         for (const k of ['start', 'end']) if (p[k] !== undefined && !(Number.isInteger(p[k]) && p[k] > 0)) throw new Error(`${name}: patch: span ${k} must be a positive integer`);
-        for (const k of ['kind', 'name']) if (p[k] !== undefined && (typeof p[k] !== 'string' || !p[k])) throw new Error(`${name}: patch: span ${k} must be a non-empty string`);
+        for (const k of ['kind', 'name', 'id']) if (p[k] !== undefined && (typeof p[k] !== 'string' || !p[k])) throw new Error(`${name}: patch: span ${k} must be a non-empty string`);
+        if (p.id !== undefined && p.id !== n.id) {
+          if (snap.nodes.some((x) => x.id === p.id)) throw new Error(`${name}: patch: span id ${p.id} is another node's`);
+          for (const e of snap.edges) { if (e.src === n.id) e.src = p.id; if (e.dst === n.id) e.dst = p.id; }
+          for (const u of snap.unresolved ?? []) if (u.src === n.id) u.src = p.id;
+          n.id = p.id;
+        }
         n.start = p.start ?? n.start; n.end = p.end ?? n.end; n.kind = p.kind ?? n.kind; n.name = p.name ?? n.name;
         if (n.start > n.end) throw new Error(`${name}: patch: span gives ${n.name} start ${n.start} > end ${n.end}`);
       }
@@ -88,15 +105,35 @@ function prepare(name) {
     }
     snapshot = path.join(work, `${name}.snapshot.json`);
     fs.writeFileSync(snapshot, JSON.stringify(snap));
+    snapshots[0].file = snapshot;
+    otherOrders(snap.nodes, spec.shuffle ?? 0).forEach(({ label, nodes }, i) => {
+      const file = path.join(work, `${name}.order-${i + 1}.snapshot.json`);
+      fs.writeFileSync(file, JSON.stringify({ ...snap, nodes }));
+      snapshots.push({ label, file });
+    });
   }
-  const p = { spec, repo, scip: path.join(dir, 'index.scip.json'), snapshot };
+  const p = { spec, repo, scip: path.join(dir, 'index.scip.json'), snapshots };
   prepared.set(name, p);
   return p;
 }
 
-// Run one case; returns the list of failed expectations.
+// Run one case on each of its snapshots (one unless "shuffle"); returns the failed expectations of the order that
+// fails most, each prefixed with that order when it is not the snapshot's own. A mutation run tries only the
+// snapshot's own order and the reversed one (orders.ts), and stops at the first that fails.
 function check(name, disable = '') {
-  const { spec, repo, scip, snapshot } = prepare(name);
+  let worst = [];
+  for (const { label, file } of ordersToTry<{ label: string, file: string }>(prepare(name).snapshots, !!disable)) {
+    if (dump && label) console.log(`  (${label})`);
+    const fails = checkOne(name, file, disable).map((f) => (label ? `${label}: ${f}` : f));
+    if (fails.length > worst.length) worst = fails;
+    if (disable && worst.length) break;
+  }
+  return worst;
+}
+
+// Run one case on one snapshot; returns the list of failed expectations.
+function checkOne(name, snapshot, disable) {
+  const { spec, repo, scip } = prepare(name);
   const out = path.join(work, `${name}.out.json`);
   const r = spawnSync(process.execPath, [oracle, repo, scip, out], {
     encoding: 'utf8', maxBuffer: 64 << 20,
@@ -144,7 +181,10 @@ try {
   }
   if (mutate && failed === 0) {
     // Rules live in the modules oracle.ts imports (it is only the command line): rules.ts follows them.
-    const rules = oracleRules(oracle);
+    const all = oracleRules(oracle);
+    const unknown = picked.filter((r) => !all.includes(r));
+    if (unknown.length) throw new Error(`--rule: no rule ${unknown.join(', ')} (rules: ${all.join(', ')})`);
+    const rules = picked.length ? all.filter((r) => picked.includes(r)) : all;
     console.log(`\nmutation: ${rules.length} rules, each disabled in turn`);
     const survivors = [];
     for (const rule of rules) {

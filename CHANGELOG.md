@@ -58,6 +58,23 @@ All notable changes to this project are recorded here. The format follows
   function or module. A deletion whose name a comprehension target used to keep "bound" is now rejected when the name is
   still used. A Python file under a path part starting with `.` (`.hid.py`, `.d/x.py`) no longer makes the check
   report an error: pyright 1.1.414 skips such files, so they leave its file count, and its errors in them are not seen.
+- **A miss key's `>kind` suffix no longer depends on the snapshot's node order** (#161). When several subject nodes
+  held a missed call's definition, the suffix came from the first in snapshot order unless one was named like the call,
+  so `>class` or `>constructor`, `>method` or `>function` could swap between two exports of one graph. The oracle now
+  picks one node by a fixed order: named like the call, then like the definition, then any holder; then a node in the
+  definition's own file, one that holds it without the definition slack, the innermost span, the kind's place in
+  `DEF_KINDS`, and the node id: all-digit ids first by value, then by text, then other ids by text (`oracle/missing.ts`
+  `byId`, checked by `oracle/missing-test.ts`). Only the suffix, a triage label, can move: no found or missed status,
+  cause, pair or total. The `ts-tnode-order*` self-tests pin each step of that order and run on reversed and shuffled
+  node orders (the new `case.json` `"shuffle"`, now also on `ts-alias-tnode` and `py-ctor-class-tnode`; a `span` patch
+  can now set a node's id; with a rule disabled, `--mutate` runs only a case's own and reversed orders, to keep CI's
+  time); `ts-tnode-order` fails on `main`. Rescored on the dev run (`runs/dev4-e31a6ec`, its 20 runs
+  in missing mode, 37,804 sites, 8,152 with a suffix): no key changes. The 23 fixtures with a suffixed miss shape in
+  `fixtures/known-shapes.json`, tagged again with its build before and after this change: the same shapes, so this
+  change adds no difference to the file. The file is already out of date against `main`'s oracle in other keys
+  (logged in #266).
+  Known limit, until earlier runs are scored again: their recorded outputs and new ones can split one miss bucket by
+  suffix (`>method` beside `>class`) in the same table; no number moves.
 - **The maintainer Action fails a decoy guess that came with an indexing error, whatever `fail-on` names** (#262).
   When the two replays of a pull request's build split between the guess and an ERROR, the change counted as only
   one class. ERROR first and the guess on the rerun was no decoy hit, so `fail-on: decoys` passed a build that made

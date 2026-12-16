@@ -1,0 +1,40 @@
+{
+ "inputs": "ts-tnode-order",
+ "lang": "ts",
+ "mode": "missing",
+ "shuffle": 4,
+ "patch": [
+  {
+   "op": "drop",
+   "at": "use.ts:8"
+  },
+  {
+   "op": "span",
+   "node": {
+    "name": "a",
+    "file": "box.ts"
+   },
+   "kind": "variable",
+   "id": "9"
+  },
+  {
+   "op": "span",
+   "node": {
+    "name": "n",
+    "file": "box.ts"
+   },
+   "name": "a",
+   "kind": "property",
+   "start": 10,
+   "end": 16,
+   "id": "10"
+  }
+ ],
+ "expect": [
+  {
+   "at": "use.ts:8",
+   "name": "b",
+   "key": "missing|no-ref|ts|method>variable"
+  }
+ ]
+}

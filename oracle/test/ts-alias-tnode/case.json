@@ -1,6 +1,7 @@
 {
  "lang": "ts",
  "mode": "missing",
+ "shuffle": 4,
  "patch": [{ "op": "drop", "at": "use.ts:4" }],
  "expect": [
   { "at": "use.ts:4", "name": "b", "key": "missing|no-ref|ts|method>function" }
