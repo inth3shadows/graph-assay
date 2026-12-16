@@ -4,7 +4,7 @@
 // runs on those, so these tests pin the oracle's rules, not codegraph's current behavior, and need
 // neither codegraph nor the scip binary (hermetic: CI runs them).
 //
-// Usage: node oracle/test/run.ts [--mutate] [case ...]
+// Usage: node oracle/test/run.ts [--mutate [--rule=NAME ...]] [--dump] [case ...]
 //   case.json: { "lang": "python"|"ts"|"go", "mode": "forward"|"missing", "exclude": [path prefixes], "waterfall": {...},
 //                "expect": [{ "at": "file:line", "name": "called name", "key": "bucket key prefix" },
 //                           { "at": "file:line", "name": "...", "absent": true }] }
@@ -26,12 +26,14 @@
 //   NODE is { "name", "kind"?, "start"?, "file"? } and must match exactly one snapshot node (as patched
 //   so far); "kind", "start" and "file" narrow a name several nodes share, and an ambiguous NODE fails.
 //   "shuffle": N also runs the case on N other orders of the snapshot's nodes (after "patch"): reversed, then
-//   N-1 seeded shuffles, the same on every run so a failure reproduces. Every order must meet every
-//   expectation: a result that follows the snapshot's node order fails (#161).
-// --dump: print every site's bucket per case (for writing expectations), then exit.
+//   N-1 seeded shuffles, the same on every run so a failure reproduces. In the plain pass (also the one --mutate
+//   starts with) every order must meet every expectation: a result that follows the snapshot's node order fails
+//   (#161). With a rule disabled (--mutate) only the case's own order and the reversed one run (orders.ts).
+// --dump: print every site's bucket per case (for writing expectations), and before each order but the case's own
+// its label ("nodes reversed", ...); without --mutate the run then ends.
 // --mutate: re-run every case once per rule in the modules oracle.ts imports (each `on('<rule>')`, see rules.ts) with that rule
-// disabled. A rule whose removal fails no expectation is untested; the run exits 1 if any is. A "shuffle" case runs
-// every order in the plain pass that comes first, but under a disabled rule only its own order and the reversed one.
+// disabled. A rule whose removal fails no expectation is untested; the run exits 1 if any is. --rule=NAME (repeatable)
+// disables only the rules named (orders-test.ts uses it to count the orders a disabled-rule run tries).
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -47,6 +49,8 @@ const args = process.argv.slice(2);
 const mutate = args.includes('--mutate');
 const dump = args.includes('--dump');
 const only = args.filter((a) => !a.startsWith('--'));
+const picked = args.filter((a) => a.startsWith('--rule=')).map((a) => a.slice('--rule='.length));
+if (picked.length && !mutate) { console.error('--rule needs --mutate'); process.exit(2); }
 const cases = (only.length ? only : fs.readdirSync(here).filter((n) => fs.existsSync(path.join(here, n, 'case.json')))).sort();
 const FROZEN = new Set(['case.json', 'snapshot.json', 'index.scip.json']);
 
@@ -177,7 +181,10 @@ try {
   }
   if (mutate && failed === 0) {
     // Rules live in the modules oracle.ts imports (it is only the command line): rules.ts follows them.
-    const rules = oracleRules(oracle);
+    const all = oracleRules(oracle);
+    const unknown = picked.filter((r) => !all.includes(r));
+    if (unknown.length) throw new Error(`--rule: no rule ${unknown.join(', ')} (rules: ${all.join(', ')})`);
+    const rules = picked.length ? all.filter((r) => picked.includes(r)) : all;
     console.log(`\nmutation: ${rules.length} rules, each disabled in turn`);
     const survivors = [];
     for (const rule of rules) {
