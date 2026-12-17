@@ -128,7 +128,7 @@ try {
     const c = tables(work, ['--canonical']);
     assert.equal(c.status, 2); assert.match(c.stderr, /canonical tables need SPEC v/);
     const d = tables(work);
-    assert.equal(d.status, 0); assert.match(d.md, /Inputs scored under another spec version/);
+    assert.equal(d.status, 0); assert.match(d.md, /Inputs scored under another spec major/);
     assert.equal(d.json.spec, SPEC_VERSION); assert.equal(d.json.bootstrap.seed, 1);
   });
   check('a zero denominator leaves the repo out of that average and lists it (SPEC §9)', () => {
@@ -187,7 +187,7 @@ try {
     assert.equal(all.status, 0, all.stderr);
     assert.deepEqual(Object.keys(all.json.subjects), ['codegraph', 'code-graph-rag', 'code-review-graph']);
     assert.equal(all.json.subjects['code-review-graph'].agg['recall strict'].macro, 0.8);
-    assert.match(all.md, /Subjects: codegraph, code-graph-rag, code-review-graph \(every subject with a work dir\)/);
+    assert.match(all.md, /Subjects: codegraph, code-graph-rag, code-review-graph \(every subject with a complete run\)/);
     assert.match(all.md, /\| code-review-graph \| 90\.0%/);
     const two = tables(work, ['--subjects', 'codegraph,code-review-graph']);
     assert.deepEqual(Object.keys(two.json.subjects), ['codegraph', 'code-review-graph']);
@@ -211,7 +211,7 @@ try {
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(Object.keys(r.json.subjects), ['codegraph', 'code-graph-rag']);
     assert.deepEqual(r.json.averagedRepos, repos);
-    assert.match(r.md, /Subjects: codegraph, code-graph-rag \(every subject with a work dir\)/);
+    assert.match(r.md, /Subjects: codegraph, code-graph-rag \(every subject with a complete run\)/);
   });
   check('canonical tables default to all four subjects and refuse a run that lacks one, shown or not (SPEC §10, v8.0)', () => {
     fabricate(work, { sfxs: [''] });
@@ -527,10 +527,10 @@ try {
     fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
     fs.rmSync(path.join(work, `w-pub-${repos[0]}-code-graph-rag`, 'out-missing.json'));
     const bare = tables(work, ['--canonical', '--subjects', 'codebase-memory-mcp,code-review-graph', ...canonicalInputs()]);
-    assert.equal(bare.status, 2, bare.stderr); assert.match(bare.stderr, new RegExp(`missing: ${repos[0]} \\(code-graph-rag\\)`));
+    assert.equal(bare.status, 2, bare.stderr); assert.match(bare.stderr, new RegExp(`missing: ${repos[0]} \\(code-graph-rag: half-finished w-pub-${repos[0]}-code-graph-rag\\)`));
     // a shown one's too: refused the same way, not a crash
     const shown = tables(work, ['--canonical', '--subjects', 'code-graph-rag', ...canonicalInputs()]);
-    assert.equal(shown.status, 2, shown.stderr); assert.match(shown.stderr, new RegExp(`missing: ${repos[0]} \\(code-graph-rag\\)`));
+    assert.equal(shown.status, 2, shown.stderr); assert.match(shown.stderr, new RegExp(`missing: ${repos[0]} \\(code-graph-rag: half-finished w-pub-${repos[0]}-code-graph-rag\\)`));
   });
   check('a subject without site lines reads n/a on the call-site track, also where it failed, and keeps its pairs (SPEC §3, §8, v8.0)', () => {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp` });
@@ -755,6 +755,82 @@ try {
     assert.equal(r.json.perLanguage.functionPair.python.subjects.codegraph.recall.n, 1);
     assert.match(r.md, row('python', 'codegraph', '2: requests, click; no function-pair results (recorded before the track): click', '88.9% n=1 (one repository with a rate: no interval)', '80.0% n=1 (one repository with a rate: no interval)'));
   });
+  check('a half-finished w-pub-<repo> is refused or left out by name, never replaced by the complete w-<repo> beside it (#161)', () => {
+    const r0 = repos[0]; const DIR = `w-pub-${r0}`;
+    const cases: [string, string[]][] = [['nothing', ['out.json', 'out-missing.json']], ['out.json only', ['out-missing.json']], ['out-missing.json only', ['out.json']]];
+    for (const [holds, gone] of cases) {
+      fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
+      fs.cpSync(path.join(work, DIR), path.join(work, `w-${r0}`), { recursive: true });
+      for (const f of gone) fs.rmSync(path.join(work, DIR, f));
+      const dev = tables(work); assert.equal(dev.status, 0, dev.stderr);
+      assert.deepEqual(dev.json.missingRuns, [`${r0} (codegraph: half-finished ${DIR})`], holds);
+      assert.ok(!dev.json.averagedRepos.includes(r0)); assert.match(dev.md, new RegExp(`Not run .*${r0} \\(codegraph: half-finished ${DIR}\\)`));
+      // canonical tables refuse it, shown or not
+      for (const set of ['codegraph', 'code-review-graph']) {
+        const c = tables(work, ['--canonical', '--subjects', set, ...canonicalInputs()]);
+        assert.equal(c.status, 2, `${holds}, ${set}`); assert.ok(c.stderr.includes(`missing: ${r0} (codegraph: half-finished ${DIR})`), c.stderr);
+      }
+    }
+    // the other way round, a complete w-pub-<repo> is read whatever lies in w-<repo>
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM }); fs.mkdirSync(path.join(work, `w-${r0}`));
+    assert.deepEqual(tables(work).json.missingRuns, []);
+    // w-pub-<repo> holds only code-graph-rag's run and w-<repo> only codegraph's: both are read
+    fabricate(work); fs.renameSync(path.join(work, DIR), path.join(work, `w-${r0}`));
+    assert.deepEqual(tables(work).json.missingRuns, []);
+  });
+  check('a subject with only half-finished runs is not chosen by default, and is named (#161)', () => {
+    fabricate(work); const stray = `w-pub-${repos[1]}-code-review-graph`;
+    write(path.join(work, stray, 'out.json'), { buckets: {}, spec: SPEC_VERSION });
+    const d = tables(work); assert.equal(d.status, 0, d.stderr);
+    assert.deepEqual(Object.keys(d.json.subjects), ['codegraph', 'code-graph-rag']); assert.deepEqual(d.json.averagedRepos, repos);
+    for (const text of [d.md, d.stderr]) assert.ok(text.includes(`Not chosen, only half-finished runs: code-review-graph (${stray})`), text.slice(0, 900));
+    // named with --subjects, it is tabled, and its repos are left out as SPEC §8 says
+    assert.deepEqual(tables(work, ['--subjects', 'codegraph,code-review-graph']).json.averagedRepos, []);
+  });
+  check('strict tables refuse a subject with only half-finished runs; one with no directory at all is no gap (#161)', () => {
+    fabricate(work, { sites: true }); const clean = tables(work, ['--strict', ...canonicalInputs()]); assert.equal(clean.status, 0, clean.stderr);
+    const stray = `w-pub-${repos[1]}-code-review-graph`; write(path.join(work, stray, 'out.json'), { buckets: {}, spec: SPEC_VERSION });
+    const s = tables(work, ['--strict', ...canonicalInputs()]);
+    assert.equal(s.status, 2); assert.ok(s.stderr.includes(`strict tables need every run; missing: ${repos[1]} (code-review-graph: half-finished ${stray})`), s.stderr);
+    // naming the subjects is a choice: the stray directory is none of theirs
+    assert.equal(tables(work, ['--strict', '--subjects', 'codegraph,code-graph-rag', ...canonicalInputs()]).status, 0);
+  });
+  check('the versions of the runs only the noise gate reads are named, and another major among them is marked or refused (SPEC §10, §12)', () => {
+    const major = SPEC_VERSION.replace(/\.\d+$/, ''); const line = (md) => /^Oracle results read were recorded under: (.*)\.$/m.exec(md)?.[1];
+    const respec = (d, spec) => { for (const f of ['out.json', 'out-missing.json']) { const p = path.join(work, d, f); write(p, { ...JSON.parse(fs.readFileSync(p, 'utf8')), spec }); } };
+    // a minor that is never the current one
+    fabricate(work, { sites: true }); respec(`w-pub-${repos[0]}`, `${major}.999`); const only = ['--subjects', 'code-graph-rag', '--noise', noise];
+    const minor = tables(work, only); assert.equal(minor.status, 0, minor.stderr);
+    assert.equal(line(minor.md), `${SPEC_VERSION}, ${major}.999`); assert.deepEqual(minor.json.otherSpec, []);
+    assert.equal(line(tables(work, ['--subjects', 'code-graph-rag']).md), SPEC_VERSION, 'without the gate, codegraph is not read');
+    respec(`w-pub-${repos[0]}`, 'SPEC v1.0');
+    const dev = tables(work, only); assert.equal(line(dev.md), `SPEC v1.0, ${SPEC_VERSION}`);
+    assert.deepEqual(dev.json.otherSpec, [`${repos[0]} (codegraph, noise gate only: SPEC v1.0)`]);
+    const strict = tables(work, ['--strict', ...only, ...canonicalInputs()]);
+    assert.equal(strict.status, 2); assert.match(strict.stderr, /strict tables need SPEC v\d+ results; got: .*codegraph, noise gate only: SPEC v1\.0/);
+  });
+  check('a spec that is not a string is listed as recorded and marked, not a crash', () => {
+    fabricate(work); const p = path.join(work, `w-pub-${repos[0]}`, 'out.json'); write(p, { ...JSON.parse(fs.readFileSync(p, 'utf8')), spec: 8 });
+    const d = tables(work); assert.equal(d.status, 0, d.stderr); assert.deepEqual(d.json.specsRead, [8, SPEC_VERSION]); assert.equal(d.json.otherSpec.length, 1);
+  });
+  check('the tables name the spec versions their oracle results were recorded under (SPEC §12, v8.8)', () => {
+    const major = SPEC_VERSION.replace(/\.\d+$/, ''); const line = (md) => /^Oracle results read were recorded under: (.*)\.$/m.exec(md)?.[1];
+    const respec = (d, spec) => { for (const f of ['out.json', 'out-missing.json']) { const p = path.join(work, d, f); write(p, { ...JSON.parse(fs.readFileSync(p, 'utf8')), spec }); } };
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, spec: `${major}.0` }); respec(`w-pub-${repos[0]}`, `${major}.10`); respec(`w-pub-${repos[1]}`, `${major}.9`);
+    // a canonical cut of earlier minors: accepted, and the runs of the subjects it does not show count too
+    for (const set of [[], ['--subjects', 'code-review-graph']]) {
+      const c = tables(work, ['--canonical', ...set, ...canonicalInputs(`${major}.0`)]); assert.equal(c.status, 0, c.stderr);
+      assert.equal(line(c.md), `${major}.0, ${major}.9, ${major}.10`); assert.deepEqual(c.json.specsRead, [`${major}.0`, `${major}.9`, `${major}.10`]);
+    }
+    fabricate(work); respec(`w-pub-${repos[0]}`, undefined); assert.equal(line(tables(work).md), `${SPEC_VERSION}, unrecorded`);
+  });
+  check('the call-site repos column says which repos a subject\'s cell leaves out for want of site lines (SPEC §3)', () => {
+    fabricate(work, { noLines: 'click' }); const { md, json } = tables(work);
+    const callSite = md.slice(md.indexOf('### Call-site track'), md.indexOf('### Function-pair track')); const pairs = md.slice(md.indexOf('### Function-pair track'));
+    const py = json.perLanguage.callSite.python.repos; assert.ok(py.includes('click') && py.length > 1);
+    assert.match(callSite, new RegExp(`^\\| python \\| codegraph \\| ${py.length}: ${py.join(', ')}; left out, no site lines \\(SPEC §3\\): click \\|`, 'm'));
+    assert.match(callSite, new RegExp(`^\\| python \\| code-graph-rag \\| ${py.length}: ${py.join(', ')} \\|`, 'm')); assert.doesNotMatch(pairs, /left out, no site lines/);
+  });
   check('results of an earlier minor of this spec major are accepted by strict and canonical tables; another major is refused (SPEC §12)', () => {
     const [, major, minor] = SPEC_VERSION.match(/^SPEC v(\d+)\.(\d+)$/) ?? [];
     assert.ok(major, SPEC_VERSION);
@@ -762,7 +838,7 @@ try {
     fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, spec: otherMinor });
     const strictRun = tables(work, ['--strict', ...canonicalInputs(otherMinor)]);
     assert.equal(strictRun.status, 0, strictRun.stderr);
-    assert.deepEqual(strictRun.json.otherSpec, []); assert.doesNotMatch(strictRun.md, /Inputs scored under another spec version/);
+    assert.deepEqual(strictRun.json.otherSpec, []); assert.doesNotMatch(strictRun.md, /Inputs scored under another spec major/);
     const canon = tables(work, ['--canonical', ...canonicalInputs(otherMinor)]);
     assert.equal(canon.status, 0, canon.stderr);
     // the tables still name the version they apply
@@ -770,7 +846,7 @@ try {
     fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM, spec: otherMajor });
     const refused = tables(work, ['--canonical', ...canonicalInputs()]);
     assert.equal(refused.status, 2); assert.match(refused.stderr, /canonical tables need SPEC v\d+ results; got: /);
-    assert.match(tables(work).md, /Inputs scored under another spec version/);
+    assert.match(tables(work).md, /Inputs scored under another spec major/);
     fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });
     const t1 = tables(work, ['--canonical', ...canonicalInputs(otherMajor)]);
     assert.equal(t1.status, 2); assert.match(t1.stderr, /need T1 PyCG results scored under SPEC v\d+/);
