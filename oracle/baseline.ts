@@ -142,7 +142,7 @@ if (cmd === 'save') {
     const json = flag('--json', null);
     if (json) fs.writeFileSync(json, JSON.stringify(result, null, 1));
     if (args.includes('--fail-on-regression') && result.verdict === 'REGRESSION') process.exitCode = 1;
-    if (result.incomplete) console.log('INCOMPLETE: a scope measured on the old build errored or is missing on the new one');
+    if (result.incomplete) console.log('INCOMPLETE: a scope measured on the old build was not compared: it errored, is missing or its total changed on the new one');
     if (args.includes('--fail-on-incomplete') && result.incomplete) process.exitCode = 1;
   } catch (error) {
     console.error(`baseline diff failed: ${error.message}`);

@@ -35,6 +35,11 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **`baseline diff --fail-on-incomplete` fails when a repository was left out because its total changed.** `gate()` left a
+  repository with a changed missing-mode total, or a PyCG run with a changed expected total, out of the comparison and still
+  called it complete, so a drop there passed with exit 0 and both fail flags on. It now sets `incomplete` (and `lost` on the
+  entry in `--json`). Verdicts and thresholds do not change: a changed total is still not a regression, and
+  `--fail-on-regression` alone still exits 0.
 - **A host's oracle tools follow the lock, even when no pin moves** (#173). `tools/setup-oracle-tools.sh` reinstalled
   scip-typescript and scip-python only when a version in `pins.env` changed, so a `docker/package-lock.json` change
   that moved no pin (#172's glob override) never reached a host that had already run setup, while the image got it.

@@ -135,6 +135,20 @@ check('missing PyCG or changed expected total is incomparable', () => {
   const g = gate(pycg(200, 234), pycg(10, 235));
   assert.equal(g.verdict, 'NO MATERIAL CHANGE'); assert.equal(g.incomparable.length, 1);
 });
+check('a repo or PyCG run left out because its total changed makes the gate incomplete, never a regression', () => {
+  const drop = { ...repo(10, 100, 0, 301) }; // precision and recall both collapse, unseen
+  for (const g of [gate(baseline(repo()), baseline(drop)), gate(pycg(200, 234), pycg(10, 235))]) {
+    assert.equal(g.verdict, 'NO MATERIAL CHANGE'); assert.equal(g.triggers.length, 0); assert.equal(g.incomplete, true);
+  }
+  assert.equal(gate(baseline(), baseline(repo(299))).incomplete, false);
+  // a scope only the new build has: nothing the old build measured was left out
+  for (const added of [baseline(), pycg(200, 234), { replay: { f: 'FIXED' } }, { canaries: { f: { status: 'PASS' } } }]) {
+    const g = gate({ repos: {} }, added); assert.equal(g.incomparable.length, 1); assert.equal(g.incomplete, false);
+  }
+  // one repo left out of two: the other is still compared
+  const two = gate({ repos: { a: repo(), b: repo() } }, { repos: { a: repo(267), b: drop } });
+  assert.equal(two.verdict, 'REGRESSION'); assert.equal(two.incomplete, true);
+});
 check('gate does not mutate inputs', () => {
   const freeze = (v) => { if (v && typeof v === 'object') { Object.values(v).forEach(freeze); Object.freeze(v); } return v; };
   const a = freeze(old); const b = freeze(anchored(repo(267))); gate(a, b);
@@ -159,6 +173,9 @@ try {
     write(b, old); assert.match(run('diff', a, b, '--fail-on-regression').stdout, /VERDICT: NO MATERIAL CHANGE/);
     write(b, anchored(repo(0, 301))); const r = run('diff', a, b, '--fail-on-regression');
     assert.equal(r.status, 0); assert.match(r.stdout, /INCOMPARABLE small: missing-mode total changed/);
+    const closed = run('diff', a, b, '--fail-on-incomplete');
+    assert.equal(closed.status, 1, 'a changed total fails --fail-on-incomplete'); assert.match(closed.stdout, /^INCOMPLETE: /m);
+    write(b, old); assert.equal(run('diff', a, b, '--fail-on-incomplete').status, 0);
   });
   check('fixture regression exits 1 even while scores rise', () => {
     write(a, { ...baseline(repo(267)), replay: { f: 'FIXED' } }); write(b, { ...baseline(), replay: { f: 'BROKEN' } });

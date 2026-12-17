@@ -130,7 +130,7 @@ export function gate(old, next) {
       continue;
     }
     if (a.missing.total !== b.missing.total) {
-      incomparable.push({ scope: repo, reason: 'missing-mode total changed', before: a.missing.total, after: b.missing.total });
+      incomparable.push({ scope: repo, reason: 'missing-mode total changed', before: a.missing.total, after: b.missing.total, lost: true });
       continue;
     }
     for (const [metric, score] of [['precision', forward], ['recall', missing]] as const) {
@@ -160,7 +160,7 @@ export function gate(old, next) {
     if (!old.pycg || !next.pycg) incomparable.push({ scope: 'PyCG', reason: 'run missing', lost: !!old.pycg });
     else {
       const before = sum(old.pycg); const after = sum(next.pycg);
-      if (before[1] !== after[1]) incomparable.push({ scope: 'PyCG', reason: 'expected total changed', before: before[1], after: after[1] });
+      if (before[1] !== after[1]) incomparable.push({ scope: 'PyCG', reason: 'expected total changed', before: before[1], after: after[1], lost: true });
       else compare('PyCG micro', 'recall', before, after, 200);
     }
   }
@@ -172,7 +172,8 @@ export function gate(old, next) {
   }
   const verdict = triggers.some((t) => t.verdict === 'REGRESSION') ? 'REGRESSION'
     : triggers.length ? 'IMPROVEMENT' : 'NO MATERIAL CHANGE';
-  // Incomplete: something measured on the old build errored or vanished on the new one. The verdict
+  // Incomplete: a scope measured on the old build was left out, because it errored or vanished on the new one or its
+  // total changed (the oracle's or PyCG's inputs did). A rate undefined on one side is omitted without this. The verdict
   // stays about what both builds measured; a caller that must fail closed checks `incomplete`.
   return { verdict, triggers, incomparable, incomplete: incomparable.some((x) => x.lost) };
 }

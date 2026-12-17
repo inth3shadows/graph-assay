@@ -28,7 +28,7 @@ const COMMANDS = {
   meta: ['node', p('metamorphic/run.ts'), '<codegraph.js> <seed dir|fixtures ...> [--relations decoy,shift,repeat] [--json out]'],
   pycg: ['node', p('benchmarks/pycg.ts'), '<codegraph.js> [category ...] [--json out]: PyCG micro-benchmark'],
   selftest: ['node', p('oracle/test/run.ts'), '[--mutate] [--dump] [case ...]: hermetic oracle self-tests'],
-  baseline: ['node', p('oracle/baseline.ts'), 'save <dir> | diff <old baseline.json> <new baseline.json> [--fail-on-regression] [--json gate.json]'],
+  baseline: ['node', p('oracle/baseline.ts'), 'save <dir> | diff <old baseline.json> <new baseline.json> [--fail-on-regression] [--fail-on-incomplete] [--json gate.json]'],
   snapshot: ['node', p('lib/subjects/codegraph.ts'), 'snapshot <dir> <out.json> [codegraph.js] | index <dir> <codegraph.js>'],
   expect: ['node', p('lib/expect.ts'), '[dir ...]: validate every expect.json'],
   config: ['node', p('lib/config.ts'), '[key]: resolved paths'],
