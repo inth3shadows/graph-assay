@@ -73,6 +73,8 @@ if [ -d "$venv" ]; then
     done < "$f" 2>/dev/null || true
   done
 fi
+# the copy keeps the repository's links: one tracked under this name is replaced, never written through
+rm -f "$work/pyrightconfig.json"
 cat > "$work/pyrightconfig.json" <<EOF
 { $venv_line "extraPaths": [$extra] }
 EOF

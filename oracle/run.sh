@@ -188,7 +188,8 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 projects=("$@"); cover=; inferred=()
 if [ "$lang" = ts ] && [ $# -eq 0 ] && [ -f tsconfig.json ]; then
   cover=tracked-files-2
-  projects=("$(node "$qa/oracle/ts-cover.ts" . 2> "$w/ts-cover.log")")
+  projects=("$(node "$qa/oracle/ts-cover.ts" . 2> "$w/ts-cover.log")") \
+    || { echo "$name: writing the covering tsconfig FAILED"; logtail "$w/ts-cover.log"; exit 1; }
 fi
 # A directory project with no tsconfig / jsconfig (e.g. express) is indexed through a tsconfig.json written
 # below (oracle/ts-infer.ts); infer_tag is part of the SCIP cache key, so an index made before it (when

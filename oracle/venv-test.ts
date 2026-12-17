@@ -186,6 +186,16 @@ const d=${JSON.stringify(configs)};fs.writeFileSync(d+'/'+fs.readdirSync(d).leng
    put(`${site}/_sub.pth`, `${path.join(src, 'sub')}\n`);
    run(); const n = runs(); run(); assert.equal(runs(), n, 'unchanged: a cache hit');
    put('src/sub/m.py', 'def m(): return 3\n'); run(); assert.equal(runs(), n + 1, 'an edited source in a submodule path-file directory is another key');}
+  // scip-python.sh writes its pyrightconfig.json on the host: one the repository tracks as a link is replaced, never written through.
+  {const outside = put('outside.txt', 'kept');
+   fs.symlinkSync(outside, path.join(src, 'pyrightconfig.json')); git('add', 'pyrightconfig.json'); git('commit', '-qm', 'linked pyright config');
+   const linked = run();
+   assert.equal(fs.readFileSync(outside, 'utf8'), 'kept', 'a tracked link is not written through');
+   assert.deepEqual([linked.cfg.venvPath, linked.cfg.venv], [src, '.venv'], 'the indexer still gets the generated config');
+   fs.rmSync(outside); git('commit', '-q', '--allow-empty', '-m', 'the link dangles');
+   run(); assert.ok(!fs.existsSync(outside), 'nor a dangling one');
+   fs.unlinkSync(path.join(src, 'pyrightconfig.json')); put('src/pyrightconfig.json', '{"extraPaths":["theirs"]}'); git('add', 'pyrightconfig.json'); git('commit', '-qm', 'plain pyright config');
+   assert.ok(!run().cfg.extraPaths.includes('theirs'), 'a tracked plain one is replaced, as before');}
   console.log('ok    venv: run.sh indexes Python against the source checkout\'s .venv, and keys the SCIP cache on it');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
