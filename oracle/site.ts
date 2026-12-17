@@ -4,9 +4,9 @@
 //
 // Usage: node oracle/site.ts <name | work dir> <file:line> [called name]
 //                              [--subject <name>|all] [--no-scip]
-//   <name>: the run.sh name (`pub-express`) or a corpus name (`express`); work dirs are
-//   w-<name> and w-<name>-<subject> under the oracle work dir (lib/subjects/names.ts). --subject all (default) shows
-//   every subject that has a work dir. --no-scip skips decoding the SCIP index (large repos).
+//   <name>: the run.sh name (`pub-express`) or a corpus name (`express`): each subject's run is the one the tables and
+//   triage read (lib/subjects/names.ts runDir), and a half-finished one is named, not read. A work dir is read as given.
+//   --subject all (default) shows every subject that has a run. --no-scip skips decoding the SCIP index (large repos).
 // For each subject: the forward and missing-edge records at the site (bucket key and what it means),
 // the subject's call / instantiate edges on that line, SCIP's symbol and definition(s), and the
 // command that re-runs that repo's oracle. A site with no record was not a call site or was skipped
@@ -16,16 +16,22 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
 import { isMain } from '../lib/main.ts';
-import { SUBJECT_NAMES, workSuffix, baseWorkDir } from '../lib/subjects/names.ts';
+import { SUBJECT_NAMES, workSuffix, baseWorkDir, runDir } from '../lib/subjects/names.ts';
 
+type Run = { subject: string; dir: string };
 /**
- * The run's base work dir (codegraph's, `w-<name>`) for a work-dir path of any subject or a run or
- * corpus name. The base need not exist: a run may hold only another subject's `w-<name>-<subject>`.
+ * Each subject's run for `target`. A path (a work dir of any subject, or the run's base, which need not exist: a run may
+ * hold only another subject's `w-<name>-<subject>`) is read as given; a run or corpus name gets the run the tables read.
  */
-export function resolveBase(target: string, work: string) {
-  const anyRun = (base: string) => SUBJECT_NAMES.some((s) => fs.existsSync(`${base}${workSuffix(s)}`));
-  if (fs.existsSync(target) || anyRun(path.resolve(target))) return baseWorkDir(path.resolve(target));
-  return [`w-pub-${target}`, `w-${target}`].map((d) => path.join(work, d)).find(anyRun) ?? null;
+export function siteRuns(target: string, work: string): { runs: Run[]; halfFinished: Run[] } {
+  const given = path.resolve(target);
+  if (fs.existsSync(given) || SUBJECT_NAMES.some((s) => fs.existsSync(`${given}${workSuffix(s)}`))) {
+    const base = baseWorkDir(given);
+    return { runs: SUBJECT_NAMES.map((subject) => ({ subject, dir: `${base}${workSuffix(subject)}` })).filter((r) => fs.existsSync(path.join(r.dir, 'out.json'))), halfFinished: [] };
+  }
+  const found = SUBJECT_NAMES.map((subject) => ({ subject, ...runDir(work, target, subject) }));
+  return { runs: found.flatMap(({ subject, dir }) => (dir ? [{ subject, dir }] : [])),
+    halfFinished: found.flatMap(({ subject, halfFinished }) => (halfFinished ? [{ subject, dir: halfFinished }] : [])) };
 }
 
 /** What each bucket's first segment means (oracle/forward.ts, oracle/missing.ts; SPEC §9 maps them to match / mismatch / unaligned). */
@@ -95,19 +101,25 @@ if (isMain(import.meta.url)) {
   if (!target || !/:\d+$/.test(site ?? '')) { console.error('usage: site.ts <name | work dir> <file:line> [called name] [--subject <name>|all] [--no-scip]'); process.exit(2); }
   const file = site.slice(0, site.lastIndexOf(':')); const line = Number(site.slice(site.lastIndexOf(':') + 1));
 
-  const base = resolveBase(target, config.work);
-  if (!base) { console.error(`no work dir for ${target} under ${config.work}`); process.exit(1); }
-  const runName = path.basename(base).replace(/^w-/, '');
-  const subjects = SUBJECT_NAMES.map((s) => [s, `${base}${workSuffix(s)}`])
-    .filter(([s, d]) => (which === 'all' || which === s) && fs.existsSync(path.join(d, 'out.json')));
-  if (!subjects.length) { console.error(`no oracle results for ${which} at ${base}`); process.exit(1); }
+  const asked = (r: Run) => which === 'all' || which === r.subject;
+  const { runs, halfFinished } = siteRuns(target, config.work); const subjects = runs.filter(asked);
+  for (const { subject, dir } of halfFinished.filter(asked)) console.error(`${subject}: left out, ${path.basename(dir)} is half-finished (it lacks out.json or out-missing.json)`);
+  if (!subjects.length) { console.error(`no oracle results for ${target} (${which === 'all' ? 'any subject' : which}) under ${config.work}`); process.exit(1); }
+  // a run's base is codegraph's dir of the same name, whose name keys the SCIP cache; two subjects' runs can have two
+  const baseOf = ({ subject, dir }: Run) => dir.slice(0, dir.length - workSuffix(subject).length);
+  const runNameOf = (r: Run) => path.basename(baseOf(r)).replace(/^w-/, '');
 
   const readJson = (f) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {});
   const at = (sites) => (sites ?? []).filter((s) => s.site === site && (!name || s.name === name));
   const lineIn = (dir, f, l) => { try { return fs.readFileSync(path.join(dir, 'repo', f), 'utf8').split('\n')[l - 1]?.trim(); } catch { return null; } };
 
-  let defsFor: (sym: string | undefined) => { file: string; line: number; text: string | null }[] | null = () => null;
-  if (!noScip) {
+  type Defs = (sym: string | undefined) => { file: string; line: number; text: string | null }[] | null;
+  const defsCache = new Map<string, Defs>();
+  const defsOf = async (run: Run): Promise<Defs> => {
+    const runName = runNameOf(run);
+    if (noScip) return () => null;
+    if (defsCache.has(runName)) return defsCache.get(runName);
+    let defsFor: Defs = () => null;
     const scipFile = fs.readdirSync(config.scipCache).filter((f) => f.startsWith(`${runName}-`) && f.endsWith('.scip'))
       .map((f) => path.join(config.scipCache, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
     if (scipFile) {
@@ -119,11 +131,13 @@ if (isMain(import.meta.url)) {
         const t = o.TypedRange ?? o.typed_range ?? {}; const l0 = o.range?.[0] ?? t.SingleLineRange?.line ?? t.MultiLineRange?.start_line ?? 0;
         (defs.get(key) ?? defs.set(key, []).get(key)).push({ file: d.relative_path, line: l0 + 1 });
       }
-      defsFor = (sym) => (sym ? (defs.get(sym) ?? defs.get(sym.replace(/`<constructor>`\(\)\.$/, '')) ?? []).map((d) => ({ ...d, text: lineIn(base, d.file, d.line) })) : null);
+      defsFor = (sym) => (sym ? (defs.get(sym) ?? defs.get(sym.replace(/`<constructor>`\(\)\.$/, '')) ?? []).map((d) => ({ ...d, text: lineIn(run.dir, d.file, d.line) })) : null);
     }
-  }
+    defsCache.set(runName, defsFor); return defsFor;
+  };
 
-  for (const [subj, dir] of subjects) {
+  for (const run of subjects) {
+    const { subject: subj, dir } = run; const defsFor = await defsOf(run);
     const fwd = readJson(path.join(dir, 'out.json')); const miss = readJson(path.join(dir, 'out-missing.json'));
     const records = { forward: at(fwd.sites), missing: at(miss.sites) };
     let snap = null;
@@ -137,12 +151,12 @@ if (isMain(import.meta.url)) {
     const lines = explainSite({ subject: subj, site, name, records, source: lineIn(dir, file, line), edges, defs: defsFor(sym), skipped: { ...fwd.skipped, ...miss.skipped } });
     console.log(lines.join('\n'));
   }
-  const corpusName = runName.replace(/^pub-/, '');
+  const corpusName = runNameOf(subjects[0]).replace(/^pub-/, '');
   // v2 holds v1's rows plus the regression split; v3 and v4 hold the next held-out rows (#149). The hint names the file the row came from.
   const { readRepos } = await import('../differential/builds.ts');
   const corpusDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'corpus');
   const [rowFile, row] = ['v2.txt', 'v4.txt', 'v3.txt'].map((f) => [f, readRepos(path.join(corpusDir, f), 'all').find((r) => r.name === corpusName)] as const).find(([, r]) => r) ?? [null, undefined];
   console.log('\nre-run this repo\'s oracle (seconds once its SCIP index is cached):');
   if (row) console.log(`  node differential/builds.ts --fetch <dest> corpus/${rowFile} ${row.split}   # ${row.name} @ ${row.sha.slice(0, 12)}`);
-  for (const [subj] of subjects) console.log(`  CGQA_SUBJECT=${subj} ORACLE_ALLSITES=1 bash oracle/run.sh ${runName} ${row ? `<dest>/${row.name}` : '<src repo>'} ${row ? LANG[row.language] : '<ts|python|go>'}`);
+  for (const r of subjects) console.log(`  CGQA_SUBJECT=${r.subject} ORACLE_ALLSITES=1 bash oracle/run.sh ${runNameOf(r)} ${row ? `<dest>/${row.name}` : '<src repo>'} ${row ? LANG[row.language] : '<ts|python|go>'}`);
 }

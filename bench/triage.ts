@@ -14,7 +14,7 @@
 //   --known: each fixture's shapes (tools/triage/tag-fixtures.ts); a codegraph shape whose key a fixture of
 //   the same language produces lists that fixture and its upstream issue, with its replay verdict from --t1
 //   (BROKEN: still open at this build). A match is a candidate, not proof: one key can hold several bugs.
-//   --subjects: which subjects (lib/subjects/names.ts); default every subject with a work dir in the split
+//   --subjects: which subjects (lib/subjects/names.ts); default every subject with a complete run in the split
 //   or a --t3 file, else every subject (each then lists its repos as not run).
 //   --work: the dir holding w-<name>[-<subject>] (default: the configured oracle work dir); for a
 //   canonical reproduction, <results>/work.
@@ -32,7 +32,7 @@ import { CORPUS, readRepos } from '../differential/builds.ts';
 import { forward, missing } from '../lib/scores.ts';
 import { isMain } from '../lib/main.ts';
 import { issueLabel } from '../lib/expect.ts';
-import { SUBJECT_NAMES, TAG, workSuffix, baseWorkDir, parseSubjects } from '../lib/subjects/names.ts';
+import { SUBJECT_NAMES, TAG, baseWorkDir, parseSubjects, runDir, halfFinishedNote } from '../lib/subjects/names.ts';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
@@ -43,7 +43,6 @@ const mdOut = opt('--md', null); const jsonOut = opt('--json', null);
 const subjectsOpt = opt('--subjects', null); const tablesFile = opt('--tables', null);
 const FORWARD_BAD = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback)\|/;
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
-const workDir = (name, sfx) => [`w-pub-${name}${sfx}`, `w-${name}${sfx}`].map((d) => path.join(work, d)).find((d) => fs.existsSync(path.join(d, 'out.json')));
 
 /** Plain words for a shape key. */
 export function describe(key) {
@@ -153,17 +152,19 @@ if (isMain(import.meta.url)) {
     if (bad) { console.error(`--tables ${tablesFile}: ${bad}`); process.exit(2); }
   }
   const result: Record<string, any> = { work, corpus: path.basename(corpus), split, tables: tablesFile, subjects: {} };
-  // A subject with no work dir in the split would only list every repo as not run: left out unless named.
-  const found = SUBJECT_NAMES.filter((s) => repos.some((r) => workDir(r.name, workSuffix(s))) || (t3Dir && fs.existsSync(path.join(t3Dir, `meta-${TAG[s]}.json`))));
+  // A subject with no complete run in the split would only list every repo as not run: left out unless asked for with
+  // --subjects, and named if it has half-finished runs (#161).
+  const found = SUBJECT_NAMES.filter((s) => repos.some((r) => runDir(work, r.name, s).dir) || (t3Dir && fs.existsSync(path.join(t3Dir, `meta-${TAG[s]}.json`))));
   const chosen = subjectsOpt !== null ? parseSubjects(subjectsOpt ?? '') : found.length ? found : SUBJECT_NAMES;
+  const stray = subjectsOpt === null ? halfFinishedNote(work, repos.map((r) => r.name), SUBJECT_NAMES.filter((s) => !chosen.includes(s))) : '';
   for (const subj of chosen) {
-    const sfx = workSuffix(subj); const tag = TAG[subj];
+    const tag = TAG[subj];
     const rows = [];
     const notRun = [];
     const leftOut = [];
     for (const r of repos) {
-      const w = workDir(r.name, sfx);
-      if (!w) { notRun.push(r.name); continue; }
+      const { dir: w, halfFinished } = runDir(work, r.name, subj);
+      if (!w) { notRun.push(`${r.name}${halfFinished ? ` (half-finished ${path.basename(halfFinished)})` : ''}`); continue; }
       const reason = tables ? leftOutBy(tables, subj, { repo: r.name, language: r.language }) : null;
       if (reason) { leftOut.push({ repo: r.name, reason }); continue; }
       rows.push({ repo: r.name, language: r.language, workDir: w, fwd: readJson(path.join(w, 'out.json')), miss: readJson(path.join(w, 'out-missing.json')) });
@@ -180,7 +181,7 @@ if (isMain(import.meta.url)) {
     `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/triage.ts\` from ${work}.`,
     'Shapes are ranked by headline points at stake: how much the subject\'s macro strict precision or recall would rise if every unit of the shape were right. It is an upper bound, since a fix can create other errors.',
     tables ? `Ranked over the rows ${path.basename(tablesFile)} averages on the call-site track (#6); each subject lists the repos it leaves out.` : 'Ranked over every work dir: pass `--tables <tables.json>` to rank over the rows the tables average, so points at stake match the headline (#6).',
-    known ? `Filed fixtures come from ${path.basename(knownFile)} (codegraph ${String(known.build).slice(0, 8)}, ${known.generated}): a fixture listed for a shape produces that shape in the same language, which makes it a candidate match, not proof, since one shape can hold several bugs. BROKEN means the bug is still present at this run's build.` : 'No fixture shape file: filed fixtures are not matched.', ''];
+    known ? `Filed fixtures come from ${path.basename(knownFile)} (codegraph ${String(known.build).slice(0, 8)}, ${known.generated}): a fixture listed for a shape produces that shape in the same language, which makes it a candidate match, not proof, since one shape can hold several bugs. BROKEN means the bug is still present at this run's build.` : 'No fixture shape file: filed fixtures are not matched.', ...(stray ? [`Not chosen, only half-finished runs: ${stray}.`] : []), ''];
   for (const [subj, v] of Object.entries<any>(result.subjects)) {
     md.push(`## ${subj}`, '', `Results recorded under: ${v.specs.map((s) => s ?? 'unrecorded').join(', ')}.${v.notRun.length ? ` Not run: ${v.notRun.join(', ')}.` : ''}${v.leftOut.length ? ` Left out as the tables do: ${v.leftOut.map((x) => `${x.repo} (${x.reason})`).join(', ')}.` : ''}${v.tabled === false ? ' Not in the tables given: every row is ranked.' : ''}`, '',
       `| rank | points | track | sites | repos | shape | same calls as |${v.shapes[0]?.known ? ' filed fixtures with this shape |' : ''}`, `|---|---|---|---|---|---|---|${v.shapes[0]?.known ? '---|' : ''}`);
