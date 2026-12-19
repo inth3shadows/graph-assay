@@ -108,9 +108,9 @@ function pinRules(file:(f:string)=>string,pins:Record<string,string>){
   const from=froms.filter((x)=>x<=i).pop()??-1;
   assert((i===from?ls.slice(0,froms[0]):ls.slice(from+1,i)).includes(`ARG ${k}`),`Dockerfile line ${i+1} uses ${k} without declaring ARG ${k} before ${i===from?'the first FROM':'it in its stage'}`);}});
  // The build checks its pins: COPY of both files, then exactly this RUN, an instruction of its own so no later line
- // can discard its status (#131), every ARG before it, and every FROM's ARG redeclared in the final stage so the check compares it (round 2, C1; round 3, D3).
+ // can discard its status, right below the COPY so no earlier line can continue into it (#131), every ARG before it, and every FROM's ARG redeclared in the final stage so the check compares it (round 2, C1; round 3, D3).
  const cp=ls.indexOf('COPY pins.env tools/pins-args /opt/pins/');const ck=ls.indexOf('RUN /opt/pins/pins-args --check /opt/pins/pins.env');
- assert(cp>last&&ck>cp&&!ls[ck-1].endsWith('\\')&&ls.filter((l)=>!l.startsWith('#')&&l.includes('pins-args --check')).length===1,'Dockerfile: COPY pins.env tools/pins-args /opt/pins/, then `RUN /opt/pins/pins-args --check /opt/pins/pins.env` on a line of its own, once, in the final stage: the pins check');
+ assert(cp>last&&ck===cp+1&&ls.filter((l)=>!l.startsWith('#')&&l.includes('pins-args --check')).length===1,'Dockerfile: the pins check is `COPY pins.env tools/pins-args /opt/pins/` and, on the very next line, `RUN /opt/pins/pins-args --check /opt/pins/pins.env`, once, in the final stage');
  ls.forEach((l,i)=>{if(/^ARG /.test(l))assert(i<ck,`Dockerfile: ${l} comes after the pins check, which then cannot see it`);});
  for(const i of froms){const a=/\$\{([A-Z0-9_]+)\}/.exec(ls[i])[1];assert(ls.slice(last+1,ck).includes(`ARG ${a}`),`Dockerfile: the final stage does not redeclare ARG ${a}, so the pins check never compares it`);}
  // TECHNICAL.md's pin table: each pin's value (a version without its v, an image's tag and digest) is in the Pin cell
@@ -225,7 +225,7 @@ try{
   const edits:[string,string,RegExp,string,RegExp][]=[
    ['the pins check, `|| true` on a continuation line','Dockerfile',ck,`${run} && \\\n    true || true`,/the pins check/],
    ['the pins check, `; true` on a continuation line','Dockerfile',ck,`${run} && \\\n    true; true`,/the pins check/],
-   ['the pins check as another instruction\'s continuation line','Dockerfile',ck,`RUN echo \\\n${run}`,/the pins check/],
+   ...([['',''],[' after a blank',' '],[' past a comment','\n# note'],[' past an empty line','\n']].map(([n,gap])=>[`the pins check as another instruction's continuation line${n}`,'Dockerfile',ck,`RUN echo \\${gap}\n${run}`,/the pins check/]) as [string,string,RegExp,string,RegExp][]),
    ['a FROM\'s ARG in the stage before it','Dockerfile',/^ARG CGR_GO_IMAGE\n([^]*?)(?=^FROM .*AS cgrgo$)/m,'$1ARG CGR_GO_IMAGE\n',/uses CGR_GO_IMAGE without declaring ARG CGR_GO_IMAGE before the first FROM/],
    ['a script reading ${K}, the caller\'s environment','tools/fetch-benchmarks.sh',/\$\("\$qa\/tools\/pins-args" --get PYCG_COMMIT\)/,'${PYCG_COMMIT}',/fetch-benchmarks\.sh names PYCG_COMMIT other than to read it/],
    ['a script reading $K','tools/setup.sh',/\$\(pin CGR_VERSION\)/,'$CGR_VERSION',/setup\.sh names CGR_VERSION other than to read it/],
