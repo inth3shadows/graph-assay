@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+// Which functions, methods and types does a tool lack that universal-ctags finds? For languages with no compiler oracle (#142).
+//
+// Usage: node benchmarks/definitions.ts --tags <file> --language <L> --subject <name> <dir> [--json out.json]
+//
+// <file> is the output of universal-ctags 6 or later, run by hand in <dir> (for a directory of one language):
+//   ctags --options=NONE --output-format=json --extras=+p --fields=+neKlS --sort=no --languages=<L> --language-force=<L> -R -f - .
+//
+// A diagnostic, in one direction: ctags misses definitions and mislabels some newer syntax, so a row is a candidate that a
+// person checks before writing a fixture, and what only the tool has is counted, never called wrong. No table reads it and
+// SPEC does not define it. The reference comes from ctags alone, never from what the tool indexed. The rules:
+//   reference  the ctags kinds in KINDS, callable or type. Dropped and counted: names that stay anonymous, lambdas, a Ruby
+//              class in lower case (a variable assigned `Class.new`), an all-capitals C or C++ function with no return
+//              type (a macro call)
+//   match      same file and name, callable with callable and type with type, and the node's span holds the definition's
+//              line. One node for one definition, the nearest start first
+//   groups     a definition is in exactly one: found; held differently (a node left over starts on its line, with another
+//              name or class); lacking; in a file the tool did not index as this language
+// Exit 2 when the input cannot be trusted whole, 1 when the index fails, else 0, whatever is lacking.
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { isMain } from '../lib/main.ts';
+import { adapterHash } from '../lib/provenance.ts';
+import { SPEC_VERSION } from '../lib/spec.ts';
+import { buildFor, subject } from '../lib/subjects/index.ts';
+
+type Ref = { file: string; line: number; kind: string; name: string; callable: boolean };
+type Dropped = Record<'anonymous' | 'lambda' | 'lowerCaseClass' | 'allCapitals', number>;
+type Reference = { version: string; refs: Ref[]; dropped: Dropped; unused: Record<string, number>; otherLanguages: number; notExercised: string[] };
+type Tag = { _type: string; name: string; path: string; pattern?: string; language: string; line: number; kind: string; typeref?: string; scope?: string };
+type Node = { id: string; kind: string; name: string; file: string; language?: string | null; start: number; end: number };
+
+/** Per language: the ctags kinds of its callables and types, and the tools' names for it (C and C++ count as one). */
+export const KINDS: Record<string, { callable: string[]; type: string[]; tools: string[] }> = {
+  C: { callable: ['function'], type: ['struct', 'enum', 'union'], tools: ['c', 'cpp'] },
+  'C++': { callable: ['function'], type: ['class', 'struct', 'enum', 'union'], tools: ['c', 'cpp'] },
+  'C#': { callable: ['method'], type: ['class', 'struct', 'interface', 'enum'], tools: ['csharp'] },
+  Ruby: { callable: ['method', 'singletonMethod'], type: ['class', 'module'], tools: ['ruby'] },
+  Rust: { callable: ['function', 'method'], type: ['struct', 'enum', 'interface'], tools: ['rust'] },
+  PHP: { callable: ['function'], type: ['class', 'interface', 'trait'], tools: ['php'] },
+  Kotlin: { callable: ['method'], type: ['class', 'interface', 'object'], tools: ['kotlin'] },
+  Java: { callable: ['method'], type: ['class', 'interface', 'enum', 'annotation'], tools: ['java'] },
+  Go: { callable: ['func'], type: ['struct', 'interface', 'type'], tools: ['go'] },
+};
+// The tools' node kinds, one table for all of them. A kind in neither set nor OTHER is printed: it may be a definition.
+const CALLABLE = new Set(['function', 'method', 'constructor', 'test']);
+const TYPE = new Set(['class', 'struct', 'interface', 'enum', 'union', 'trait', 'module', 'object', 'protocol', 'type', 'type_alias', 'moduleinterface']);
+const OTHER = new Set(['file', 'import', 'export', 'variable', 'constant', 'field', 'property', 'enum_member', 'namespace', 'package', 'parameter', 'macro', 'component', 'route']);
+
+const count = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
+const counter = (): Record<string, number> => Object.create(null);
+const bare = (name: string) => name.replace(/\s+/g, '');
+
+/** The definitions ctags lists for `language`. Throws when the text is no complete ctags output over `files`. */
+export function readTags(text: string, language: string, files: Set<string>): Reference {
+  if (['JavaScript', 'TypeScript'].includes(language)) throw new Error(`${language}: ctags finds too few of its definitions to be a reference, and it has a compiler oracle (oracle/)`);
+  if (!Object.hasOwn(KINDS, language)) throw new Error(`no kind table for ${language}; languages: ${Object.keys(KINDS).join(', ')}`);
+  if (text && !text.endsWith('\n')) throw new Error('the last line has no newline: the ctags output is cut off');
+  const tags: Tag[] = []; let version: string | null = null;
+  for (const [i, line] of text.split('\n').slice(0, -1).entries()) {
+    let t: any; try { t = JSON.parse(line); } catch { /* refused below */ }
+    if (t?._type === 'ptag') {
+      if (t.name !== 'TAG_PROGRAM_VERSION') continue;
+      version = String(t.path); if (!(Number.parseInt(version, 10) >= 6)) throw new Error(`written by ctags ${version}; universal-ctags 6 or later is needed`);
+      continue;
+    }
+    if (t?._type !== 'tag') throw new Error(`line ${i + 1} is not a ctags JSON row (--output-format=json)`);
+    const missing = ['name', 'path', 'kind', 'language'].filter((k) => typeof t[k] !== 'string'); if (!(Number.isInteger(t.line) && t.line > 0)) missing.push('line');
+    if (missing.length) throw new Error(`line ${i + 1}: a tag without ${missing.join(', ')} (--fields=+neKlS)`);
+    const file = path.posix.normalize(t.path);
+    if (!files.has(file)) throw new Error(`line ${i + 1}: ${t.path} is not a file in the directory (run ctags inside it; with links in it, add --links=no)`);
+    tags.push({ ...t, path: file });
+  }
+  if (version === null) throw new Error('no TAG_PROGRAM_VERSION row: no ctags output, or written without --extras=+p');
+
+  const own = tags.filter((t) => t.language === language); const { callable, type } = KINDS[language];
+  const typedefs = new Map<string, string>();
+  for (const t of own) if (t.kind === 'typedef' && t.typeref) { const k = `${t.path}\0${t.typeref.split(':').pop()}`; if (!typedefs.has(k)) typedefs.set(k, t.name); }
+  const dropped: Dropped = { anonymous: 0, lambda: 0, lowerCaseClass: 0, allCapitals: 0 }; const unused = counter(); const refs: Ref[] = [];
+  for (const t of own) {
+    const isCallable = callable.includes(t.kind); let name = t.name;
+    if (!isCallable && !type.includes(t.kind)) { count(unused, t.kind); continue; }
+    // ctags' own names for what has none: `__anon`, or PHP's `AnonymousClass`, and at least 12 hex digits.
+    const anonymous = /^__anon[0-9a-f]{12,}$/.test(name) || (language === 'PHP' && /^AnonymousClass[0-9a-f]{12,}$/.test(name));
+    if (name === '<lambda>' || (anonymous && isCallable)) { dropped.lambda++; continue; }
+    if (anonymous) { name = typedefs.get(`${t.path}\0${name}`); if (!name) { dropped.anonymous++; continue; } }
+    // `def self.force_encoding(...)` can come out as `self`; the pattern is the source line, with / and \ escaped.
+    if (language === 'Ruby' && name === 'self') name = /\bdef\s+self\.([^\s(;$]+)/.exec((t.pattern ?? '').replace(/\\(.)/g, '$1'))?.[1] ?? name;
+    if (language === 'Ruby' && !isCallable && /^[a-z_]/.test(name)) { dropped.lowerCaseClass++; continue; }
+    if (['C', 'C++'].includes(language) && isCallable && /^[A-Z][A-Z0-9_]+$/.test(name) && !t.typeref && t.scope?.split('::').pop() !== name) { dropped.allCapitals++; continue; }
+    refs.push({ file: t.path, line: t.line, kind: t.kind, name, callable: isCallable });
+  }
+  if (!refs.length) throw new Error(`no reference definition of ${language} in the ctags output`);
+  return { version, refs, dropped, unused, otherLanguages: tags.length - own.length, notExercised: [...callable, ...type].filter((k) => !refs.some((r) => r.kind === k)) };
+}
+
+/** Puts every reference definition in one group, and counts what only the tool has. */
+export function compare(refs: Ref[], snap: { nodes: Node[] }, language: string) {
+  const { tools } = KINDS[language]; const unknownKinds = counter();
+  const files = new Map<string, { language: string | null; defs: Node[] }>();
+  for (const n of snap.nodes) {
+    const f = files.get(n.file) ?? { language: null, defs: [] }; files.set(n.file, f);
+    if (n.kind === 'file') f.language = n.language ?? null;
+    if (CALLABLE.has(n.kind) || TYPE.has(n.kind)) f.defs.push(n); else if (!OTHER.has(n.kind)) count(unknownKinds, n.kind);
+  }
+  const why = (file: string) => {
+    const f = files.get(file); if (!f) return 'no node';
+    if (f.language) return tools.includes(f.language) ? null : `read as ${f.language}`;
+    return f.defs.length ? null : 'no language and no definition';
+  };
+  const byFile = Map.groupBy([...refs].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line)), (r) => r.file);
+  const found: { ref: Ref; node: Node }[] = []; const held: typeof found = []; const lacking: Ref[] = []; const notIndexed: { file: string; why: string; refs: Ref[] }[] = [];
+  const taken = new Set<Node>();
+  for (const [file, here] of byFile) {
+    const reason = why(file); if (reason) { notIndexed.push({ file, why: reason, refs: here }); continue; }
+    const defs = files.get(file).defs; const left = new Set(here);
+    // Pairs the cheapest first, each definition and each node once. A tie goes by the node's kind and name, so the order of
+    // the snapshot does not matter. (Of two definitions as near to one node, neither is the earlier: they share their line.)
+    const pair = (cost: (r: Ref, n: Node) => number | null) => {
+      const order = (n: Node) => `${n.kind}\0${n.name}`; const out: typeof found = [];
+      const all = here.flatMap((ref) => defs.map((node) => ({ ref, node, c: cost(ref, node) }))).filter((x) => x.c !== null);
+      all.sort((a, b) => a.c - b.c || (order(a.node) < order(b.node) ? -1 : order(a.node) > order(b.node) ? 1 : 0));
+      for (const { ref, node } of all) if (left.has(ref) && !taken.has(node)) { left.delete(ref); taken.add(node); out.push({ ref, node }); }
+      return out.sort((a, b) => a.ref.line - b.ref.line);
+    };
+    const sameName = (r: Ref, n: Node) => { const a = bare(r.name); const b = bare(n.name); return a === b || b.endsWith(`::${a}`) || b.endsWith(`.${a}`); };
+    const sameClass = (r: Ref, n: Node) => r.callable === CALLABLE.has(n.kind);
+    found.push(...pair((r, n) => (sameName(r, n) && sameClass(r, n) && n.start <= r.line && r.line <= n.end ? r.line - n.start : null)));
+    held.push(...pair((r, n) => (n.start === r.line ? (sameName(r, n) ? 0 : sameClass(r, n) ? 1 : 2) : null)));
+    lacking.push(...here.filter((r) => left.has(r)));
+  }
+  // A file ctags lists nothing in counts too, when the tool read it as this language.
+  const onlyTool = [...files].filter(([f, v]) => (v.language ? tools.includes(v.language) : byFile.has(f))).flatMap(([, v]) => v.defs).filter((n) => !taken.has(n)).length;
+  return { found, held, lacking, notIndexed, onlyTool, unknownKinds };
+}
+
+/** The plain files of `dir`, without links, git's own and the indexes tools leave in a repository. */
+function plainFiles(dir: string, under = ''): string[] {
+  return fs.readdirSync(path.join(dir, under), { withFileTypes: true }).flatMap((e) => {
+    const rel = path.posix.join(under, e.name);
+    if (e.isDirectory()) return ['.git', '.codegraph', '.code-review-graph'].includes(e.name) ? [] : plainFiles(dir, rel);
+    return e.isFile() ? [rel] : [];
+  }).sort();
+}
+
+function main() {
+  const fail = (msg: string): never => { console.error(msg); process.exit(2); };
+  const args = process.argv.slice(2); const opts: Record<string, string> = {};
+  const usage = 'usage: node benchmarks/definitions.ts --tags <file> --language <L> --subject <name> <dir> [--json out.json]  (the header says how to write <file>)';
+  for (const name of ['--tags', '--language', '--subject', '--json']) { const i = args.indexOf(name); if (i >= 0) opts[name] = args.splice(i, 2)[1] ?? fail(usage); }
+  const [dir] = args; const language = opts['--language'];
+  if (args.length !== 1 || !opts['--tags'] || !language || !opts['--subject']) fail(usage);
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail(`${dir} is not a directory`);
+  const files = plainFiles(dir); let ref: Reference;
+  try { ref = readTags(fs.readFileSync(opts['--tags'], 'utf8'), language, new Set(files)); } catch (e) { fail(`${opts['--tags']}: ${e.message}`); }
+  const subj = subject(opts['--subject']); const build = buildFor(subj, 'default');
+  if (!build || !fs.existsSync(build)) fail(`no build of ${subj.name} (tools/setup.sh)`);
+
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-definitions-')); let r: ReturnType<typeof compare>;
+  try {
+    const copy = path.join(work, 'src');
+    for (const f of files) { fs.mkdirSync(path.dirname(path.join(copy, f)), { recursive: true }); fs.copyFileSync(path.join(dir, f), path.join(copy, f)); }
+    const i = subj.index(copy, build);
+    // Not a measurement: no group is printed, so that nothing reads as lacking.
+    if (!i.ok) { console.error(`${subj.name} could not index ${dir}: ${i.output.trim().split('\n').slice(-2).join(' | ')}`); process.exitCode = 1; return; }
+    r = compare(ref.refs, subj.snapshot(copy, { build }), language);
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+
+  const byKind = counter(); for (const d of ref.refs) count(byKind, d.kind);
+  const withRefs = new Set(ref.refs.map((d) => d.file)); const filesWithout = files.filter((f) => !withRefs.has(f));
+  const list = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
+  const many = (k: number, what: string) => `${k} ${what}${k === 1 ? '' : 's'}`;
+  // Names and paths come from the measured sources: no control character of theirs reaches the terminal.
+  const say = (line = '') => console.log(line.replace(/[\x00-\x1f\x7f-\x9f]/g, '?'));
+  const row = (d: Ref) => `${d.file}:${d.line} ${d.kind} ${d.name}`;
+  say(`${language}: ${many(ref.refs.length, 'reference definition')} in ${many(withRefs.size, 'file')}, by ctags ${ref.version}: ${list(byKind)}`);
+  say(`dropped: anonymous ${ref.dropped.anonymous}, lambda ${ref.dropped.lambda}, lower-case class ${ref.dropped.lowerCaseClass}, all-capitals ${ref.dropped.allCapitals}`);
+  say(`not used: ${list(ref.unused)}; ${many(ref.otherLanguages, 'tag')} of other languages`);
+  say(`not exercised: ${ref.notExercised.join(', ') || 'none'}`);
+  say(`no reference definition: ${filesWithout.length} of ${many(files.length, 'file')} (--json names them)`);
+  if (r.notIndexed.length === withRefs.size) { say(); say(`${language}: not indexed by ${subj.name}`); }
+  if (r.lacking.length) {
+    say(); say('lacking');
+    for (const [file, defs] of Map.groupBy(r.lacking, (d) => d.file)) { say(file); for (const d of defs) say(`  ${row(d)}`); }
+  }
+  if (r.held.length) { say(); say('held differently'); for (const h of r.held) say(`  ${row(h.ref)}  (${subj.name}: ${h.node.kind} ${h.node.name})`); }
+  if (r.notIndexed.length) { say(); say(`files not indexed as ${language}`); for (const f of r.notIndexed) say(`  ${f.file}: ${f.why}, ${many(f.refs.length, 'definition')}`); }
+  say();
+  say(`found ${r.found.length}, held differently ${r.held.length}, lacking ${r.lacking.length}, in a file not indexed as ${language} ${r.notIndexed.reduce((k, f) => k + f.refs.length, 0)}`);
+  say(`only ${subj.name} has: ${many(r.onlyTool, 'definition')} (not checked: ctags misses some)`);
+  if (Object.keys(r.unknownKinds).length) say(`kinds no table knows: ${list(r.unknownKinds)}`);
+  say('Each row is a candidate: ctags can be wrong, so read the source first.');
+
+  const plain = ({ file, line, kind, name }: Ref) => ({ file, line, kind, name });
+  if (opts['--json']) {
+    fs.writeFileSync(opts['--json'], JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256: adapterHash(subj.name), language, ctags: ref.version,
+      reference: { definitions: ref.refs.length, byKind, dropped: ref.dropped, unused: ref.unused, otherLanguages: ref.otherLanguages, notExercised: ref.notExercised, filesWithout },
+      found: r.found.length, heldDifferently: r.held.map((h) => ({ ...plain(h.ref), tool: { kind: h.node.kind, name: h.node.name } })), lacking: r.lacking.map(plain),
+      notIndexed: r.notIndexed.map((f) => ({ file: f.file, why: f.why, definitions: f.refs.map(plain) })), onlyTool: r.onlyTool, unknownKinds: r.unknownKinds }, null, 1));
+  }
+}
+
+if (isMain(import.meta.url)) main();
