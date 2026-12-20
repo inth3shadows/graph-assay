@@ -10,8 +10,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    # check takes 8 to 10 minutes on a hosted runner; at 10, a fifth of jobs were cancelled before it finished.
-    timeout-minutes: 20
+    # check takes 12 to 17 minutes on a hosted runner and up to 20 on a slow one; at 20, two of the last six runs on
+    # main had a job cancelled before it finished.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
