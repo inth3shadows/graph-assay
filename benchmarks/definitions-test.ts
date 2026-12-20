@@ -70,7 +70,8 @@ try {
   check('lambdas and anonymous classes are dropped, names that only look like them are kept', () => {
     const cpp = read('C++', [[1, 'function', '__anon4f850a3e0102'], [2, 'function', '__anonymous_init'], [3, 'class', '__anonabc']]);
     assert.deepEqual([cpp.refs.map((x) => x.name), cpp.dropped.lambda, cpp.dropped.anonymous], [['__anonymous_init', '__anonabc'], 1, 0]);
-    const kt = read('Kotlin', [[1, 'method', '<lambda>'], [2, 'method', 'lambda']]); assert.deepEqual([kt.refs.map((x) => x.name), kt.dropped.lambda], [['lambda'], 1]);
+    const kt = read('Kotlin', [[1, 'method', '<lambda>'], [2, 'method', 'lambda'], [3, 'method', '<anonymous>'], [4, 'method', 'anonymous']]); assert.deepEqual([kt.refs.map((x) => x.name), kt.dropped.lambda], [['lambda', 'anonymous'], 2]);
+    assert.deepEqual(names('Ruby', [[1, 'method', '<=>'], [2, 'method', '<<']]), ['<=>', '<<']);
     const php = read('PHP', [[1, 'class', 'AnonymousClass7ee46c820100'], [2, 'class', 'AnonymousClassTest']]); assert.deepEqual([php.refs.map((x) => x.name), php.dropped.anonymous], [['AnonymousClassTest'], 1]);
     assert.deepEqual(names('Java', [[1, 'class', 'AnonymousClass7ee46c820100']]), ['AnonymousClass7ee46c820100']);
   });
@@ -97,7 +98,7 @@ try {
     const good = tag('C', [1, 'function', 'f']); const files = new Set(['a.x']); const bad = (text: string, why: RegExp, l = 'C') => assert.throws(() => readTags(text, l, files), why);
     assert.equal(readTags(lines(VERSION, good), 'C', files).version, '6.2.1');
     bad(lines(good), /TAG_PROGRAM_VERSION/); bad('', /TAG_PROGRAM_VERSION/); bad(lines({ ...VERSION, path: '5.9.0' }, good), /5\.9\.0/); bad(lines({ ...VERSION, path: 'new' }, good), /new/);
-    bad(lines(VERSION, { ...VERSION, path: '5.9.0' }, good), /5\.9\.0/); readTags(lines({ ...VERSION, path: '10.0.0' }, good), 'C', files);
+    bad(lines(VERSION, good, VERSION, good), /line 3.*second/); bad(lines(VERSION, VERSION, good), /second/); readTags(lines({ ...VERSION, path: '10.0.0' }, good), 'C', files);
     bad(`${lines(VERSION, good)}{"_type": "tag"`, /last line/); bad(lines(VERSION, good).trimEnd(), /last line/);
     for (const x of ['{"_type": "tag"', '[]', 'null', '7', '', 'f\ta.x\t1']) bad(`${lines(VERSION)}${x}\n${lines(good)}`, /line 2/);
     for (const k of ['name', 'path', 'line', 'kind', 'language']) { const { [k]: _, ...rest } = good as Record<string, unknown>; bad(lines(VERSION, good, rest), new RegExp(`line 3.*${k}`)); }
@@ -135,6 +136,7 @@ try {
   });
   check('an outer node is left for the definition only it can hold', () => {
     assert.deepEqual(groups('Go', [[2, 'func', 'f'], [4, 'func', 'f']], [['function', 'f', 1, 9], ['function', 'f', 2, 3]]).found, ['f@2 n1', 'f@4 n0']);
+    assert.deepEqual(groups('Go', [[3, 'func', 'f'], [4, 'func', 'f']], [['function', 'f', 1, 5], ['function', 'f', 3, 5]]).found, ['f@3 n1', 'f@4 n0']);
   });
   check('at the same distance the earlier line wins', () => {
     const g = groups('Java', [[5, 'method', 'f'], [3, 'method', 'f']], [['method', 'f', 4, 9], ['method', 'f', 2, 3]]); assert.deepEqual(g.found, ['f@3 n1', 'f@5 n0']);
@@ -144,9 +146,20 @@ try {
     const rows: Row[] = [[3, 'method', 'f'], [5, 'method', 'f'], [5, 'method', 'g']]; const nodes: N[] = [['method', 'f', 2, 9], ['method', 'f', 4, 9], ['method', 'x', 5, 6], ['class', 'y', 5, 6]];
     const twins: N[] = [['method', 'f', 5, 5], ['function', 'f', 5, 5]];
     const twin = (ns: N[]) => groups('Java', [[5, 'method', 'f'], [5, 'method', 'g']], ns).held;
+    for (const ns of [['c', 'd'], ['d', 'c']]) assert.deepEqual(groups('Java', [[5, 'method', 'g']], ns.map((x): N => ['method', x, 5, 5])).held, ['g@5 method c']);
+    for (const ks of [['class', 'method'], ['method', 'class']]) assert.deepEqual(groups('Java', ks.map((k): Row => [5, k, 'K']), []).raw.lacking.map((r) => r.kind), ['class', 'method']);
     assert.deepEqual(twin(twins), ['g@5 method f']); assert.deepEqual(twin([...twins].reverse()), twin(twins));
     const strip = (g: ReturnType<typeof groups>) => [g.raw.found.map((f) => `${f.ref.line} ${f.node.start}`), g.held, g.lacking];
     assert.deepEqual(strip(groups('Java', [...rows].reverse(), [...nodes].reverse())), strip(groups('Java', rows, nodes)));
+  });
+  check('of two nodes of one name that start together the shorter one is nearer, in any order', () => {
+    const rows: Row[] = [[1, 'method', 'f'], [2, 'method', 'f']]; const nodes: N[] = [['method', 'f', 1, 1], ['method', 'f', 1, 4]];
+    assert.deepEqual(groups('Java', rows, nodes).found, ['f@1 n0', 'f@2 n1']); assert.deepEqual(groups('Java', rows, [...nodes].reverse()).found, ['f@1 n1', 'f@2 n0']);
+  });
+  check('a file with thousands of definitions is matched in little time and memory', () => {
+    const rows: Row[] = []; const nodes: N[] = []; for (let i = 1; i <= 5000; i++) { rows.push([i, 'method', `m${i}`]); nodes.push(['method', `m${i}`, i, i]); }
+    const t = process.cpuUsage().user; const before = process.memoryUsage().heapUsed; const g = groups('Java', rows, nodes); assert.equal(g.found.length, 5000);
+    assert.ok((process.cpuUsage().user - t) / 1e6 < 10, 'under 10 s of CPU'); assert.ok(process.memoryUsage().heapUsed - before < 500e6, 'under 500 MB');
   });
   check('a name may carry its scope and blanks; part of a name is not the name', () => {
     const one = (ref: string, node: string) => groups('C++', [[1, 'function', ref]], [['function', node, 1, 2]]).found.length;
@@ -164,6 +177,7 @@ try {
     assert.deepEqual(groups('Java', [[3, 'class', 'K'], [3, 'method', 'K']], [['class', 'K', 3, 5]]).lacking, ['K@3']);
     assert.deepEqual(only(groups('Java', [[3, 'method', 'a'], [3, 'method', 'b']], [['method', 'c', 3, 3]])), [0, 1, 1, 0]);
     assert.deepEqual(only(groups('Java', [[3, 'method', 'a']], [['field', 'a', 3, 3]])), [0, 0, 1, 0]);
+    for (const rows of [[[3, 'method', 'a'], [3, 'method', 'b']], [[3, 'method', 'b'], [3, 'method', 'a']]] as Row[][]) assert.deepEqual(groups('Java', rows, [['method', 'c', 3, 3]]).lacking, ['b@3']);
   });
   check('of several, the node with the name comes first, then the one of its class', () => {
     assert.deepEqual(groups('Java', [[3, 'method', 'a']], [['method', 'b', 3, 3], ['class', 'a', 3, 3]]).held, ['a@3 class a']);
@@ -193,6 +207,7 @@ try {
   check('what only the tool has is counted, in files of the language, and a kind no table knows is named', () => {
     const g = groups('C', [[1, 'function', 'f']], [['function', 'f', 1, 1], ['function', 'extra', 5, 5], ['struct', 's', 7, 7], ['function', 'p', 1, 1, 'b.x'], ['function', 'q', 1, 1, 'sub/c.x'], ['gadget', 'z', 1, 1], ['gadget', 'y', 2, 2], ['variable', 'v', 1, 1]], { 'a.x': 'c', 'b.x': 'c', 'sub/c.x': 'php' });
     assert.deepEqual([g.only, g.unknown], [3, { gadget: 2 }]);
+    assert.equal(groups('C', [[1, 'function', 'f']], [['function', 'p', 1, 1, 'b.x']], { 'a.x': 'c', 'b.x': null }).only, 1);
     for (const k of ['file', 'import', 'export', 'variable', 'constant', 'field', 'property', 'enum_member', 'namespace', 'package', 'parameter', 'macro', 'component', 'route']) assert.deepEqual(groups('C', [[1, 'function', 'f']], [[k, 'z', 1, 1]]).unknown, {}, k);
   });
 
@@ -205,11 +220,11 @@ try {
 const files = (d) => fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => path.relative(d, path.join(e.parentPath, e.name))).sort();
 export const buildFor = (s, b) => process.env.BUILD;
 export const subject = (name) => { if (name === 'nope') process.exit(2); return { name,
-  index: (dir) => { fs.writeFileSync(process.env.SEEN, JSON.stringify([dir, files(dir)])); return fs.existsSync(path.join(dir, 'fail.c')) ? { ok: false, status: 1, output: 'synthetic\\nindex failure' } : { ok: true, status: 0, output: '' }; },
-  snapshot: () => ({ nodes: JSON.parse(process.env.NODES) }) }; };
+  index: (dir) => { fs.writeFileSync(process.env.SEEN, JSON.stringify([dir, files(dir)])); return fs.existsSync(path.join(dir, 'fail.c')) ? { ok: false, status: 1, output: 'synthetic\\nindex \\x1b[31mfailure' } : { ok: true, status: 0, output: '' }; },
+  snapshot: () => { if (process.env.NODES === 'throw') throw new Error('snapshot \\x1b[31mlost'); return { nodes: JSON.parse(process.env.NODES) }; } }; };
 `);
   const dir = path.join(tmp, 'src'); const seen = path.join(tmp, 'seen'); const out = path.join(tmp, 'out.json'); const file = path.join(tmp, 'tags'); const t2 = path.join(tmp, 'tmpdir'); fs.mkdirSync(t2);
-  for (const f of ['a.c', 'b.c', 'sub/c.c', 'README', '.git/config', 'sub/.codegraph/x.db', '.code-review-graph/g.db']) write(path.join(dir, f), 'x\n');
+  for (const f of ['a.c', 'b.c', 'sub/c.c', 'README', '.git/config', 'sub/.codegraph/x.db', '.code-review-graph/g.db', 'sub/.git', 'wt/.git', 'wt/w.c']) write(path.join(dir, f), 'x\n');
   fs.symlinkSync('a.c', path.join(dir, 'link.c')); fs.symlinkSync(tmp, path.join(dir, 'away'));
   const node = (id: string, kind: string, name: string, f: string, start = 1, language: string | null = null) => ({ id, kind, name, file: f, start, end: start, language });
   const NODES = [node('A', 'file', 'a.c', 'a.c', 1, 'c'), node('f', 'function', 'f', 'a.c'), node('w', 'function', 'wrapped', 'a.c', 4), node('C', 'file', 'c.c', 'sub/c.c', 1, 'c'), node('u', 'function', 'u', 'a.c', 9), node('z', 'gadget', 'z', 'a.c')];
@@ -221,34 +236,39 @@ export const subject = (name) => { if (name === 'nope') process.exit(2); return 
   check('a run prints the reference, every group and the counts, and --json holds the same rows', () => {
     const r = run([...args, '--json', out]); assert.equal(r.status, 0, r.stdout + r.stderr);
     for (const want of [/^C: 6 reference definitions in 3 files, by ctags 6\.2\.1: function 5, struct 1$/m, /^dropped: anonymous 0, lambda 0, lower-case class 0, all-capitals 1$/m, /^not used: member 1; 0 tags of other languages$/m, /^not exercised: enum, union$/m,
-      /^no reference definition: 1 of 4 files/m, /^a\.c\n {2}a\.c:7 struct S\nsub\/c\.c\n {2}sub\/c\.c:1 function k\n {2}sub\/c\.c:2 function h\?\[31m$/m, /^ {2}a\.c:4 function g {2}\(codegraph: function wrapped\)$/m, /^ {2}b\.c: no node, 1 definition$/m,
+      /^no reference definition: 2 of 5 files/m, /^a\.c\n {2}a\.c:7 struct S\nsub\/c\.c\n {2}sub\/c\.c:1 function k\n {2}sub\/c\.c:2 function h\?\[31m$/m, /^ {2}a\.c:4 function g {2}\(codegraph: function wrapped\)$/m, /^ {2}b\.c: no node, 1 definition$/m,
       /^found 1, held differently 1, lacking 3, in a file not indexed as C 1$/m, /^only codegraph has: 1 definition/m, /^kinds no table knows: gadget 1$/m, /candidate/]) assert.match(r.stdout, want);
     assert.doesNotMatch(r.stdout, /not indexed by/); assert.doesNotMatch(r.stdout, /\x1b/);
     const j = JSON.parse(fs.readFileSync(out, 'utf8'));
-    assert.deepEqual([j.subject, j.language, j.ctags, j.found, j.reference], ['codegraph', 'C', '6.2.1', 1, { definitions: 6, byKind: { function: 5, struct: 1 }, dropped: { anonymous: 0, lambda: 0, lowerCaseClass: 0, allCapitals: 1 }, unused: { member: 1 }, otherLanguages: 0, notExercised: ['enum', 'union'], filesWithout: ['README'] }]);
+    assert.deepEqual([j.subject, j.language, j.ctags, j.found, j.reference], ['codegraph', 'C', '6.2.1', 1, { definitions: 6, byKind: { function: 5, struct: 1 }, dropped: { anonymous: 0, lambda: 0, lowerCaseClass: 0, allCapitals: 1 }, unused: { member: 1 }, otherLanguages: 0, notExercised: ['enum', 'union'], filesWithout: ['README', 'wt/w.c'] }]);
     assert.deepEqual(j.lacking.map((d: any) => `${d.file}:${d.line} ${d.kind} ${d.name}`), ['a.c:7 struct S', 'sub/c.c:1 function k', 'sub/c.c:2 function h\x1b[31m']);
     assert.deepEqual([j.heldDifferently, j.notIndexed, j.onlyTool, j.unknownKinds], [[{ file: 'a.c', line: 4, kind: 'function', name: 'g', tool: { kind: 'function', name: 'wrapped' } }], [{ file: 'b.c', why: 'no node', definitions: [{ file: 'b.c', line: 3, kind: 'function', name: 'p' }] }], 1, { gadget: 1 }]);
     assert.match(j.adapterSha256, /^[0-9a-f]{64}$/);
   });
   check('it indexes a copy with the plain files only, and leaves nothing behind', () => {
     const r = run(args); assert.equal(r.status, 0, r.stdout + r.stderr); const [d, files] = JSON.parse(fs.readFileSync(seen, 'utf8'));
-    assert.notEqual(fs.existsSync(d) || d === dir, true); assert.deepEqual(files, ['README', 'a.c', 'b.c', 'sub/c.c']); assert.deepEqual(fs.readdirSync(t2), []);
+    assert.notEqual(fs.existsSync(d) || d === dir, true); assert.deepEqual(files, ['README', 'a.c', 'b.c', 'sub/c.c', 'wt/w.c']); // no .git file either: a worktree's or submodule's names the real repository
+    assert.deepEqual(fs.readdirSync(t2), []);
   });
   check('when no file is indexed as the language, it says so', () => {
     const r = run(args, { NODES: '[]' }); assert.equal(r.status, 0); assert.match(r.stdout, /^C: not indexed by codegraph$/m); assert.match(r.stdout, /^found 0, held differently 0, lacking 0, in a file not indexed as C 6$/m);
   });
   check('a failed index prints no group and exits 1', () => {
     write(path.join(dir, 'fail.c'), ''); fs.rmSync(out, { force: true }); const r = run([...args, '--json', out]); fs.rmSync(path.join(dir, 'fail.c'));
-    assert.equal(r.status, 1); assert.match(r.stderr, /codegraph.*index failure/s); assert.doesNotMatch(r.stdout, /found|lacking/); assert.equal(fs.existsSync(out), false); assert.deepEqual(fs.readdirSync(t2), []);
+    assert.equal(r.status, 1); assert.match(r.stderr, /codegraph.*index \?\[31mfailure/); assert.doesNotMatch(r.stdout, /found|lacking/); assert.equal(fs.existsSync(out), false); assert.deepEqual(fs.readdirSync(t2), []);
+  });
+  check('a snapshot that cannot be read exits 1 the same way', () => {
+    const r = run(args, { NODES: 'throw' }); assert.equal(r.status, 1); assert.match(r.stderr, /codegraph.*snapshot \?\[31mlost\n$/); assert.equal(r.stdout, ''); assert.deepEqual(fs.readdirSync(t2), []);
   });
   check('every unusable input exits 2 with the reason, before anything is indexed', () => {
-    const bad = (a: string[], why: RegExp, env = {}) => { const r = run(a, env); assert.equal(r.status, 2, `${a}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, why); assert.equal(fs.existsSync(seen), false); assert.equal(r.stdout, ''); };
+    const bad = (a: string[], why: RegExp, env = {}) => { const r = run(a, env); assert.equal(r.status, 2, `${a}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, why); assert.doesNotMatch(r.stderr, /[\x00-\x09\x0b-\x1f\x7f-\x9f]/); assert.equal(fs.existsSync(seen), false); assert.equal(r.stdout, ''); };
     const swap = (i: number, v: string) => args.map((x, k) => (k === i ? v : x));
-    bad([], /usage/); bad(args.slice(0, -1), /usage/); bad([...args, 'more'], /usage/); bad([...args, '--jsno', out], /usage/); bad([...args, '--json'], /usage/); for (const i of [0, 2, 4]) bad(args.filter((_, k) => k !== i && k !== i + 1), /usage/);
+    bad([], /usage/); bad(args.slice(0, -1), /usage/); bad([...args, 'more'], /usage/); bad([...args, '--jsno', out], /usage/); bad([...args, '--json'], /usage/); bad([...args, '--json', path.join(tmp, 'none', 'o.json')], /--json/); bad([...args, '--json', tmp], /--json/); for (const i of [0, 2, 4]) bad(args.filter((_, k) => k !== i && k !== i + 1), /usage/);
     bad(swap(1, path.join(tmp, 'none')), /none/); bad(swap(6, path.join(tmp, 'none')), /not a directory/); bad(swap(6, file), /not a directory/); bad(swap(3, 'JavaScript'), /compiler oracle/); bad(swap(3, 'Swift'), /no kind table/); bad(args, /no build/, { BUILD: path.join(tmp, 'none') });
     const tagsOf = (text: string, why: RegExp) => { write(file, text); bad(args, why, { BUILD: dir }); };
     tagsOf(lines(...rows), /TAG_PROGRAM_VERSION/); tagsOf(lines(VERSION, ...rows).trimEnd(), /last line/); tagsOf(lines(VERSION), /no reference definition/); tagsOf(lines(VERSION, at('gone.c', 1, 'function', 'f')), /gone\.c.*not a file/);
-    tagsOf(lines(VERSION, at('link.c', 1, 'function', 'f')), /link\.c.*--links=no/); tagsOf(lines(VERSION, at('.git/config', 1, 'function', 'f')), /not a file/); write(file, lines(VERSION, ...rows));
+    tagsOf(lines(VERSION, at('link.c', 1, 'function', 'f')), /link\.c.*--links=no/); tagsOf(lines(VERSION, at('.git/config', 1, 'function', 'f')), /not a file/);
+    tagsOf(lines(VERSION, at('\x1b]0;t\x07x.c', 1, 'function', 'f')), /\?\]0;t\?x\.c is not a file/); tagsOf(lines({ ...VERSION, path: '\x1b[2J5' }, ...rows), /\?\[2J5/); write(file, lines(VERSION, ...rows));
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 if (!process.exitCode) console.log(`${n}/${n} definition checks`);

@@ -10,7 +10,7 @@
 // person checks before writing a fixture, and what only the tool has is counted, never called wrong. No table reads it and
 // SPEC does not define it. The reference comes from ctags alone, never from what the tool indexed. The rules:
 //   reference  the ctags kinds in KINDS, callable or type. Dropped and counted: names that stay anonymous, lambdas, a Ruby
-//              class in lower case (a variable assigned `Class.new`), an all-capitals C or C++ function with no return
+//              class or module in lower case (a variable assigned `Class.new`), an all-capitals C or C++ function with no return
 //              type (a macro call)
 //   match      same file and name, callable with callable and type with type, and the node's span holds the definition's
 //              line. One node for one definition, the nearest start first
@@ -51,6 +51,8 @@ const OTHER = new Set(['file', 'import', 'export', 'variable', 'constant', 'fiel
 const count = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
 const counter = (): Record<string, number> => Object.create(null);
 const bare = (name: string) => name.replace(/\s+/g, '');
+/** Names, paths and a tool's output come from the measured sources: none of their control characters reaches the terminal. */
+const clean = (text: string) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
 
 /** The definitions ctags lists for `language`. Throws when the text is no complete ctags output over `files`. */
 export function readTags(text: string, language: string, files: Set<string>): Reference {
@@ -62,6 +64,7 @@ export function readTags(text: string, language: string, files: Set<string>): Re
     let t: any; try { t = JSON.parse(line); } catch { /* refused below */ }
     if (t?._type === 'ptag') {
       if (t.name !== 'TAG_PROGRAM_VERSION') continue;
+      if (version !== null) throw new Error(`line ${i + 1}: a second ctags output starts here`);
       version = String(t.path); if (!(Number.parseInt(version, 10) >= 6)) throw new Error(`written by ctags ${version}; universal-ctags 6 or later is needed`);
       continue;
     }
@@ -83,7 +86,7 @@ export function readTags(text: string, language: string, files: Set<string>): Re
     if (!isCallable && !type.includes(t.kind)) { count(unused, t.kind); continue; }
     // ctags' own names for what has none: `__anon`, or PHP's `AnonymousClass`, and at least 12 hex digits.
     const anonymous = /^__anon[0-9a-f]{12,}$/.test(name) || (language === 'PHP' && /^AnonymousClass[0-9a-f]{12,}$/.test(name));
-    if (name === '<lambda>' || (anonymous && isCallable)) { dropped.lambda++; continue; }
+    if (['<lambda>', '<anonymous>'].includes(name) || (anonymous && isCallable)) { dropped.lambda++; continue; }
     if (anonymous) { name = typedefs.get(`${t.path}\0${name}`); if (!name) { dropped.anonymous++; continue; } }
     // `def self.force_encoding(...)` can come out as `self`; the pattern is the source line, with / and \ escaped.
     if (language === 'Ruby' && name === 'self') name = /\bdef\s+self\.([^\s(;$]+)/.exec((t.pattern ?? '').replace(/\\(.)/g, '$1'))?.[1] ?? name;
@@ -109,49 +112,58 @@ export function compare(refs: Ref[], snap: { nodes: Node[] }, language: string) 
     if (f.language) return tools.includes(f.language) ? null : `read as ${f.language}`;
     return f.defs.length ? null : 'no language and no definition';
   };
-  const byFile = Map.groupBy([...refs].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line)), (r) => r.file);
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const byFile = Map.groupBy([...refs].sort((a, b) => order(a.file, b.file) || a.line - b.line || order(a.name, b.name) || order(a.kind, b.kind)), (r) => r.file);
   const found: { ref: Ref; node: Node }[] = []; const held: typeof found = []; const lacking: Ref[] = []; const notIndexed: { file: string; why: string; refs: Ref[] }[] = [];
   const taken = new Set<Node>();
   for (const [file, here] of byFile) {
     const reason = why(file); if (reason) { notIndexed.push({ file, why: reason, refs: here }); continue; }
     const defs = files.get(file).defs; const left = new Set(here);
-    // Pairs the cheapest first, each definition and each node once. A tie goes by the node's kind and name, so the order of
-    // the snapshot does not matter. (Of two definitions as near to one node, neither is the earlier: they share their line.)
+    const name = new Map<Ref | Node, string>([...here, ...defs].map((d) => [d, bare(d.name)]));
+    const sameName = (r: Ref, n: Node) => { const a = name.get(r); const b = name.get(n); return a === b || b.endsWith(`::${a}`) || b.endsWith(`.${a}`); };
+    const sameClass = (r: Ref, n: Node) => r.callable === CALLABLE.has(n.kind);
+    // Pairs the cheapest first, each definition and each node once. Ties go to the shorter node, then by kind and name, then to
+    // the definition first by name, so neither the snapshot's order nor the rows' matters. Only real pairs are kept: a file can
+    // hold thousands of definitions.
     const pair = (cost: (r: Ref, n: Node) => number | null) => {
-      const order = (n: Node) => `${n.kind}\0${n.name}`; const out: typeof found = [];
-      const all = here.flatMap((ref) => defs.map((node) => ({ ref, node, c: cost(ref, node) }))).filter((x) => x.c !== null);
-      all.sort((a, b) => a.c - b.c || (order(a.node) < order(b.node) ? -1 : order(a.node) > order(b.node) ? 1 : 0));
+      const out: typeof found = []; const all: { ref: Ref; node: Node; c: number }[] = [];
+      for (const ref of here) for (const node of defs) { const c = cost(ref, node); if (c !== null) all.push({ ref, node, c }); }
+      all.sort((a, b) => a.c - b.c || a.node.end - b.node.end || order(a.node.kind, b.node.kind) || order(a.node.name, b.node.name));
       for (const { ref, node } of all) if (left.has(ref) && !taken.has(node)) { left.delete(ref); taken.add(node); out.push({ ref, node }); }
       return out.sort((a, b) => a.ref.line - b.ref.line);
     };
-    const sameName = (r: Ref, n: Node) => { const a = bare(r.name); const b = bare(n.name); return a === b || b.endsWith(`::${a}`) || b.endsWith(`.${a}`); };
-    const sameClass = (r: Ref, n: Node) => r.callable === CALLABLE.has(n.kind);
-    found.push(...pair((r, n) => (sameName(r, n) && sameClass(r, n) && n.start <= r.line && r.line <= n.end ? r.line - n.start : null)));
+    found.push(...pair((r, n) => (n.start <= r.line && r.line <= n.end && sameClass(r, n) && sameName(r, n) ? r.line - n.start : null)));
     held.push(...pair((r, n) => (n.start === r.line ? (sameName(r, n) ? 0 : sameClass(r, n) ? 1 : 2) : null)));
     lacking.push(...here.filter((r) => left.has(r)));
   }
-  // A file ctags lists nothing in counts too, when the tool read it as this language.
-  const onlyTool = [...files].filter(([f, v]) => (v.language ? tools.includes(v.language) : byFile.has(f))).flatMap(([, v]) => v.defs).filter((n) => !taken.has(n)).length;
+  // A file ctags lists nothing in counts too, unless the tool read it as another language.
+  const onlyTool = [...files].filter(([, v]) => !v.language || tools.includes(v.language)).flatMap(([, v]) => v.defs).filter((n) => !taken.has(n)).length;
   return { found, held, lacking, notIndexed, onlyTool, unknownKinds };
 }
 
-/** The plain files of `dir`, without links, git's own and the indexes tools leave in a repository. */
+/**
+ * The plain files of `dir`, without links, git's own and the indexes tools leave in a repository. `.git` is a file in a linked
+ * worktree or a submodule, and names the real repository: a copy that holds it would lead a tool's git there.
+ */
 function plainFiles(dir: string, under = ''): string[] {
   return fs.readdirSync(path.join(dir, under), { withFileTypes: true }).flatMap((e) => {
     const rel = path.posix.join(under, e.name);
-    if (e.isDirectory()) return ['.git', '.codegraph', '.code-review-graph'].includes(e.name) ? [] : plainFiles(dir, rel);
+    if (['.git', '.codegraph', '.code-review-graph'].includes(e.name)) return [];
+    if (e.isDirectory()) return plainFiles(dir, rel);
     return e.isFile() ? [rel] : [];
   }).sort();
 }
 
 function main() {
-  const fail = (msg: string): never => { console.error(msg); process.exit(2); };
+  const fail = (msg: string): never => { console.error(clean(msg)); process.exit(2); };
   const args = process.argv.slice(2); const opts: Record<string, string> = {};
   const usage = 'usage: node benchmarks/definitions.ts --tags <file> --language <L> --subject <name> <dir> [--json out.json]  (the header says how to write <file>)';
   for (const name of ['--tags', '--language', '--subject', '--json']) { const i = args.indexOf(name); if (i >= 0) opts[name] = args.splice(i, 2)[1] ?? fail(usage); }
   const [dir] = args; const language = opts['--language'];
   if (args.length !== 1 || !opts['--tags'] || !language || !opts['--subject']) fail(usage);
   if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail(`${dir} is not a directory`);
+  const out = opts['--json'];
+  if (out && (!fs.statSync(path.dirname(out), { throwIfNoEntry: false })?.isDirectory() || fs.statSync(out, { throwIfNoEntry: false })?.isDirectory())) fail(`--json ${out}: not a file in an existing directory`);
   const files = plainFiles(dir); let ref: Reference;
   try { ref = readTags(fs.readFileSync(opts['--tags'], 'utf8'), language, new Set(files)); } catch (e) { fail(`${opts['--tags']}: ${e.message}`); }
   const subj = subject(opts['--subject']); const build = buildFor(subj, 'default');
@@ -161,18 +173,18 @@ function main() {
   try {
     const copy = path.join(work, 'src');
     for (const f of files) { fs.mkdirSync(path.dirname(path.join(copy, f)), { recursive: true }); fs.copyFileSync(path.join(dir, f), path.join(copy, f)); }
-    const i = subj.index(copy, build);
-    // Not a measurement: no group is printed, so that nothing reads as lacking.
-    if (!i.ok) { console.error(`${subj.name} could not index ${dir}: ${i.output.trim().split('\n').slice(-2).join(' | ')}`); process.exitCode = 1; return; }
+    const i = subj.index(copy, build); if (!i.ok) throw new Error(i.output.trim().split('\n').slice(-2).join(' | '));
     r = compare(ref.refs, subj.snapshot(copy, { build }), language);
+  } catch (e) {
+    // Not a measurement: no group is printed, so that nothing reads as lacking.
+    console.error(clean(`${subj.name} could not index ${dir}: ${e.message}`)); process.exitCode = 1; return;
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 
   const byKind = counter(); for (const d of ref.refs) count(byKind, d.kind);
   const withRefs = new Set(ref.refs.map((d) => d.file)); const filesWithout = files.filter((f) => !withRefs.has(f));
   const list = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
   const many = (k: number, what: string) => `${k} ${what}${k === 1 ? '' : 's'}`;
-  // Names and paths come from the measured sources: no control character of theirs reaches the terminal.
-  const say = (line = '') => console.log(line.replace(/[\x00-\x1f\x7f-\x9f]/g, '?'));
+  const say = (line = '') => console.log(clean(line));
   const row = (d: Ref) => `${d.file}:${d.line} ${d.kind} ${d.name}`;
   say(`${language}: ${many(ref.refs.length, 'reference definition')} in ${many(withRefs.size, 'file')}, by ctags ${ref.version}: ${list(byKind)}`);
   say(`dropped: anonymous ${ref.dropped.anonymous}, lambda ${ref.dropped.lambda}, lower-case class ${ref.dropped.lowerCaseClass}, all-capitals ${ref.dropped.allCapitals}`);
@@ -193,8 +205,8 @@ function main() {
   say('Each row is a candidate: ctags can be wrong, so read the source first.');
 
   const plain = ({ file, line, kind, name }: Ref) => ({ file, line, kind, name });
-  if (opts['--json']) {
-    fs.writeFileSync(opts['--json'], JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256: adapterHash(subj.name), language, ctags: ref.version,
+  if (out) {
+    fs.writeFileSync(out, JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256: adapterHash(subj.name), language, ctags: ref.version,
       reference: { definitions: ref.refs.length, byKind, dropped: ref.dropped, unused: ref.unused, otherLanguages: ref.otherLanguages, notExercised: ref.notExercised, filesWithout },
       found: r.found.length, heldDifferently: r.held.map((h) => ({ ...plain(h.ref), tool: { kind: h.node.kind, name: h.node.name } })), lacking: r.lacking.map(plain),
       notIndexed: r.notIndexed.map((f) => ({ file: f.file, why: f.why, definitions: f.refs.map(plain) })), onlyTool: r.onlyTool, unknownKinds: r.unknownKinds }, null, 1));
