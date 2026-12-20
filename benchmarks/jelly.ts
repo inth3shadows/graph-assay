@@ -211,22 +211,25 @@ export function score(e: Expected, snap: Snap): (Pair & { verdict: 'hit' | 'gues
   const strip = (s: string) => s.replace(/^[[\]'"`]+|[[\]'"`]+$/g, '');
   const named = (node: string, name: string) => node === name || strip(node) === name || strip(node.slice(node.lastIndexOf('.') + 1)) === name;
   const nodes = new Map(snap.nodes.map((n) => [n.id, n]));
-  /** The definition a node stands for (SPEC §2), a constructor of an unnamed class aside: its file, its name, its span over the name's line. Of several it is the
-   * outermost, which comes first: an inner one's own node does not reach the outer one's name. */
+  /** The definition a node stands for (SPEC §2): its file, its name, its span over the name's line. Of several it is the
+   * outermost, which comes first: an inner one's own node does not reach the outer one's name. The constructor of an
+   * unnamed class stands for nothing, and the search ends there: what lies inside it is not what the node is. */
   const held = (n: Snap['nodes'][number]): Def | null => {
     if (n.kind === 'file' || n.kind === 'import') return null;
-    return (e.recording.programs.get(n.file)?.defs ?? []).find((d) => d.unit.names.length && d.names.some((m) => named(n.name, m.name) && n.start <= m.line && m.line <= n.end))?.unit ?? null;
+    const fits = e.recording.programs.get(n.file)?.defs.find((d) => d.names.some((m) => named(n.name, m.name) && n.start <= m.line && m.line <= n.end));
+    return fits?.unit.names.length ? fits.unit : null;
   };
   /** The caller an edge's source stands for (SPEC §3): the definition it holds, else the one around it, else the file. The
-   * node is found by its name on its first line; one whose name is not there is the unnamed function that starts on it. */
+   * node is found by its name on its first line; one whose name is not there is the unnamed function that starts on it,
+   * else in the innermost named one that does. */
   const source = (n: Snap['nodes'][number]): string => {
     const p = e.recording.programs.get(n.file); const own = held(n);
     if (own || !p || n.kind === 'file' || p.lineStarts[n.start - 1] === undefined) return idOf(own, n.file);
     const from = p.lineStarts[n.start - 1]; const text = p.text.slice(from, p.lineStarts[n.start]);
     const name = strip(n.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const at = name ? text.search(new RegExp(`(?<![\\w$])${name}(?![\\w$])`)) : -1;
-    const unnamed = p.defs.find((d) => !d.unit.names.length && d.startLine === n.start);
-    return idOf(around(p, at >= 0 ? from + at : unnamed?.start ?? from), n.file);
+    const starting = p.defs.filter((d) => d.startLine === n.start); const unnamed = starting.find((d) => !d.unit.names.length);
+    return idOf(at >= 0 ? around(p, from + at) : unnamed || !starting.length ? around(p, unnamed?.start ?? from) : starting.at(-1).unit, n.file);
   };
   const found = { asserted: new Set<string>(), guessed: new Set<string>() };
   for (const x of snap.edges) {

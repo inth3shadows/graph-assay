@@ -233,6 +233,12 @@ try {
     const src = '«f:function f() {}»\nfunction g() {\n  return mk(class {\n    constructor() { «c:f()»; }\n  });\n}\n';
     assert.deepEqual(hits(src, [['c', 'f']], [bn[0], ['g', 'function', 'g', 2, 6], ['k', 'method', 'constructor', 4, 4]], [['k', 'f']]).hit, ['g@2 -> f@1']);
   });
+  check('... also when a named class with a constructor lies inside it', () => {
+    const src = '«f:function f() {}»\nmk(class {\n  constructor() {\n    «k:class K { constructor() {} }»\n    «d:new K()»;\n    «c:f()»;\n  }\n});\n'; const calls: [string, string][] = [['c', 'f'], ['d', 'k']];
+    const nodes: N[] = [bn[0], ['outer', 'method', 'constructor', 3, 7], ['K', 'class', 'K', 4, 4]];
+    assert.deepEqual(hits(src, calls, nodes, [['F', 'outer']]).hit, []);
+    assert.deepEqual(hits(src, calls, nodes, [['outer', 'K'], ['outer', 'f']]).hit, ['a.js -> f@1', 'a.js -> K@4']);
+  });
   check('a name is held at its own line, not at the first line of its function', () => {
     const src = '«f:function\n  f() {}»\nfunction g() { «c:f()»; }\n'; const g: N = ['g', 'function', 'g', 3, 3];
     assert.equal(hit(src, [['c', 'f']], [g, ['f', 'function', 'f', 2, 2]], [['g', 'f']]), 1);
@@ -259,6 +265,11 @@ try {
     assert.deepEqual(hits(src, [['c', 'f']], [...bn, ['x', 'function', '<anonymous>', 2, 2]], [['x', 'f']]).hit, ['g@2 -> f@1']);
     const late = '«f:function f() {}»\nexport const g = (xs) => xs.map((x) => {\n  return «c:f()»;\n});\n';
     assert.deepEqual(hits(late, [['c', 'f']], [bn[0], ['x', 'function', '<anonymous>', 2, 4]], [['x', 'f']]).hit, ['g@2 -> f@1']);
+  });
+  check('a node whose name is not on its first line comes from the named function that starts there, when no unnamed one does', () => {
+    const src = '«f:function f() {}»\nconst o = {\n  foo() { return «c:f()»; },\n};\nfunction a() {} [1].map(() => «d:f()»);\n'; const calls: [string, string][] = [['c', 'f'], ['d', 'f']];
+    assert.deepEqual(hits(src, calls, [bn[0], ['x', 'method', 'anonymous_2_2', 3, 3]], [['x', 'f']]).hit, ['foo@3 -> f@1']);
+    assert.deepEqual(hits(src, calls, [bn[0], ['x', 'function', 'anonymous_4_2', 5, 5]], [['x', 'f']]).hit, ['a.js -> f@1']);
   });
   check('a node\'s name is looked up as text, as a whole word; a span past the end of the file is no error', () => {
     const src = '«f:function f() {}»\nconst o = { $w() {} }; class K { $ = «c:f()» }\nconst p = { ab() {}, ba() {} }; class L { a = «d:f()» }\n'; const calls: [string, string][] = [['c', 'f'], ['d', 'f']];
