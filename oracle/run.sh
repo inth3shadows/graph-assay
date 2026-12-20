@@ -30,6 +30,9 @@
 #                      bucket counts, and a failure names its log instead of printing it
 set -euo pipefail
 [ $# -ge 3 ] || { sed -n '2,3p' "$0"; exit 2; }
+# a git hook's variables (GIT_INDEX_FILE, GIT_DIR) name the hook's repository: the git here works on its own clone.
+# Settings given through the environment (GIT_CONFIG_COUNT and the like) are the caller's own, and stay.
+git_vars=$(git rev-parse --local-env-vars | grep -v '^GIT_CONFIG'); unset $git_vars
 name=$1 src=$(cd "$2" && pwd) lang=$3; shift 3
 qa=$(cd "$(dirname "$0")/.." && pwd)
 cfg() { node "$qa/lib/config.ts" "$1"; }
@@ -230,12 +233,15 @@ elif [ "$lang" = ts ]; then
   fi
   # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their
   # targets, sandboxed.ts remaking each link on the way; not a link the repository itself tracks, and not a
-  # target in a dot-dir of $HOME (--ro-extra)
+  # target in a dot-dir of $HOME (--ro-extra). Tracked: in the commit, asked of the clone. The source's own git
+  # settings never run here, and the clone's index no longer holds what oracle/mask.ts removed.
   links=(); real_src=$(cd "$src" && pwd -P)
   while IFS= read -r -d '' l; do
     t=$(readlink -f "$l") || continue
     case "$t/" in "$real_src/"*) continue ;; esac
-    git -C "$real_src" ls-files --error-unmatch -- ":(literal)${l#"$real_src"/}" >/dev/null 2>&1 && continue
+    in_commit=$(git -C "$w/repo" --literal-pathspecs ls-tree --name-only HEAD -- "${l#"$real_src"/}") \
+      || { echo "$name: git could not say whether a node_modules link is tracked"; exit 1; }
+    [ -z "$in_commit" ] || continue
     links+=(--ro-extra "$l")
   done < <(find "$real_src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
     | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)

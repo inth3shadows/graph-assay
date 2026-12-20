@@ -4,6 +4,7 @@
 // the loading, so a track can be driven in-process from a test.
 import { loadScip } from '../lib/scip.ts';
 import { loadSnapshot, joinedEdges } from '../lib/snapshot.ts';
+import { SAFE_GIT } from '../lib/sandbox.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
@@ -557,7 +558,7 @@ export function createContext(opts: Options) {
 }
 
 export function repoFiles(dir: string): string[] {
-  const git = spawnSync('git', ['-C', dir, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 << 20 });
+  const git = spawnSync('git', ['-C', dir, ...SAFE_GIT, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 << 20 });
   if (git.status === 0 && git.stdout) return git.stdout.split('\0').filter(Boolean);
   const out = [];
   const walk = (rel) => {

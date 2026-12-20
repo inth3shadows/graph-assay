@@ -98,11 +98,48 @@ export function runBounded(argv: string[], o: ProcessOptions): ProcessResult {
   return { ...base, status: res.code ?? null, signal: res.signal ?? null, error: r.error, timedOut: res.timedOut };
 }
 
+/**
+ * Git takes a directory without .git for a repository when it holds HEAD, objects and refs, and then obeys the
+ * config beside them, which can name programs to run. An indexed directory must not have that say. git (2.38 or
+ * newer) refuses such a directory, before it reads the config, with this setting, and takes the setting only from
+ * places the directory does not control: SAFE_GIT is for a git command this repository starts on a directory it
+ * did not make, prepareHome() for the git commands a measured tool starts.
+ */
+export const SAFE_GIT = ['-c', 'safe.bareRepository=explicit'];
+const HOME_GITCONFIG = '[safe]\n\tbareRepository = explicit\n';
+
+/**
+ * Write the git settings of a run into its HOME (a file, since a measured tool may drop GIT_* variables). Whatever
+ * is at `<home>/.gitconfig` is replaced, never followed: an earlier run could write there. Returns why it could
+ * not, or null. A HOME that resolves outside the writable paths `rw` although it is reached through them is an error
+ * (an earlier run could have made it a link); one that is nowhere in them is not this run's to write.
+ */
+export function prepareHome(home: string | undefined, rw: string[]): string | null {
+  if (!home) return null;
+  const h = path.resolve(home);
+  if (!rw.some((w) => within(w, h))) {
+    let reached = rw.some((w) => `${h}/`.startsWith(`${path.resolve(w)}/`)); // by name, when the writable path is now a link that leads nowhere
+    for (let d = path.dirname(h); d !== path.dirname(d); d = path.dirname(d)) reached ||= rw.some((w) => within(w, d));
+    return reached ? `HOME ${h} leads outside the paths this run may write` : null;
+  }
+  const file = path.join(h, '.gitconfig');
+  try {
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (st?.isDirectory()) remove(file); else if (st) fs.unlinkSync(file);
+    fs.writeFileSync(file, HOME_GITCONFIG, { flag: 'wx' });
+    return null;
+  } catch (e) { return `cannot write ${file} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`; }
+}
+
 /** Run `argv` (absolute executable first) under the chosen isolation. */
 export function run(argv: string[], o: RunOptions): RunResult {
   const how = backend();
   const nice = o.nice ? ['nice', '-n', '10'] : [];
   if (how === 'none' && o.require) return failed(how, 'refusing to run without isolation: unshare -rn does not work here and the sandbox image is not built (tools/setup.sh); see SECURITY.md');
+  // a relative HOME is the caller's: the tool can run in another directory, where it would name another one
+  if (o.env.HOME) o = { ...o, env: { ...o.env, HOME: path.resolve(o.env.HOME) } };
+  const home = prepareHome(o.env.HOME, o.rw);
+  if (home) return failed(how, home);
   if (how === 'unshare') return { ...runBounded([...nice, 'unshare', '-rn', ...argv], o), isolation: how };
   if (how === 'none') return { ...runBounded([...nice, ...argv], o), isolation: how };
   const plan = dockerPlan(argv, o, `graph-assay-${process.pid}-${randomBytes(4).toString('hex')}`);

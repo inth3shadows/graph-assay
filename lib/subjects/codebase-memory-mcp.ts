@@ -42,7 +42,7 @@ export const canIsolateNetwork = sandbox.isolated;
 export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
   dir = path.resolve(dir); // relative dirs would resolve twice once the tool runs with cwd = dir
   const ownHome = !home;
-  const h = home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
+  const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
   const cache = path.join(h, 'cbm-cache');
   fs.mkdirSync(path.join(h, 'tmp'), { recursive: true });
   const out = path.join(dir, OUT);

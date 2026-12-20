@@ -465,7 +465,7 @@ export const runners: Runners = {
     let tsDiagnostic: string | undefined;
     for (const [i, { argv, cwd }] of steps.entries()) {
       const r = sandbox.run(argv, { cwd, env, timeoutMs: 600_000, rw: [work], ro, require: true });
-      if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] refusing/.test(r.stderr))
+      if (r.error || r.signal || r.status === null || r.status >= 125 || /^\[graph-assay\] /.test(r.stderr))
         throw new Error(`compiler: ${r.error?.message ?? r.signal ?? ((r.stdout + r.stderr).trim() || 'no exit status')}`);
       const where = path.relative(dir, cwd);
       const step = i ? ` (${path.basename(argv[0])} ${argv[1]}${where ? ` in ${where}` : ''})` : '';

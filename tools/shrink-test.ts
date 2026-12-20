@@ -231,6 +231,16 @@ try {
   const refusal = withBackend('none', () => check({ compile: realRunners.compile }));
   assert.equal(refusal.exitCode, 2);
   assert.match(refusal.conditions.compile.detail, /refusing to run without isolation/);
+  // the runner's own failure before the compiler starts is no verdict on the candidate either
+  if (process.getuid?.() !== 0) {
+    const bin = path.join(root, 'stub-unshare'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'unshare'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
+    const was = process.env.PATH; process.env.PATH = `${bin}:${was}`;
+    const unwritable: Runners['compile'] = (...a) => { const mask = process.umask(0o222); try { return realRunners.compile(...a); } finally { process.umask(mask); } };
+    try {
+      const r = withBackend('unshare', () => check({ compile: unwritable }));
+      assert.match(r.conditions.compile.detail, /cannot write/); assert.equal(r.exitCode, 2);
+    } finally { process.env.PATH = was; }
+  }
   let cacheTree: string;
   const cleaned = check({ oracle(_copy, _lang, _build, work) {
     cacheTree = work;
