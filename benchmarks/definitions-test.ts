@@ -162,6 +162,9 @@ try {
       const rows: Row[] = []; const nodes: N[] = []; for (let i = 1; i <= 3000; i++) { rows.push([line(i), 'method', `m${i}`]); nodes.push(['method', `${name}${i}`, line(i), line(i)]); }
       assert.deepEqual(only(groups('Java', rows, nodes)), want);
     }
+    // one name, all on one line: every definition fits every node (round 3, W3)
+    const rows: Row[] = []; const nodes: N[] = []; for (let i = 1; i <= 4000; i++) { rows.push([1, 'method', 'm']); nodes.push(['method', 'm', 1, 1]); }
+    assert.deepEqual(only(groups('Java', rows, nodes)), [4000, 0, 0, 0]);
     assert.ok((process.cpuUsage().user - t) / 1e6 < 20, 'under 20 s of CPU'); assert.ok(process.memoryUsage().heapUsed - before < 500e6, 'under 500 MB');
   });
   check('a name may carry its scope and blanks; part of a name is not the name', () => {
@@ -223,13 +226,17 @@ try {
   for (const f of [...ADAPTER_SHARED, 'lib/spec.ts', 'lib/package.json', 'benchmarks/definitions.ts', 'benchmarks/package.json']) write(path.join(fake, f), fs.readFileSync(path.join(qa, f), 'utf8'));
   write(path.join(fake, 'lib/subjects/codegraph.ts'), '// stub\n');
   // The stub records the files it was asked to index, fails when one is fail.c, and answers the nodes of $NODES.
-  write(path.join(fake, 'lib/subjects/index.ts'), `import * as fs from 'node:fs'; import * as path from 'node:path'; import { spawnSync } from 'node:child_process';
-const CLEAN = { PATH: process.env.PATH, HOME: process.env.TMPDIR, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  write(path.join(fake, 'lib/subjects/index.ts'), `import * as fs from 'node:fs'; import * as os from 'node:os'; import * as path from 'node:path'; import { spawnSync } from 'node:child_process';
+import * as sandbox from '../sandbox.ts';
+const CLEAN = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1' }; // HOME, and with it git's global settings, is the sandbox's
 const files = (d) => fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => path.relative(d, path.join(e.parentPath, e.name))).sort();
 export const buildFor = (s, b) => process.env.BUILD;
 export const subject = (name) => { if (name === 'nope') process.exit(2); return { name,
   index: (dir, build, { env } = {}) => { fs.writeFileSync(process.env.SEEN, JSON.stringify([dir, files(dir)]));
-    if (process.env.GIT) fs.writeFileSync(process.env.GIT, spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: dir, env: { ...CLEAN, ...env }, encoding: 'utf8' }).stdout + spawnSync('git', ['status', '--short'], { cwd: dir, env: { ...CLEAN, ...env }, encoding: 'utf8' }).stdout);
+    // git as a tool runs it: through lib/sandbox.ts, with a HOME of its own (no isolation here, as on a host without it)
+    if (process.env.GIT) { process.env.GRAPH_ASSAY_ISOLATION = 'none'; const home = fs.mkdtempSync(path.join(os.tmpdir(), 'h-')); const exe = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+      const git = (...a) => sandbox.run([exe, ...a], { cwd: dir, env: { ...CLEAN, HOME: home, ...env }, rw: [home], ro: [dir], timeoutMs: 30_000 }).stdout;
+      fs.writeFileSync(process.env.GIT, git('rev-parse', '--absolute-git-dir') + git('status', '--short')); fs.rmSync(home, { recursive: true }); }
     return fs.existsSync(path.join(dir, 'fail.c')) ? { ok: false, status: 1, output: 'synthetic\\nindex \\x1b[31mfailure' } : { ok: true, status: 0, output: '' }; },
   snapshot: () => { if (process.env.NODES === 'throw') throw new Error('snapshot \\x1b[31mlost'); return { nodes: JSON.parse(process.env.NODES) }; } }; };
 `);

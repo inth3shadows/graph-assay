@@ -131,8 +131,34 @@ export function compare(refs: Ref[], snap: { nodes: Node[] }, language: string) 
     const take = (pairs: typeof found, out: typeof found) => {
       for (const { ref, node } of pairs) if (left.has(ref) && !taken.has(node)) { left.delete(ref); taken.add(node); out.push({ ref, node }); }
     };
-    take(here.flatMap((ref) => (named.get(bare(ref.name)) ?? []).filter((n) => sameClass(ref, n) && n.start <= ref.line && ref.line <= n.end).map((node) => ({ ref, node })))
-      .sort((a, b) => (a.ref.line - a.node.start) - (b.ref.line - b.node.start)), found);
+    // Nearest start first, then the definition first in `here`, then the node first in `defs`: each definition walks its
+    // candidates in that order, and the pair that comes first among all the walks is taken next. No list of every pair is
+    // made, so memory grows with definitions and nodes, not with their product.
+    const rank = new Map(defs.map((n, i) => [n, i]));
+    const byStart = new Map<string, Node[]>(); // a name and a class: its nodes by start, latest first
+    for (const [k, ns] of named) for (const callable of [true, false]) {
+      byStart.set(`${callable}\0${k}`, ns.filter((n) => CALLABLE.has(n.kind) === callable).sort((a, b) => b.start - a.start || rank.get(a) - rank.get(b)));
+    }
+    const walks = here.map((ref, i) => ({ ref, i, list: byStart.get(`${ref.callable}\0${bare(ref.name)}`) ?? [], at: -1 }));
+    // the walk's next candidate that holds the line; its first one starts on or above the line
+    const next = (w: (typeof walks)[number]) => {
+      if (w.at < 0) { let lo = 0, hi = w.list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (w.list[mid].start > w.ref.line) lo = mid + 1; else hi = mid; } w.at = lo; } else w.at++;
+      while (w.at < w.list.length && (w.list[w.at].end < w.ref.line || taken.has(w.list[w.at]))) w.at++;
+      return w.at < w.list.length;
+    };
+    const before = (a: (typeof walks)[number], b: (typeof walks)[number]) => {
+      const da = a.ref.line - a.list[a.at].start, db = b.ref.line - b.list[b.at].start;
+      return da !== db ? da < db : a.i !== b.i ? a.i < b.i : rank.get(a.list[a.at]) < rank.get(b.list[b.at]);
+    };
+    const heap = walks.filter(next); // a binary heap on `before`
+    const down = (k: number) => { for (;;) { let m = k; for (const c of [2 * k + 1, 2 * k + 2]) if (c < heap.length && before(heap[c], heap[m])) m = c; if (m === k) return; [heap[k], heap[m]] = [heap[m], heap[k]]; k = m; } };
+    for (let k = (heap.length >> 1) - 1; k >= 0; k--) down(k);
+    while (heap.length) {
+      const w = heap[0]; const node = w.list[w.at];
+      if (!taken.has(node)) { take([{ ref: w.ref, node }], found); heap[0] = heap[heap.length - 1]; heap.pop(); }
+      else if (!next(w)) { heap[0] = heap[heap.length - 1]; heap.pop(); }
+      if (heap.length) down(0);
+    }
     const starting = Map.groupBy(defs.filter((n) => !taken.has(n)), (n) => n.start);
     for (const [line, rs] of Map.groupBy([...left], (r) => r.line)) {
       // The name first, then the class, then whatever is left over.
@@ -190,9 +216,9 @@ function main() {
   try {
     const copy = path.join(work, 'src');
     for (const f of files) { fs.mkdirSync(path.dirname(path.join(copy, f)), { recursive: true }); fs.copyFileSync(path.join(dir, f), path.join(copy, f)); }
-    // The copy has no `.git`, so git would look for a repository in the sources themselves and above the copy, and obey its
-    // configuration. Neither is this directory's: a tool that runs git gets none.
-    const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit', GIT_CEILING_DIRECTORIES: fs.realpathSync(work) };
+    // The copy has no `.git`, so git would look for a repository above it, which is not this directory's: a tool that runs
+    // git finds none. (The sandbox makes git refuse the sources themselves as a repository, lib/sandbox.ts.)
+    const env = { GIT_CEILING_DIRECTORIES: fs.realpathSync(work) };
     const i = subj.index(copy, build, { env }); if (!i.ok) throw new Error(i.output.trim().split('\n').slice(-2).join(' | '));
     r = compare(ref.refs, subj.snapshot(copy, { build }), language);
   } catch (e) {
