@@ -75,7 +75,7 @@ const esc=(x)=>x.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&');
 // The row of TECHNICAL.md's pin table that records each pin, and a pin's value as a row writes it.
 const PIN_ROWS:Record<string,string[]>={Node:['NODE_IMAGE'],Python:['PYTHON_IMAGE'],Go:['GO_IMAGE'],'Go for code-graph-rag':['CGR_GO_IMAGE'],'Debian additions':['DEBIAN_SNAPSHOT'],
  'scip-python / scip-typescript':['SCIP_PYTHON_VERSION','SCIP_TYPESCRIPT_VERSION'],'scip-go':['SCIP_GO_VERSION','SCIP_GO_SHA256'],'SCIP decoder':['SCIP_VERSION','SCIP_SHA256'],
- codegraph:['CODEGRAPH_COMMIT'],'code-graph-rag':['CGR_VERSION'],'codebase-memory-mcp':['CBM_VERSION','CBM_SHA256','CBM_PORTABLE_SHA256'],PyCG:['PYCG_COMMIT']};
+ codegraph:['CODEGRAPH_COMMIT'],'code-graph-rag':['CGR_VERSION'],'codebase-memory-mcp':['CBM_VERSION','CBM_SHA256','CBM_PORTABLE_SHA256'],PyCG:['PYCG_COMMIT'],Jelly:['JELLY_COMMIT']};
 const pinParts=(v:string)=>v.split('@').map((p)=>p.replace(/^[a-z]+:(?!.*sha256)/,'').replace(/^v(?=\d)/,''));
 // The pin rules that read text only: each file through `file`, so a check can also give them an edited copy and see them fail (#131).
 function pinRules(file:(f:string)=>string,pins:Record<string,string>){

@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A JavaScript benchmark graph-assay did not write** (`benchmarks/jelly.ts`, #237). It scores a tool's recall against
+  the call graphs Jelly's authors recorded by running small programs: 277 expected caller and callee pairs, split by how
+  the function was called. `tools/fetch-benchmarks.sh` now also fetches Jelly (BSD-3-Clause) at `JELLY_COMMIT` in
+  `pins.env`. It is a diagnostic: no table reads it, no published number moves, and SPEC does not change. Later
+  reproduction manifests record other hashes for `pins.env` and the scorers. TypeScript is not covered.
 - **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): eight repros of bugs filed upstream on
   2026-12-15 and 2026-12-16 (tirth8205/code-review-graph#1290, #1292, #1294, #1296, #1297, #1302, #1303 and #1304),
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
