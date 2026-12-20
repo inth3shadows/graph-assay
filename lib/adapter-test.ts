@@ -306,7 +306,7 @@ check('code-review-graph sandbox: allowlisted env, private HOME and data dir, re
     fs.writeFileSync(probe, `#!${process.execPath}
 import * as fs from 'node:fs'; import * as os from 'node:os'; import { DatabaseSync } from 'node:sqlite';
 const ifaces = Object.entries(os.networkInterfaces()).filter(([k]) => k !== 'lo').length;
-fs.writeFileSync(process.env.HOME + '/seen.json', JSON.stringify({ keys: Object.keys(process.env), env: process.env, ifaces, argv: process.argv.slice(2) }));
+fs.writeFileSync(process.env.HOME + '/seen.json', JSON.stringify({ keys: Object.keys(process.env), env: process.env, ifaces, argv: process.argv.slice(2), cwd: process.cwd() }));
 fs.mkdirSync(process.env.CRG_DATA_DIR, { recursive: true });
 const db = new DatabaseSync(process.env.CRG_DATA_DIR + '/graph.db');
 db.exec("CREATE TABLE IF NOT EXISTS nodes (kind, name, qualified_name, file_path, line_start, line_end, language, parent_name); CREATE TABLE IF NOT EXISTS edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier, target_resolution)");
@@ -323,6 +323,8 @@ db.close();\n`, { mode: 0o755 });
     // crg walks up to the nearest .git unless told the root: the indexed dir, never a caller's value
     assert.equal(seen.env.CRG_REPO_ROOT, work);
     assert.deepEqual(seen.argv, ['build', '--repo', work]);
+    // crg starts `python -c`, which imports from its working directory first: never the repository
+    assert.equal(seen.cwd, fs.realpathSync(first)); assert.equal(seen.env.PYTHONSAFEPATH, '1');
     assert.notEqual(seen.env.HOME, os.homedir());
     assert(seen.env.CRG_DATA_DIR.startsWith(seen.env.HOME) && seen.env.CRG_HOME.startsWith(seen.env.HOME), 'crg state must live in the sandbox HOME');
     assert(fs.existsSync(path.join(work, '.graph-assay', 'crg.db')), 'a default build extracts the graph');
@@ -343,8 +345,9 @@ db.close();\n`, { mode: 0o755 });
     assert.equal(crg.index(work, probe, { home, args: ['update', `--repo=${work}`] }).ok, true);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'seen.json'), 'utf8')).argv, ['update', `--repo=${work}`]);
     // the `env` option adds switches but never re-roots crg
-    assert.equal(crg.index(work, probe, { home, env: { CRG_REPO_ROOT: '/elsewhere' } }).ok, true);
+    assert.equal(crg.index(work, probe, { home, env: { CRG_REPO_ROOT: '/elsewhere', PYTHONSAFEPATH: '' } }).ok, true);
     assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'seen.json'), 'utf8')).env.CRG_REPO_ROOT, work);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'seen.json'), 'utf8')).env.PYTHONSAFEPATH, '1');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -509,8 +512,9 @@ check('code-review-graph: a repo with no .git indexes; crg may write its marker 
     const probe = path.join(tmp, 'probe.mjs');
     fs.writeFileSync(probe, `#!${process.execPath}
 import * as fs from 'node:fs'; import { DatabaseSync } from 'node:sqlite';
-fs.mkdirSync('.code-review-graph', { recursive: true }); fs.writeFileSync('.code-review-graph/.gitignore', '*\\n');
-let rootWritable = true; try { fs.writeFileSync('planted', ''); } catch { rootWritable = false; }
+const repo = process.env.CRG_REPO_ROOT;
+fs.mkdirSync(repo + '/.code-review-graph', { recursive: true }); fs.writeFileSync(repo + '/.code-review-graph/.gitignore', '*\\n');
+let rootWritable = true; try { fs.writeFileSync(repo + '/planted', ''); } catch { rootWritable = false; }
 if (rootWritable) process.exit(3);
 fs.mkdirSync(process.env.CRG_DATA_DIR, { recursive: true });
 const db = new DatabaseSync(process.env.CRG_DATA_DIR + '/graph.db');
@@ -590,6 +594,30 @@ fs.writeFileSync(at('-o'), JSON.stringify({ nodes: [], relationships: [], dotenv
     assert.equal(seen.dotenv, null, `the tool read the repository's .env: ${seen.dotenv}`);
     assert.equal(seen.repo, work); assert.equal(seen.repoEnv, true, 'the tool did not reach the repository');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('every adapter: a relative directory and HOME are the caller\'s, wherever the tool runs', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-relative-'))); const was = process.cwd();
+  try {
+    const probe = path.join(tmp, 'probe.mjs');
+    fs.writeFileSync(probe, `#!${process.execPath}\nimport * as fs from 'node:fs';\nconsole.log('HOME=' + process.env.HOME + ' settings=' + fs.existsSync(process.env.HOME + '/.gitconfig'));\n`, { mode: 0o755 });
+    process.chdir(tmp);
+    for (const [name, adapter] of [['codegraph', codegraph], ['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['code-graph-rag', cgr]] as const) {
+      // code-graph-rag refuses to run without isolation
+      withEnv(name === 'code-graph-rag' ? {} : { GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+        sandbox.resetBackend();
+        if (name === 'code-graph-rag' && !sandbox.isolated()) { console.log('note: no isolation here; code-graph-rag not checked with a relative HOME'); return; }
+        fs.mkdirSync(`${name}/repo`, { recursive: true }); fs.mkdirSync(`${name}/home`);
+        const r = adapter.index(`${name}/repo`, probe, { home: `${name}/home`, args: ['status'] });
+        assert.match(r.output, new RegExp(`HOME=${path.join(tmp, name, 'home')} settings=true`), `${name}: ${r.output}`);
+        // the HOME it makes itself, under a relative TMPDIR
+        fs.mkdirSync(`${name}/tmpdir`); withEnv({ TMPDIR: `${name}/tmpdir` }, () => {
+          const own = adapter.index(`${name}/repo`, probe, { args: ['status'] });
+          assert.match(own.output, new RegExp(`HOME=${path.join(tmp, name, 'tmpdir')}/[^ ]+ settings=true`), `${name}: ${own.output}`);
+        });
+      });
+    }
+  } finally { process.chdir(was); sandbox.resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 check('a missing build is a failed index, not a throw, and leaves no sandbox HOME behind (K5/A5)', () => {

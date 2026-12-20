@@ -32,7 +32,7 @@ export function readRepos(file = CORPUS, split = null) {
 }
 
 function git(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const r = spawnSync('git', [...sandbox.SAFE_GIT, ...args], { cwd, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.trim()}`);
   return r.stdout.trim();
 }
@@ -43,7 +43,7 @@ export function fetchRepos(dest, repos) {
   return repos.map((r) => {
     const dir = path.join(dest, r.name);
     if (!fs.existsSync(path.join(dir, '.git'))) { fs.mkdirSync(dir, { recursive: true }); git(['init', '-q'], dir); git(['remote', 'add', 'origin', r.url], dir); }
-    if (spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim() !== r.sha) {
+    if (spawnSync('git', [...sandbox.SAFE_GIT, 'rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim() !== r.sha) {
       git(['fetch', '-q', '--depth', '1', 'origin', r.sha], dir);
       git(['checkout', '-q', '--detach', 'FETCH_HEAD'], dir);
     }

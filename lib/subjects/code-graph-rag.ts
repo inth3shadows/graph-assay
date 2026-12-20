@@ -65,7 +65,7 @@ export const goFrontendSetting = (raw = process.env.CGQA_CGR_GO_FRONTEND) => (['
 export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
   dir = path.resolve(dir); // the tool gets it absolute: it runs from its HOME, not from dir (#168)
   const ownHome = !home;
-  const h = home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
+  const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
   fs.mkdirSync(h, { recursive: true });
   const out = path.join(dir, OUT);
   const argv = args ?? ['-q', 'start', '--repo-path', '.', '--update-graph', '-o', path.join(out, 'export.json'),

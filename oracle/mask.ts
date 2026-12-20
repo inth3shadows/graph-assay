@@ -13,6 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
+import { SAFE_GIT } from '../lib/sandbox.ts';
 
 /** Tool-private files, by basename, at any depth. */
 export const MASKED_FILES = new Set([
@@ -35,7 +36,7 @@ export function isMasked(file: string) {
 }
 
 function git(repo: string, args: string[], input?: string) {
-  const r = spawnSync('git', ['-C', repo, '-c', 'core.quotePath=false', ...args],
+  const r = spawnSync('git', ['-C', repo, ...SAFE_GIT, '-c', 'core.quotePath=false', ...args],
     { encoding: 'utf8', input, maxBuffer: 256 << 20, env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' } });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed in ${repo}: ${(r.stderr || '').trim()}`);
   return r.stdout;

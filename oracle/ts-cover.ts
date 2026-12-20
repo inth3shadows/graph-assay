@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
+import { SAFE_GIT } from '../lib/sandbox.ts';
 
 export const TS_JS = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 /** Where the covering project goes: the repo root, under a name no repo uses. */
@@ -20,7 +21,7 @@ export const coverPath = (repo) => path.join(path.resolve(repo), 'tsconfig.graph
 /** The covering project for `repo` (a Git checkout with a root tsconfig.json). */
 export function coverTsconfig(repo) {
   const root = path.resolve(repo);
-  const git = spawnSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 << 20 });
+  const git = spawnSync('git', ['-C', root, ...SAFE_GIT, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 << 20 });
   if (git.status !== 0) throw new Error(`git ls-files failed in ${root}: ${git.stderr.trim()}`);
   const files = git.stdout.split('\0').filter((f) => TS_JS.test(f)).sort().map((f) => `./${f}`);
   return { extends: './tsconfig.json', compilerOptions: { allowJs: true, noEmit: true }, files, include: [] };

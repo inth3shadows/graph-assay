@@ -45,7 +45,8 @@ for c in pip3 pip python3 python; do
   [ -x "$interp" ] || continue
   while IFS= read -r q; do [ -n "$q" ] && ro+=(--ro "$q"); done < <(cd / && "$interp" -I -S -c 'import site, sys; print(sys.prefix); print(sys.base_prefix); print(site.getusersitepackages())' 2>/dev/null)
 done
-(cd "$repo" && git ls-files -z) | rsync -a --from0 --files-from=- "$repo/" "$work/"
+# a directory without .git that is laid out like a git repository is not one (SAFE_GIT, lib/sandbox.ts)
+(cd "$repo" && git -c safe.bareRepository=explicit ls-files -z) | rsync -a --from0 --files-from=- "$repo/" "$work/"
 venv_line='' extra='"src", "."'
 if [ -d "$venv" ]; then
   venv_line="\"venvPath\": \"$(cd "$(dirname "$venv")" && pwd)\", \"venv\": \"$(basename "$venv")\","

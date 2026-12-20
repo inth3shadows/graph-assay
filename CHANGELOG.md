@@ -26,6 +26,14 @@ All notable changes to this project are recorded here. The format follows
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
 ### Security
+- **Git settings in an indexed directory are ignored.** A directory without `.git` that git would take for a repository
+  is no longer one, for the measured tools' git and for graph-assay's own. code-review-graph runs from its sandbox HOME,
+  no longer from the indexed directory, so its Python imports nothing from there. `oracle/run.sh` runs git in its clone
+  only, and started from a git hook it ignores the hook's repository. graph-assay now needs git 2.38 or newer.
+  A relative HOME given to an adapter is the caller's, for every tool. `tools/shrink.ts` reports a sandbox that could
+  not start as an error, not as a compiler's verdict. SECURITY.md says what stays trusted. No published number moves.
+  Every adapter's hash and the oracle's code hashes change: `graph-assay scored` refuses to compare a run from before
+  with one after, and each cached SCIP index is built once more.
 - **A sandboxed Codex labeller can no longer read your `config.toml`** (#129). The labeller sandbox bound the whole
   file, which can hold tokens for MCP servers and model providers, and SECURITY.md said it did not. Codex now runs with
   `--ignore-user-config` and the sandbox binds only its `auth.json`. Outside the sandbox (`--unsafe-host`, or your own

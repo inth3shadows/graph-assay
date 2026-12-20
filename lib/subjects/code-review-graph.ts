@@ -35,16 +35,18 @@ export const canIsolateNetwork = sandbox.isolated;
  * Index `dir` with the crg binary `build`: one `build` (full parse, core install: no embeddings;
  * Jedi enrichment forced off) with HOME, CRG_HOME and CRG_DATA_DIR in a temp dir, an allowlisted
  * environment and isolation where it can (lib/sandbox.ts). The repo root is pinned to `dir` (`--repo` and
- * CRG_REPO_ROOT; crg otherwise walks up to the nearest .git). Then copy the graph's `nodes` and
+ * CRG_REPO_ROOT; crg otherwise walks up to the nearest .git). It runs from HOME, not from `dir`: crg starts
+ * `python -c`, which imports modules from its working directory first (PYTHONSAFEPATH, Python 3.11 and newer, says
+ * the same to a process that changes directory). Then copy the graph's `nodes` and
  * `edges`, paths made relative to `dir`, to `dir`/.graph-assay/crg.db. `home` keeps HOME and data
  * across calls (then `args: ['update']` is incremental); `build` and `update` args extract again,
  * other `args` run as `<build> <args>` in the same sandbox.
  * Returns {ok, status, signal, output, stdout, ms}.
  */
 export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
-  dir = path.resolve(dir); // relative dirs would resolve twice once the tool runs with cwd = dir
+  dir = path.resolve(dir); // the tool runs from HOME: a relative dir would name another one there
   const ownHome = !home;
-  const h = home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
+  const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
   const data = path.join(h, 'crg-data');
   fs.mkdirSync(path.join(h, 'tmp'), { recursive: true });
   const out = path.join(dir, OUT);
@@ -54,7 +56,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => PASS_ENV.test(k))),
     HOME: h, XDG_CONFIG_HOME: path.join(h, '.config'), XDG_CACHE_HOME: path.join(h, '.cache'), TMPDIR: path.join(h, 'tmp'),
     CRG_HOME: path.join(h, '.crg'), CRG_DATA_DIR: data, CRG_DISABLE_ENRICHMENT: '1', NO_COLOR: '1', DO_NOT_TRACK: '1',
-    PYTHONDONTWRITEBYTECODE: '1', ...extra, CRG_REPO_ROOT: dir,
+    PYTHONDONTWRITEBYTECODE: '1', ...extra, CRG_REPO_ROOT: dir, PYTHONSAFEPATH: '1',
   };
   // build and update need --repo: update ignores CRG_REPO_ROOT and walks up to the nearest .git
   let cmd: string[] = args ?? ['build'];
@@ -66,7 +68,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     const marker = path.join(dir, OWN);
     const prep = sandbox.isolated() ? sandbox.outputDir(marker) : null;
     if (prep) return { ok: false, status: null, signal: null, output: prep, stdout: '', ms: Date.now() - t0 };
-    const r = sandbox.run([path.resolve(build), ...cmd], { cwd: dir, env, timeoutMs, nice, rw: [marker, h], ro: [dir], venv: true });
+    const r = sandbox.run([path.resolve(build), ...cmd], { cwd: h, env, timeoutMs, nice, rw: [marker, h], ro: [dir], venv: true });
     let output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     let ok = r.status === 0;
     // the tool could write its store and its marker dir: nothing in them may be a link or a special file
