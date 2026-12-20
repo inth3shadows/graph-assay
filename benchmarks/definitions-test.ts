@@ -156,14 +156,17 @@ try {
     const rows: Row[] = [[1, 'method', 'f'], [2, 'method', 'f']]; const nodes: N[] = [['method', 'f', 1, 1], ['method', 'f', 1, 4]];
     assert.deepEqual(groups('Java', rows, nodes).found, ['f@1 n0', 'f@2 n1']); assert.deepEqual(groups('Java', rows, [...nodes].reverse()).found, ['f@1 n1', 'f@2 n0']);
   });
-  check('a file with thousands of definitions is matched in little time and memory', () => {
-    const rows: Row[] = []; const nodes: N[] = []; for (let i = 1; i <= 5000; i++) { rows.push([i, 'method', `m${i}`]); nodes.push(['method', `m${i}`, i, i]); }
-    const t = process.cpuUsage().user; const before = process.memoryUsage().heapUsed; const g = groups('Java', rows, nodes); assert.equal(g.found.length, 5000);
-    assert.ok((process.cpuUsage().user - t) / 1e6 < 10, 'under 10 s of CPU'); assert.ok(process.memoryUsage().heapUsed - before < 500e6, 'under 500 MB');
+  check('a file with thousands of definitions, on lines of their own or all on one, is matched in little time and memory', () => {
+    const t = process.cpuUsage().user; const before = process.memoryUsage().heapUsed;
+    for (const line of [(i: number) => i, () => 1]) for (const [name, want] of [['m', [3000, 0, 0, 0]], ['n', [0, 3000, 0, 0]]] as [string, number[]][]) {
+      const rows: Row[] = []; const nodes: N[] = []; for (let i = 1; i <= 3000; i++) { rows.push([line(i), 'method', `m${i}`]); nodes.push(['method', `${name}${i}`, line(i), line(i)]); }
+      assert.deepEqual(only(groups('Java', rows, nodes)), want);
+    }
+    assert.ok((process.cpuUsage().user - t) / 1e6 < 20, 'under 20 s of CPU'); assert.ok(process.memoryUsage().heapUsed - before < 500e6, 'under 500 MB');
   });
   check('a name may carry its scope and blanks; part of a name is not the name', () => {
     const one = (ref: string, node: string) => groups('C++', [[1, 'function', ref]], [['function', node, 1, 2]]).found.length;
-    for (const [ref, node] of [['b', 'A::b'], ['b', 'n.A.b'], ['operator ==', 'operator=='], ['operator ==', 'A::operator =='], ['operator ()', 'operator()'], ['operator new', 'operator  new']]) assert.equal(one(ref, node), 1, `${ref} ${node}`);
+    for (const [ref, node] of [['b', 'A::b'], ['b', 'n.A.b'], ['A.b', 'n.A.b'], ['b', 'A:::b'], ['operator ==', 'operator=='], ['operator ==', 'A::operator =='], ['operator ()', 'operator()'], ['operator new', 'operator  new']]) assert.equal(one(ref, node), 1, `${ref} ${node}`);
     for (const [ref, node] of [['b', 'ab'], ['b', 'b::a'], ['b', 'A:b'], ['A::b', 'b'], ['b', '::'], ['==', 'operator==']]) assert.equal(one(ref, node), 0, `${ref} ${node}`);
   });
 
@@ -172,6 +175,10 @@ try {
     assert.deepEqual(groups('C#', [[3, 'method', 'Point']], [['struct', 'Point', 3, 3]]).held, ['Point@3 struct Point']);
     assert.deepEqual(groups('C++', [[3, 'struct', 'hash']], [['struct', 'hash<int>', 3, 5]]).held, ['hash@3 struct hash<int>']);
     assert.deepEqual(only(groups('C++', [[3, 'struct', 'hash']], [['struct', 'hash<int>', 2, 5]])), [0, 0, 1, 0]);
+  });
+  check('... also under another name and another class, and its name may carry blanks', () => {
+    assert.deepEqual(groups('Java', [[3, 'method', 'a']], [['class', 'b', 3, 3]]).held, ['a@3 class b']);
+    assert.deepEqual(groups('C++', [[3, 'function', 'operator ==']], [['function', 'b', 3, 3], ['struct', 'operator==', 3, 3]]).held, ['operator ==@3 struct operator==']);
   });
   check('a node that is found already, that holds another, or that is no definition holds nothing', () => {
     assert.deepEqual(groups('Java', [[3, 'class', 'K'], [3, 'method', 'K']], [['class', 'K', 3, 5]]).lacking, ['K@3']);
@@ -206,8 +213,8 @@ try {
   });
   check('what only the tool has is counted, in files of the language, and a kind no table knows is named', () => {
     const g = groups('C', [[1, 'function', 'f']], [['function', 'f', 1, 1], ['function', 'extra', 5, 5], ['struct', 's', 7, 7], ['function', 'p', 1, 1, 'b.x'], ['function', 'q', 1, 1, 'sub/c.x'], ['gadget', 'z', 1, 1], ['gadget', 'y', 2, 2], ['variable', 'v', 1, 1]], { 'a.x': 'c', 'b.x': 'c', 'sub/c.x': 'php' });
-    assert.deepEqual([g.only, g.unknown], [3, { gadget: 2 }]);
-    assert.equal(groups('C', [[1, 'function', 'f']], [['function', 'p', 1, 1, 'b.x']], { 'a.x': 'c', 'b.x': null }).only, 1);
+    assert.deepEqual([g.only, g.raw.noLanguage, g.unknown], [3, 0, { gadget: 2 }]);
+    const none = groups('C', [[1, 'function', 'f']], [['function', 'f', 1, 1], ['function', 'g', 2, 2], ['function', 'p', 1, 1, 'b.x']], { 'a.x': null, 'b.x': null }); assert.deepEqual([none.only, none.raw.noLanguage], [1, 1]);
     for (const k of ['file', 'import', 'export', 'variable', 'constant', 'field', 'property', 'enum_member', 'namespace', 'package', 'parameter', 'macro', 'component', 'route']) assert.deepEqual(groups('C', [[1, 'function', 'f']], [[k, 'z', 1, 1]]).unknown, {}, k);
   });
 
@@ -216,18 +223,21 @@ try {
   for (const f of [...ADAPTER_SHARED, 'lib/spec.ts', 'lib/package.json', 'benchmarks/definitions.ts', 'benchmarks/package.json']) write(path.join(fake, f), fs.readFileSync(path.join(qa, f), 'utf8'));
   write(path.join(fake, 'lib/subjects/codegraph.ts'), '// stub\n');
   // The stub records the files it was asked to index, fails when one is fail.c, and answers the nodes of $NODES.
-  write(path.join(fake, 'lib/subjects/index.ts'), `import * as fs from 'node:fs'; import * as path from 'node:path';
+  write(path.join(fake, 'lib/subjects/index.ts'), `import * as fs from 'node:fs'; import * as path from 'node:path'; import { spawnSync } from 'node:child_process';
+const CLEAN = { PATH: process.env.PATH, HOME: process.env.TMPDIR, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
 const files = (d) => fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => path.relative(d, path.join(e.parentPath, e.name))).sort();
 export const buildFor = (s, b) => process.env.BUILD;
 export const subject = (name) => { if (name === 'nope') process.exit(2); return { name,
-  index: (dir) => { fs.writeFileSync(process.env.SEEN, JSON.stringify([dir, files(dir)])); return fs.existsSync(path.join(dir, 'fail.c')) ? { ok: false, status: 1, output: 'synthetic\\nindex \\x1b[31mfailure' } : { ok: true, status: 0, output: '' }; },
+  index: (dir, build, { env } = {}) => { fs.writeFileSync(process.env.SEEN, JSON.stringify([dir, files(dir)]));
+    if (process.env.GIT) fs.writeFileSync(process.env.GIT, spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: dir, env: { ...CLEAN, ...env }, encoding: 'utf8' }).stdout + spawnSync('git', ['status', '--short'], { cwd: dir, env: { ...CLEAN, ...env }, encoding: 'utf8' }).stdout);
+    return fs.existsSync(path.join(dir, 'fail.c')) ? { ok: false, status: 1, output: 'synthetic\\nindex \\x1b[31mfailure' } : { ok: true, status: 0, output: '' }; },
   snapshot: () => { if (process.env.NODES === 'throw') throw new Error('snapshot \\x1b[31mlost'); return { nodes: JSON.parse(process.env.NODES) }; } }; };
 `);
   const dir = path.join(tmp, 'src'); const seen = path.join(tmp, 'seen'); const out = path.join(tmp, 'out.json'); const file = path.join(tmp, 'tags'); const t2 = path.join(tmp, 'tmpdir'); fs.mkdirSync(t2);
-  for (const f of ['a.c', 'b.c', 'sub/c.c', 'README', '.git/config', 'sub/.codegraph/x.db', '.code-review-graph/g.db', 'sub/.git', 'wt/.git', 'wt/w.c']) write(path.join(dir, f), 'x\n');
+  for (const f of ['a.c', 'b.c', 'sub/c.c', 'README', '.git/config', 'sub/.codegraph/x.db', '.code-review-graph/g.db', 'sub/.git', 'sub/.GIT/config', 'wt/.git', 'wt/w.c']) write(path.join(dir, f), 'x\n');
   fs.symlinkSync('a.c', path.join(dir, 'link.c')); fs.symlinkSync(tmp, path.join(dir, 'away'));
   const node = (id: string, kind: string, name: string, f: string, start = 1, language: string | null = null) => ({ id, kind, name, file: f, start, end: start, language });
-  const NODES = [node('A', 'file', 'a.c', 'a.c', 1, 'c'), node('f', 'function', 'f', 'a.c'), node('w', 'function', 'wrapped', 'a.c', 4), node('C', 'file', 'c.c', 'sub/c.c', 1, 'c'), node('u', 'function', 'u', 'a.c', 9), node('z', 'gadget', 'z', 'a.c')];
+  const NODES = [node('A', 'file', 'a.c', 'a.c', 1, 'c'), node('f', 'function', 'f', 'a.c'), node('w', 'function', 'wrapped', 'a.c', 4), node('C', 'file', 'c.c', 'sub/c.c', 1, 'c'), node('u', 'function', 'u', 'a.c', 9), node('z', 'gadget', 'z', 'a.c'), node('r', 'function', 'r', 'README')];
   const at = (p: string, ...r: Row) => ({ ...tag('C', r), path: p });
   const rows = [at('./a.c', 1, 'function', 'f'), at('./a.c', 4, 'function', 'g'), at('./a.c', 7, 'struct', 'S'), at('./a.c', 7, 'member', 'm'), at('./sub/c.c', 2, 'function', 'h\x1b[31m'), at('./sub/c.c', 1, 'function', 'k'), at('./b.c', 3, 'function', 'p'), at('./b.c', 4, 'function', 'TEST_CASE')];
   const run = (args: string[], env: Record<string, string> = {}) => { fs.rmSync(seen, { force: true }); return spawnSync(process.execPath, [path.join(fake, 'benchmarks/definitions.ts'), ...args], { encoding: 'utf8', env: { ...process.env, BUILD: file, SEEN: seen, NODES: JSON.stringify(NODES), TMPDIR: t2, NODE_NO_WARNINGS: '1', ...env } }); };
@@ -237,12 +247,12 @@ export const subject = (name) => { if (name === 'nope') process.exit(2); return 
     const r = run([...args, '--json', out]); assert.equal(r.status, 0, r.stdout + r.stderr);
     for (const want of [/^C: 6 reference definitions in 3 files, by ctags 6\.2\.1: function 5, struct 1$/m, /^dropped: anonymous 0, lambda 0, lower-case class 0, all-capitals 1$/m, /^not used: member 1; 0 tags of other languages$/m, /^not exercised: enum, union$/m,
       /^no reference definition: 2 of 5 files/m, /^a\.c\n {2}a\.c:7 struct S\nsub\/c\.c\n {2}sub\/c\.c:1 function k\n {2}sub\/c\.c:2 function h\?\[31m$/m, /^ {2}a\.c:4 function g {2}\(codegraph: function wrapped\)$/m, /^ {2}b\.c: no node, 1 definition$/m,
-      /^found 1, held differently 1, lacking 3, in a file not indexed as C 1$/m, /^only codegraph has: 1 definition/m, /^kinds no table knows: gadget 1$/m, /candidate/]) assert.match(r.stdout, want);
+      /^found 1, held differently 1, lacking 3, in a file not indexed as C 1$/m, /^only codegraph has: 1 definition \(.*\); 1 more in files it names no language for$/m, /^kinds no table knows: gadget 1$/m, /candidate/]) assert.match(r.stdout, want);
     assert.doesNotMatch(r.stdout, /not indexed by/); assert.doesNotMatch(r.stdout, /\x1b/);
     const j = JSON.parse(fs.readFileSync(out, 'utf8'));
     assert.deepEqual([j.subject, j.language, j.ctags, j.found, j.reference], ['codegraph', 'C', '6.2.1', 1, { definitions: 6, byKind: { function: 5, struct: 1 }, dropped: { anonymous: 0, lambda: 0, lowerCaseClass: 0, allCapitals: 1 }, unused: { member: 1 }, otherLanguages: 0, notExercised: ['enum', 'union'], filesWithout: ['README', 'wt/w.c'] }]);
     assert.deepEqual(j.lacking.map((d: any) => `${d.file}:${d.line} ${d.kind} ${d.name}`), ['a.c:7 struct S', 'sub/c.c:1 function k', 'sub/c.c:2 function h\x1b[31m']);
-    assert.deepEqual([j.heldDifferently, j.notIndexed, j.onlyTool, j.unknownKinds], [[{ file: 'a.c', line: 4, kind: 'function', name: 'g', tool: { kind: 'function', name: 'wrapped' } }], [{ file: 'b.c', why: 'no node', definitions: [{ file: 'b.c', line: 3, kind: 'function', name: 'p' }] }], 1, { gadget: 1 }]);
+    assert.deepEqual([j.heldDifferently, j.notIndexed, j.onlyTool, j.onlyToolNoLanguage, j.unknownKinds], [[{ file: 'a.c', line: 4, kind: 'function', name: 'g', tool: { kind: 'function', name: 'wrapped' } }], [{ file: 'b.c', why: 'no node', definitions: [{ file: 'b.c', line: 3, kind: 'function', name: 'p' }] }], 1, 1, { gadget: 1 }]);
     assert.match(j.adapterSha256, /^[0-9a-f]{64}$/);
   });
   check('it indexes a copy with the plain files only, and leaves nothing behind', () => {
@@ -250,8 +260,17 @@ export const subject = (name) => { if (name === 'nope') process.exit(2); return 
     assert.notEqual(fs.existsSync(d) || d === dir, true); assert.deepEqual(files, ['README', 'a.c', 'b.c', 'sub/c.c', 'wt/w.c']); // no .git file either: a worktree's or submodule's names the real repository
     assert.deepEqual(fs.readdirSync(t2), []);
   });
+  check('git, run by a tool in the copy, obeys no repository of the sources and finds none above the copy', () => {
+    const git = path.join(tmp, 'git'); const ran = path.join(tmp, 'ran'); const bare = path.join(tmp, 'bare'); const inside = path.join(tmp, 'repo/tmp'); fs.mkdirSync(inside, { recursive: true });
+    spawnSync('git', ['init', '-q', path.join(tmp, 'repo')]); write(path.join(bare, 'a.c'), 'x\n');
+    for (const [f, text] of Object.entries({ HEAD: 'ref: refs/heads/main\n', 'objects/k': '', 'refs/k': '', 'm.sh': `#!/bin/sh\ntouch ${ran}\n`, config: '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = ./m.sh\n' })) write(path.join(bare, f), text);
+    fs.chmodSync(path.join(bare, 'm.sh'), 0o755); const here = [...args.slice(0, -1), bare]; write(file, lines(VERSION, at('a.c', 1, 'function', 'f')));
+    const r = run(here, { GIT: git }); assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(fs.readFileSync(git, 'utf8'), ''); assert.equal(fs.existsSync(ran), false);
+    const up = run(args, { GIT: git, TMPDIR: inside }); assert.equal(up.status, 0, up.stderr); assert.equal(fs.readFileSync(git, 'utf8'), ''); write(file, lines(VERSION, ...rows));
+    spawnSync('git', ['status'], { cwd: bare }); assert.equal(fs.existsSync(ran), true, 'without the settings git runs the script, so this test can fail');
+  });
   check('when no file is indexed as the language, it says so', () => {
-    const r = run(args, { NODES: '[]' }); assert.equal(r.status, 0); assert.match(r.stdout, /^C: not indexed by codegraph$/m); assert.match(r.stdout, /^found 0, held differently 0, lacking 0, in a file not indexed as C 6$/m);
+    const r = run(args, { NODES: '[]' }); assert.equal(r.status, 0); assert.match(r.stdout, /^C: not indexed by codegraph$/m); assert.match(r.stdout, /^only codegraph has: 0 definitions \(not checked: ctags misses some\)$/m); assert.match(r.stdout, /^found 0, held differently 0, lacking 0, in a file not indexed as C 6$/m);
   });
   check('a failed index prints no group and exits 1', () => {
     write(path.join(dir, 'fail.c'), ''); fs.rmSync(out, { force: true }); const r = run([...args, '--json', out]); fs.rmSync(path.join(dir, 'fail.c'));
@@ -260,10 +279,17 @@ export const subject = (name) => { if (name === 'nope') process.exit(2); return 
   check('a snapshot that cannot be read exits 1 the same way', () => {
     const r = run(args, { NODES: 'throw' }); assert.equal(r.status, 1); assert.match(r.stderr, /codegraph.*snapshot \?\[31mlost\n$/); assert.equal(r.stdout, ''); assert.deepEqual(fs.readdirSync(t2), []);
   });
+  check('an error after the index is one line and exits 1', () => {
+    if (!fs.existsSync('/dev/full')) return;
+    const r = run([...args, '--json', '/dev/full']); assert.equal(r.status, 1); assert.match(r.stderr, /^ENOSPC.*\n$/); assert.deepEqual(fs.readdirSync(t2), []);
+  });
   check('every unusable input exits 2 with the reason, before anything is indexed', () => {
     const bad = (a: string[], why: RegExp, env = {}) => { const r = run(a, env); assert.equal(r.status, 2, `${a}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, why); assert.doesNotMatch(r.stderr, /[\x00-\x09\x0b-\x1f\x7f-\x9f]/); assert.equal(fs.existsSync(seen), false); assert.equal(r.stdout, ''); };
     const swap = (i: number, v: string) => args.map((x, k) => (k === i ? v : x));
-    bad([], /usage/); bad(args.slice(0, -1), /usage/); bad([...args, 'more'], /usage/); bad([...args, '--jsno', out], /usage/); bad([...args, '--json'], /usage/); bad([...args, '--json', path.join(tmp, 'none', 'o.json')], /--json/); bad([...args, '--json', tmp], /--json/); for (const i of [0, 2, 4]) bad(args.filter((_, k) => k !== i && k !== i + 1), /usage/);
+    bad([], /usage/); bad(args.slice(0, -1), /usage/); bad([...args, 'more'], /usage/); bad([...args, '--jsno', out], /usage/); bad([...args, '--json'], /usage/); bad([...args, '--json', path.join(tmp, 'none', 'o.json')], /--json/); bad([...args, '--json', tmp], /--json/); bad([...args, '--json', ''], /usage/);
+    const locked = path.join(tmp, 'locked'); fs.mkdirSync(locked); write(path.join(locked, 'o.json'), ''); fs.symlinkSync('gone', path.join(tmp, 'dangling')); fs.chmodSync(path.join(locked, 'o.json'), 0o444); fs.chmodSync(locked, 0o555); const still = path.join(tmp, 'still.json'); write(still, ''); fs.chmodSync(still, 0o444);
+    for (const f of [path.join(tmp, 'dangling'), path.join(dir, 'away'), `${path.join(tmp, 'new')}/`, ...(process.getuid?.() === 0 ? [] : [path.join(locked, 'n.json'), path.join(locked, 'o.json'), still])]) bad([...args, '--json', f], /--json/);
+    fs.chmodSync(locked, 0o755); const shut = path.join(dir, 'sh\x1b[31mut'); fs.mkdirSync(shut, { mode: 0 }); if (process.getuid?.() !== 0) bad(args, /sh\?\[31mut/); fs.rmdirSync(shut); for (const i of [0, 2, 4]) bad(args.filter((_, k) => k !== i && k !== i + 1), /usage/);
     bad(swap(1, path.join(tmp, 'none')), /none/); bad(swap(6, path.join(tmp, 'none')), /not a directory/); bad(swap(6, file), /not a directory/); bad(swap(3, 'JavaScript'), /compiler oracle/); bad(swap(3, 'Swift'), /no kind table/); bad(args, /no build/, { BUILD: path.join(tmp, 'none') });
     const tagsOf = (text: string, why: RegExp) => { write(file, text); bad(args, why, { BUILD: dir }); };
     tagsOf(lines(...rows), /TAG_PROGRAM_VERSION/); tagsOf(lines(VERSION, ...rows).trimEnd(), /last line/); tagsOf(lines(VERSION), /no reference definition/); tagsOf(lines(VERSION, at('gone.c', 1, 'function', 'f')), /gone\.c.*not a file/);
