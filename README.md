@@ -52,7 +52,8 @@ Every check compares a tool's graph with something independent and reports where
   corpus, the agent-facing answers (`callers`, `explore`) of two builds, and the tool's incremental
   update after each step of an edit sequence against a fresh index of the same tree.
 - **Benchmarks and tables** (`benchmarks/`, `bench/`): the PyCG micro-benchmark (Python), a
-  diagnostic on Jelly's recorded JavaScript call graphs, plus tables that
+  diagnostic on Jelly's recorded JavaScript call graphs, a list of the definitions a tool lacks
+  that ctags finds (nine languages), plus tables that
   score call sites and (caller, callee) pairs with confidence intervals and an oracle-noise
   estimate from a blind-labelled sample (`labels/`).
 - **Triage** (`bench/triage.ts`): ranks a tool's bug shapes by how many headline points they

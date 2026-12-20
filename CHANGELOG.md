@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A check of which definitions a tool extracts** (`benchmarks/definitions.ts`, #142). It lists the functions, methods
+  and types universal-ctags finds that a tool lacks, for C, C++, C#, Ruby, Rust, PHP and Kotlin, which have no compiler
+  oracle, and for Java and Go as controls. Each row is a candidate for a person to check before writing a fixture, not a
+  score: no table reads it and SPEC does not change. You run ctags yourself (TECHNICAL.md has the command).
 - **A JavaScript benchmark graph-assay did not write** (`benchmarks/jelly.ts`, #237). It scores a tool's recall against
   the call graphs Jelly's authors recorded by running small programs: 277 expected caller and callee pairs, split by how
   the function was called. `tools/fetch-benchmarks.sh` now also fetches Jelly (BSD-3-Clause) at `JELLY_COMMIT` in
