@@ -37,7 +37,7 @@ type Program = { file: string; text: string; lineStarts: number[]; defs: Def[]; 
 type Recording = { name: string; files: string[]; programs: Map<string, Program>; calls: { file: string; start: number; end: number; callee: { file: string; start: number; end: number } }[] };
 type Pair = { key: string; label: string; how: 'own' | 'another' | 'class'; caller: Def | null; callerFile: string; callee: Def };
 type Expected = { recording: Recording; pairs: Pair[]; leftOut: Record<string, number> };
-type Snap = { nodes: { id: string; kind: string; name: string; file: string; start: number; end: number }[]; edges: { src: string; dst: string; kind: string; provenance?: string | null }[] };
+type Snap = { nodes: { id: string; kind: string; name: string; file: string; start: number; end: number }[]; edges: { src: string; dst: string; kind: string; line?: number | null; provenance?: string | null }[] };
 
 const SUITES = ['micro', 'approx'];
 /** Recordings left out by name, and why. */
@@ -126,16 +126,16 @@ export function listRecordings(dir: string): string[] {
 
 /** Reads one recording and the programs it names. Throws on anything but the one known shape: a recording is never skipped silently. */
 export function readRecording(ts: Ts, dir: string, name: string): Recording {
-  const raw = JSON.parse(fs.readFileSync(path.join(dir, `${name}.json`), 'utf8'));
+  const root = fs.realpathSync(dir);
+  const real = (f: string) => { const at = path.join(root, f); if (fs.realpathSync(at) !== at) throw new Error(`${f} is a link, or lies behind one`); return fs.readFileSync(at, 'utf8'); };
+  const raw = JSON.parse(real(`${name}.json`));
   for (const k of ['files', 'call2fun']) if (!Array.isArray(raw?.[k])) throw new Error(`${k} is not a list`);
   for (const k of ['functions', 'calls']) if (raw[k] === null || typeof raw[k] !== 'object') throw new Error(`${k} is not an object`);
   if (raw.ignore !== undefined && !(Array.isArray(raw.ignore) && raw.ignore.length === 0)) throw new Error('ignore is not empty');
-  const root = fs.realpathSync(dir);
   const programs = new Map<string, Program>();
   for (const f of raw.files) {
     if (typeof f !== 'string' || path.posix.isAbsolute(f) || path.posix.normalize(f) !== f || f.split('/').includes('..')) throw new Error(`${f} is not a plain path inside the suite`);
-    if (fs.realpathSync(path.join(root, f)) !== path.join(root, f)) throw new Error(`${f} is a link, or lies behind one`);
-    programs.set(f, parse(ts, f, fs.readFileSync(path.join(root, f), 'utf8')));
+    programs.set(f, parse(ts, f, real(f)));
   }
   // `file:line:column:line:column`, 1-based, the end exclusive
   const range = (pos: unknown) => {
@@ -149,11 +149,17 @@ export function readRecording(ts: Ts, dir: string, name: string): Recording {
     };
     return { file, start: at(Number(m[2]), Number(m[3])), end: at(Number(m[4]), Number(m[5])) };
   };
+  // Every position is read, also one that call2fun does not use: a recording that does not fit its sources is an error.
+  const functions = new Map(Object.entries(raw.functions).map(([id, pos]) => [id, range(pos)]));
+  const sites = new Map(Object.entries(raw.calls).map(([id, pos]) => {
+    const r = range(pos);
+    if (!touching(programs.get(r.file), r).length) throw new Error(`no call in ${r.file} at ${pos}`);
+    return [id, r];
+  }));
   const calls = raw.call2fun.map((x: unknown) => {
-    if (!Array.isArray(x) || !Object.hasOwn(raw.calls, x[0]) || !Object.hasOwn(raw.functions, x[1])) throw new Error(`call2fun ${JSON.stringify(x)} names no call and function`);
-    const call = range(raw.calls[x[0]]);
-    if (!touching(programs.get(call.file), call).length) throw new Error(`no call in ${call.file} at ${raw.calls[x[0]]}`);
-    return { ...call, callee: range(raw.functions[x[1]]) };
+    const site = Array.isArray(x) && x.length === 2 && sites.get(String(x[0])); const callee = site && functions.get(String(x[1]));
+    if (!callee) throw new Error(`call2fun ${JSON.stringify(x)} names no call and function`);
+    return { ...site, callee };
   });
   return { name, files: raw.files, programs, calls };
 }
@@ -161,15 +167,15 @@ export function readRecording(ts: Ts, dir: string, name: string): Recording {
 /** The calls a recorded range stands for. The recorder may count parentheses around a call in or out, so the same text but
  * for those comes first; else every call that starts or ends in the range. */
 function touching(p: Program, r: { start: number; end: number }) {
-  const parens = (a: number, b: number) => /^[\s()]*$/.test(p.text.slice(Math.min(a, b), Math.max(a, b)));
-  const same = p.calls.filter((c) => parens(c.start, r.start) && parens(c.end, r.end));
+  const only = (what: RegExp, a: number, b: number) => what.test(p.text.slice(Math.min(a, b), Math.max(a, b)));
+  const same = p.calls.filter((c) => only(/^[\s(]*$/, c.start, r.start) && only(/^[\s)]*$/, c.end, r.end)); // `f()()` is not `f()`
   return same.length ? same : p.calls.filter((c) => (c.start >= r.start && c.start < r.end) || (c.end > r.start && c.end <= r.end));
 }
 
 /** The innermost named definition around an offset, as its unit (a constructor is its class); null: the file. A definition
  * holds the code after its start: a call that begins where a function does is not made by it. */
-function around(p: Program, at: number, includeStart = false): Def | null {
-  const held = p.defs.filter((d) => d.unit.names.length && (d.start < at || (includeStart && d.start === at)) && at < d.end);
+function around(p: Program, at: number): Def | null {
+  const held = p.defs.filter((d) => d.unit.names.length && d.start < at && at < d.end);
   return held.sort((a, b) => b.start - a.start || a.end - b.end)[0]?.unit ?? null;
 }
 
@@ -189,7 +195,7 @@ export function expectedSet(recording: Recording): Expected {
     const why = vendored(c.file) || vendored(c.callee.file) ? 'node_modules' : !callee ? 'no-match' : callee.names.length ? null : callee.why;
     if (why) { leftOut[why]++; continue; }
     const program = recording.programs.get(c.file); const caller = around(program, c.start);
-    const own = touching(program, c).some((x) => callee.names.some((m) => m.name === x.name));
+    const own = touching(program, c).some((x) => x.name === callee.names[0].name);
     const key = `${idOf(caller, c.file)} -> ${idOf(callee, callee.file)}`;
     const how = callee.isClass ? 'class' : own ? 'own' : 'another';
     const old = pairs.get(key);
@@ -205,26 +211,30 @@ export function score(e: Expected, snap: Snap): (Pair & { verdict: 'hit' | 'gues
   const strip = (s: string) => s.replace(/^[[\]'"`]+|[[\]'"`]+$/g, '');
   const named = (node: string, name: string) => node === name || strip(node) === name || strip(node.slice(node.lastIndexOf('.') + 1)) === name;
   const nodes = new Map(snap.nodes.map((n) => [n.id, n]));
-  /** The definition a node stands for (SPEC §2): its file, its name, its span over the name's line. Of several it is the
+  /** The definition a node stands for (SPEC §2), a constructor of an unnamed class aside: its file, its name, its span over the name's line. Of several it is the
    * outermost, which comes first: an inner one's own node does not reach the outer one's name. */
   const held = (n: Snap['nodes'][number]): Def | null => {
     if (n.kind === 'file' || n.kind === 'import') return null;
-    return (e.recording.programs.get(n.file)?.defs ?? []).find((d) => d.names.some((m) => named(n.name, m.name) && n.start <= m.line && m.line <= n.end))?.unit ?? null;
+    return (e.recording.programs.get(n.file)?.defs ?? []).find((d) => d.unit.names.length && d.names.some((m) => named(n.name, m.name) && n.start <= m.line && m.line <= n.end))?.unit ?? null;
   };
-  /** The caller an edge's source stands for (SPEC §3): the definition it holds, else the one around its name, else the file. */
+  /** The caller an edge's source stands for (SPEC §3): the definition it holds, else the one around it, else the file. The
+   * node is found by its name on its first line; one whose name is not there is the unnamed function that starts on it. */
   const source = (n: Snap['nodes'][number]): string => {
     const p = e.recording.programs.get(n.file); const own = held(n);
     if (own || !p || n.kind === 'file' || p.lineStarts[n.start - 1] === undefined) return idOf(own, n.file);
     const from = p.lineStarts[n.start - 1]; const text = p.text.slice(from, p.lineStarts[n.start]);
     const name = strip(n.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const at = name ? text.search(new RegExp(`(?<![\\w$])${name}(?![\\w$])`)) : -1;
-    return idOf(around(p, from + (at >= 0 ? at : Math.max(0, text.search(/\S/))), true), n.file);
+    const unnamed = p.defs.find((d) => !d.unit.names.length && d.startLine === n.start);
+    return idOf(around(p, at >= 0 ? from + at : unnamed?.start ?? from), n.file);
   };
   const found = { asserted: new Set<string>(), guessed: new Set<string>() };
   for (const x of snap.edges) {
     if (x.kind !== 'calls' && x.kind !== 'instantiates') continue;
     const s = nodes.get(x.src); const t = nodes.get(x.dst); const callee = t && held(t);
-    if (s && callee) found[x.provenance == null ? 'asserted' : 'guessed'].add(`${source(s)} -> ${idOf(callee, callee.file)}`);
+    // An edge recorded at its target's own first line is no call (SPEC §3, `skip-framework-self-site`).
+    if (!s || !callee || (x.line != null && s.file === t.file && x.line === t.start)) continue;
+    found[x.provenance == null ? 'asserted' : 'guessed'].add(`${source(s)} -> ${idOf(callee, callee.file)}`);
   }
   return e.pairs.map((p) => ({ ...p, verdict: found.asserted.has(p.key) ? 'hit' : found.guessed.has(p.key) ? 'guess' : 'miss' }));
 }
@@ -241,10 +251,10 @@ function main() {
   if (!build || !fs.existsSync(build) || !SUITES.every((s) => fs.existsSync(suiteDir(s)))) fail('usage: node benchmarks/jelly.ts [--subject name] <build | default> [micro | approx | suite/program ...] [--json out.json]  (run tools/fetch-benchmarks.sh first)');
   const ts = loadTypeScript();
   if (!ts) fail("benchmarks/jelly.ts reads the programs with typescript, a dev dependency: run 'npm ci --ignore-scripts' in the repository first");
-  const all = SUITES.flatMap((s) => listRecordings(suiteDir(s)).map((n) => `${s}/${n}`)).filter((n) => !(n in LEFT_OUT));
+  const all = SUITES.flatMap((s) => listRecordings(suiteDir(s)).map((n) => `${s}/${n}`)).filter((n) => !Object.hasOwn(LEFT_OUT, n));
   const picks = (n: string, o: string) => n === o || n.startsWith(`${o}/`);
   // Fail closed: a mistyped name must not print a zero total and exit 0.
-  for (const o of only) if (o in LEFT_OUT) fail(`${o} is left out: ${LEFT_OUT[o].replace('its recording has', 'a recording in')}`);
+  for (const o of only) if (Object.hasOwn(LEFT_OUT, o)) fail(`${o} is left out: ${LEFT_OUT[o].replace('its recording has', 'a recording in')}`);
   const unknown = only.filter((o) => !all.some((n) => picks(n, o)));
   if (unknown.length) fail(`unknown suite or program: ${unknown.join(', ')} (suites: ${SUITES.join(', ')})`);
   const names = all.filter((n) => !only.length || only.some((o) => picks(n, o)));
