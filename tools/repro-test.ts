@@ -71,6 +71,59 @@ function dockerMatcher(rules){
   allowed.mayEnter=(dir)=>parsed.some((p)=>p.allow&&`${p.g}/`.startsWith(`${dir}/`));
   return allowed;
 }
+const esc=(x)=>x.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&');
+// The row of TECHNICAL.md's pin table that records each pin, and a pin's value as a row writes it.
+const PIN_ROWS:Record<string,string[]>={Node:['NODE_IMAGE'],Python:['PYTHON_IMAGE'],Go:['GO_IMAGE'],'Go for code-graph-rag':['CGR_GO_IMAGE'],'Debian additions':['DEBIAN_SNAPSHOT'],
+ 'scip-python / scip-typescript':['SCIP_PYTHON_VERSION','SCIP_TYPESCRIPT_VERSION'],'scip-go':['SCIP_GO_VERSION','SCIP_GO_SHA256'],'SCIP decoder':['SCIP_VERSION','SCIP_SHA256'],
+ codegraph:['CODEGRAPH_COMMIT'],'code-graph-rag':['CGR_VERSION'],'codebase-memory-mcp':['CBM_VERSION','CBM_SHA256','CBM_PORTABLE_SHA256'],PyCG:['PYCG_COMMIT']};
+const pinParts=(v:string)=>v.split('@').map((p)=>p.replace(/^[a-z]+:(?!.*sha256)/,'').replace(/^v(?=\d)/,''));
+// The pin rules that read text only: each file through `file`, so a check can also give them an edited copy and see them fail (#131).
+function pinRules(file:(f:string)=>string,pins:Record<string,string>){
+ const ls=file('Dockerfile').split('\n');
+ const readers=['Dockerfile','tools/setup.sh','tools/setup-oracle-tools.sh','tools/fetch-benchmarks.sh','tools/repro.ts'];
+ const code=(f)=>file(f).split('\n').filter((l)=>!/^\s*(#|\/\/)/.test(l)).join('\n'); // whole-line comments aside
+ // A pin's value written in code, in any case: bounded by digits and dots only, so `v0.6.8`, `cbm_0.6.8` and
+ // `rev_147fe29` count and `20.6.8` does not; so does any run of 7 or more leading characters of a commit or
+ // checksum (round 3, D1). A version pinned as `v0.2.8` counts without its v too (#131).
+ const written=(c,v)=>new RegExp(`(?<![0-9.])${esc(v.replace(/^v(?=\d)/,''))}(?![0-9])`,'i').test(c)||(v.match(/[0-9a-f]{40,64}/g)??[]).some((h)=>new RegExp(`(?<![0-9a-f])${h.slice(0,7)}`,'i').test(c));
+ // A pin's name appears only where it is read, and each file has its own way (#131): `ARG K`, `$K` or `${K}` in the
+ // Dockerfile, `pin K` or `--get K` in the scripts (`$K` there is the caller's environment), `readPins().K` in repro.ts.
+ // Any other mention, an assignment in any form or a `${K:-…}` default, fails (round 3, D5).
+ const reads=(f,k)=>new RegExp(f==='Dockerfile'?`\\$\\{${k}\\}|\\$${k}(?![\\w{])|^ARG ${k}$`:f.endsWith('.ts')?`\\breadPins\\(\\)\\.${k}\\b`:`\\bpin ${k}\\b|--get ${k}\\b`,'gm');
+ for(const f of readers){const c=code(f);
+  assert.deepEqual(c.match(/(?<![0-9a-f])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9a-f])/gi)??[],[],`${f} writes a commit or checksum itself; put it in pins.env`);
+  // nothing sources pins.env: the scripts read single pins with tools/pins-args --get (round 3, D2)
+  assert(!/(^|[\s;&|])(\.|source)\s+\S*pins\.env/m.test(c),`${f} sources pins.env; read single pins with tools/pins-args --get`);
+  for(const [k,v] of Object.entries(pins)){assert(!written(c,v),`${f} writes ${k}'s value itself; read it from pins.env`);
+   assert(!new RegExp(`\\b${k}\\b`).test(c.replace(reads(f,k),'')),`${f} names ${k} other than to read it; only pins.env sets it`);}}
+ // every pin is read somewhere
+ for(const k of Object.keys(pins))assert(readers.flatMap((f)=>[...code(f).matchAll(reads(f,k))]).some((m)=>!m[0].startsWith('ARG ')),`pins.env ${k} is read by nothing`);
+ // The Dockerfile: every FROM takes its image from an ARG; every ARG is a pin, declared before each use in its
+ // stage (a FROM's before the first FROM), and used.
+ const froms=ls.flatMap((l,i)=>/^FROM\s/i.test(l)?[i]:[]);const last=froms[froms.length-1];
+ for(const i of froms)assert.match(ls[i],/^FROM --platform=linux\/amd64 \$\{[A-Z0-9_]+\}( AS \w+)?$/,`Dockerfile: ${ls[i]}`);
+ const args=ls.flatMap((l)=>/^ARG [A-Z0-9_]+$/.test(l)?[l.slice(4)]:[]);assert(args.length>10,'Dockerfile declares its pins as ARGs');
+ for(const a of args)assert(a in pins,`Dockerfile ARG ${a} is not in pins.env`);
+ ls.forEach((l,i)=>{if(/^ARG /.test(l))return;for(const k of Object.keys(pins)){if(!new RegExp(`\\$\\{?${k}\\b`).test(l))continue;
+  const from=froms.filter((x)=>x<=i).pop()??-1;
+  assert((i===from?ls.slice(0,froms[0]):ls.slice(from+1,i)).includes(`ARG ${k}`),`Dockerfile line ${i+1} uses ${k} without declaring ARG ${k} before ${i===from?'the first FROM':'it in its stage'}`);}});
+ // The build checks its pins: COPY of both files, then exactly this RUN, an instruction of its own so no later line
+ // can discard its status, right below the COPY so no earlier line can continue into it (#131), every ARG before it, and every FROM's ARG redeclared in the final stage so the check compares it (round 2, C1; round 3, D3).
+ const cp=ls.indexOf('COPY pins.env tools/pins-args /opt/pins/');const ck=ls.indexOf('RUN /opt/pins/pins-args --check /opt/pins/pins.env');
+ assert(cp>last&&ck===cp+1&&ls.filter((l)=>!l.startsWith('#')&&l.includes('pins-args --check')).length===1,'Dockerfile: the pins check is `COPY pins.env tools/pins-args /opt/pins/` and, on the very next line, `RUN /opt/pins/pins-args --check /opt/pins/pins.env`, once, in the final stage');
+ ls.forEach((l,i)=>{if(/^ARG /.test(l))assert(i<ck,`Dockerfile: ${l} comes after the pins check, which then cannot see it`);});
+ for(const i of froms){const a=/\$\{([A-Z0-9_]+)\}/.exec(ls[i])[1];assert(ls.slice(last+1,ck).includes(`ARG ${a}`),`Dockerfile: the final stage does not redeclare ARG ${a}, so the pins check never compares it`);}
+ // TECHNICAL.md's pin table: each pin's value (a version without its v, an image's tag and digest) is in the Pin cell
+ // of its own row (PIN_ROWS, #131), bounded as above, and every commit or checksum in a row is one of its pins'
+ // (round 1, P6; round 3, D4)
+ {const t=file('TECHNICAL.md');const i=t.indexOf('| Component | Pin |');assert(i>0,'TECHNICAL.md pin table');
+  const rows=t.slice(i,t.indexOf('\n\n',i)).split('\n').slice(2).map((r)=>r.split('|').map((c)=>c.trim()));
+  for(const c of Object.keys(PIN_ROWS))assert.equal(rows.filter((r)=>r[1]===c).length,1,`TECHNICAL.md's pin table needs one ${c} row`);
+  assert.deepEqual(Object.values(PIN_ROWS).flat().sort(),Object.keys(pins).sort(),'PIN_ROWS names each pin once');
+  for(const [,c,cell] of rows){const own=PIN_ROWS[c]??[];
+   for(const k of own)for(const part of pinParts(pins[k]))assert(new RegExp(`(?<![0-9.])${esc(part)}(?![0-9])`).test(cell),`TECHNICAL.md's pin table: the ${c} row does not name ${k} (${part})`);
+   const vals=own.map((k)=>pins[k]).join(' ');for(const h of cell.match(/(?<![0-9a-f])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9a-f])/g)??[])assert(vals.includes(h),`TECHNICAL.md's pin table: the ${c} row has ${h}, which none of its pins in pins.env is`);}}
+}
 const write=(f,s)=>{fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,s);};
 const read=f=>JSON.parse(fs.readFileSync(f,'utf8'));
 // The caller's own code-graph-rag Go settings and CGQA_BUILD never reach a check, in this process or a run under test (PR #167 G5): each check sets what it needs.
@@ -143,57 +196,17 @@ try{
   assert.deepEqual(entrypointScript(`FROM a\nRUN echo \\\n  from b\nworkdir /opt/graph-assay\ncopy . .\nentrypoint ["node", "tools/repro.ts"]\n`),{script:'tools/repro.ts'});
  });
  check('pins: every pin lives in pins.env; the Dockerfile and the scripts read it and write none themselves (#10)',()=>{
-  const pins=readPins();const df=fs.readFileSync(path.join(qa,'Dockerfile'),'utf8');const ls=df.split('\n');
-  const readers=['Dockerfile','tools/setup.sh','tools/setup-oracle-tools.sh','tools/fetch-benchmarks.sh','tools/repro.ts'];
-  const code=(f)=>fs.readFileSync(path.join(qa,f),'utf8').split('\n').filter((l)=>!/^\s*(#|\/\/)/.test(l)).join('\n'); // whole-line comments aside
-  const esc=(x)=>x.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&');
-  // A pin's value written in code, in any case: bounded by digits and dots only, so `v0.6.8`, `cbm_0.6.8` and
-  // `rev_147fe29` count and `20.6.8` does not; so does any run of 7 or more leading characters of a commit or
-  // checksum (round 3, D1).
-  const written=(c,v)=>new RegExp(`(?<![0-9.])${esc(v)}(?![0-9])`,'i').test(c)||(v.match(/[0-9a-f]{40,64}/g)??[]).some((h)=>new RegExp(`(?<![0-9a-f])${h.slice(0,7)}`,'i').test(c));
-  // A pin's name appears only where it is read: `$K` or `${K}`, `.K` (TypeScript), `ARG K` (Dockerfile), `pin K` or
-  // `--get K` (the scripts). Any other mention, an assignment in any form or a `${K:-…}` default, fails (round 3, D5).
-  const reads=(k)=>new RegExp(`\\$\\{${k}\\}|\\$${k}(?![\\w{])|\\.${k}\\b|^ARG ${k}$|\\bpin ${k}\\b|--get ${k}\\b`,'gm');
-  for(const f of readers){const c=code(f);
-   assert.deepEqual(c.match(/(?<![0-9a-f])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9a-f])/gi)??[],[],`${f} writes a commit or checksum itself; put it in pins.env`);
-   // nothing sources pins.env: the scripts read single pins with tools/pins-args --get (round 3, D2)
-   assert(!/(^|[\s;&|])(\.|source)\s+\S*pins\.env/m.test(c),`${f} sources pins.env; read single pins with tools/pins-args --get`);
-   for(const [k,v] of Object.entries(pins)){assert(!written(c,v),`${f} writes ${k}'s value itself; read it from pins.env`);
-    assert(!new RegExp(`\\b${k}\\b`).test(c.replace(reads(k),'')),`${f} names ${k} other than to read it; only pins.env sets it`);}}
-  // every pin is read somewhere
-  const all=readers.map(code).join('\n');
-  for(const k of Object.keys(pins))assert([...all.matchAll(reads(k))].some((m)=>!m[0].startsWith('ARG ')),`pins.env ${k} is read by nothing`);
-  // The Dockerfile: every FROM takes its image from an ARG; every ARG is a pin, declared before each use in its
-  // stage (a FROM's before the first FROM), and used.
-  const froms=ls.flatMap((l,i)=>/^FROM\s/i.test(l)?[i]:[]);const last=froms[froms.length-1];
-  for(const i of froms)assert.match(ls[i],/^FROM --platform=linux\/amd64 \$\{[A-Z0-9_]+\}( AS \w+)?$/,`Dockerfile: ${ls[i]}`);
-  const args=ls.flatMap((l)=>/^ARG [A-Z0-9_]+$/.test(l)?[l.slice(4)]:[]);assert(args.length>10,'Dockerfile declares its pins as ARGs');
-  for(const a of args)assert(a in pins,`Dockerfile ARG ${a} is not in pins.env`);
-  ls.forEach((l,i)=>{if(/^ARG /.test(l))return;for(const k of Object.keys(pins)){if(!new RegExp(`\\$\\{?${k}\\b`).test(l))continue;
-   const from=froms.filter((x)=>x<=i).pop()??-1;const lo=i===from?-1:from;
-   assert(ls.slice(lo+1,i).includes(`ARG ${k}`),`Dockerfile line ${i+1} uses ${k} without declaring ARG ${k} before it in its stage`);}});
-  // The build checks its pins: COPY of both files, then exactly this RUN (its status not discarded), every ARG
-  // before it, and every FROM's ARG redeclared in the final stage so the check compares it (round 2, C1; round 3, D3).
-  const cp=ls.indexOf('COPY pins.env tools/pins-args /opt/pins/');const ck=ls.indexOf('RUN /opt/pins/pins-args --check /opt/pins/pins.env && \\');
-  assert(cp>last&&ck>cp&&ls.filter((l)=>!l.startsWith('#')&&l.includes('pins-args --check')).length===1,'Dockerfile: COPY pins.env tools/pins-args /opt/pins/, then `RUN /opt/pins/pins-args --check /opt/pins/pins.env && \\`, once, in the final stage');
-  ls.forEach((l,i)=>{if(/^ARG /.test(l))assert(i<ck,`Dockerfile: ${l} comes after the pins check, which then cannot see it`);});
-  for(const i of froms){const a=/\$\{([A-Z0-9_]+)\}/.exec(ls[i])[1];assert(ls.slice(last+1,ck).includes(`ARG ${a}`),`Dockerfile: the final stage does not redeclare ARG ${a}, so the pins check never compares it`);}
+  const pins=readPins();pinRules((f)=>fs.readFileSync(path.join(qa,f),'utf8'),pins);
   // tools/pins-args hands the build exactly pins.env, and --get each value
   const pa=path.join(qa,'tools','pins-args');const run=(a,env={})=>spawnSync(pa,a,{encoding:'utf8',env:{PATH:process.env.PATH,...env}});
   {const r=run([]);assert.equal(r.status,0,r.stderr);assert.deepEqual(r.stdout.trim().split('\n'),Object.entries(pins).map(([k,v])=>`--build-arg ${k}=${v}`));}
   for(const [k,v] of Object.entries(pins))assert.equal(run(['--get',k]).stdout,`${v}\n`);
   assert.match(run(['--get','NO_SUCH_PIN']).stderr,/no pin NO_SUCH_PIN/);
+  for(const a of [['--get','PYCG_COMMIT',PINS_FILE,'extra'],['--check',PINS_FILE,'extra'],[PINS_FILE,'extra']]){const r=run(a);assert.equal(r.status,2,a.join(' '));assert.equal(r.stdout,'');assert.match(r.stderr,/usage: pins-args/);}
   // the npm tools and code-graph-rag are locked elsewhere: their versions there agree with pins.env
   const lock=JSON.parse(fs.readFileSync(path.join(qa,'docker','package-lock.json'),'utf8')).packages;
   assert.equal(lock['node_modules/@sourcegraph/scip-typescript'].version,pins.SCIP_TYPESCRIPT_VERSION);assert.equal(lock['node_modules/@sourcegraph/scip-python'].version,pins.SCIP_PYTHON_VERSION);
   assert.match(fs.readFileSync(path.join(qa,'docker','requirements.lock'),'utf8'),new RegExp(`^code-graph-rag\\[treesitter-full\\]==${esc(pins.CGR_VERSION)} `,'m'));
-  // TECHNICAL.md's pin table: each pin's value (a version without its v, an image's tag and digest) is in a Pin
-  // cell, bounded as above, and every commit or checksum in those cells is a pin's (round 1, P6; round 3, D4)
-  {const t=fs.readFileSync(path.join(qa,'TECHNICAL.md'),'utf8');const i=t.indexOf('| Component | Pin |');assert(i>0,'TECHNICAL.md pin table');
-   const cells=t.slice(i,t.indexOf('\n\n',i)).split('\n').slice(2).map((r)=>r.split('|')[2]??'').join('\n');
-   for(const [k,v] of Object.entries(pins))for(const part of v.split('@').map((p)=>p.replace(/^[a-z]+:(?!.*sha256)/,'').replace(/^v(?=\d)/,'')))
-    assert(new RegExp(`(?<![0-9.])${esc(part)}(?![0-9])`).test(cells),`TECHNICAL.md's pin table has no Pin cell naming ${k} (${part})`);
-   const vals=Object.values(pins).join(' ');for(const h of cells.match(/(?<![0-9a-f])[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9a-f])/g)??[])assert(vals.includes(h),`TECHNICAL.md pin table has ${h}, which is not in pins.env`);}
   // the build refuses a build arg that differs from pins.env; every mode refuses a duplicate key, a malformed
   // line, a CR, and a NUL or non-ASCII byte before anything reads the file (round 1, P2, P3; round 2, B1)
   assert.equal(run(['--check',PINS_FILE],{CODEGRAPH_COMMIT:pins.CODEGRAPH_COMMIT}).status,0);
@@ -205,6 +218,25 @@ try{
    assert.throws(()=>readPins(f),why,n);}
   // the context the image is built from carries pins.env (repro.ts reads it there)
   assert(fs.existsSync(path.join(context,'pins.env')),'Docker context missing pins.env');
+ });
+ check('pins: each edit that writes or reads a pin around pins.env fails the rules (#131)',()=>{
+  const real=(f:string)=>fs.readFileSync(path.join(qa,f),'utf8');const pins=readPins();
+  const ck=/^RUN \/opt\/pins\/pins-args --check .*$/m;const run='RUN /opt/pins/pins-args --check /opt/pins/pins.env';
+  const edits:[string,string,RegExp,string,RegExp][]=[
+   ['the pins check, `|| true` on a continuation line','Dockerfile',ck,`${run} && \\\n    true || true`,/the pins check/],
+   ['the pins check, `; true` on a continuation line','Dockerfile',ck,`${run} && \\\n    true; true`,/the pins check/],
+   ...([['',''],[' after a blank',' '],[' past a comment','\n# note'],[' past an empty line','\n']].map(([n,gap])=>[`the pins check as another instruction's continuation line${n}`,'Dockerfile',ck,`RUN echo \\${gap}\n${run}`,/the pins check/]) as [string,string,RegExp,string,RegExp][]),
+   ['a FROM\'s ARG in the stage before it','Dockerfile',/^ARG CGR_GO_IMAGE\n([^]*?)(?=^FROM .*AS cgrgo$)/m,'$1ARG CGR_GO_IMAGE\n',/uses CGR_GO_IMAGE without declaring ARG CGR_GO_IMAGE before the first FROM/],
+   ['a script reading ${K}, the caller\'s environment','tools/fetch-benchmarks.sh',/\$\("\$qa\/tools\/pins-args" --get PYCG_COMMIT\)/,'${PYCG_COMMIT}',/fetch-benchmarks\.sh names PYCG_COMMIT other than to read it/],
+   ['a script reading $K','tools/setup.sh',/\$\(pin CGR_VERSION\)/,'$CGR_VERSION',/setup\.sh names CGR_VERSION other than to read it/],
+   ['repro.ts reading K from the environment','tools/repro.ts',/readPins\(\)\.PYCG_COMMIT/,'process.env.PYCG_COMMIT',/repro\.ts names PYCG_COMMIT other than to read it/],
+   ...(['SCIP_GO_VERSION','SCIP_VERSION'].map((k)=>[`${k} without its v`,'tools/setup-oracle-tools.sh',new RegExp(`\\$\\(pin ${k}\\)`),pins[k].slice(1),new RegExp(`writes ${k}'s value itself`)]) as [string,string,RegExp,string,RegExp][]),
+   ...(Object.entries(PIN_ROWS).flatMap(([c,ks])=>ks.map((k)=>[`a stale ${k} in the ${c} row`,'TECHNICAL.md',new RegExp(`^(\\| ${esc(c)} \\| .*?)${esc(pinParts(pins[k])[0])}`,'m'),'$1stale',new RegExp(`the ${esc(c)} row does not name ${k} `)])) as [string,string,RegExp,string,RegExp][]),
+  ];
+  const passed:string[]=[];
+  for(const [name,f,from,to,why] of edits){const edited=real(f).replace(from,to);assert.notEqual(edited,real(f),`${name}: the edit no longer applies`);
+   try{pinRules((x)=>x===f?edited:real(x),pins);passed.push(name);}catch(e){if(!why.test(e.message))passed.push(`${name} (failed for another reason: ${e.message})`);}}
+  assert.deepEqual(passed,[],'edits the pin rules accept');
  });
  check('Docker: the image runs as uid 1000 and git trusts its codegraph checkout, so the manifest names the commit (#10, #133)',()=>{
   const ls=fs.readFileSync(path.join(qa,'Dockerfile'),'utf8').split('\n').filter((l)=>!l.startsWith('#'));
@@ -250,6 +282,13 @@ try{
   assert.equal(m.files['tools/package.json'],createHash('sha256').update(fs.readFileSync(path.join(qa,'tools/package.json'))).digest('hex'),'tools/package.json (the entry point\'s module marker) missing from the repro manifest');
   // Every file a scoring script or the entry point loads, with its package.json (#41: differential/builds.ts was missing).
   {const missing=importClosure([...SCORING_ENTRIES,'tools/repro.ts']).filter(f=>!(f in m.files));assert.deepEqual(missing,[],`repro manifest leaves out: ${missing.join(', ')}`);}assert.equal(m.status,'failed');assert.match(m.error,/namespace-check/);
+ });
+ check('an output directory the run cannot write fails before anything runs, with the mount and --user to use (#131)',()=>{
+  if(process.getuid?.()===0){console.log('note: running as root, which writes anywhere; the output hint is not checked');return;}
+  const ro=path.join(tmp,'read-only');fs.mkdirSync(ro,{mode:0o555});
+  for(const out of [ro,path.join(ro,'new')]){const r=run(qa,out);assert.equal(r.status,1,r.stdout);
+   assert(r.stderr.includes(`Output ${out} is not writable by uid ${process.getuid?.()} (EACCES)`)&&r.stderr.includes('--user "$(id -u):$(id -g)"'),r.stderr);}
+  assert.deepEqual(fs.readdirSync(ro),[]);
  });
  check('--split heldout needs --publish; the usage names every corpus repo; the split is recorded',()=>{
   const go=(argv)=>spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),...argv],{cwd:qa,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`}});

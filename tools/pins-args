@@ -13,6 +13,7 @@ case ${1-} in
   --check) mode=check; shift;;
   --get) [ $# -ge 2 ] || { echo "usage: pins-args --get KEY [file]" >&2; exit 2; }; mode=get key=$2; shift 2;;
 esac
+[ $# -le 1 ] || { echo "usage: pins-args [--get KEY | --check] [file]" >&2; exit 2; }
 f=${1:-$(dirname "$0")/../pins.env}
 export LC_ALL=C
 [ -r "$f" ] || { echo "pins.env: cannot read $f" >&2; exit 1; }

@@ -35,6 +35,11 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **The pins check catches more honest mistakes** (#131). `tools/repro-test.ts` now fails when the Dockerfile's check of its
+  pins shares a `RUN` with other commands (a later `|| true` hid its result), when a setup script or `tools/repro.ts`
+  reads a pin from the environment, when a version is written without its pin's `v`, when a `FROM`'s `ARG` sits below
+  the first `FROM`, and when a pin's own row in TECHNICAL.md is stale. The Dockerfile runs the check as its own step, and
+  `tools/pins-args` refuses an extra argument instead of ignoring it. No pin changed.
 - **`baseline diff --fail-on-incomplete` fails when a repository was left out because its total changed.** `gate()` left a
   repository with a changed missing-mode total, or a PyCG run with a changed expected total, out of the comparison and still
   called it complete, so a drop there passed with exit 0 and both fail flags on. It now sets `incomplete` (and `lost` on the
