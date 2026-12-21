@@ -32,8 +32,8 @@ repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 
 guessed edge it guards, not a bug it reproduces (#186). The adapters for
 codebase-memory-mcp and code-review-graph replay the fixtures too
 (codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros). codebase-memory-mcp records no call-site
-lines, so it is scored on function pairs only (one caller and one callee, however many calls link them). A tool's maintainers see their results two weeks before anything about their tool
-is published.
+lines, so it is scored on function pairs only (one caller and one callee, however many calls link them). Nothing about a tool is published until two
+weeks after its maintainers are sent its first results. Later results are sent to them a shorter time before they are published.
 
 **Intent.** graph-assay is built for tool maintainers first. Run it on a pull request, replay the
 fixtures before a release, and file what it finds. The tables are the reporting layer, not the
