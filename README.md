@@ -27,7 +27,7 @@ out by a fixed rule. The results:
 [results-2026-12-v4-new-tools](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-new-tools). These are the pins here, not always
 each tool's latest release. The earlier release, [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (SPEC v7.0, two averaged
 held-out repositories), stays as published; corrections to the corpus are in [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
-TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 145 codegraph
+TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 147 codegraph
 repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag. One of them (`pr-3555-decoy`) is a decoy: the pull request it names is one whose
 guessed edge it guards, not a bug it reproduces (#186). The adapters for
 codebase-memory-mcp and code-review-graph replay the fixtures too

@@ -16,6 +16,11 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **Two Python fixtures for calls the compiler index cannot name** (#238): `m3-py-callback-parameter`, a call through a
+  parameter that holds a function, and `m4-py-class-attribute-constructor`, a constructor call through a class attribute
+  that holds a class. Both are reduced from click, where a run of its tests recorded the calls. The compiler index names
+  no definition at either call, so those two edges rest on the run, and `tools/shrink.ts --check` reports them as
+  unconfirmed. No score changes.
 - **A check of which definitions a tool extracts** (`benchmarks/definitions.ts`, #142). It lists the functions, methods
   and types universal-ctags finds that a tool lacks, for C, C++, C#, Ruby, Rust, PHP and Kotlin, which have no compiler
   oracle, and for Java and Go as controls. Each row is a candidate for a person to check before writing a fixture, not a
