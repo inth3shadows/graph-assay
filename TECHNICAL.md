@@ -671,6 +671,9 @@ JavaScript stays by one site: SCIP answers at 16 of express's 329 SCIP-answering
 disagree stratum (4.9%, under the 5% line), 13 of them from code-graph-rag-only records, and that
 subject is not deterministic across runs. One more such site would make the unlabelled stratum
 unmeasured and JavaScript diagnostic; a fresh sample of JavaScript disagreements removes the margin.
+On the corpus v4 held-out run (2026-12-06) that happened: the disagree and scip-only strata carry 47.3% and 29.7% of
+JavaScript's weight with no labels, so JavaScript, which `corpus/v4.txt` lists as a scored language, is diagnostic there.
+Python and Go stay scored.
 
 ### Adapter provenance, canonical runs and determinism
 
