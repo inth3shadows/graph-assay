@@ -66,7 +66,8 @@ pin('ts', `a b c issue-2944 issue-2946 issue-2947 issue-2948 issue-2949 issue-29
   issue-2968 issue-3272 issue-3293
   n5-ts-barrel-member pr-2754 pr-2800 t1-ts-global-builtin t2-ts-typed-instance-member issue-3688 issue-3688-same-file
   issue-750-ts issue-3614-regression pr-3420`);
-pin('python', `issue-2957 issue-2958 issue-2963 issue-3430 issue-3445 issue-3446 issue-3470 m1-py-super m2-py-method-return-local
+pin('python', `issue-2957 issue-2958 issue-2963 issue-3430 issue-3445 issue-3446 issue-3470 m1-py-super m2-py-method-return-local m3-py-callback-parameter
+  m4-py-class-attribute-constructor
   n1-py-local-import n2-py-comprehension n3-py-enclosing-local n4-py-builtin p1 p3 p4 p5-py-stdlib-import
   issue-3665 issue-3666 issue-3667 issue-3668 issue-3669 issue-3670 issue-3670-subclass issue-3671 issue-3686
   issue-3613 issue-3642 issue-3643 issue-3649 issue-3687 issue-3700 issue-3723 issue-1681 issue-1683 issue-1684 issue-2582 issue-2583 issue-2584`);

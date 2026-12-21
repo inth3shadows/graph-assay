@@ -1,0 +1,10 @@
+{
+ "issue": null,
+ "note": "a call through a parameter (check(stream)) gets no edge to the one function this file passes for it (pick(stream, is_reader)); reduced from click _compat.py _force_correct_text_stream, which is passed two such functions and where a run of click's tests recorded the call. Controls: the call to pick and the direct call to is_reader. The compiler index names no definition at the call through the parameter, so that edge rests on the run",
+ "wrong": [],
+ "right": [
+  { "from": "pick", "kind": "calls", "to": "streams.py:is_reader" },
+  { "from": "pick_reader", "kind": "calls", "to": "streams.py:pick" },
+  { "from": "direct", "kind": "calls", "to": "streams.py:is_reader" }
+ ]
+}

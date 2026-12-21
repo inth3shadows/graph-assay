@@ -1,0 +1,9 @@
+{
+ "issue": null,
+ "note": "a constructor call through a class attribute that holds a class (context_class = Context; self.context_class(self)) gets no edge to the class; reduced from click core.py Command.make_context, where a run of click's tests recorded the call. Control: the direct Context(self). The compiler index names no definition of the class at the call through the attribute, so that edge rests on the run",
+ "wrong": [],
+ "right": [
+  { "from": "Command::make_context", "kind": "instantiates", "to": "core.py:Context" },
+  { "from": "Command::direct", "kind": "instantiates", "to": "core.py:Context" }
+ ]
+}
