@@ -16,8 +16,8 @@ the reproduction, and all four have published results on corpus v4. The public r
 in two groups. **Dev** repositories are the ones graph-assay's own rules are written and tuned on, so scores on them can
 look better than they would on unseen code. **Held-out** repositories are kept out of that work and indexed only for published results, so
 they are the fairer test and the headline. Corpus v4 has nine held-out repositories; six count in the averages (three
-Python, three Go). The three JavaScript ones are shown but not averaged: the hand-labelled sample that checks the
-compiler oracle has no labels for two large groups of their call sites, and [SPEC §9](SPEC.md) then leaves a language
+Python, three Go). The three JavaScript ones are shown but not averaged: the sample that checks the compiler
+oracle (labelled blind by AI models) has no labels for two large groups of their call sites, and [SPEC §9](SPEC.md) then leaves a language
 out by a fixed rule. The results:
 [codegraph](https://github.com/colbymchenry/codegraph) v1.6.7 and
 [code-graph-rag](https://github.com/vitali87/code-graph-rag) 0.7.180 in
