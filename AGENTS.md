@@ -83,10 +83,12 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
 
 Publishing results, writing to a tool's maintainer and posting on another repository each need their own go.
 
-**Notice period.** A tool's maintainer sees their results before they are published. A tool's first published results wait
-two weeks, counted from the day they are sent. Later results wait a shorter time, which the maintainer of this repository
-sets for each publication. A figure added to results already sent, such as a new diagnostic from the same run, starts no
-new period. The plan is to automate these notices; until then each one needs its own go.
+**Notice period.** A tool's maintainers are sent their results before anything about their tool is published, and then have
+a wait, counted from the day the results are sent. It is two weeks for a tool's first published results. It is shorter for
+later results, and the maintainer of this repository sets its length for each publication. Results that are not sent yet,
+or whose wait has no length yet, count as inside the notice period. Tables redone from the same run as results already sent
+may add diagnostics that were not sent, without a new wait. A new run, another build of the tool or a changed score starts
+one. These notices may be automated later; until then each one needs its own go.
 
 ## Do not change without a deliberate version step
 

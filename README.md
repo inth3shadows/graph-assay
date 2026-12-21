@@ -26,8 +26,8 @@ guessed edge it guards, not a bug it reproduces (#186). Adapters for
 [code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures
 (codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros); they have run on the
 dev split, and their held-out results come from the next blind run (codebase-memory-mcp records no call-site
-lines, so it is scored on function pairs only). A tool's maintainers see its results before they are published: two weeks
-before the first ones, and a shorter time before later ones.
+lines, so it is scored on function pairs only). A tool's maintainers see their results before anything about
+their tool is published: two weeks before its first results, and a shorter time before later ones.
 
 **Intent.** graph-assay is built for tool maintainers first. Run it on a pull request, replay the
 fixtures before a release, and file what it finds. The tables are the reporting layer, not the
