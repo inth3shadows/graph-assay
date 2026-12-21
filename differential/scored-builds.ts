@@ -23,6 +23,7 @@ import { CORPUS, readRepos } from './builds.ts';
 import { compareRuns, markdown, oracleCode, regressions, Refused } from './scored.ts';
 import { tools } from '../lib/manifest.ts';
 import { isMain } from '../lib/main.ts';
+import { SAFE_GIT } from '../lib/sandbox.ts';
 
 const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const LANG = { python: 'python', go: 'go', typescript: 'ts', javascript: 'ts' };
@@ -32,7 +33,7 @@ export const lockOf = (name: string, root = qa) => path.join(root, 'docker', `${
 export const DROP = ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED'];
 /** A clone's HEAD, or why git could not say (named in the refusal). */
 const gitHead = (dir: string) => {
-  const r = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+  const r = spawnSync('git', [...SAFE_GIT, 'rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
   return r.status === 0 ? r.stdout.trim() : `no commit (git: ${(r.error?.message ?? r.stderr.trim().split('\n')[0]) || `exit ${r.status}`})`;
 };
 
@@ -91,7 +92,7 @@ export function runBoth(oldBuild: string, newBuild: string, rows, outArg: string
   try {
     for (const r of rows.filter((x) => x.setup === 'npm')) {
       for (const f of ['package-lock.json', 'node_modules']) {
-        const tracked = spawnSync('git', ['ls-files', '--error-unmatch', f], { cwd: r.dir, stdio: 'ignore' }).status;
+        const tracked = spawnSync('git', [...SAFE_GIT, 'ls-files', '--error-unmatch', f], { cwd: r.dir, stdio: 'ignore' }).status;
         if (tracked === 0) throw new Refused(`${r.name}: ${f} is tracked in the clone; setup npm would overwrite it`);
         if (tracked !== 1) throw new Refused(`${r.name}: git could not say whether ${f} is tracked in ${r.dir} (status ${tracked})`);
         added.push(path.join(r.dir, f));

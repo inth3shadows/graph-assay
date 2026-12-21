@@ -8,7 +8,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
 - **The tools under test.** Every subject indexes in a temporary HOME, with telemetry off and an
   allowlisted environment (codegraph sees only paths, locale, `NODE_OPTIONS` and its own
   `CODEGRAPH_*` switches; code-graph-rag only PATH, locale and its sandbox HOME, and it runs from that HOME,
-  not from the repository, so a `.env` the repository commits sets none of its settings, #168), isolated by
+  not from the repository, so a `.env` the repository commits sets none of its settings, #168; code-review-graph also
+  runs from its sandbox HOME, so the Python it starts imports no module from the repository), isolated by
   `lib/sandbox.ts`, the first of these that works:
   - `unshare -rn` (Linux with unprivileged user namespaces): no network, but the tool still runs
     with your user's file permissions.
@@ -29,6 +30,15 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   - Neither (macOS, or no image): codegraph, codebase-memory-mcp and code-review-graph run with
     network access and your file permissions; code-graph-rag refuses to run.
   `GRAPH_ASSAY_ISOLATION=unshare|docker|none` picks one explicitly.
+- **Git in an indexed directory.** Git obeys settings it finds in a repository, and some of them name programs to run
+  or put the files elsewhere. A directory without `.git` can be laid out so that git takes it for a repository. The
+  measured tools' git (through a `.gitconfig` in the sandbox HOME, which `lib/sandbox.ts` writes before every run) and
+  graph-assay's own git on a given directory run with `safe.bareRepository=explicit`, so git refuses such a directory
+  before it reads its settings. This needs git 2.38 or newer: an older git ignores the setting without a message (the
+  sandbox image has 2.43). `oracle/run.sh` runs git in its own clone only.
+  **A directory that arrives with its own `.git` is trusted, as git itself trusts it.** `git clone` copies none of
+  the settings; unpacking an archive or copying a directory keeps them. So clone code you do not trust, and never run
+  graph-assay on an unpacked or copied tree that holds a `.git`.
 - **The SCIP indexers.** scip-typescript, scip-python and scip-go type-check the code without running
   it. They still parse untrusted input, so `oracle/run.sh` runs each through `oracle/sandboxed.ts`, the
   first of these that works (`GRAPH_ASSAY_INDEX_ISOLATION=bwrap|unshare|none` picks one):

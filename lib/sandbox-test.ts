@@ -38,6 +38,74 @@ try {
   const exe = path.join(tool, 'x'); fs.writeFileSync(exe, '', { mode: 0o755 });
   const opts = { cwd: work, env: { HOME: home, LANG: 'C.UTF-8', PATH: '/usr/bin:/bin' }, timeoutMs: 30_000, rw: [work, home], ro: [] };
 
+  // git as the tools find it: a directory without .git laid out like a repository must not be taken for one
+  const gitSettings = '[safe]\n\tbareRepository = explicit\n';
+  const homes = path.join(tmp, 'homes'); fs.mkdirSync(homes);
+  const newHome = (name: string) => { const h = path.join(homes, name); fs.mkdirSync(h); return h; };
+  const settingsOf = (h: string) => fs.readFileSync(path.join(h, '.gitconfig'), 'utf8');
+  check('prepareHome: writes the git settings, over an older file, a link (never its target) or a directory', () => {
+    const fresh = newHome('fresh'); assert.equal(sandbox.prepareHome(fresh, [fresh]), null); assert.equal(settingsOf(fresh), gitSettings);
+    fs.writeFileSync(path.join(fresh, '.gitconfig'), 'old'); assert.equal(sandbox.prepareHome(fresh, [homes]), null); assert.equal(settingsOf(fresh), gitSettings);
+    const target = path.join(homes, 'target'); fs.writeFileSync(target, 'keep', { mode: 0o400 });
+    for (const to of [target, path.join(homes, 'missing')]) {
+      const h = newHome(`link-${path.basename(to)}`); fs.symlinkSync(to, path.join(h, '.gitconfig'));
+      assert.equal(sandbox.prepareHome(h, [h]), null); assert.equal(settingsOf(h), gitSettings); assert.ok(!fs.lstatSync(path.join(h, '.gitconfig')).isSymbolicLink());
+    }
+    assert.equal(fs.readFileSync(target, 'utf8'), 'keep'); assert.equal(fs.statSync(target).mode & 0o777, 0o400); assert.ok(!fs.existsSync(path.join(homes, 'missing')));
+    const dir = newHome('dir'); fs.mkdirSync(path.join(dir, '.gitconfig/x/y'), { recursive: true }); fs.chmodSync(path.join(dir, '.gitconfig/x'), 0);
+    assert.equal(sandbox.prepareHome(dir, [dir]), null); assert.equal(settingsOf(dir), gitSettings);
+  });
+  check('prepareHome: a HOME that leads out of the writable paths is an error and nothing is written; one never in them is left alone', () => {
+    const victim = newHome('victim'); fs.writeFileSync(path.join(victim, '.gitconfig'), 'mine');
+    const rw = newHome('rw'); fs.symlinkSync(victim, path.join(rw, 'home'));
+    assert.match(sandbox.prepareHome(path.join(rw, 'home'), [rw]) ?? '', /leads outside/);
+    // the same HOME under another name of the writable path, and one below a directory that became a link
+    const alias = path.join(homes, 'alias'); fs.symlinkSync(rw, alias);
+    assert.match(sandbox.prepareHome(path.join(rw, 'home'), [alias]) ?? '', /leads outside/); assert.match(sandbox.prepareHome(path.join(alias, 'home'), [rw]) ?? '', /leads outside/);
+    fs.mkdirSync(path.join(victim, 'sub')); assert.match(sandbox.prepareHome(path.join(rw, 'home/sub'), [alias]) ?? '', /leads outside/); assert.ok(!fs.existsSync(path.join(victim, 'sub/.gitconfig')));
+    assert.equal(sandbox.prepareHome(victim, [rw]), null); assert.equal(sandbox.prepareHome(undefined, [rw]), null);
+    // a HOME that is itself the writable path, replaced by a link that leads nowhere
+    const nowhere = path.join(homes, 'nowhere'); fs.symlinkSync(path.join(homes, 'gone'), nowhere);
+    assert.match(sandbox.prepareHome(nowhere, [nowhere]) ?? '', /leads outside/); assert.match(sandbox.prepareHome(path.join(nowhere, 'home'), [nowhere]) ?? '', /leads outside/);
+    assert.equal(settingsOf(victim), 'mine');
+  });
+  check('prepareHome: a HOME that cannot be written is an error, not a throw, and the run does not start', () => {
+    const missing = path.join(homes, 'rw', 'gone'); const out = path.join(homes, 'started');
+    assert.match(sandbox.prepareHome(missing, [path.join(homes, 'rw')]) ?? '', /cannot write/);
+    const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => sandbox.run(['/bin/sh', '-c', `: > '${out}'`], { ...opts, env: { ...opts.env, HOME: missing }, rw: [path.join(homes, 'rw')] }));
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /cannot write/); assert.ok(!fs.existsSync(out));
+  });
+  check('run: git in a directory laid out like a repository runs nothing it names, also with every GIT_ variable dropped', () => {
+    const laid = path.join(tmp, 'laid'); const marker = path.join(tmp, 'marker'); const script = path.join(tmp, 'mark.sh');
+    for (const d of ['objects', 'refs']) fs.mkdirSync(path.join(laid, d), { recursive: true });
+    fs.writeFileSync(script, `#!/bin/sh\necho ran > '${marker}'\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(laid, 'HEAD'), 'ref: refs/heads/main\n');
+    fs.writeFileSync(path.join(laid, 'config'), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = ${script}\n`);
+    // as a measured tool does: no GIT_ variable of the caller's reaches git
+    const argv = ['/bin/sh', '-c', 'for v in $(env | sed -n "s/^\\(GIT_[A-Z_0-9]*\\)=.*/\\1/p"); do unset "$v"; done; git ls-files; exit 0'];
+    const h = newHome('git'); const env = { ...opts.env, PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: h };
+    assert.equal(spawnSync(argv[0], argv.slice(1), { cwd: laid, env }).status, 0);
+    assert.ok(fs.existsSync(marker), 'without the settings the script runs, so this check can fail'); fs.rmSync(marker);
+    const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => sandbox.run(argv, { ...opts, cwd: laid, env, rw: [h], ro: [laid] }));
+    assert.equal(r.status, 0, r.stderr); assert.match(r.stderr, /bare repository/); assert.ok(!fs.existsSync(marker));
+  });
+  check('run: a relative HOME is the caller\'s, also where the tool runs in another directory', () => {
+    const h = newHome('relative'); const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => sandbox.run(['/bin/sh', '-c', 'echo "$HOME"; cat "$HOME/.gitconfig"'],
+      { ...opts, cwd: tmp, env: { ...opts.env, HOME: path.relative(process.cwd(), h) }, rw: [h] }));
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, `${h}\n${gitSettings}`);
+  });
+  check('run: the git settings are in HOME before unshare starts', () => {
+    const bin = path.join(tmp, 'stub-unshare'); fs.mkdirSync(bin); const h = newHome('unshare');
+    fs.writeFileSync(path.join(bin, 'unshare'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
+    const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'unshare' }, () => sandbox.run(['/bin/cat', path.join(h, '.gitconfig')], { ...opts, env: { ...opts.env, PATH: `${bin}:${process.env.PATH}`, HOME: h }, rw: [h] }));
+    assert.equal(r.isolation, 'unshare'); assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, gitSettings);
+  });
+  check('run: the git settings are in HOME before docker starts', () => {
+    const d = path.join(tmp, 'stub-home'); const s = stubDocker(d); const h = newHome('docker');
+    const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${s.bin}:${process.env.PATH}` }, () => sandbox.run([exe], { ...opts, env: { ...opts.env, HOME: h }, rw: [work, h] }));
+    assert.equal(r.status, 0, r.stderr); assert.equal(settingsOf(h), gitSettings); assert.equal(s.lines().filter((l) => / run /.test(l)).length, 1);
+  });
+
   check('GRAPH_ASSAY_ISOLATION picks the backend; an unknown value is an error', () => {
     for (const b of sandbox.BACKENDS) withEnv({ GRAPH_ASSAY_ISOLATION: b }, () => assert.equal(sandbox.backend(), b));
     withEnv({ GRAPH_ASSAY_ISOLATION: 'chroot' }, () => assert.throws(() => sandbox.backend(), /must be one of unshare, docker, none/));

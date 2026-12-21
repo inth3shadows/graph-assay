@@ -75,18 +75,19 @@ RUN python3 -m venv /opt/subjects/code-review-graph/venv && \
 
 # The image is what pins.env says: every build arg the Dockerfile took must equal its pin there, and the file
 # must parse (tools/pins-args --check), so the pins.env the manifest hashes is the one the image was built from.
+# The check is a RUN of its own: no later line of the same RUN can discard its status (#131).
 ARG PYTHON_IMAGE
 ARG GO_IMAGE
 ARG CGR_GO_IMAGE
 ARG NODE_IMAGE
 COPY pins.env tools/pins-args /opt/pins/
+RUN /opt/pins/pins-args --check /opt/pins/pins.env
 # Not root (#10): uid 1000, or the caller's own with `docker run --user "$(id -u):$(id -g)"`, which writes
 # /results as the host user (mounted there; nothing else is writable at /results). HOME and the caches are
 # writable by any uid, and so are the directories of code-graph-rag's Go module cache, which the run adds each Go repo's modules
 # to; the image's tools and this checkout stay root-owned and read-only to the run. git trusts the root-owned
 # codegraph checkout for every uid, so a run's manifest still names the codegraph commit it measured (#133).
-RUN /opt/pins/pins-args --check /opt/pins/pins.env && \
-    mkdir -p -m 1777 /tmp/home /tmp/cache && mkdir -p /opt/graph-assay && \
+RUN mkdir -p -m 1777 /tmp/home /tmp/cache && mkdir -p /opt/graph-assay && \
     find "$CGQA_CGR_GOMODCACHE" -type d -exec chmod a+rwx {} + && \
     git config --system --add safe.directory /opt/codegraph
 ENV HOME=/tmp/home XDG_CACHE_HOME=/tmp/cache

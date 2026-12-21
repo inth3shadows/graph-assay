@@ -6,7 +6,30 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Published
+- **Held-out results on corpus v4 for all four tools** (#109), from the 2026-12-06 run, tabled under SPEC v8.7 with every
+  score unchanged; some interval ends in the new tools' tables moved, because those two tools are tabled apart.
+  `results-2026-12-v4` has codegraph v1.6.7 and code-graph-rag 0.7.180. Its averages are not comparable with those of
+  `results-2026-12`, which used other repositories and SPEC v7.0 (§12). `results-2026-12-v4-new-tools` has the first
+  results for codebase-memory-mcp 0.12.1 and code-review-graph 2.4.0. The release notes state two known limits of the
+  scoring rules where they apply (#316): a function passed as a value can count as a correct call on the call-site track,
+  and a call in a Python signature is credited to the function. No rule changes here.
+
 ### Added
+- **Two Python fixtures for calls the compiler index cannot name** (#238): `m3-py-callback-parameter`, a call through a
+  parameter that holds a function, and `m4-py-class-attribute-constructor`, a constructor call through a class attribute
+  that holds a class. Both are reduced from click, where a run of its tests recorded the calls. The compiler index names
+  no definition at either call, so those two edges rest on the run, and `tools/shrink.ts --check` reports them as
+  unconfirmed. No score changes.
+- **A check of which definitions a tool extracts** (`benchmarks/definitions.ts`, #142). It lists the functions, methods
+  and types universal-ctags finds that a tool lacks, for C, C++, C#, Ruby, Rust, PHP and Kotlin, which have no compiler
+  oracle, and for Java and Go as controls. Each row is a candidate for a person to check before writing a fixture, not a
+  score: no table reads it and SPEC does not change. You run ctags yourself (TECHNICAL.md has the command).
+- **A JavaScript benchmark graph-assay did not write** (`benchmarks/jelly.ts`, #237). It scores a tool's recall against
+  the call graphs Jelly's authors recorded by running small programs: 277 expected caller and callee pairs, split by how
+  the function was called. `tools/fetch-benchmarks.sh` now also fetches Jelly (BSD-3-Clause) at `JELLY_COMMIT` in
+  `pins.env`. It is a diagnostic: no table reads it, no published number moves, and SPEC does not change. Later
+  reproduction manifests record other hashes for `pins.env` and the scorers. TypeScript is not covered.
 - **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): eight repros of bugs filed upstream on
   2026-12-15 and 2026-12-16 (tirth8205/code-review-graph#1290, #1292, #1294, #1296, #1297, #1302, #1303 and #1304),
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
@@ -30,6 +53,14 @@ All notable changes to this project are recorded here. The format follows
   strict tables still refuse such a run.
 
 ### Security
+- **Git settings in an indexed directory are ignored.** A directory without `.git` that git would take for a repository
+  is no longer one, for the measured tools' git and for graph-assay's own. code-review-graph runs from its sandbox HOME,
+  no longer from the indexed directory, so its Python imports nothing from there. `oracle/run.sh` runs git in its clone
+  only, and started from a git hook it ignores the hook's repository. graph-assay now needs git 2.38 or newer.
+  A relative HOME given to an adapter is the caller's, for every tool. `tools/shrink.ts` reports a sandbox that could
+  not start as an error, not as a compiler's verdict. SECURITY.md says what stays trusted. No published number moves.
+  Every adapter's hash and the oracle's code hashes change: `graph-assay scored` refuses to compare a run from before
+  with one after, and each cached SCIP index is built once more.
 - **A sandboxed Codex labeller can no longer read your `config.toml`** (#129). The labeller sandbox bound the whole
   file, which can hold tokens for MCP servers and model providers, and SECURITY.md said it did not. Codex now runs with
   `--ignore-user-config` and the sandbox binds only its `auth.json`. Outside the sandbox (`--unsafe-host`, or your own
@@ -51,6 +82,11 @@ All notable changes to this project are recorded here. The format follows
   `w-<repo>` without saying so, which can be a run of another commit; when it lacked only `out-missing.json`, triage crashed and
   the site inspector showed it as finished. All three now use `runDir` (`lib/subjects/names.ts`): canonical and strict tables
   refuse the half-finished run by name, and the others leave that repository out for that tool and name the directory.
+- **The pins check catches more honest mistakes** (#131). `tools/repro-test.ts` now fails when the Dockerfile's check of its
+  pins shares a `RUN` with other commands (a later `|| true` hid its result), when a setup script or `tools/repro.ts`
+  reads a pin from the environment, when a version is written without its pin's `v`, when a `FROM`'s `ARG` sits below
+  the first `FROM`, and when a pin's own row in TECHNICAL.md is stale. The Dockerfile runs the check as its own step, and
+  `tools/pins-args` refuses an extra argument instead of ignoring it. No pin changed.
 - **`baseline diff --fail-on-incomplete` fails when a repository was left out because its total changed.** `gate()` left a
   repository with a changed missing-mode total, or a PyCG run with a changed expected total, out of the comparison and still
   called it complete, so a drop there passed with exit 0 and both fail flags on. It now sets `incomplete` (and `lost` on the

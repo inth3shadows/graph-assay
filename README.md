@@ -12,22 +12,28 @@ this?") is only as good as its edges. A call linked to the wrong definition make
 built on it confidently wrong, and these defects rarely show up in the tool's own test suite.
 
 **Status.** SPEC v8.8 is in force: all four tools below are canonical subjects, measured together in
-the reproduction. Two have published results:
-[codegraph](https://github.com/colbymchenry/codegraph) and
-[code-graph-rag](https://github.com/vitali87/code-graph-rag). Their results are published in
-[results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12):
-codegraph v1.6.7 and code-graph-rag 0.7.180 (the latest releases, and the pins here), plus the
-2026-11-17 builds re-scored, all under SPEC v7.0; corrections to the corpus are in
-[corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
-TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 145 codegraph
+the reproduction, and all four have published results on corpus v4. The public repositories they are scored on come
+in two groups. **Dev** repositories are the ones graph-assay's own rules are written and tuned on, so scores on them can
+look better than they would on unseen code. **Held-out** repositories are kept out of that work and indexed only for published results, so
+they are the fairer test and the headline. Corpus v4 has nine held-out repositories; six count in the averages (three
+Python, three Go). The three JavaScript ones are shown but not averaged: the sample that checks the compiler
+oracle (labelled blind by AI models) has no labels for two large groups of their call sites, and [SPEC §9](SPEC.md) then leaves a language
+out by a fixed rule. The results:
+[codegraph](https://github.com/colbymchenry/codegraph) v1.6.7 and
+[code-graph-rag](https://github.com/vitali87/code-graph-rag) 0.7.180 in
+[results-2026-12-v4](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4), and
+[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) 0.12.1 and
+[code-review-graph](https://github.com/tirth8205/code-review-graph) 2.4.0 in
+[results-2026-12-v4-new-tools](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-new-tools). These are the pins here, not always
+each tool's latest release. The earlier release, [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (SPEC v7.0, two averaged
+held-out repositories), stays as published; corrections to the corpus are in [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
+TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 147 codegraph
 repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag. One of them (`pr-3555-decoy`) is a decoy: the pull request it names is one whose
-guessed edge it guards, not a bug it reproduces (#186). Adapters for
-[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) and
-[code-review-graph](https://github.com/tirth8205/code-review-graph) replay the fixtures
-(codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros); they have run on the
-dev split, and their held-out results come from the next blind run (codebase-memory-mcp records no call-site
-lines, so it is scored on function pairs only). Their maintainers see their results first, two weeks before anything about their tool
-is published.
+guessed edge it guards, not a bug it reproduces (#186). The adapters for
+codebase-memory-mcp and code-review-graph replay the fixtures too
+(codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros). codebase-memory-mcp records no call-site
+lines, so it is scored on function pairs only (one caller and one callee, however many calls link them). Nothing about a tool is published until two
+weeks after its maintainers are sent its first results. Later results are sent to them a shorter time before they are published.
 
 **Intent.** graph-assay is built for tool maintainers first. Run it on a pull request, replay the
 fixtures before a release, and file what it finds. The tables are the reporting layer, not the
@@ -51,7 +57,9 @@ Every check compares a tool's graph with something independent and reports where
   as equivalent (native vs WASM, worker counts, incremental sync), two builds of a tool on a pinned
   corpus, the agent-facing answers (`callers`, `explore`) of two builds, and the tool's incremental
   update after each step of an edit sequence against a fresh index of the same tree.
-- **Benchmarks and tables** (`benchmarks/`, `bench/`): the PyCG micro-benchmark, plus tables that
+- **Benchmarks and tables** (`benchmarks/`, `bench/`): the PyCG micro-benchmark (Python), a
+  diagnostic on Jelly's recorded JavaScript call graphs, a list of the definitions a tool lacks
+  that ctags finds (nine languages), plus tables that
   score call sites and (caller, callee) pairs with confidence intervals and an oracle-noise
   estimate from a blind-labelled sample (`labels/`).
 - **Triage** (`bench/triage.ts`): ranks a tool's bug shapes by how many headline points they
@@ -63,7 +71,7 @@ snapshots, so a new tool needs a new adapter, not new scorers.
 
 ## Prerequisites
 
-- Node 22.18 to 24, not 23.0–23.5 (`lib/` is TypeScript run by Node's type stripping, unflagged from 22.18 and 23.6; the codegraph adapter uses `node:sqlite`; codegraph does not build on Node 25+) and `git`.
+- Node 22.18 to 24, not 23.0–23.5 (`lib/` is TypeScript run by Node's type stripping, unflagged from 22.18 and 23.6; the codegraph adapter uses `node:sqlite`; codegraph does not build on Node 25+) and `git` 2.38 or newer (an older one ignores a setting graph-assay relies on, see [SECURITY.md](SECURITY.md)).
 - Python 3 for code-graph-rag (3.12 on x86_64 gets the hash-locked install), Go on PATH for Go repos,
   Docker for `scip-java`. `node bin/graph-assay setup` installs the rest.
 - Docker, for the pinned end-to-end reproduction (`Dockerfile`, `tools/repro.ts`).

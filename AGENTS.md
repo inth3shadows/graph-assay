@@ -67,11 +67,11 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    with `/coach` before the next fix when the first verify round does not leave the PR clear, and before any fix that
    would add a new mechanism or rule instead of correcting the defect; where the skill is not installed, make the call
    yourself in its shape. Record the call in the ledger, and in the PR without any vulnerability or result still inside
-   its two weeks. The call is not the maintainer's ruling: it closes no finding, and a changed brief still needs their
-   go (steps 2 and 6).
+   a notice period (below). The call is not the maintainer's ruling: it closes no finding, and a changed brief still
+   needs their go (steps 2 and 6).
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
-   A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
-   two weeks (below), fixture verdicts included, stay out of PRs, issues and commit messages.
+   A fixture-only PR may be one paragraph with its verdicts. This repository is public: results still inside a
+   notice period (below), a first period's fixture verdicts included, stay out of PRs, issues and commit messages.
 8. **Merge** only on the maintainer's go, with CI green on the head: `gh pr merge N --squash --match-head-commit <sha>`.
    The go covers the PR and the fixes its review asks for, not a wider change. It lapses while a high or medium finding is
    open, or when the head holds a commit you did not make. Red CI is diagnosed, not rerun until it passes.
@@ -81,8 +81,20 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    run `node tools/fixture-links.ts` and draft the links it lists (below). List the worktree as removable; remove it only on
    the maintainer's go, and never a locked one.
 
-Publishing results, writing to a tool's maintainer and posting on another repository each need their own go. A tool's
-maintainer sees their results two weeks, counted from the day they are sent, before anything about their tool is published.
+Publishing results, writing to a tool's maintainer and posting on another repository each need their own go.
+
+**Notice period.** A tool's maintainers are sent its results before those are published, and a wait runs from that day.
+Results that are not sent yet are inside the period too.
+
+- **A tool's first scored results:** two weeks. Until they are over, nothing about the tool is published, fixture verdicts
+  included.
+- **Later results** (scores from a new run, or a table of verdicts per release): a shorter wait, whose length the
+  maintainer of this repository sets for each publication. Until it is set and over, those results stay private. What a
+  PR quotes about its own change, a fixture's verdict or scores before and after, needs no wait.
+- **Tables redone from a run already sent** may add diagnostics that were not sent, without a new wait. Changed scores
+  need one.
+
+These notices may be automated later.
 
 ## Do not change without a deliberate version step
 
