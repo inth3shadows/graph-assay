@@ -84,11 +84,15 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
 Publishing results, writing to a tool's maintainer and posting on another repository each need their own go.
 
 **Notice period.** A tool's maintainers are sent its results before those are published, and a wait runs from that day.
+Results that are not sent yet are inside the period too.
 
-- **First results:** two weeks. Until they are over, nothing about the tool is published, fixture verdicts included.
-- **Later results** (a release or its tables): a shorter wait, whose length the maintainer of this repository sets for each
-  publication. Until it is set and over, those results stay private. Fixture verdicts need no wait by then.
-- **Tables redone from a run already sent** may add diagnostics without a new wait. A changed score is a later result.
+- **A tool's first scored results:** two weeks. Until they are over, nothing about the tool is published, fixture verdicts
+  included.
+- **Later results** (scores from a new run, or a table of verdicts per release): a shorter wait, whose length the
+  maintainer of this repository sets for each publication. Until it is set and over, those results stay private. What a
+  PR quotes about its own change, a fixture's verdict or scores before and after, needs no wait.
+- **Tables redone from a run already sent** may add diagnostics that were not sent, without a new wait. Changed scores
+  need one.
 
 These notices may be automated later.
 
