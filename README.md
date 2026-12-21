@@ -13,24 +13,26 @@ built on it confidently wrong, and these defects rarely show up in the tool's ow
 
 **Status.** SPEC v8.7 is in force: all four tools below are canonical subjects, measured together in
 the reproduction, and all four have published results on corpus v4. The public repositories they are scored on come
-in two groups. **Dev** repositories are the ones graph-assay's own rules are written and tuned on, so its scores there
-can flatter the rules. **Held-out** repositories are kept out of that work and indexed only for published results, so
+in two groups. **Dev** repositories are the ones graph-assay's own rules are written and tuned on, so scores on them can
+look better than they would on unseen code. **Held-out** repositories are kept out of that work and indexed only for published results, so
 they are the fairer test and the headline. Corpus v4 has nine held-out repositories; six count in the averages (three
-Python, three Go) and the three JavaScript ones are shown but not averaged. The results:
+Python, three Go). The three JavaScript ones are shown but not averaged: the hand-labelled sample that checks the
+compiler oracle has no labels for two large groups of their call sites, and [SPEC §9](SPEC.md) then leaves a language
+out by a fixed rule. The results:
 [codegraph](https://github.com/colbymchenry/codegraph) v1.6.7 and
 [code-graph-rag](https://github.com/vitali87/code-graph-rag) 0.7.180 in
 [results-2026-12-v4](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4), and
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) 0.12.1 and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) 2.4.0 in
 [results-2026-12-v4-new-tools](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-new-tools). These are the pins here, not always
-each tool's latest release. The earlier release, [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (SPEC v7.0, two held-out
-repositories), stays as published; corrections to the corpus are in [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
+each tool's latest release. The earlier release, [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (SPEC v7.0, two averaged
+held-out repositories), stays as published; corrections to the corpus are in [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
 TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 145 codegraph
 repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag. One of them (`pr-3555-decoy`) is a decoy: the pull request it names is one whose
 guessed edge it guards, not a bug it reproduces (#186). The adapters for
 codebase-memory-mcp and code-review-graph replay the fixtures too
 (codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros). codebase-memory-mcp records no call-site
-lines, so it is scored on function pairs only. A tool's maintainers see their results two weeks before anything about their tool
+lines, so it is scored on function pairs only (one caller and one callee, however many calls link them). A tool's maintainers see their results two weeks before anything about their tool
 is published.
 
 **Intent.** graph-assay is built for tool maintainers first. Run it on a pull request, replay the
