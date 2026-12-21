@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.7)
+# Code-graph accuracy: scoring semantics (SPEC v8.8)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-13. Results produced under it record `SPEC v8.7`. Results
-produced under SPEC v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-21. Results produced under it record `SPEC v8.8`. Results
+produced under SPEC v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -79,6 +79,10 @@ v8.7 is a minor step (§12): it defines the **answer track** (§3), which scores
 calls F" and "what does F call" for a preregistered sample of functions. It is a new reported table with its own
 averages. No existing track reads it, so it moves no existing number, and v8.0 to v8.6 results are scored with v8.7
 ones (§12). Its rules were fixed on the corpus v4 dev split, before any held-out answer was scored.
+
+v8.8 is a minor step (§12): every table names the spec versions the oracle results it read were recorded under (§10),
+and §10 says what §12 already did, that a canonical table's results share the table's spec major, not its exact
+version. It changes no rule and no number, and v8.0 to v8.7 results are scored with v8.8 ones (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -588,8 +592,8 @@ Results without a field have unknown provenance (`null`), never a value filled i
 run and must say so. A canonical run indexes every canonical subject (codegraph, code-graph-rag,
 codebase-memory-mcp, code-review-graph) on every repository of its split, and a held-out run is always
 canonical. A canonical table shows all of them, or any of them cut from such a run (each tool's table can be
-published on its own date), every one of them scored under the table's spec version; a run of fewer subjects gives development tables. Every table names the spec
-version it was scored under.
+published on its own date), every one of them with results of the table's spec major (§12); a run of fewer subjects gives development tables. Every table names the spec
+version it applies and the versions its oracle results were recorded under.
 
 ## 11. Evaluation isolation
 

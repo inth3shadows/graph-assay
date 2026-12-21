@@ -43,6 +43,15 @@ All notable changes to this project are recorded here. The format follows
   same `--out` again resumes each tool's log, and with `--retry` also reruns the windows not evaluated; the summary
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
+### Changed
+- **SPEC v8.8** (minor, §12, #161): every table names the spec versions its oracle results were recorded under (`specsRead`
+  in the JSON), those of runs only the noise gate reads included, and §10 says a canonical table's results share its spec major, not its exact version. No rule and no number
+  changes: SPEC v8.x results are scored as before. The development marker reads "another spec major", and the per-language
+  call-site table says which repositories a subject's cell leaves out because they have no site lines.
+- **Development tables and triage no longer choose a tool that has only half-finished runs** (#161). One stray directory could
+  leave every repository out of every tool's averages. The tool is named in the report instead; `--subjects` still asks for it, and
+  strict tables still refuse such a run.
+
 ### Security
 - **Git settings in an indexed directory are ignored.** A directory without `.git` that git would take for a repository
   is no longer one, for the measured tools' git and for graph-assay's own. code-review-graph runs from its sandbox HOME,
@@ -66,6 +75,13 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **Results of another spec major that only the noise gate reads are marked, and strict tables refuse them** (#161). With
+  `--subjects` leaving out codegraph or code-graph-rag, the gate read those runs without checking their spec version.
+- **A half-finished `w-pub-<repo>` is named, and `w-<repo>` is never read in its place** (#161). The tables, triage and the site
+  inspector each chose a run's directory their own way. When `w-pub-<repo>` lacked `out.json`, the tables and triage read
+  `w-<repo>` without saying so, which can be a run of another commit; when it lacked only `out-missing.json`, triage crashed and
+  the site inspector showed it as finished. All three now use `runDir` (`lib/subjects/names.ts`): canonical and strict tables
+  refuse the half-finished run by name, and the others leave that repository out for that tool and name the directory.
 - **The pins check catches more honest mistakes** (#131). `tools/repro-test.ts` now fails when the Dockerfile's check of its
   pins shares a `RUN` with other commands (a later `|| true` hid its result), when a setup script or `tools/repro.ts`
   reads a pin from the environment, when a version is written without its pin's `v`, when a `FROM`'s `ARG` sits below
@@ -492,7 +508,7 @@ All notable changes to this project are recorded here. The format follows
 - **SPEC v8.1** (minor, §12: a new reported table; no existing number moves). Results scored from now on, the tables and the reproduction
   manifest record `SPEC v8.1`. Minor, not major: the per-language averages below are computed over the rows the existing averages already use
   and change none of them (checked: on the four-subject dev bundle `runs/dev4-ca5d6aa`, and on every `bench/tables-test.ts` fixture, the
-  tables' markdown without the new section and their JSON without `perLanguage` are byte-identical before and after the change, under one spec version). SPEC §8 and §9 say so.
+  tables' markdown without the new section and the banner's spec line, and their JSON without `perLanguage`, are byte-identical before and after the change, under one spec version). SPEC §8 and §9 say so.
   What a minor step means for earlier results (§12): the tables compare a result's spec by major (`lib/spec.ts` `sameMajor`), so strict and
   canonical tables accept SPEC v8.0 oracle, T1 replay and PyCG results under v8.1 and refuse another major's (v7.0), naming the major they need;
   a development table marks only another major's inputs. The banner says so; it still names the version applied (`Scored under SPEC v8.1`).

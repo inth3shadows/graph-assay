@@ -90,6 +90,25 @@ check('every subject with a work dir is triaged, under its own work-dir suffix; 
     assert.equal(Object.keys(none.subjects).length, 4); assert.ok(Object.values<any>(none.subjects).every((v) => v.notRun.length === readRepos(undefined, 'dev').length));
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 });
+check('a half-finished run is named, and never replaced by the complete w-<repo> beside it (#161)', () => {
+  const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url))); const [a, b] = readRepos(undefined, 'dev').map((r) => r.name);
+  for (const files of [[], ['out.json'], ['out-missing.json']]) {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-triage-'));
+    const put = (d: string, names = ['out.json', 'out-missing.json']) => { fs.mkdirSync(path.join(work, d));
+      for (const f of names) fs.writeFileSync(path.join(work, d, f), JSON.stringify({ buckets: f === 'out.json' ? { 'ok|calls': 1, [WRONG]: 1 } : {}, skipped: {}, groups: {}, sites: [] })); };
+    try {
+      put(`w-${a}`); put(`w-${b}`); put(`w-pub-${a}`, files); put(`w-pub-${b}-codebase-memory-mcp`, files);
+      const out = path.join(work, 't.json'); const md = path.join(work, 't.md');
+      const r = spawnSync(process.execPath, [path.join(qa, 'bench/triage.ts'), '--work', work, '--known', path.join(work, 'none.json'), '--json', out, '--md', md], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      const j = JSON.parse(fs.readFileSync(out, 'utf8')); const text = fs.readFileSync(md, 'utf8');
+      assert.deepEqual(Object.keys(j.subjects), ['codegraph'], 'a half-finished run alone does not choose its subject');
+      assert.deepEqual(j.subjects.codegraph.shapes[0].repos.map((x) => x.repo), [b]);
+      assert.ok(j.subjects.codegraph.notRun.includes(`${a} (half-finished w-pub-${a})`)); assert.match(text, new RegExp(`Not run: .*${a} \\(half-finished w-pub-${a}\\)`));
+      assert.match(text, new RegExp(`Not chosen, only half-finished runs: codebase-memory-mcp \\(w-pub-${b}-codebase-memory-mcp\\)`));
+    } finally { fs.rmSync(work, { recursive: true, force: true }); }
+  }
+});
 check('with the tables JSON, triage leaves out the rows the tables do not average (#6)', () => {
   const tables = { averagedRepos: ['a', 'b', 'c'], diagnostic: { typescript: { diagnostic: true } }, otherSpec: ['c (codegraph: SPEC v4.0, SPEC v5.0)'],
     subjects: { codegraph: { noSiteLines: ['b'] }, 'code-graph-rag': { noSiteLines: [] } } };
