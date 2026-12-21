@@ -67,11 +67,11 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    with `/coach` before the next fix when the first verify round does not leave the PR clear, and before any fix that
    would add a new mechanism or rule instead of correcting the defect; where the skill is not installed, make the call
    yourself in its shape. Record the call in the ledger, and in the PR without any vulnerability or result still inside
-   its notice period (below). The call is not the maintainer's ruling: it closes no finding, and a changed brief still needs their
-   go (steps 2 and 6).
+   a notice period (below). The call is not the maintainer's ruling: it closes no finding, and a changed brief still
+   needs their go (steps 2 and 6).
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
-   A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
-   notice period (below), fixture verdicts included, stay out of PRs, issues and commit messages.
+   A fixture-only PR may be one paragraph with its verdicts. This repository is public: results still inside a
+   notice period (below), a first period's fixture verdicts included, stay out of PRs, issues and commit messages.
 8. **Merge** only on the maintainer's go, with CI green on the head: `gh pr merge N --squash --match-head-commit <sha>`.
    The go covers the PR and the fixes its review asks for, not a wider change. It lapses while a high or medium finding is
    open, or when the head holds a commit you did not make. Red CI is diagnosed, not rerun until it passes.
@@ -83,12 +83,14 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
 
 Publishing results, writing to a tool's maintainer and posting on another repository each need their own go.
 
-**Notice period.** A tool's maintainers are sent their results before anything about their tool is published, and then have
-a wait, counted from the day the results are sent. It is two weeks for a tool's first published results. It is shorter for
-later results, and the maintainer of this repository sets its length for each publication. Results that are not sent yet,
-or whose wait has no length yet, count as inside the notice period. Tables redone from the same run as results already sent
-may add diagnostics that were not sent, without a new wait. A new run, another build of the tool or a changed score starts
-one. These notices may be automated later; until then each one needs its own go.
+**Notice period.** A tool's maintainers are sent its results before those are published, and a wait runs from that day.
+
+- **First results:** two weeks. Until they are over, nothing about the tool is published, fixture verdicts included.
+- **Later results** (a release or its tables): a shorter wait, whose length the maintainer of this repository sets for each
+  publication. Until it is set and over, those results stay private. Fixture verdicts need no wait by then.
+- **Tables redone from a run already sent** may add diagnostics without a new wait. A changed score is a later result.
+
+These notices may be automated later.
 
 ## Do not change without a deliberate version step
 
