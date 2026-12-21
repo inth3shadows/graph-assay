@@ -67,11 +67,11 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    with `/coach` before the next fix when the first verify round does not leave the PR clear, and before any fix that
    would add a new mechanism or rule instead of correcting the defect; where the skill is not installed, make the call
    yourself in its shape. Record the call in the ledger, and in the PR without any vulnerability or result still inside
-   its two weeks. The call is not the maintainer's ruling: it closes no finding, and a changed brief still needs their
+   its notice period (below). The call is not the maintainer's ruling: it closes no finding, and a changed brief still needs their
    go (steps 2 and 6).
 7. **Pull request.** `Fixes #N`, or `Part of #N` when the issue stays open, then What, How, Measured, Known limits.
    A fixture-only PR may be one paragraph with its verdicts. This repository is public: results of a tool still inside its
-   two weeks (below), fixture verdicts included, stay out of PRs, issues and commit messages.
+   notice period (below), fixture verdicts included, stay out of PRs, issues and commit messages.
 8. **Merge** only on the maintainer's go, with CI green on the head: `gh pr merge N --squash --match-head-commit <sha>`.
    The go covers the PR and the fixes its review asks for, not a wider change. It lapses while a high or medium finding is
    open, or when the head holds a commit you did not make. Red CI is diagnosed, not rerun until it passes.
@@ -81,8 +81,12 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    run `node tools/fixture-links.ts` and draft the links it lists (below). List the worktree as removable; remove it only on
    the maintainer's go, and never a locked one.
 
-Publishing results, writing to a tool's maintainer and posting on another repository each need their own go. A tool's
-maintainer sees their results two weeks, counted from the day they are sent, before anything about their tool is published.
+Publishing results, writing to a tool's maintainer and posting on another repository each need their own go.
+
+**Notice period.** A tool's maintainer sees their results before they are published. A tool's first published results wait
+two weeks, counted from the day they are sent. Later results wait a shorter time, which the maintainer of this repository
+sets for each publication. A figure added to results already sent, such as a new diagnostic from the same run, starts no
+new period. The plan is to automate these notices; until then each one needs its own go.
 
 ## Do not change without a deliberate version step
 
