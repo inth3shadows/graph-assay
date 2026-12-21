@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Published
+- **Held-out results on corpus v4 for all four tools** (#109), from the 2026-12-06 run, tabled under SPEC v8.7 with every
+  score unchanged; some interval ends in the new tools' tables moved, because those two tools are tabled apart.
+  `results-2026-12-v4` has codegraph v1.6.7 and code-graph-rag 0.7.180. Its averages are not comparable with those of
+  `results-2026-12`, which used other repositories and SPEC v7.0 (§12). `results-2026-12-v4-new-tools` has the first
+  results for codebase-memory-mcp 0.12.1 and code-review-graph 2.4.0. The release notes state two known limits of the
+  scoring rules where they apply (#316): a function passed as a value can count as a correct call on the call-site track,
+  and a call in a Python signature is credited to the function. No rule changes here.
+
 ### Added
 - **A check of which definitions a tool extracts** (`benchmarks/definitions.ts`, #142). It lists the functions, methods
   and types universal-ctags finds that a tool lacks, for C, C++, C#, Ruby, Rust, PHP and Kotlin, which have no compiler
