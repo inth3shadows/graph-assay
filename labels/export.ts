@@ -26,6 +26,7 @@ if (drawn.some((i) => i.form !== undefined)) {
   // the known-answer cases are no draw and have no frame
   const files = [[sampleFile, 'items.jsonl'], ...(drawn.some((i) => i.meta) ? [[path.join(path.dirname(sampleFile), 'frame.json'), 'frame.json']] : []),
     ...(named ?? Object.keys(LABELLERS).filter((l) => fs.existsSync(path.join(answersDir, `${l}.jsonl`)))).map((l) => [path.join(answersDir, `${l}.jsonl`), `${l}.jsonl`])];
+  if (!files.some(([, to]) => to.endsWith('.jsonl') && to !== 'items.jsonl')) { console.error(`nothing exported: no labeller's answers in ${answersDir}`); process.exit(1); }
   const gone = files.filter(([from]) => !fs.existsSync(from)).map(([from]) => from);
   if (gone.length) { console.error(`nothing exported, not there: ${gone.join(', ')}`); process.exit(1); }
   fs.mkdirSync(dest, { recursive: true });

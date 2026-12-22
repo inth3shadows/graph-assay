@@ -55,10 +55,16 @@
   ],
   "spare": "a seat whose labeller failed goes to the next spare that passed; a spare is asked only where one is needed",
   "try": "a reply, readable or not, also an empty one, or 15 minutes without one; a labeller that could not be asked (its CLI, login, quota or network failed) used up no try, and that is logged apart",
+  "tries": {
+   "reply": true,
+   "emptyReply": true,
+   "failedStart": false,
+   "failedAfterMs": 899000
+  },
   "isolation": "bubblewrap only, after a check that the sandbox hides the answer key, the draw, its run and the answers",
-  "reading": "5aa0caaddd034a590166694cc6554db087ba5d6203e86fd14a633808ff195149",
+  "reading": "8bd966a0a48a250bfe07531d523306d8408bc895307a566af0d8062ede5aac03",
   "code": {
-   "labels/harness_label.py": "c0dbc3023733fdfeae1378cf9a3e19f1478cded677d01e43f94706e556bfb329"
+   "labels/harness_label.py": "2df62d77757b3d01d2400954321e4d86e430ada7a4d1410addefcdb7fe9e616c"
   }
  },
  "labellers": {

@@ -14,11 +14,11 @@ process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 // read by lib/config.ts when it is loaded, so before the imports below
 process.env.ORACLE_WORK = path.join(tmp, 'run', 'work'); process.env.ORACLE_CACHE = path.join(tmp, 'cache', 'oracle'); process.env.CGQA_HARNESS = path.join(tmp, 'harness');
 const { copySeed } = await import('../lib/fixture-install.ts');
-const { LABELLERS, labelRow, sandboxWorks } = await import('./labellers.ts');
+const { LABELLERS, labelRow, probe, sandboxWorks } = await import('./labellers.ts');
 const { DIR, QA, load } = await import('./qualify-unjudged.ts');
 const { question } = await import('./questions.ts');
 const { recompute } = await import('./score-unjudged.ts');
-const { PROTOCOL, asShown, cast, describe, gate, isTry, lock } = await import('./protocol-unjudged.ts');
+const { PROTOCOL, asShown, cast, describe, gate, isTry, lock, pilotOf } = await import('./protocol-unjudged.ts');
 
 let n = 0;
 const test = async (name: string, f: () => void | Promise<void>) => { await f(); n++; console.log(`ok    ${name}`); };
@@ -73,6 +73,9 @@ await test('one changed character fails it: a case, an answer, an item, an excep
     ['labels/protocol-unjudged.ts', "['kimi-k3', 'glm-5.3']", "['glm-5.3', 'kimi-k3']", /asking\.spares is /],
     ['labels/harness_label.py', 'never guess when', 'Never guess when', /asking\.code\.labels\/harness_label\.py is /],
     ['labels/questions.ts', "String(j.choice ?? '').trim().toUpperCase()", "String(j.choice ?? '').trim()", /asking\.reading is /],
+    ['labels/questions.ts', '/^\\{\\s*"choice"/', '/^\\{"choice"/', /asking\.reading is /],
+    ['labels/protocol-unjudged.ts', 'TRY_MS = 899_000', 'TRY_MS = 60_000', /asking\.tries\.failedAfterMs is 60000 now/],
+    ['labels/protocol-unjudged.ts', 'r.ok || r.error === null', 'r.ok', /asking\.tries\.emptyReply is false now/],
     ['labels/protocol-unjudged.json', '"questions": 270', '"questions": "270"', /the draw is not pinned/],
   ], async ([file, from, to, why]) => { const r = await changed(file, from, to); assert.equal(r.status, 1, `${file}: ${from}\n${r.out}`); assert.match(r.out, new RegExp(`^PROBLEM .*${why.source}`, 'm')); });
 });
@@ -116,9 +119,12 @@ await test('a try: a reply of any kind or the full time; a labeller that could n
 await test('a try, for the labellers behind the harness: an empty reply and one of another model are tries, a gateway that is down is none', async () => {
   const roles = (code: string) => { put(path.join(tmp, 'harness', 'harness', '__init__.py'), ''); put(path.join(tmp, 'harness', 'harness', 'roles.py'), `class RoleError(RuntimeError): pass\nclass FallbackError(RoleError): pass\ndef read_only_repo_tools(repo): return []\ndef call(*a, **k):\n    ${code}\n`); };
   const reply = async (code: string) => { roles(code); const r = await LABELLERS['kimi-k3'].ask(tmp, 'q'); return { tried: isTry(r, 5), row: labelRow(set.items[0], 'kimi-k3', r, null, 5) }; };
-  for (const [code, why] of [["raise RoleError(\"role 'scout' returned empty content from 'x'; no answer\")", /returned empty content/], ["raise FallbackError(\"asked for 'x' and was served by 'y'\")", /was served by 'y'/]] as const) {
-    const { tried, row: r } = await reply(code); assert.equal(tried, true, code); assert.deepEqual([r.ok, r.choice, r.served_by], [false, undefined, []]); assert.match(r.error, why);
+  const KIMI = LABELLERS['kimi-k3'].deployment;
+  for (const [code, why, by] of [["raise RoleError(\"role 'scout' returned empty content from 'x'; no answer\")", /returned empty content/], [`raise FallbackError("role 'scout' asked for 'x' and was served by ['${KIMI}', '${KIMI}', 'openai/y'] across 3 turn(s), but every turn")`, /served by openai\/y/, 'openai/y'], ['raise FallbackError("in other words")', /in other words/]] as const) {
+    const { tried, row: r } = await reply(code); assert.equal(tried, true, code); assert.deepEqual([r.ok, r.choice, r.served_by.includes(KIMI)], [false, undefined, false]); if (by) assert.deepEqual(r.served_by, [by]); assert.match(r.error, why);
   }
+  // the probe is no question: what went wrong is the reason, not a list of tools
+  const p = await probe('kimi-k3'); assert.deepEqual([p.ok, p.offending], [false, []]); assert.match(p.error, /in other words/);
   const down = await reply("raise RoleError('gateway unreachable at x')"); assert.equal(down.tried, false); assert.match(down.row.error, /gateway unreachable/);
 });
 
@@ -146,10 +152,12 @@ const results = (who: Record<string, 'PASS' | 'FAIL'>, of = P) => {
 const all3 = results({ opus: 'PASS', sol: 'PASS', astra: 'PASS' }); const nobody = path.join(tmp, 'none.json');
 let outs = 0;
 const fresh = () => path.join(tmp, `out${++outs}`);
-const ask = (o: Partial<Parameters<typeof gate>[0]>) => gate({ itemsFile: casesFile, outDir: fresh(), labellers: ['opus'], tiebreak: null, isolation: 'bwrap', protocol, results: nobody, canRead: () => false, ...o });
+const ask = (o: Partial<Parameters<typeof gate>[0]>) => gate({ itemsFile: casesFile, outDir: fresh(), labellers: ['opus'], tiebreak: null, isolation: 'bwrap', protocol, results: nobody, canRead: () => false, programs: () => [], ...o });
 const no = (o: Partial<Parameters<typeof gate>[0]>, why: RegExp) => assert.throws(() => ask(o), why);
 
 await test('the gate: only the two item files the protocol lists, only in bubblewrap, only under a protocol that holds', () => {
+  // one that cannot start is left out with the reason, and the others are asked
+  const some = ask({ labellers: ['opus', 'sol'], programs: (n) => { if (n === 'sol') throw new Error('codex is not on PATH'); return []; } }); assert.deepEqual([some.items.length, some.unable], [123, { sol: 'codex is not on PATH' }]);
   assert.equal(ask({}).items.length, 123); assert.equal(ask({ labellers: ['opus', 'sol', 'astra'] }).sha256, P);
   const outDir = fresh();
   for (const text of [lines(set.items.slice(1)), `${fs.readFileSync(casesFile, 'utf8')}\n`, lines([{ ...set.items[0], form: null }])]) no({ outDir, itemsFile: put(path.join(tmp, 'other.jsonl'), text) }, /asks? the unjudged-edge question, and this is neither of the two item files/);
@@ -219,34 +227,40 @@ else { ${code} }
   claude('console.error("usage limit"); process.exit(1)'); r = await go(); assert.equal(r.status, 1); assert.equal(read(opus).length, 11); assert.match(r.out, /could not be asked, which is no try: usage limit/); assert.equal(read(path.join(out, 'failed-opus.log')).length, 5);
   const host = await run(script, [items, out, '--labellers', 'opus', '--unsafe-host'], { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '1' });
   assert.equal(host.status, 2); assert.match(host.out, /only where bubblewrap works/); assert.equal(read(opus).length, 11);
-  for (const bad of ['3x', '-1', '1.5']) { const l = await go('--limit', bad); assert.equal(l.status, 2); assert.match(l.out, /--limit must be a whole number/); }
+  for (const bad of ['3x', '-1', '1.5', '']) { const l = await go('--limit', bad); assert.equal(l.status, 2); assert.match(l.out, /--limit must be a whole number/); }
   // the same labeller twice at once: the second is refused, and the file stays one that can be added to
   const twice = fresh(); const both = (who: string) => run(script, [items, twice, '--labellers', who, '--jobs', '1', '--limit', '2'], { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap' });
   claude('setTimeout(() => console.log(\'{"choice":"A"}\'), 1500)'); const two = await Promise.all([both('opus'), both('opus')]);
   assert.deepEqual(two.map((x) => x.status).sort(), [1, 2], two.map((x) => x.out).join('\n')); assert.match(two.find((x) => x.status === 2)!.out, /opus\.lock/); assert.equal(read(path.join(twice, 'opus.jsonl')).length, 2); assert.deepEqual(fs.readdirSync(twice).sort(), ['opus.jsonl', 'probe-opus.json']);
   // one stopped while a question is out says so
   const p = spawn(process.execPath, [script, items, twice, '--labellers', 'opus', '--jobs', '1'], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap' }, stdio: 'ignore' }); const ended = new Promise((res) => p.on('close', res));
-  while (read(path.join(twice, 'opus.jsonl')).length < 3) await new Promise((res) => setTimeout(res, 50)); await new Promise((res) => setTimeout(res, 300)); p.kill('SIGTERM'); assert.equal(await ended, 143);
+  let over = false; void ended.then(() => { over = true; });
+  while (read(path.join(twice, 'opus.jsonl')).length < 3) { assert.ok(!over, 'the run ended before it was stopped'); await new Promise((res) => setTimeout(res, 50)); }
+  await new Promise((res) => setTimeout(res, 300)); p.kill('SIGTERM'); assert.equal(await ended, 143);
   const cut = read(path.join(twice, 'failed-opus.log')); assert.deepEqual(cut.map((x) => [x.id, x.error]), [[set.items[read(path.join(twice, 'opus.jsonl')).length].id, 'the run was stopped']]); assert.ok(!fs.existsSync(path.join(twice, 'opus.lock')));
   // an output directory that the labeller's own programs lie around is in its sandbox: the harness checkout is bound whole
-  const kimi = { labellers: ['kimi-k3'], results: results({ opus: 'PASS', sol: 'FAIL' }), canRead: undefined }; assert.equal(ask(kimi).items.length, 123); no({ ...kimi, outDir: path.join(tmp, 'harness', 'out') }, /the labellers' sandbox can read the answers/);
+  const kimi = { labellers: ['kimi-k3'], results: results({ opus: 'PASS', sol: 'FAIL' }), canRead: undefined, programs: undefined }; assert.equal(ask(kimi).items.length, 123); no({ ...kimi, outDir: path.join(tmp, 'harness', 'out') }, /the labellers' sandbox can read the answers: keep .* out of the directories of the labellers' own programs/);
   ran = 'the run did';
 });
 
 await test('a lock is held by one, and one left behind says what to do', () => {
   const f = path.join(tmp, 'x.lock');
   const free = lock(f); assert.throws(() => lock(f), new RegExp(`x\\.lock: process ${process.pid} is asking this labeller`)); free(); lock(f)();
+  fs.writeFileSync(f, ''); assert.throws(() => lock(f), /\(unknown\).*delete the file if no labels\/run\.ts is running/);
   fs.writeFileSync(f, '999999999'); assert.throws(() => lock(f), /x\.lock was left by process 999999999, which is gone: delete it and run again/); assert.ok(fs.existsSync(f));
 });
 
-await test('a new pilot is pinned only from the sampler\'s own draw, over copies that are what the repositories are', async () => {
-  const root = tree(); const script = path.join(root, 'labels', 'protocol-unjudged.ts');
-  const update = (dir: string) => run(script, ['--update', '--pilot', dir]); const was = fs.readFileSync(path.join(root, 'labels', 'protocol-unjudged.json'), 'utf8');
-  const dir = path.join(tmp, 'draw'); const to = (f: object) => put(path.join(dir, 'frame.json'), JSON.stringify(f));
-  for (const [f, why] of [[{ ...frame, seed: '1' }, /^PROBLEM .*seed is "1", not "258"$/m], [{ ...frame, n: 50 }, /n is 50, not 100/], [{ ...frame, itemsSha256: 'x' }, /the frame is of the questions x/], [{ ...frame, subjects: { t: { app: { language: 'python', unaligned: 3, sampled: 2 } } } }, /the questions hold 3 sampled edges, the frame 2/]] as const) { to(f); const r = await update(dir); assert.equal(r.status, 1, r.out); assert.match(r.out, why); }
-  to(frame); assert.equal(fs.readFileSync(path.join(root, 'labels', 'protocol-unjudged.json'), 'utf8'), was);
-  put(path.join(repo, 'm.py'), 'def f():\n    pass\n\n\nf()\nf()\nf()  # newer\n'); let r = await update(dir); assert.equal(r.status, 1); assert.match(r.out, /^PROBLEM w-app\/repo: the labellers' copy \(.*\) is not what the repository holds now: delete it$/m);
-  put(path.join(repo, 'm.py'), 'def f():\n    pass\n\n\nf()\nf()\nf()\n'); const copies = fs.readdirSync(path.join(tmp, 'cache', 'labels', 'repos')).length; r = await update(dir); assert.equal(r.status, 0, r.out); assert.notEqual(fs.readFileSync(path.join(root, 'labels', 'protocol-unjudged.json'), 'utf8'), was); assert.equal(fs.readdirSync(path.join(tmp, 'cache', 'labels', 'repos')).length, copies);
+await test('a new pilot is pinned only from the sampler\'s own draw, over copies that are what the repositories are', () => {
+  const dir = path.join(tmp, 'draw'); const to = (f: object) => put(path.join(dir, 'frame.json'), JSON.stringify(f)); const jsonl = lines(drawn);
+  const pin = (again: any = { jsonl, frame }) => pilotOf(dir, () => again); const why = (again?: any) => pin(again).problems.join('\n');
+  for (const [f, re] of [[{ ...frame, seed: '1' }, /seed is "1", not "258"$/m], [{ ...frame, n: 50 }, /n is 50, not 100/], [{ ...frame, itemsSha256: 'x' }, /the frame is of the questions x/], [{ ...frame, subjects: { t: { app: { language: 'python', unaligned: 3, sampled: 2 } } } }, /the questions hold 3 sampled edges, the frame 2/]] as const) { to(f); assert.match(why({ jsonl, frame: f }), re); }
+  to(frame); assert.deepEqual(pin().problems, []); assert.deepEqual(pin().pilot, JSON.parse(fs.readFileSync(protocol, 'utf8')).pilot);
+  // what the draw read has changed since: other questions, or the same ones over other sources
+  assert.match(why({ jsonl: lines(drawn.slice(1)), frame }), /^the sampler draws other questions from .* now$/m); assert.match(why({ jsonl, frame: { ...frame, inputs: { 'work/w-app/repo': 'y' } } }), /^the run is not what the questions were drawn from: the frame differs$/m);
+  assert.deepEqual(pin({ jsonl, frame: { ...frame, run: 'a copy of the run' } }).problems, []);
+  put(path.join(repo, 'm.py'), 'def f():\n    pass\n\n\nf()\nf()\nf()  # newer\n'); assert.match(why(), /^w-app\/repo: the labellers' copy \(.*\) is not what the repository holds now: delete it$/m);
+  const temp = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('graph-assay-pilot-')).length; const before = temp(); fs.renameSync(repo, `${repo}-gone`); assert.match(why(), /^w-app\/repo: ENOENT/m); assert.equal(temp(), before); fs.renameSync(`${repo}-gone`, repo);
+  put(path.join(repo, 'm.py'), 'def f():\n    pass\n\n\nf()\nf()\nf()\n'); const copies = fs.readdirSync(path.join(tmp, 'cache', 'labels', 'repos')).length; assert.deepEqual(pin().problems, []); assert.equal(fs.readdirSync(path.join(tmp, 'cache', 'labels', 'repos')).length, copies);
 });
 
 await test('the export keeps every try and the questions as drawn', async () => {
@@ -256,6 +270,7 @@ await test('the export keeps every try and the questions as drawn', async () => 
   assert.deepEqual(fs.readdirSync(dest).sort(), ['frame.json', 'items.jsonl', 'kimi-k3.jsonl', 'opus.jsonl']);
   for (const [f, was] of [['items.jsonl', pilotItems], ['frame.json', path.join(tmp, 'draw', 'frame.json')], ['opus.jsonl', path.join(from, 'opus.jsonl')], ['kimi-k3.jsonl', path.join(from, 'kimi-k3.jsonl')]]) assert.deepEqual(fs.readFileSync(path.join(dest, f)), fs.readFileSync(was));
   const named = await run(path.join(QA, 'labels', 'export.ts'), [pilotItems, from, path.join(tmp, 'export2'), '--labellers', 'opus,sol']); assert.equal(named.status, 1); assert.match(named.out, /sol\.jsonl/);
+  const none = await run(path.join(QA, 'labels', 'export.ts'), [pilotItems, path.join(tmp, 'nosuchdir'), path.join(tmp, 'export4')]); assert.equal(none.status, 1); assert.match(none.out, /no labeller's answers in/); assert.ok(!fs.existsSync(path.join(tmp, 'export4')));
   fs.rmSync(path.join(tmp, 'draw', 'frame.json')); const bare = await run(path.join(QA, 'labels', 'export.ts'), [pilotItems, from, path.join(tmp, 'export3')]); assert.equal(bare.status, 1); assert.match(bare.out, /frame\.json/); assert.ok(!fs.existsSync(path.join(tmp, 'export3')));
 });
 

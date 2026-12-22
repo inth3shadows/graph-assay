@@ -225,12 +225,13 @@ All of it is published whatever it shows, whether or not it is near the headline
    exists under the first protocol, which does not pin its wording.
 3. A protocol of its own (`labels/protocol-unjudged.json`, done), then the qualification of each labeller and a pilot on the dev run.
    Nobody has been asked. The protocol pins the question over every branch of its wording, the known-answer cases with their answers,
-   the pilot's questions with the repositories they are about, the bar, the scorer's code, how a reply is read, the spares' settings
+   the pilot's questions with the repositories they are about, the bar, the scorer's code, how a reply is read and what counts as a try, the spares' settings
    (`labels/harness_label.py`), the models, and the order of the spares.
    Its sha256 is in every answer row and in the results, and it holds no answer, so asking does not change it.
-   `node labels/protocol-unjudged.ts` fails where any of that has changed, but for the pilot's repositories, which only the gate can
-   look at. The options that `labels/labellers.ts` gives the Claude and Codex CLIs are in no hash, nor is what the scorer imports: a
-   change to either while answers are still being collected has to be stated with the results. `labels/run.ts` asks these questions only through its gate:
+   `node labels/protocol-unjudged.ts` fails where any of that has changed, but it cannot look at the pilot: its questions, their frame
+   and its repositories are not in the repository, and only the gate and the scorer compare them. The options and the time limit that
+   `labels/labellers.ts` gives a labeller are in no hash, nor is what the scorer imports, nor the harness checkout behind the spares: a
+   change to any of them while answers are still being collected has to be stated with the results. `labels/run.ts` asks these questions only through its gate:
    - only the two item files the protocol pins, only in bubblewrap, and only after a check that the sandbox hides the answer key, the
      draw, the run it is from and the answers, with each labeller's own programs in it;
    - the cases first, of opus, sol and astra, and of a spare (kimi-k3, then glm-5.3) only where one of them failed;
@@ -239,7 +240,8 @@ All of it is published whatever it shows, whether or not it is near the headline
    - each question up to 3 times, counted in the answer directory: keep to one directory for the cases and one for the pilot, since a
      fresh one starts the count again. One run at a time asks a labeller there (`<labeller>.lock`). A reply that cannot be read, an empty one, one another model served, or 15 minutes without one is a
      try. A labeller that could not be asked (its CLI, login, quota or network failed) used up none, and
-     neither did a question that was out when the run was stopped: both go to `failed-<labeller>.log` beside the answers. The spares' gateway
+     neither did a question that was out when the run was stopped: both go to `failed-<labeller>.log` beside the answers
+     (a run ended by `kill -9` logs nothing, and leaves its lock to be deleted by hand). The spares' gateway
      gives up on a call after 10 minutes, which is a failed network. A question that can never be asked leaves its labeller without a verdict.
 
    `labels/export.ts` copies the questions, the frame and every row as they are: the scorer cannot see that a failed try before a valid

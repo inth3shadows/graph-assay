@@ -36,8 +36,8 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i
 const labellers = opt('--labellers', 'opus,sol').split(',');
 const jobs = Number(opt('--jobs', '4'));
 if (!Number.isInteger(jobs) || jobs < 1) { console.error('--jobs must be a positive integer'); process.exit(2); }
-const limit = Number(opt('--limit', '0'));
-if (!Number.isInteger(limit) || limit < 0) { console.error('--limit must be a whole number, 0 for none'); process.exit(2); }
+const wanted = opt('--limit', '0'); const limit = Number(wanted);
+if (!/^\d+$/.test(wanted ?? '')) { console.error('--limit must be a whole number, 0 for none'); process.exit(2); }
 const tiebreak = opt('--tiebreak', null)?.split(',');
 const [itemsFile, outDir] = args;
 if (!itemsFile || !outDir || labellers.some((l) => !LABELLERS[l])) {
@@ -47,7 +47,7 @@ if (!itemsFile || !outDir || labellers.some((l) => !LABELLERS[l])) {
 let items = fs.readFileSync(itemsFile, 'utf8').split('\n').filter(Boolean).map(JSON.parse as (s: string) => any);
 // An item with a `form` asks the unjudged-edge question (labels/UNJUDGED.md §4), which labels/protocol.json does not pin: it is
 // asked only through the gate of the protocol that does. All of the file is checked, whatever --limit says.
-let asking: { sha256: string; items: any[]; root: string } | null = null;
+let asking: { sha256: string; items: any[]; root: string; unable: Record<string, string> } | null = null;
 /** The questions out at a labeller now: a run that is stopped logs them, since they were asked and gave no row. */
 const out = new Map<string, { file: string; id: string; at: string }>();
 if (items.some((i) => i.form !== undefined)) {
@@ -55,7 +55,7 @@ if (items.some((i) => i.form !== undefined)) {
   process.on('exit', () => { for (const { file, id, at } of out.values()) fs.appendFileSync(file, `${JSON.stringify({ id, at, ms: Date.now() - Date.parse(at), error: 'the run was stopped' })}\n`); });
   try {
     asking = gate({ itemsFile, outDir, labellers, tiebreak: tiebreak ?? null, isolation: isolation.mode });
-    for (const n of new Set(labellers)) process.on('exit', lock(path.join(outDir, `${n}.lock`)));
+    for (const n of new Set<string>(labellers)) if (!asking.unable[n]) process.on('exit', lock(path.join(outDir, `${n}.lock`)));
   } catch (e) { console.error(`labels/run.ts: ${(e as Error).message}`); process.exit(2); }
   items = asking.items;
 }
@@ -69,6 +69,7 @@ if (tiebreak && !asking) {
 }
 
 for (const name of labellers) {
+  if (asking?.unable[name]) { console.error(`${name}: cannot start (${asking.unable[name]}); not labelling`); process.exitCode = 1; continue; }
   // the model's own answer (the protocol's probe), then the CLI's structured tool list (#9): both must pass
   // a labeller that cannot start fails alone; the run goes on to the next
   const p = await probe(name).catch((e) => ({ ok: false, tools: [] as string[], offending: [] as string[], error: (e as Error).message }));

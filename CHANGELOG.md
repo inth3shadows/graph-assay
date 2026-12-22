@@ -19,8 +19,9 @@ All notable changes to this project are recorded here. The format follows
 - **A protocol for the unjudged-edge question, and the gate that enforces it** (`labels/protocol-unjudged.ts`, #258). It pins the
   question, the known-answer cases, the pilot's questions, the pass bar and the scorer in a file of its own; the published
   labelling protocol keeps its hash. `labels/run.ts` now asks this question, but only what that file lists, only in
-  bubblewrap, and the pilot only of labellers that passed. `labels/export.ts` keeps every try of such a sample. Nobody has been
-  asked yet, and no score changes.
+  bubblewrap, and the pilot only of labellers that passed. `labels/export.ts` keeps every try of such a sample. For every
+  sample, `labels/run.ts` now refuses a `--limit` that is not a whole number instead of asking everything, and an empty or
+  rerouted reply from kimi-k3 or glm-5.3 is recorded as an unreadable reply. Nobody has been asked yet, and no score changes.
 - **A scorer for the labellers of unjudged edges** (`labels/score-unjudged.ts`, #258). It holds each labeller to a pass bar over
   the known-answer cases, counted apart for the 60 with a right definition in the list and the 60 without, and then applies
   the pilot's rule: a tool gets an estimate only while at most 20% of its sampled edges have no result. A results file whose
