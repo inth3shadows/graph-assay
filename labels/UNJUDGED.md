@@ -83,6 +83,9 @@ A dev run can be rescored on the host.
 4. Record what scored it (the scorer's files and their hash, the spec and the platform), with the commit and the image's id:
 
    `node lib/manifest.ts <new>/manifest.json "" rescored=yes commit=<sha> image=<id>`
+
+   `<sha>` is the full 40-character commit and `<id>` the image's `docker image inspect --format '{{.Id}}' graph-assay-repro`. Both
+   are read outside the container. A rescore on the host leaves `image=` out.
 5. For the held-out draw, compare that table with the published ones of the same SPEC major: the rows, `averagedRepos`,
    `diagnostic`, `noiseGate` and the averages. A difference in a score or in the repositories stops the draw. Interval
    ends can differ where the published table shows fewer tools, since the resampling runs over the tools of one table.
