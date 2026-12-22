@@ -136,6 +136,10 @@ export function agreed(answers: (string | null | undefined)[]): string | null {
   return given.find((a, i) => given.indexOf(a) < i) ?? null;
 }
 
+/** Whether the third labeller has to answer a question: the first two differ, one of them has an answer, and an edge is read. */
+export const needsThird = (i: { meta: { edges: { unread?: string }[] } }, a: string | null, b: string | null) => i.meta.edges.some((e) => !e.unread) && agreed([a, b]) === null && (usable(a) || usable(b));
+
+const sampled = (f: Frame, subject: string, repo: string) => Object.hasOwn(f.subjects, subject) && Object.hasOwn(f.subjects[subject], repo);
 /** What is wrong with a draw, whatever was answered: an edge never read that is not marked so, or, where the frame could be read,
  * one it does not count. */
 function drawProblems(items: PilotItem[], frame: Frame | null): string[] {
@@ -144,7 +148,7 @@ function drawProblems(items: PilotItem[], frame: Frame | null): string[] {
     const never = neverRead(i.site.name);
     for (const e of i.meta.edges) {
       if (never && !e.unread) out.push(`${i.id}: an edge of ${e.subject} is not marked as never read (${never}): the draw is not one of this sampler`);
-      if (frame && !frame.subjects[e.subject]?.[i.meta.target]) out.push(`${i.id}: the frame has no sample of ${e.subject} on ${i.meta.target}`);
+      if (frame && !sampled(frame, e.subject, i.meta.target)) out.push(`${i.id}: the frame has no sample of ${e.subject} on ${i.meta.target}`);
       const c = cell(e.subject, i.meta.target); seen.set(c, (seen.get(c) ?? 0) + 1);
     }
   }
@@ -170,11 +174,14 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
   for (const i of items) {
     const [a, b] = first.map((m) => m.get(i.id)); const c = tiebreak.get(i.id);
     if (a === undefined || b === undefined) finished = false; // nobody knows yet whether they differ
-    else if (i.meta.edges.some((e) => !e.unread) && agreed([a, b]) === null && (usable(a) || usable(b)) && !tiebreak.has(i.id)) { finished = false; problems.push(`${i.id}: the first two labellers differ, and the third was not asked`); }
+    else if (needsThird(i, a, b) && c === undefined) {
+      finished = false;
+      if (!tiebreak.has(i.id)) problems.push(`${i.id}: the first two labellers differ, and the third was not asked`);
+    }
     const answer = agreed([a, b, c]);
     for (const e of i.meta.edges) {
-      const t = tools[e.subject]; const repo = t?.repos[i.meta.target];
-      if (!repo) continue; // drawProblems says so
+      if (!sampled(frame, e.subject, i.meta.target)) continue; // drawProblems says so
+      const t = tools[e.subject]; const repo = t.repos[i.meta.target];
       for (const cell of [t, repo, t.languages[frame.subjects[e.subject][i.meta.target].language]]) {
         cell.sampled++; if (e.unread) cell.unread++;
         cell[e.unread || answer === null ? 'unresolved' : answer === e.target ? 'right' : 'wrong']++;
@@ -196,6 +203,7 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
   return { verdict: Object.values(tools).every((t) => t.estimate) ? 'PASS' : 'FAIL', tools, problems, finished };
 }
 
+const shown = (x: unknown) => (typeof x === 'string' ? x : JSON.stringify(x));
 const plain = (x: any) => typeof x === 'object' && x !== null && !Array.isArray(x);
 /** What `given` holds and `recorded` leaves out, as paths. */
 const gaps = (recorded: any, given: any, where = ''): string[] => (!plain(recorded) || !plain(given) ? [] : Object.keys(given).flatMap((k) => (Object.hasOwn(recorded, k) ? gaps(recorded[k], given[k], `${where}${k}.`) : [`${where}${k}`])));
@@ -238,6 +246,8 @@ function readFrame({ listed, bytes }: Read, problems: string[]): (Frame & Record
   let f: any; try { f = JSON.parse(bytes.toString('utf8')); } catch (e) { return bad((e as Error).message); }
   if (!plain(f)) return bad('is no frame');
   if (!plain(f.subjects)) return bad('names no tools');
+  // as a key it would set an object's prototype, and the tool would be in no verdict
+  if (Object.entries<any>(f.subjects).some(([s, repos]) => [s, ...Object.entries<any>(repos ?? {}).flatMap(([r, c]) => [r, c?.language])].includes('__proto__'))) return bad('a tool, a repository or a language is called __proto__');
   for (const [s, repos] of Object.entries<any>(f.subjects)) {
     if (!plain(repos)) return bad(`${s} names no repositories`);
     for (const [r, c] of Object.entries<any>(repos)) if (typeof c?.language !== 'string' || !Number.isInteger(c.sampled) || !Number.isInteger(c.unaligned) || c.sampled < 0 || c.sampled > c.unaligned) return bad(`the counts of ${s} on ${r} are not whole numbers with a language, no more sampled than there are`);
@@ -257,8 +267,8 @@ export function recompute(recorded: Results, dir: string, { draft = false, set: 
   const set = part('the known-answer cases', () => { const s = given ?? load(); const why = staticProblems(s); problems.push(...why.map((p) => `the case set: ${p}`)); results.set = setHash(s); return why.length ? null : s; });
   const protocol = typeof recorded.protocol === 'string' && /^[0-9a-f]{64}$/.test(recorded.protocol) ? recorded.protocol : null;
   if (protocol === null) problems.push(`the protocol ${JSON.stringify(recorded.protocol)} is not a sha256`); else results.protocol = protocol;
-  if (set && recorded.set !== undefined && recorded.set !== results.set) problems.push(`the results are about the case set ${recorded.set}, and this one is ${results.set}`);
-  if (recorded.schema !== undefined && recorded.schema !== SCHEMA) problems.push(`the schema is ${recorded.schema}, not ${SCHEMA}`);
+  if (set && recorded.set !== undefined && recorded.set !== results.set) problems.push(`the results are about the case set ${shown(recorded.set)}, and this one is ${results.set}`);
+  if (recorded.schema !== undefined && recorded.schema !== SCHEMA) problems.push(`the schema is ${shown(recorded.schema)}, not ${SCHEMA}`);
   const read = (l: Partial<Listed> | undefined, what: string): { listed: Listed; bytes: Buffer; there: boolean } => {
     const file = typeof l?.file === 'string' ? l.file : ''; const none = { listed: { file, sha256: '' }, bytes: Buffer.alloc(0), there: false };
     const full = path.resolve(dir, file);
@@ -281,7 +291,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set: 
 
   const key = new Map(set?.key.map((k) => [k.id, k])); const items = new Map(set?.items.map((i) => [i.id, i]));
   const struck = part('the struck cases', () => {
-    const all = recorded.struck ?? [];
+    const all = recorded.struck ?? []; const before = problems.length;
     all.forEach((s, n) => {
       const k = key.get(s.id);
       if (set && (!k || k.scored === false)) problems.push(`struck: ${s.id} is no scored case`);
@@ -289,8 +299,9 @@ export function recompute(recorded: Results, dir: string, { draft = false, set: 
       if (typeof s.cites !== 'string' || !Object.hasOwn(CITES, s.cites)) problems.push(`struck: ${s.id}: no rule is called ${s.cites}`);
       else if (k && !question(items.get(s.id)!, dirOf(set, items.get(s.id)!)).prompt.includes(CITES[s.cites].text)) problems.push(`struck: ${s.id}: its question does not hold the rule ${s.cites}`);
       if (typeof s.note !== 'string' || !s.note.trim()) problems.push(`struck: ${s.id}: no note says how its answer conflicts with the rule`);
+      for (const f of Object.keys(s)) if (!['id', 'cites', 'note'].includes(f)) problems.push(`struck: ${s.id}: a strike has no field ${f}`);
     });
-    return all;
+    return problems.length > before ? null : all; // a strike that is refused must not change a verdict either
   });
   results.struck = struck ?? [];
   for (const [name, q] of Object.entries(recorded.qualification ?? {})) part(name, () => {
@@ -323,13 +334,13 @@ export function recompute(recorded: Results, dir: string, { draft = false, set: 
       for (const [k, v] of Object.entries(DRAW)) if (frame[k] !== v) problems.push(`the pilot: the frame's ${k} is ${JSON.stringify(frame[k])}, not ${JSON.stringify(v)}`);
     }
     if (items && new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
-    const by = (n: string, some = false) => answers(p.answers?.[n], n, items, some);
+    const by = (n: string, some = false) => part(`${n}: ${shown(p.answers?.[n]?.file)}`, () => answers(p.answers?.[n], n, items, some)) ?? { listed: { file: '', sha256: '' }, there: false, answers: new Map() as Answers, finished: false };
     const x = by(a); const y = by(b); const z = p.answers?.[c] ? by(c, true) : null; // no file where it was never asked: pilot() says where it had to be
     if (items && frame && x.there && y.there && z?.there !== false) {
       const { problems: more, finished, ...result } = pilot(items, frame, [x.answers, y.answers], z?.answers ?? new Map());
       problems.push(...more.map((m) => `the pilot: ${m}`));
       if (!finished || z?.finished === false || unjudged.some((n) => unfinished.includes(n))) unfinished.push('pilot');
-      else if (!unjudged.length) results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };
+      else if ([a, b, c].every((n) => results.qualification[n]?.verdict === 'PASS')) results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };
     } else if (items) problems.push(...drawProblems(items, frame).map((m) => `the pilot: ${m}`));
   });
   problems.push(...halfRecorded(recorded, results));

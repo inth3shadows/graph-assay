@@ -229,8 +229,8 @@ All of it is published whatever it shows, whether or not it is near the headline
    `labels/run.ts` and `labels/export.ts` have to follow the scorer's rules: `protocol` in every row, 3 tries at most, an answer that another
    model served asked again, and the third labeller also where one of the first two has no answer. `labels/export.ts` now keeps only
    the last valid answer to a question, not its failed tries, and rewrites the questions (`repo`, `stubs`), so their hash is no longer the
-   one the frame records. The scorer refuses those questions, but it cannot see that a failed try before a valid answer is gone, so the
-   limit of 3 tries holds only where every row is kept: the export has to keep them all, and the questions as they were drawn.
+   one the frame records. The scorer refuses those questions, but it cannot see that a failed try before a valid answer is gone, nor an
+   earlier valid answer, so the limit of 3 tries and the rule against asking again hold only where every row is kept: the export has to keep them all, and the questions as they were drawn.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.
 
