@@ -7,10 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Published
-- **Correction: corpus v4's held-out repositories were read before the published run** (`corpus/ERRATA.md`, 2026-12-22). They
-  were indexed in a search for codegraph bugs on 2026-12-05 and 2026-12-06, and 26 bug reports to the four tools name them.
-  No score changes, because every measured build is older than the first report. Later builds are not blind on those rows,
-  and held-out tables made from now on name them.
+- **Correction: corpus v4's held-out repositories were read before the published run** (`corpus/ERRATA.md`, 2026-12-22).
+  They were indexed and read in a search for codegraph bugs earlier on the day of the run, 2026-12-06. The call-site,
+  function-pair and answer scores are not affected: the measured builds were released before that. The fixture replay table is:
+  nine of its 119 fixtures came from those repositories, and all nine count as BROKEN for codegraph. Later builds are not blind
+  on the rows reported to their maintainers, and held-out tables made from now on name them.
 - **Held-out results on corpus v4 for all four tools** (#109), from the 2026-12-06 run, tabled under SPEC v8.7 with every
   score unchanged; some interval ends in the new tools' tables moved, because those two tools are tabled apart.
   `results-2026-12-v4` has codegraph v1.6.7 and code-graph-rag 0.7.180. Its averages are not comparable with those of

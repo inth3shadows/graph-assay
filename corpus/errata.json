@@ -22,24 +22,29 @@
    "label": "not blind for codegraph: its commits validated its JavaScript resolver on koa before corpus v3 was registered (colbymchenry/codegraph#2189, #2433, #3162, #3380, #3386); corpus v4 replaces it with restify"
   },
   {
+   "rows": [["urllib3", "90afd7d87cb348c16094cc24493971324be928a0"], ["falcon", "bd1cf94ecebfcc3ecb7427855ec4b1384f296624"], ["typer", "ee53314c1a832640a440b857f74d3f886ca521d5"], ["resty", "884689b629453cb9d5d279663c70303ed98aa8cc"], ["urfave-cli", "d5c06cb04479eeacbbb9378ea26261b6be516320"], ["echo", "59aacddc4a13904b8a80a76f1ec838c495b5feca"], ["find-my-way", "cd06878e35b65604904b29cfcaf08456f5c15d0b"], ["superagent", "d26bf6ae1a181a00dc71b756d03e8120b92207c4"], ["restify", "71e09da528112619ec42b600a2bbab240e3eff60"]],
+   "subjects": "*",
+   "label": "indexed and read by the maintainer of graph-assay in a search for codegraph bugs before the published run of 2026-12-06, so not blind for scoring rules made after that"
+  },
+  {
    "rows": [["urllib3", "90afd7d87cb348c16094cc24493971324be928a0"], ["falcon", "bd1cf94ecebfcc3ecb7427855ec4b1384f296624"], ["typer", "ee53314c1a832640a440b857f74d3f886ca521d5"], ["resty", "884689b629453cb9d5d279663c70303ed98aa8cc"], ["urfave-cli", "d5c06cb04479eeacbbb9378ea26261b6be516320"], ["echo", "59aacddc4a13904b8a80a76f1ec838c495b5feca"], ["find-my-way", "cd06878e35b65604904b29cfcaf08456f5c15d0b"]],
    "subjects": ["codegraph"],
-   "label": "blind for codegraph v1.6.7 and earlier only: bugs seen on these repositories were reported to its maintainers from 2026-12-06 on (colbymchenry/codegraph#3670, #3671, #3681, #3682, #3685, #3686, #3688, #3699, #3700, #3723, #3724)"
+   "label": "reports that name these repositories were filed with codegraph's maintainers from 2026-12-06 on (colbymchenry/codegraph#3670, #3671, #3681, #3682, #3685, #3686, #3688, #3699, #3700, #3723, #3724); builds released after that are not blind here, and v1.6.7 was released before"
   },
   {
    "rows": [["urllib3", "90afd7d87cb348c16094cc24493971324be928a0"], ["falcon", "bd1cf94ecebfcc3ecb7427855ec4b1384f296624"], ["typer", "ee53314c1a832640a440b857f74d3f886ca521d5"], ["resty", "884689b629453cb9d5d279663c70303ed98aa8cc"], ["urfave-cli", "d5c06cb04479eeacbbb9378ea26261b6be516320"], ["echo", "59aacddc4a13904b8a80a76f1ec838c495b5feca"]],
    "subjects": ["code-graph-rag"],
-   "label": "blind for code-graph-rag 0.7.180 and earlier only: bugs seen on these repositories were reported to its maintainers from 2026-12-07 on (vitali87/code-graph-rag#3920, #3921, #3930, #3931)"
+   "label": "reports that name these repositories were filed with code-graph-rag's maintainers from 2026-12-07 on (vitali87/code-graph-rag#3920, #3921, #3930, #3931); builds released after that are not blind here, and 0.7.180 was released before"
   },
   {
    "rows": [["urllib3", "90afd7d87cb348c16094cc24493971324be928a0"], ["falcon", "bd1cf94ecebfcc3ecb7427855ec4b1384f296624"], ["typer", "ee53314c1a832640a440b857f74d3f886ca521d5"]],
    "subjects": ["codebase-memory-mcp"],
-   "label": "blind for codebase-memory-mcp 0.12.1 and earlier only: bugs seen on these repositories were reported to its maintainers from 2026-12-08 on (DeusData/codebase-memory-mcp#3288)"
+   "label": "reports that name these repositories were filed with codebase-memory-mcp's maintainers from 2026-12-08 on (DeusData/codebase-memory-mcp#3288); builds released after that are not blind here, and 0.12.1 was released before"
   },
   {
    "rows": [["urllib3", "90afd7d87cb348c16094cc24493971324be928a0"], ["falcon", "bd1cf94ecebfcc3ecb7427855ec4b1384f296624"], ["typer", "ee53314c1a832640a440b857f74d3f886ca521d5"], ["resty", "884689b629453cb9d5d279663c70303ed98aa8cc"], ["urfave-cli", "d5c06cb04479eeacbbb9378ea26261b6be516320"], ["echo", "59aacddc4a13904b8a80a76f1ec838c495b5feca"]],
    "subjects": ["code-review-graph"],
-   "label": "blind for code-review-graph 2.4.0 and earlier only: bugs seen on these repositories were reported to its maintainers from 2026-12-08 on (tirth8205/code-review-graph#1259 to #1262, #1292, #1294, #1296, #1297, #1302, #1303)"
+   "label": "reports that name these repositories were filed with code-review-graph's maintainers from 2026-12-08 on (tirth8205/code-review-graph#1259 to #1262, #1292, #1294, #1296, #1297, #1302, #1303); builds released after that are not blind here, and 2.4.0 was released before"
   }
  ]
 }
