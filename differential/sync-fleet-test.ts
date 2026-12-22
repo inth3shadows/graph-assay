@@ -412,8 +412,8 @@ await check('out-of-memory events count for this run\'s subjects only, and a wat
 });
 
 await check('a watch that stops has one reason: how it exited, until what docker said arrives (#329)', async () => {
-  // each stub holds back until the test creates its file, so no step depends on how fast the machine is
-  const held = (name: string) => `until [ -e '${path.join(tmp, name)}' ] || [ ! -d '${tmp}' ]; do sleep 0.02; done`;
+  // each stub holds back until the test creates its file, or is gone, so no step depends on how fast the machine is
+  const held = (name: string) => `until [ -e '${path.join(tmp, name)}' ] || ! kill -0 ${process.pid} 2>/dev/null; do sleep 0.02; done`;
   const go = (name: string) => fs.writeFileSync(path.join(tmp, name), '');
   const late = watchOoms('run1', script(path.join(tmp, 'late'), 'docker', `(${held('late-go')}; echo "cannot connect" >&2) &\nexit 1`));
   const closed = new Promise((r) => late.child.once('close', r));
