@@ -45,6 +45,11 @@ many unjudged edges that run has and how their call names show in the source. No
   everything the draw read: the tables, each `out.json`, each snapshot or codegraph database, and per repository the source
   files that decided a name, a form or a target. The sampler refuses a run whose per-site results do not give the counts in
   its `tables.json`, and writes nothing in the run.
+- The sampler reads the directory the tables read for each subject (`w-pub-<repo>` before `w-<repo>`), and quotes the one
+  repository copy beside them. It refuses what could be another run than the one the tables show: a half-finished directory,
+  subjects from different directories, a source file that is not the one in a subject's own clone, tables or results of
+  another SPEC major (rescore the run and cut its tables again), tables cut without the noise gate, and held-out tables
+  that are not canonical (#339).
 
 Seed and sizes are fixed here. A sample is not redrawn or enlarged after a label exists. If the script has to change after
 a draw on a run that counts, the old sample is kept and the reason is published.
