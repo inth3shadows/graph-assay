@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you cite graph-assay or its published results, please cite it as below, and name the results release you used (see RESULTS.md)."
+title: "graph-assay: a benchmark for code-graph tools, scored against compiler call graphs"
+type: software
+authors:
+  - family-names: Minish
+    given-names: Eric
+    alias: inth3shadows
+repository-code: "https://github.com/inth3shadows/graph-assay"
+license: MIT
+keywords:
+  - benchmark
+  - call graph
+  - code graph
+  - static analysis

@@ -25,7 +25,10 @@ out by a fixed rule. The results:
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) 0.12.1 and
 [code-review-graph](https://github.com/tirth8205/code-review-graph) 2.4.0 in
 [results-2026-12-v4-new-tools](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-new-tools). These are the pins here, not always
-each tool's latest release. The earlier release, [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (SPEC v7.0, two averaged
+each tool's latest release. [results-2026-12-v4-spec9](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-spec9)
+rescores both under SPEC v9.0, which counts a function used as a value as a wrong call, and
+[results-2026-12-v4-answers](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers) scores what each
+tool's own command answers for "who calls F?" and "what does F call?" (the answer track, development results). The earlier release, [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (SPEC v7.0, two averaged
 held-out repositories), stays as published; corrections to the corpus are in [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
 TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 147 codegraph
 repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag. One of them (`pr-3555-decoy`) is a decoy: the pull request it names is one whose
@@ -119,6 +122,7 @@ variable or `~/.config/graph-assay/config.json`.
 - [Usage Guide](USAGE.md): what each workflow is for and how to read the results
 - [Technical Reference](TECHNICAL.md): architecture, every file, configuration, reproduction, limits
 - [SPEC.md](SPEC.md): what is scored and how
+- [RESULTS.md](RESULTS.md): every published results release, which numbers are current, and how to cite them ([CITATION.cff](CITATION.cff))
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md) (graph-assay indexes untrusted code; read before running it on a repo), [AGENTS.md](AGENTS.md) (for coding agents)
 
 <!-- docvet:anchors
