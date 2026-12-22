@@ -390,7 +390,6 @@ function sensitivity(a: string, b: string, repoList: string[], diff: number) {
 // headline uses. A track is split only when every one of those rows can be: a split over fewer repositories would not stand
 // beside the headline. Reported only; each cell draws from a stream of its own, so no other number moves.
 const SLICE_TRACKS = { callSite: { precision: 'precision strict', recall: 'recall strict' }, functionPair: { precision: 'pair precision', recall: 'pair recall' } };
-const SLICE_NAME = { nonTest: 'non-test', test: 'test' };
 const pickSlice = (metric: string, slice: string) => (x) => x.slices[metric.startsWith('pair') ? 'functionPair' : 'callSite'][slice]?.[metric.includes('precision') ? 'precision' : 'recall'];
 for (const [s, v] of Object.entries<any>(result.subjects)) {
   v.slices = Object.fromEntries(Object.entries(SLICE_TRACKS).map(([track, metrics]) => {
@@ -432,10 +431,11 @@ const slicesMd = (() => {
       if (x.notApplicable) return `| ${s} | n/a: ${x.notApplicable} | n/a | n/a | n/a |`;
       if (x.notRecorded) return `| ${s} | ${notRecorded(x.notRecorded)} | - | - | - |`;
       return `| ${s} | ${cell(x.nonTest.precision)} | ${cell(x.test.precision)} | ${cell(x.nonTest.recall)} | ${cell(x.test.recall)} |`; })];
-  const both = (x, f) => (x.notRecorded ? '-' : `${f(x.nonTest)} / ${f(x.test)}`);
+  const both = (x, f, without = '-') => (x.notRecorded ? without : `${f(x.nonTest)} / ${f(x.test)}`);
+  const units = (x) => both(x, (y) => y.recall[1], `not split: ${x.notRecorded}`);
   const perRepo = ['', '### Per repo: non-test / test', '', '| subject | repo | SCIP call sites | precision strict | recall strict | oracle pairs | pair precision | pair recall |', '|---|---|---|---|---|---|---|---|',
     ...Object.entries<any>(result.subjects).flatMap(([s, v]) => v.rows.map((x) => { const c = x.slices.callSite; const p = x.slices.functionPair; const na = x.siteLines === false;
-      return `| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${both(c, (y) => y.recall[1])} | ${na ? 'n/a' : both(c, (y) => pct(ratio(y.precision)))} | ${na ? 'n/a' : both(c, (y) => pct(ratio(y.recall)))} | ${both(p, (y) => y.recall[1])} | ${both(p, (y) => pct(ratio(y.precision)))} | ${both(p, (y) => pct(ratio(y.recall)))} |`; }))];
+      return `| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${units(c)} | ${na ? 'n/a' : both(c, (y) => pct(ratio(y.precision)))} | ${na ? 'n/a' : both(c, (y) => pct(ratio(y.recall)))} | ${units(p)} | ${both(p, (y) => pct(ratio(y.precision)))} | ${both(p, (y) => pct(ratio(y.recall)))} |`; }))];
   const pts = (x) => `${x < 0 ? '−' : '+'}${Math.abs(100 * x).toFixed(1)}`;
   const gap = (d) => {
     if (d.notApplicable) return 'n/a'; if (d.notRecorded) return `not split for ${d.notRecorded.join(', ')}`; if (!d.n) return '- (no repo where both ran and have a rate)';

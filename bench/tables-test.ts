@@ -1090,7 +1090,25 @@ try {
     assert.deepEqual(x.codegraph.slices.functionPair, { notRecorded: [{ repo: repos[1], reason: 'recorded before SPEC v9.4' }] });
     close(x.codegraph.slices.callSite.nonTest.recall.macro, 0.8); close(x['codebase-memory-mcp'].slices.functionPair.test.recall.macro, 0.6);
     assert.match(x['codebase-memory-mcp'].slices.callSite.notApplicable, /no site lines/); assert.equal(json.bothRan['pair recall'].nonTest[0].n, 0); assert.deepEqual(json.bothRan['pair recall'].nonTest[0].notRecorded, ['codegraph']);
-    assert.match(md, new RegExp(`\\| codegraph \\| not split: recorded before SPEC v9\\.4 \\(${repos[1]}\\) \\|`)); assert.match(md, /\| codebase-memory-mcp \| n\/a: records no site lines/);
+    assert.match(md, new RegExp(`\\| codegraph \\| not split: recorded before SPEC v9\\.4 \\(${repos[1]}\\) \\|`));
+    // the per-repo row says why too: a diagnostic repo is in no list above it
+    assert.match(md, new RegExp(`\\| codegraph \\| ${repos[1]} \\| 10 / 10 \\| .* \\| not split: recorded before SPEC v9\\.4 \\| - \\| - \\|`)); assert.match(md, /\| codebase-memory-mcp \| n\/a: records no site lines/);
+  });
+  check('each new interval is drawn from a stream of its own, so equal rates on all code and on both parts get different intervals (SPEC §9, v9.4, #108)', () => {
+    const at = [1, 3, 4, 8, 9];
+    sliced(work, { subjects: TWO, hits: (s, i) => { const h = s === 'codegraph' ? at[i] : at[(3 * i + 1) % 5]; return { nonTest: h, test: h }; } });
+    const { json } = tables(work);
+    const ends = (xs) => new Set(xs.map((x) => JSON.stringify(x))).size;
+    for (const [track, metric] of [['callSite', 'recall strict'], ['functionPair', 'pair recall']]) {
+      const v = json.subjects.codegraph; const x = v.slices[track]; const g = json.bothRan[metric];
+      close(x.nonTest.recall.macro, x.test.recall.macro); assert.equal(ends([v.agg[metric].macroCI, x.nonTest.recall.macroCI, x.test.recall.macroCI]), 3, metric);
+      close(g.nonTest[0].diff, g.all[0].diff); assert.equal(ends([g.all[0].ci, g.nonTest[0].ci, g.test[0].ci]), 3, metric);
+    }
+  });
+  check('an interval that ends exactly at zero reaches zero (SPEC §9, v9.4, #108)', () => {
+    sliced(work, { subjects: TWO, hits: (s, i) => ({ nonTest: s === 'codegraph' && i === 0 ? 9 : 6, test: 6 }) });
+    const { json, md } = tables(work); const d = json.bothRan['pair recall'].nonTest[0]; assert.equal(d.ci[0], 0); assert.ok(d.ci[1] > 0);
+    const row = md.split('### Function-pair track, both ran')[1].split('\n').find((l) => l.startsWith('| codegraph − code-graph-rag |')); assert.match(row.split(' | ')[5], /reaches zero: does not show which is ahead/);
   });
   check('the paired differences move no existing number: every average and interval matches v8.3 byte for byte (SPEC §9, #223)', () => {
     fabricate(work, { sfxs: FOUR });
