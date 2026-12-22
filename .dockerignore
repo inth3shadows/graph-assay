@@ -53,6 +53,11 @@
 !labels/qualification/**
 !labels/data/
 !labels/data/**
+# no `!answers/`: a rule on a directory ships everything in it, and only these files belong in the image
+!answers/*.ts
+!answers/package.json
+!answers/PREREGISTRATION.md
+!answers/SCORING.md
 !SPEC.md
 **/.codegraph
 **/.graph-assay

@@ -56,19 +56,20 @@ export function importClosure(entries: string[], root = qa) {
   return [...seen].sort();
 }
 /** The scripts whose output is a score or a table: the oracle, the tables (with T3 and the noise gate),
- * the noise table, fixture replay, PyCG, the metamorphic relations and the build differ. */
-export const SCORING_ENTRIES = ['oracle/oracle.ts', 'bench/tables.ts', 'labels/noise.ts', 'fixtures/replay.mts', 'benchmarks/pycg.ts', 'metamorphic/run.ts', 'differential/builds.ts'];
+ * the noise table, fixture replay, PyCG, the metamorphic relations, the build differ and the answer track. */
+export const SCORING_ENTRIES = ['oracle/oracle.ts', 'bench/tables.ts', 'labels/noise.ts', 'fixtures/replay.mts', 'benchmarks/pycg.ts', 'metamorphic/run.ts', 'differential/builds.ts', 'answers/capture.ts', 'answers/score.ts'];
 
 /** sha256 of every tracked scorer file, plus the repo's HEAD and whether it was dirty. The list covers
  * every file a scoring entry point loads (lib/manifest-test.ts walks their imports to pin it): the
  * tables and T3, the noise table and gate (`labels/`), and the corpus reader the tables and the build
  * differ share (`differential/builds.ts`); and the scripts run by path, which no import reaches: the
- * oracle's shell steps (`oracle/run.sh` and the indexer wrappers it calls). */
+ * oracle's shell steps (`oracle/run.sh` and the indexer wrappers it calls) and the answer track's frozen
+ * steps (`answers/`, with the preregistration that records their hashes). */
 export function scorers(root = qa, run: typeof sh = sh) {
   // The fingerprinted paths, as git pathspecs: a directory means everything under it, `:(glob)` one level.
   const specs = ['lib', ':(glob)oracle/*.ts', ':(glob)oracle/*.sh', ':(glob)oracle/test/*.ts', 'oracle/package.json', 'bench/tables.ts', 'bench/robustness.ts', 'bench/package.json', 'metamorphic', 'benchmarks', 'fixtures/replay.mts',
     'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'labels/noise.ts', 'labels/score.ts', 'labels/strata.ts', 'labels/questions.ts', 'labels/protocol.ts',
-    'labels/labellers.ts', 'labels/package.json', 'schema', 'SPEC.md'];
+    'labels/labellers.ts', 'labels/package.json', 'answers', 'schema', 'SPEC.md'];
   const listed = run('git', ['ls-files', ...specs], root);
   // No git (no .git, as in the Docker image, or git not on PATH): list the same paths from the files present,
   // so the fingerprint still covers them. head and dirty are then unknown (null), never "clean".

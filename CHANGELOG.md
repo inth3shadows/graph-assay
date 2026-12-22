@@ -54,6 +54,9 @@ All notable changes to this project are recorded here. The format follows
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
 ### Changed
+- **The reproduction image holds the answer track's code, and every run records its hashes** (#334). `answers/*.ts`, the
+  preregistration and the scoring notes now ship in the image, and both the run manifest and `scorers.sha256` cover them, so
+  `scorers.sha256` differs from that of every earlier run. The reproduction still does not run the track, and no score changes.
 - **SPEC v9.0: a function used as a value is no call on the call-site track** (#316). An edge that holds the oracle's
   callee where the code passes, lists, stores, assigns or returns the name, without calling it, is the new verdict
   `wrong-value-use`, a non-match in both variants; it was `ok`. The test reads the site's line and fires only where the
