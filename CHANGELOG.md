@@ -86,6 +86,11 @@ All notable changes to this project are recorded here. The format follows
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
 ### Changed
+- **The held-out question sample is committed, and corpus v4 gets no canonical answer run** (#334).
+  `answers/heldout-v4-sample.json` is the file `results-2026-12-v4-answers` published, now pinned with the frozen files. A new
+  Deviations entry in `answers/PREREGISTRATION.md` says that the answers of 2026-12-13 stay corpus v4's result, as a
+  development result, and that asking the held-out questions again only counts how many answers differ. The next held-out
+  corpus's preregistration will hold the rule for a canonical run. No code runs the sample yet, and no score changes.
 - **The reproduction image holds the answer track's code, and every run records its hashes** (#334). `answers/*.ts`, the
   preregistration and the scoring notes now ship in the image, and both the run manifest and `scorers.sha256` cover them, so
   `scorers.sha256` differs from that of every earlier run. The reproduction still does not run the track, and no score changes.
@@ -135,6 +140,9 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- `graph-assay sync-fleet` gives one reason when its out-of-memory watch stops by itself: docker's own message where there is one. The
+  message could arrive after the exit and was then joined to the fallback, `docker events exited 1cannot connect`. The race also
+  made `differential/sync-fleet-test.ts` fail in CI now and then (#329).
 - **The unjudged-edge sampler reads the run its tables show** (`labels/sample-unjudged.ts`, #339). It always read `w-<repo>`,
   while the tables prefer `w-pub-<repo>`, and it compared only counts, so it could draw from another run without a message. It
   now picks the directory as the tables do, and refuses a half-finished run, subjects from different directories, a source

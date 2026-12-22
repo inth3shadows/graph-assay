@@ -56,7 +56,8 @@ assert.deepEqual(Object.fromEntries(draw([edges], { echo: 'go' }).items.map((x) 
 // the frozen files are as PREREGISTRATION.md records them
 const prereg = fs.readFileSync(path.join(here, 'PREREGISTRATION.md'), 'utf8');
 const pinned = [...prereg.matchAll(/^([0-9a-f]{64})  (answers\/[\w.-]+)$/gm)];
-assert.ok(pinned.length >= 6, 'PREREGISTRATION.md lists the frozen files with their sha256');
+assert.ok(pinned.length >= 7, 'PREREGISTRATION.md lists the frozen files with their sha256');
+assert.ok(pinned.some(([, , file]) => file === 'answers/heldout-v4-sample.json'), 'PREREGISTRATION.md does not pin the held-out sample');
 for (const [, sha, file] of pinned) {
   const got = createHash('sha256').update(fs.readFileSync(path.join(here, '..', file))).digest('hex');
   assert.equal(got, sha, `${file} changed after the freeze (PREREGISTRATION.md records ${sha})`);

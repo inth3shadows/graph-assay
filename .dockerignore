@@ -58,6 +58,7 @@
 !answers/package.json
 !answers/PREREGISTRATION.md
 !answers/SCORING.md
+!answers/heldout-v4-sample.json
 !SPEC.md
 **/.codegraph
 **/.graph-assay
