@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHAIN, LIST, DRAW, buildList, candidateOf, checkBeacon, firstRound, formatList, loadDraw, order, parseList, queryFor, roundTime,
+  CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, loadDraw, order, parseList, queryFor, roundTime,
   sha256, sideOf, sixMonthsBefore, type Beacon, type Candidate, type Page, type Node,
 } from './corpus-draw.ts';
 
@@ -44,13 +44,35 @@ await check('six months before a date, clamped to the end of a shorter month', (
   assert.equal(sixMonthsBefore('2027-03-15'), '2026-09-15');
   assert.equal(sixMonthsBefore('2026-08-31'), '2026-02-28');
 });
-await check('a search result outside the population is dropped, whatever the search index said', () => {
-  const ok = (over: Partial<Node>) => candidateOf(node(1, over), 'python', '2026-06-22');
-  assert.deepEqual(ok({}), cand(1));
-  const bad: Partial<Node>[] = [{ stargazerCount: 199 }, { diskUsage: 99 }, { diskUsage: 15001 }, { isFork: true }, { isArchived: true }, { isPrivate: true },
-    { licenseInfo: { spdxId: 'GPL-3.0' } }, { licenseInfo: null }, { primaryLanguage: { name: 'Go' } }, { primaryLanguage: null },
-    { pushedAt: '2026-06-21T23:59:59Z' }, { defaultBranchRef: null }, { owner: null }];
-  for (const b of bad) assert.equal(ok(b), null, JSON.stringify(b));
+await check('a search result outside the population is rejected with the reason, whatever the search index said', () => {
+  const of = (over: Partial<Node>) => candidateOf(node(1, over), 'python', '2026-06-22');
+  assert.deepEqual(of({}), cand(1));
+  const bad: [Partial<Node>, RegExp][] = [[{ stargazerCount: 199 }, /199 stars/], [{ diskUsage: 99 }, /99 KB/], [{ diskUsage: 15001 }, /15001 KB/], [{ isFork: true }, /fork/],
+    [{ isArchived: true }, /archived/], [{ isPrivate: true }, /private/], [{ licenseInfo: { spdxId: 'GPL-3.0' } }, /license GPL-3.0/], [{ licenseInfo: null }, /license none/],
+    [{ primaryLanguage: { name: 'Go' } }, /language Go/], [{ primaryLanguage: null }, /language none/], [{ pushedAt: '2026-06-21T23:59:59Z' }, /pushed 2026-06-21/],
+    [{ pushedAt: null }, /pushed never/], [{ defaultBranchRef: null }, /no commit/], [{ owner: null }, /no owner/]];
+  for (const [b, why] of bad) assert.match(String(of(b)), why, JSON.stringify(b));
+});
+await check('the list names every result it rejected, and GitHub\'s count at the end', async () => {
+  const go = { primaryLanguage: { name: 'Go' } };
+  const found = [node(1, go), node(2, { ...go, owner: null }), null, node(3, { ...go, diskUsage: 16000 })];
+  const search = async (q: string): Promise<Page> => ({ repositoryCount: q.includes('language:Go') ? 4 : 0, nodes: q.includes('language:Go') ? found : [], pageInfo: { hasNextPage: false, endCursor: null } });
+  const listing = await buildList('2026-12-22', search);
+  assert.deepEqual(listing.rows.map((r) => r.id), [1]);
+  const text = formatList('2026-12-22', listing.rows, listing);
+  assert.match(text, /^# go 200\.\.10000000 reported 4 found 3$/m); // the null result has no id: it shows as missing
+  assert.match(text, /^# rejected go 2 o2\/r2: no owner$/m);
+  assert.match(text, /^# rejected go 3 o3\/r3: 16000 KB$/m);
+  assert.match(text, /^# go: GitHub counts 4 after the read$/m);
+  assert.doesNotMatch(text, /private/);
+});
+await check('a private repository is rejected without its name', async () => {
+  const go = { primaryLanguage: { name: 'Go' } };
+  const search = async (q: string): Promise<Page> => ({ repositoryCount: 2, nodes: q.includes('language:Go') ? [node(1, { ...go, isPrivate: true, nameWithOwner: 'me/secret' }), node(2, go)] : [], pageInfo: { hasNextPage: false, endCursor: null } });
+  const listing = await buildList('2026-12-22', search);
+  const text = formatList('2026-12-22', listing.rows, listing);
+  assert.doesNotMatch(text, /secret/);
+  assert.match(text, /^# rejected go \(private\)$/m);
 });
 await check('the builder splits a range over the result cap, reads every page, and keeps a repository seen twice once', async () => {
   // 1,500 Python repositories over stars 200..349, ten a star; the search refuses to page past 1,000.
@@ -94,7 +116,7 @@ await check('a single star count over the cap is an error, not a cut list', asyn
 });
 await check('a repository with SHA-256 commit ids is a candidate; a row the file cannot hold stops the listing at once', async () => {
   const long = 'ab'.repeat(32); // oswarld/muse-korea has one (2026-12-22)
-  assert.equal(parseList(formatList('2026-12-22', [cand(1, { commit: long })], []))[0].commit, long);
+  assert.equal(parseList(formatList('2026-12-22', [cand(1, { commit: long })]))[0].commit, long);
   let pages = 0;
   const search = async (q: string, _: string | null, first: number): Promise<Page> => {
     if (first > 1) pages++;
@@ -105,18 +127,25 @@ await check('a repository with SHA-256 commit ids is a candidate; a row the file
 });
 await check('the list file reads back as written, in one order whatever order it was found in', () => {
   const rows = [cand(3), cand(1, { language: 'go' }), cand(2, { name: 'a-b___x.y' })];
-  const text = formatList('2026-12-22', rows, []);
-  assert.equal(formatList('2026-12-22', [...rows].reverse(), []), text);
+  const text = formatList('2026-12-22', rows);
+  assert.equal(formatList('2026-12-22', [...rows].reverse()), text);
   assert.deepEqual(parseList(text), [rows[1], rows[2], rows[0]]);
 });
+await check('a list cut anywhere is refused', () => {
+  const text = formatList('2026-12-22', [cand(1), cand(2), cand(3)]);
+  assert.equal(parseList(text).length, 3);
+  for (let i = 0; i < text.length; i++) assert.throws(() => parseList(text.slice(0, i)), Error, String(i));
+  assert.throws(() => parseList(text.replace(/^python\t2\t.*\n/m, '')), /2 rows, not the 3/);
+});
 await check('a list with a bad, repeated or out-of-population row is refused', () => {
-  const t = (r: Candidate[]) => () => parseList(formatList('2026-12-22', r, []));
+  const t = (r: Candidate[]) => () => parseList(formatList('2026-12-22', r));
   assert.throws(t([cand(1), cand(1, { name: 'x__y' })]), /id 1 .*twice/);
   assert.throws(t([cand(1), cand(2, { name: 'O1__R1' })]), /O1__R1 .*twice/);
   for (const bad of [{ stars: 199 }, { kb: 15001 }, { license: 'GPL-3.0' }, { commit: 'main' }, { commit: 'ab'.repeat(24) }, { name: 'a/b' }, { name: 'a__b c' }, { ownerId: 0 }, { language: 'rust' as any }])
     assert.throws(t([cand(1, bad)]), /line/, JSON.stringify(bad));
-  assert.throws(() => parseList(''), /no candidates/);
-  assert.throws(() => parseList(formatList('2026-12-22', [cand(1)], []).replace('\t500\n', '\n')), /line/);
+  assert.throws(() => parseList(''), /end/);
+  assert.throws(() => parseList(formatList('2026-12-22', [])), /no candidates/);
+  assert.throws(() => parseList(formatList('2026-12-22', [cand(1)]).replace('\t500\n', '\n')), /line/);
 });
 
 await check('sides and order are the documented hashes (values from sha256sum)', () => {
@@ -167,6 +196,13 @@ await check('the round is the first one at least 24 hours after the merge', () =
   // Exactly on a round's time: that round, not the one after.
   assert.equal(firstRound(roundTime(5000) - 86_400_000), 5000);
 });
+await check('the relays must agree on the value, and each must be valid', async () => {
+  const from = (...v: Beacon[]) => agreedBeacon(1000, v.map((b) => async () => b));
+  assert.deepEqual(await from(R1000, R1000), R1000);
+  await assert.rejects(from(R1000, signed(1000, 'other')), /disagree/);
+  await assert.rejects(from(R1000, { ...R1000, randomness: V1 }), /signature/);
+  await assert.rejects(agreedBeacon(1000, [async () => R1000]), /two relays/);
+});
 await check('a beacon value is taken only when it is the hash of its signature', () => {
   assert.equal(checkBeacon(R1000, 1000).randomness, R1000.randomness);
   assert.throws(() => checkBeacon({ ...R1000, randomness: V1 }, 1000), /signature/);
@@ -177,7 +213,7 @@ await check('a beacon value is taken only when it is the hash of its signature',
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corpus-draw-'));
 try {
   const rows = Array.from({ length: 40 }, (_, i) => cand(i + 1, { language: i % 2 ? 'go' : 'python' }));
-  const text = formatList('2026-12-22', rows, []);
+  const text = formatList('2026-12-22', rows);
   const merged = '2026-12-23T10:00:01Z';
   const value = (salt: string, at = merged) => ({ commit: sha(9), merged: at, ...signed(firstRound(Date.parse(at)), salt) });
   const draw = (over: object = {}) => ({ schema: 'graph-assay/corpus-draw@1', chain: CHAIN.hash, list: sha256(text), sides: value('one'), heldout: null, ...over });
@@ -199,6 +235,9 @@ try {
     assert.throws(() => loadDraw(at('time', draw({ sides: { ...value('one'), merged: 'soon' } }))), /merged/);
     assert.throws(() => loadDraw(at('second', draw({ heldout: { ...value('two'), round: 5 } }))), /round/);
     assert.throws(() => loadDraw(at('same', draw({ heldout: value('one') }))), /later/);
+    assert.throws(() => loadDraw(at('schema', draw({ schema: 'x' }))), /schema/);
+    assert.throws(() => loadDraw(at('heldvalue', draw({ heldout: { ...value('two', '2027-02-01T00:00:00Z'), randomness: V1 } }))), /signature/);
+    assert.throws(() => loadDraw(at('before', draw({ sides: value('one', '2026-12-21T23:59:59Z') }))), /before it was listed/);
   });
   await check('order prints the same bytes each time; the held-out side waits for its value', () => {
     const dir = at('cli', draw());
@@ -213,31 +252,121 @@ try {
     assert.equal(both.status, 0, both.stderr);
     assert.equal(both.stdout.trim().split('\n').length, 41);
   });
-  await check('sides takes its round from the last commit on origin/main that changed the list, and waits for it', () => {
-    const dir = at('git', null);
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
-    const git = (when: string, ...a: string[]) => {
-      const r = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { ...env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z' } });
-      assert.equal(r.status, 0, r.stderr);
-      return r.stdout.trim();
-    };
-    const sides = () => spawnSync(process.execPath, [script, 'sides', '--root', dir], { encoding: 'utf8' });
-    // Merged in the future, so the script stops before it asks the beacon.
-    const when = new Date(Math.floor(Date.now() / 1000) * 1000 + 3600_000).toISOString(), later = new Date(Date.now() + 7200_000).toISOString();
-    git(when, 'init', '-q', '-b', 'main');
-    git(when, 'add', LIST);
-    git(when, 'commit', '-q', '-m', 'list');
-    git(when, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    const first = sides();
-    assert.equal(first.status, 1);
-    assert.match(first.stderr, new RegExp(`too early: round ${firstRound(Date.parse(when))} `));
-    git(later, 'commit', '-q', '--allow-empty', '-m', 'something else');
-    git(later, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    assert.equal(sides().stderr, first.stderr);
+  // A bare origin and a clone of it. Dates are set, so a round is known; a merge in the future stops `sides` before the beacon.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z' };
+  const start = Math.floor(Date.now() / 1000) * 1000; // read once: a round lasts three seconds
+  const hours = (h: number) => new Date(start + h * 3600_000).toISOString();
+  const git = (dir: string, when: string, ...a: string[]) => {
+    const r = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { ...env, GIT_COMMITTER_DATE: when } });
+    assert.equal(r.status, 0, `${a.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const sides = (dir: string) => { const r = spawnSync(process.execPath, [script, 'sides', '--root', dir], { encoding: 'utf8' }); assert.equal(r.status, 1, r.stdout); return r.stderr; };
+  const commit = (dir: string, when: string, msg: string, ...files: string[]) => { if (files.length) git(dir, when, 'add', '-f', ...files); git(dir, when, 'commit', '-q', '--allow-empty', '-m', msg); git(dir, when, 'push', '-q', 'origin', 'HEAD:main'); };
+  /** A clone whose main got the list at `when`. */
+  const repo = (name: string, when: string) => {
+    const origin = path.join(tmp, `${name}.git`), dir = path.join(tmp, name);
+    spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env });
+    spawnSync('git', ['clone', '-q', origin, dir], { env });
+    git(dir, when, 'checkout', '-q', '-B', 'main');
+    commit(dir, hours(-900), 'start');
+    at(name, null);
+    commit(dir, when, 'list', LIST);
+    return { dir, origin };
+  };
+  const early = (when: string) => new RegExp(`too early: round ${firstRound(Date.parse(when))} `);
+
+  await check('sides takes its round from the commit that put the list on main, not from a later one', () => {
+    const { dir } = repo('plain', hours(1));
+    assert.match(sides(dir), early(hours(1)));
+    commit(dir, hours(2), 'something else');
+    assert.match(sides(dir), early(hours(1)));
     fs.appendFileSync(path.join(dir, LIST), '# edited\n');
-    assert.match(sides().stderr, /differs from the one on origin\/main/);
+    assert.match(sides(dir), /differs from the one on origin\/main/);
+  });
+  await check('a list merged by a merge commit counts from the merge, not from the branch', () => {
+    const { dir } = repo('other', hours(1));
+    git(dir, hours(1), 'rm', '-q', LIST);
+    git(dir, hours(1), 'commit', '-q', '--amend', '--allow-empty', '-m', 'no list');
+    git(dir, hours(1), 'push', '-q', '-f', 'origin', 'HEAD:main');
+    git(dir, hours(1), 'checkout', '-q', '-b', 'topic');
+    at('other', null);
+    git(dir, hours(1), 'add', '-f', LIST);
+    git(dir, hours(1), 'commit', '-q', '-m', 'list');
+    git(dir, hours(1), 'checkout', '-q', 'main');
+    git(dir, hours(5), 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
+    git(dir, hours(5), 'push', '-q', 'origin', 'HEAD:main');
+    assert.match(sides(dir), early(hours(5)));
+  });
+  await check('the list may change on main once: any later touch is refused, not a new draw', () => {
+    const a = repo('note', hours(1)).dir;
+    fs.writeFileSync(path.join(a, LIST), text.replace('\n', '\n# another note\n'));
+    commit(a, hours(3), 'note', LIST);
+    assert.match(sides(a), /changed on origin\/main 2 times/);
+    const b = repo('mode', hours(1)).dir;
+    git(b, hours(3), 'update-index', '--chmod=+x', LIST);
+    commit(b, hours(3), 'mode');
+    assert.match(sides(b), /changed on origin\/main 2 times/);
+    const c = repo('revert', hours(1)).dir;
+    git(c, hours(3), 'revert', '--no-edit', 'HEAD');
+    at('revert', null);
+    commit(c, hours(4), 'again', LIST);
+    assert.match(sides(c), /changed on origin\/main 3 times/);
+  });
+  await check('a draw once on main is not made again, also after draw.json is deleted', () => {
+    const { dir } = repo('drawn', hours(1));
     fs.writeFileSync(path.join(dir, DRAW), '{}');
-    assert.match(sides().stderr, /drawn once/);
+    assert.match(sides(dir), /drawn once/);
+    commit(dir, hours(2), 'draw', DRAW);
+    git(dir, hours(3), 'rm', '-q', DRAW);
+    commit(dir, hours(3), 'gone');
+    assert.match(sides(dir), /drawn once/);
+  });
+  await check('sides fetches main itself, and refuses a shallow clone', () => {
+    const { dir, origin } = repo('fetch', hours(1));
+    const stale = path.join(tmp, 'stale'), shallow = path.join(tmp, 'shallow');
+    spawnSync('git', ['clone', '-q', origin, stale], { env });
+    fs.writeFileSync(path.join(dir, LIST), text.replace('\n', '\n# another note\n'));
+    commit(dir, hours(3), 'note', LIST);
+    assert.match(sides(stale), /changed on origin\/main 2 times/);
+    commit(dir, hours(4), 'something else');
+    spawnSync('git', ['clone', '-q', '--depth', '1', `file://${origin}`, shallow], { env });
+    assert.match(sides(shallow), /shallow/);
+  });
+  await check('a merge dated before the list was made is refused', () => {
+    assert.match(sides(repo('past', '2024-01-01T00:00:00Z').dir), /before it was listed/);
+  });
+  await check('a forged draw is refused by order when the clone has the history, and flagged when it has not', () => {
+    const { dir, origin } = repo('forged', '2026-12-23T10:00:01Z');
+    const real = git(dir, merged, 'rev-parse', 'HEAD');
+    const put = (d: object) => fs.writeFileSync(path.join(dir, DRAW), JSON.stringify(d));
+    put(draw({ sides: { ...value('one'), commit: real } }));
+    assert.equal(checkHistory(dir, loadDraw(dir).draw), true);
+    const good = run(dir);
+    assert.equal(good.status, 0, good.stderr);
+    assert.doesNotMatch(good.stderr, /not checked/);
+    put(draw());
+    assert.match(run(dir).stderr, /does not match/);
+    put(draw({ sides: { ...value('one', '2026-12-24T00:00:00Z'), commit: real } }));
+    assert.equal(run(dir).status, 1);
+    // A list edited here, with a record made for the edit: the commit and time are right, the list on main is another.
+    const edited = formatList('2026-12-22', rows.slice(1));
+    fs.writeFileSync(path.join(dir, LIST), edited);
+    put(draw({ list: sha256(edited), sides: { ...value('one'), commit: real } }));
+    assert.match(run(dir).stderr, /does not match/);
+    fs.writeFileSync(path.join(dir, LIST), text);
+    const shallow = path.join(tmp, 'forged-shallow');
+    commit(dir, hours(1), 'later');
+    spawnSync('git', ['clone', '-q', '--depth', '1', `file://${origin}`, shallow], { env });
+    at('forged-shallow', draw());
+    const flagged = run(shallow);
+    assert.equal(flagged.status, 0, flagged.stderr);
+    assert.match(flagged.stderr, /not checked against the history/);
+  });
+  await check('list does not replace a list', () => {
+    const r = spawnSync(process.execPath, [script, 'list', '--root', at('again', null)], { encoding: 'utf8' });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a new list is a new draw/);
   });
   await check('order without a list or a draw says what is missing', () => {
     const none = run(at('none', null, null));
@@ -251,6 +380,7 @@ try {
 
 await check('the committed list and draw, once there are any, are valid', () => {
   if (fs.existsSync(path.join(root, LIST))) parseList(fs.readFileSync(path.join(root, LIST), 'utf8'));
-  if (fs.existsSync(path.join(root, DRAW))) loadDraw(root);
+  // Against the history too, so CI checks out all of it (.github/workflows/ci.yml).
+  if (fs.existsSync(path.join(root, DRAW))) assert.equal(checkHistory(root, loadDraw(root).draw), true, 'the draw needs a full clone to be checked');
 });
 console.log(`${n} checks passed`);

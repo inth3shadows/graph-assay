@@ -6,11 +6,13 @@
 //   node tools/corpus-draw.ts order [discovery|heldout]  each side in drawn order, from the committed files alone
 //
 // list   every public Python and Go repository in the population (POPULATION, below) on the day it runs.
-// sides  the list's last commit on origin/main fixes a round of the drand beacon: the first at least 24 hours after it.
-//        Nobody can know that value when the list is merged. An owner's side is a hash of the value and the owner's
-//        GitHub id, so all of an owner's repositories share it.
+// sides  the commit that put the list on origin/main fixes a round of the drand beacon: the first at least 24 hours after
+//        it. Nobody can know that value when the list is merged. An owner's side is a hash of the value and the owner's
+//        GitHub id, so all of an owner's repositories share it. The list may change on main once and the sides are drawn
+//        once: after that, any change to either would be a second draw, and is refused.
 // order  by a hash of a random value and the repository's GitHub id. The discovery side uses the sides' value. The
 //        held-out side waits for a second, later value (`heldout` in draw.json): until then nobody knows its order.
+//        In a full clone the sides' commit and time are looked up again and must match; elsewhere it says they were not.
 //
 // Hashes: sha256 of "graph-assay/side@1\n<value>\n<owner id>" (first hex digit below 8: held-out) and of
 // "graph-assay/order@1\n<value>\n<repository id>" (ascending). The label keeps the two apart.
@@ -43,6 +45,9 @@ const POPULATION = { minStars: 200, minKb: 100, maxKb: 15000, licenses: ['MIT', 
 export interface Candidate { language: Language; id: number; ownerId: number; name: string; commit: string; license: string; stars: number; kb: number }
 export interface Ranked extends Candidate { side: Side; rank: number }
 export interface Slice { language: Language; from: number; to: number; reported: number; found: number }
+export interface Reject { language: Language; what: string }
+/** `after`: GitHub's count of the whole query once the ranges were read. A repository that changed range meanwhile can be missed. */
+export interface Listing { rows: Candidate[]; slices: Slice[]; rejects: Reject[]; after: Partial<Record<Language, number>> }
 export interface Beacon { round: number; randomness: string; signature: string }
 /** A beacon value and the commit on main whose time chose its round. */
 export interface Value extends Beacon { commit: string; merged: string }
@@ -54,10 +59,10 @@ export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).dig
 
 /** A repository as GitHub's GraphQL search returns it. */
 export interface Node {
-  databaseId: number; nameWithOwner: string; stargazerCount: number; diskUsage: number; pushedAt: string; isFork: boolean; isArchived: boolean; isPrivate: boolean;
+  databaseId: number; nameWithOwner: string; stargazerCount: number; diskUsage: number; pushedAt: string | null; isFork: boolean; isArchived: boolean; isPrivate: boolean;
   licenseInfo: { spdxId: string } | null; primaryLanguage: { name: string } | null; owner: { databaseId?: number } | null; defaultBranchRef: { target: { oid: string } } | null;
 }
-export interface Page { repositoryCount: number; nodes: Node[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+export interface Page { repositoryCount: number; nodes: (Node | null)[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
 export type Search = (query: string, after: string | null, first: number) => Promise<Page>;
 
 /** The same day six months earlier, or that month's last day when it is shorter. */
@@ -70,11 +75,20 @@ export function queryFor(language: Language, since: string, from: number, to: nu
   const p = POPULATION;
   return `is:public language:${LANGUAGES[language]} stars:${from}..${to} size:${p.minKb}..${p.maxKb} ${p.licenses.map((l) => `license:${l.toLowerCase()}`).join(' ')} pushed:>=${since} fork:false archived:false sort:stars-asc`;
 }
-/** The row for a search result, or null when the repository itself does not meet the query: the search index can lag. */
-export function candidateOf(x: Node, language: Language, since: string): Candidate | null {
-  const p = POPULATION, license = x.licenseInfo?.spdxId, commit = x.defaultBranchRef?.target?.oid, ownerId = x.owner?.databaseId;
-  if (x.isPrivate || x.isFork || x.isArchived || x.primaryLanguage?.name !== LANGUAGES[language] || !p.licenses.includes(license)
-    || x.stargazerCount < p.minStars || x.diskUsage < p.minKb || x.diskUsage > p.maxKb || x.pushedAt.slice(0, 10) < since || !commit || !ownerId) return null;
+/** The row for a search result, or why the repository itself does not meet the query: the search index can lag. */
+export function candidateOf(x: Node, language: Language, since: string): Candidate | string {
+  const p = POPULATION, license = x.licenseInfo?.spdxId ?? 'none', commit = x.defaultBranchRef?.target?.oid, ownerId = x.owner?.databaseId;
+  const spoken = x.primaryLanguage?.name ?? 'none', pushed = x.pushedAt?.slice(0, 10) ?? 'never';
+  if (x.isPrivate) return 'private';
+  if (x.isFork) return 'a fork';
+  if (x.isArchived) return 'archived';
+  if (spoken !== LANGUAGES[language]) return `language ${spoken}`;
+  if (!p.licenses.includes(license)) return `license ${license}`;
+  if (x.stargazerCount < p.minStars) return `${x.stargazerCount} stars`;
+  if (x.diskUsage < p.minKb || x.diskUsage > p.maxKb) return `${x.diskUsage} KB`;
+  if (pushed === 'never' || pushed < since) return `pushed ${pushed}`;
+  if (!commit) return 'no commit';
+  if (!ownerId) return 'no owner';
   return { language, id: x.databaseId, ownerId, name: x.nameWithOwner.replace('/', '__'), commit, license, stars: x.stargazerCount, kb: x.diskUsage };
 }
 
@@ -92,8 +106,8 @@ const isRow = (r: Candidate) => {
 };
 
 /** Every candidate on `date`, by star range so that no search passes the cap. GitHub's pages can repeat or skip a result
- * while counts move, so a short range is read again, and what is still missing is recorded. */
-export async function buildList(date: string, search: Search): Promise<{ rows: Candidate[]; slices: Slice[] }> {
+ * while counts move, so a short range is read again. What is still missing, and every result rejected, is recorded. */
+export async function buildList(date: string, search: Search): Promise<Listing> {
   const since = sixMonthsBefore(date);
   const over = (language: Language, stars: string) => new Error(`more than ${CAP} ${language} repositories with ${stars} stars: the search cannot list them`);
   const plan: Slice[] = [];
@@ -108,7 +122,7 @@ export async function buildList(date: string, search: Search): Promise<{ rows: C
   };
   for (const language of Object.keys(LANGUAGES) as Language[]) await split(language, POPULATION.minStars, TOP);
 
-  const rows = new Map<number, Candidate>();
+  const rows = new Map<number, Candidate>(), rejects = new Map<number, Reject>();
   const read = async (s: Slice): Promise<void> => {
     const q = queryFor(s.language, since, s.from, s.to), seen = new Set<number>();
     for (let t = 1; t <= TRIES; t++) {
@@ -117,10 +131,12 @@ export async function buildList(date: string, search: Search): Promise<{ rows: C
         s.reported = page.repositoryCount;
         if (s.reported > CAP) throw over(s.language, `${s.from}..${s.to}`);
         for (const x of page.nodes) {
+          if (!x) continue; // GitHub could not read it: it shows as reported and not found
           seen.add(x.databaseId);
           const c = candidateOf(x, s.language, since);
-          if (c && !isRow(c)) throw new Error(`GitHub returned a repository the list cannot hold: ${JSON.stringify(c)}`);
-          if (c) rows.set(c.id, c);
+          if (typeof c === 'string') rejects.set(x.databaseId, { language: s.language, what: x.isPrivate ? '(private)' : `${x.databaseId} ${x.nameWithOwner}: ${c}` });
+          else if (!isRow(c)) throw new Error(`GitHub returned a repository the list cannot hold: ${JSON.stringify(c)}`);
+          else rows.set(c.id, c);
         }
         if (!page.pageInfo.hasNextPage) break;
         after = page.pageInfo.endCursor;
@@ -134,25 +150,33 @@ export async function buildList(date: string, search: Search): Promise<{ rows: C
   await Promise.all(Array.from({ length: READERS }, async () => {
     for (let s = queue.shift(); s && !failed; s = queue.shift()) await read(s).catch((e) => { failed = true; throw e; });
   }));
-  return { rows: [...rows.values()], slices: plan };
+  const after: Listing['after'] = {};
+  for (const language of Object.keys(LANGUAGES) as Language[]) after[language] = (await search(queryFor(language, since, POPULATION.minStars, TOP), null, 1)).repositoryCount;
+  // Read twice while it changed, a repository can be both: the row stands.
+  return { rows: [...rows.values()], slices: plan, rejects: [...rejects].filter(([id]) => !rows.has(id)).map(([, r]) => r), after };
 }
 
 const COLUMNS = ['language', 'id', 'owner_id', 'name', 'commit', 'license', 'stars', 'kb'];
 const byLanguage = (a: Candidate, b: Candidate) => (a.language === b.language ? 0 : a.language < b.language ? -1 : 1);
 
-export function formatList(date: string, rows: Candidate[], slices: Slice[]): string {
+export function formatList(date: string, rows: Candidate[], { slices, rejects, after }: Omit<Listing, 'rows'> = { slices: [], rejects: [], after: {} }): string {
   const head = [
     `Candidate repositories, listed ${date} by tools/corpus-draw.ts (#108). Do not edit: the draw is bound to these bytes.`,
     ...(Object.keys(LANGUAGES) as Language[]).map((l) => `${queryFor(l, sixMonthsBefore(date), POPULATION.minStars, TOP)}`),
     'Read in star ranges; reported = GitHub\'s count, found = distinct repositories its pages held.',
     ...slices.map((s) => `${s.language} ${s.from}..${s.to} reported ${s.reported} found ${s.found}`),
+    ...Object.entries(after).map(([l, n]) => `${l}: GitHub counts ${n} after the read`),
+    ...rejects.map((r) => `rejected ${r.language} ${r.what}`),
   ];
   const body = [...rows].sort((a, b) => byLanguage(a, b) || a.id - b.id)
     .map((r) => [r.language, r.id, r.ownerId, r.name, r.commit, r.license, r.stars, r.kb].join('\t'));
-  return `${[...head.map((h) => `# ${h}`), COLUMNS.join('\t'), ...body].join('\n')}\n`;
+  return `${[...head.map((h) => `# ${h}`), COLUMNS.join('\t'), ...body, `# end: ${rows.length} rows`].join('\n')}\n`;
 }
+const listedOn = (text: string) => /^# Candidate repositories, listed (\d{4}-\d\d-\d\d) by /.exec(text)?.[1] ?? '';
 export function parseList(text: string): Candidate[] {
   const rows: Candidate[] = [], ids = new Set<number>(), names = new Set<string>();
+  const end = /\n# end: (\d+) rows\n$/.exec(text);
+  if (!end) throw new Error(`${LIST} does not end with its row count: it was cut or edited`);
   let columns = false;
   for (const [i, line] of text.split('\n').entries()) {
     if (!line || line.startsWith('#')) continue;
@@ -170,6 +194,7 @@ export function parseList(text: string): Candidate[] {
     if (names.has(name.toLowerCase())) throw new Error(`${LIST} line ${i + 1}: ${name} is listed twice`);
     ids.add(r.id); names.add(name.toLowerCase()); rows.push(r);
   }
+  if (rows.length !== Number(end[1])) throw new Error(`${LIST} holds ${rows.length} rows, not the ${end[1]} it ends with`);
   if (!rows.length) throw new Error(`${LIST} holds no candidates`);
   return rows;
 }
@@ -205,7 +230,44 @@ function checkValue(v: Value, what: string): void {
   checkBeacon(v, firstRound(merged));
 }
 
-/** The committed list and draw under `root`, refused unless they fit each other, the merge times and the beacon. */
+/** The value for a round, once every relay gave the same valid one. */
+export async function agreedBeacon(round: number, relays: (() => Promise<Beacon>)[]): Promise<Beacon> {
+  if (relays.length < 2) throw new Error('two relays must agree on a value');
+  const values = (await Promise.all(relays.map((r) => r()))).map((v) => checkBeacon(v, round));
+  if (values.some((v) => v.signature !== values[0].signature)) throw new Error(`round ${round}: the relays disagree`);
+  return values[0];
+}
+
+const git = (root: string, ...a: string[]) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+const isShallow = (root: string) => git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false';
+/** origin/main's own commits that touch a file, newest first: a merge counts, the branch it merged does not. */
+const touches = (root: string, file: string) => git(root, 'log', '--first-parent', '--format=%H %cI', 'origin/main', '--', file).split('\n').filter(Boolean);
+
+/** The one commit that put the list on origin/main, its time, and the list as it is there. A second one would choose another
+ * random value, so it is refused, whatever it changed. */
+function listCommit(root: string): { commit: string; merged: string; text: string } {
+  if (isShallow(root)) throw new Error('this is a shallow clone: git cannot tell which commit put the list on main');
+  const all = touches(root, LIST);
+  if (!all.length) throw new Error(`${LIST} is not on origin/main yet`);
+  if (all.length > 1) throw new Error(`${LIST} changed on origin/main ${all.length} times: a changed list is a second draw (corpus/ERRATA.md)`);
+  const [commit, time] = all[0].split(' ');
+  return { commit, merged: new Date(time).toISOString(), text: git(root, 'show', `${commit}:./${LIST}`) };
+}
+function checkListed(text: string, merged: string): void {
+  if (!(Date.parse(merged) >= Date.parse(listedOn(text)))) throw new Error(`${LIST} was merged at ${merged}, before it was listed (${listedOn(text) || 'no date'})`);
+}
+/** Whether the sides' commit and time are the ones git has. False when this checkout cannot tell. */
+export function checkHistory(root: string, draw: Draw): boolean {
+  try { if (isShallow(root)) return false; git(root, 'rev-parse', '--verify', '--quiet', 'origin/main'); } catch { return false; }
+  const { commit, merged, text } = listCommit(root);
+  if (draw.sides.commit !== commit || Date.parse(draw.sides.merged) !== Date.parse(merged) || draw.list !== sha256(text)) {
+    throw new Error(`${DRAW} does not match the history: ${LIST} was merged in ${commit} at ${merged}`);
+  }
+  return true;
+}
+
+/** The committed list and draw under `root`, refused unless they fit each other and the beacon. The merge time is the
+ * record's own claim here: checkHistory holds it to git. */
 export function loadDraw(root: string): { rows: Candidate[]; draw: Draw } {
   const list = path.join(root, LIST), file = path.join(root, DRAW);
   if (!fs.existsSync(list)) throw new Error(`no candidate list yet (${LIST})`);
@@ -217,6 +279,7 @@ export function loadDraw(root: string): { rows: Candidate[]; draw: Draw } {
   if (draw.chain !== CHAIN.hash) throw new Error(`${DRAW}: another beacon chain`);
   if (draw.list !== sha256(text)) throw new Error(`${DRAW} was drawn for another list: ${LIST} has changed since`);
   checkValue(draw.sides, 'sides');
+  checkListed(text, draw.sides.merged);
   if (draw.heldout) {
     checkValue(draw.heldout, 'heldout');
     if (draw.heldout.round <= draw.sides.round) throw new Error(`${DRAW}: the held-out value must come from a later round than the sides'`);
@@ -239,47 +302,50 @@ async function searchGitHub(q: string, after: string | null, first: number): Pro
     }
   }
 }
+/** All of the file or none of it. */
 function writeNew(root: string, file: string, text: string): void {
-  fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-  fs.writeFileSync(path.join(root, file), text, { flag: 'wx' });
+  const to = path.join(root, file), part = `${to}.part`;
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(part, text);
+  fs.renameSync(part, to);
 }
 
 async function list(root: string): Promise<void> {
   if (fs.existsSync(path.join(root, LIST))) throw new Error(`${LIST} exists: a new list is a new draw`);
   const date = new Date().toISOString().slice(0, 10);
-  const { rows, slices } = await buildList(date, searchGitHub);
-  const text = formatList(date, rows, slices);
+  const listing = await buildList(date, searchGitHub), { rows, slices, rejects } = listing;
+  const text = formatList(date, rows, listing);
   parseList(text);
   writeNew(root, LIST, text);
   const short = slices.reduce((a, s) => a + Math.max(0, s.reported - s.found), 0);
-  console.log(`${LIST}: ${(Object.keys(LANGUAGES) as Language[]).map((l) => `${rows.filter((r) => r.language === l).length} ${l}`).join(', ')}; ${short} reported by GitHub but never returned`);
+  console.log(`${LIST}: ${(Object.keys(LANGUAGES) as Language[]).map((l) => `${rows.filter((r) => r.language === l).length} ${l}`).join(', ')}; ${rejects.length} rejected (named in the file); ${short} reported by GitHub but never returned`);
 }
 
 async function sides(root: string): Promise<void> {
-  if (fs.existsSync(path.join(root, DRAW))) throw new Error(`${DRAW} exists: the sides are drawn once`);
-  const git = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const once = `${DRAW} exists or was on main before: the sides are drawn once`;
+  if (fs.existsSync(path.join(root, DRAW))) throw new Error(once);
+  git(root, 'fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main');
   // The commit is looked up, not given: a choice of commit would be a choice of random value.
-  const commit = git('log', '-1', '--first-parent', '--format=%H', 'origin/main', '--', LIST).trim();
-  if (!commit) throw new Error(`${LIST} is not on origin/main yet (git fetch first)`);
-  const text = fs.readFileSync(path.join(root, LIST), 'utf8');
-  if (git('show', `${commit}:${LIST}`) !== text) throw new Error(`${LIST} differs from the one on origin/main`);
+  const { commit, merged, text } = listCommit(root);
+  if (touches(root, DRAW).length) throw new Error(once);
+  if (fs.readFileSync(path.join(root, LIST), 'utf8') !== text) throw new Error(`${LIST} differs from the one on origin/main`);
   parseList(text);
-  const merged = new Date(git('show', '-s', '--format=%cI', commit).trim()).toISOString();
+  checkListed(text, merged);
   const round = firstRound(Date.parse(merged));
   if (Date.now() < roundTime(round)) throw new Error(`too early: round ${round} is published at ${new Date(roundTime(round)).toISOString()}`);
-  const values = await Promise.all(RELAYS.map(async (r) => {
+  const value = await agreedBeacon(round, RELAYS.map((r) => async () => {
     const res = await fetch(`${r}/${CHAIN.hash}/public/${round}`, { signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(`${r}: HTTP ${res.status} for round ${round}`);
-    return checkBeacon(await res.json() as Beacon, round);
+    return await res.json() as Beacon;
   }));
-  if (values.some((v) => v.signature !== values[0].signature)) throw new Error(`round ${round}: the relays disagree`);
-  const draw: Draw = { schema: SCHEMA, chain: CHAIN.hash, list: sha256(text), sides: { commit, merged, ...values[0] }, heldout: null };
+  const draw: Draw = { schema: SCHEMA, chain: CHAIN.hash, list: sha256(text), sides: { commit, merged, ...value }, heldout: null };
   writeNew(root, DRAW, `${JSON.stringify(draw, null, 1)}\n`);
   console.log(`${DRAW}: round ${round}, for ${LIST} as merged in ${commit.slice(0, 12)} at ${merged}`);
 }
 
 function printOrder(root: string, only: Side | undefined): void {
   const { rows, draw } = loadDraw(root);
+  if (!checkHistory(root, draw)) console.error(`${DRAW} was not checked against the history: this is no full clone with origin/main`);
   const out = ['side\tlanguage\trank\tname\tid\tcommit'];
   for (const side of (only ? [only] : ['discovery', 'heldout']) as Side[]) {
     if (side === 'heldout' && !draw.heldout && !only) {
