@@ -58,10 +58,15 @@ many unjudged edges that run has and how their call names show in the source. No
 **A run from before SPEC v9.2 has no digests, so it is rescored first.** Its tools are not run again. Tried on the whole dev
 run of 2026-12-06 (SPEC v8.2): only the verdicts SPEC v9.0 changed moved, and the draw gave the same questions.
 
-For a held-out run, steps 2 and 3 are done in the pinned image, built from the commit that scores (TECHNICAL.md), with the
-two directories mounted: SPEC §10 takes canonical tables from nowhere else. A dev run can be rescored on the host.
+A held-out run is rescored in the pinned image, built from the commit that scores (TECHNICAL.md), since SPEC §10 takes
+canonical tables from nowhere else. Steps 2 to 4 are then run in this shell, with `/old` and `/new` as the two directories:
 
-1. Copy its `work/`, `scip/` and `noise.json` to a new directory. The old run stays as it is.
+`docker run --rm -it --network none --user "$(id -u):$(id -g)" -v <old>:/old:ro -v <new>:/new --entrypoint bash graph-assay-repro`
+
+A dev run can be rescored on the host.
+
+1. Copy its `work/`, `scip/` and `noise.json` to a new directory, and its `manifest.json` as `run-manifest.json`: it records
+   the tools, the indexers and the corpus, which stay the old run's. The old run stays as it is.
 2. For every `work/w-<repo>` and `work/w-<repo>-<tool>` there (and `w-pub-<repo>`, which the tables read first), score the
    stored graph with the current oracle, twice: as below into `out.json`, and with `ORACLE_MODE=missing` into
    `out-missing.json`. Set `ORACLE_LANG` to `python` or `go` for those languages, `ORACLE_SNAPSHOT` to the directory's
@@ -75,7 +80,10 @@ two directories mounted: SPEC §10 takes canonical tables from nowhere else. A d
 
    On the host, `--strict --subjects codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph` takes the place of
    `--canonical`: the table then says it is a development run's, and the sampler draws from it for the dev split only.
-4. For the held-out draw, compare that table with the published ones of the same SPEC major: the rows, `averagedRepos`,
+4. Record what scored it (the scorer's files and their hash, the spec and the platform), with the commit and the image's id:
+
+   `node lib/manifest.ts <new>/manifest.json "" rescored=yes commit=<sha> image=<id>`
+5. For the held-out draw, compare that table with the published ones of the same SPEC major: the rows, `averagedRepos`,
    `diagnostic`, `noiseGate` and the averages. A difference in a score or in the repositories stops the draw. Interval
    ends can differ where the published table shows fewer tools, since the resampling runs over the tools of one table.
 

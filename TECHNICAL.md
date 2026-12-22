@@ -698,8 +698,8 @@ without `subject`, as `JSON.stringify` writes it, with keys and lists in the ord
 unjudged edges (`labels/sample-unjudged.ts`) refuses a run where either is missing or differs.
 Frozen snapshot v1 inputs without the optional field remain valid.
 
-**Canonical tables** come only from `tools/repro.ts` in the Docker image (`bench/tables.ts
---canonical`); any other run is a development run and says so. Measured 2026-11-07 on the dev split,
+**Canonical tables** come only from the Docker image: from `tools/repro.ts`, or from scoring one of its runs again there
+(`labels/UNJUDGED.md` §3) (`bench/tables.ts --canonical`); any other run is a development run and says so. Measured 2026-11-07 on the dev split,
 host vs image: T1 and oracle noise identical, codegraph identical except one click site where
 scip-python 0.6.8 resolves a standard-library call on the host and not in the image (the Python
 environment is an input), and code-graph-rag within its own run-to-run variation.
