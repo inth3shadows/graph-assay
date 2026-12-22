@@ -20,6 +20,10 @@ All notable changes to this project are recorded here. The format follows
   repositories on GitHub that met the rules on 2026-12-22, and the nine search results rejected for their size. The commit that
   puts it on `main` fixes the random value that splits it, so the file must not change after that. Nothing is drawn or
   measured yet, and no score changes.
+- **Results say which graph and which files they came from** (#339, SPEC v9.2). An oracle result records the sha256 of the
+  graph it scored (`graphSha256`; a redacted result leaves it out), and each row of the tables' JSON the sha256 of its two
+  result files (`inputs`). Two runs with equal counts and different edges can now be told apart. Nothing checks the
+  digests yet, and no verdict or score changes.
 - **A script that draws the repositories for the next held-out corpus** (`tools/corpus-draw.ts`, #108). It lists every public
   Python and Go repository that meets fixed rules, puts each owner on the held-out or the bug-finding side with a public random
   value nobody can know when the list is merged, and prints each side in drawn order from committed files. The held-out order
@@ -108,6 +112,12 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **The unjudged-edge sampler reads the run its tables show** (`labels/sample-unjudged.ts`, #339). It always read `w-<repo>`,
+  while the tables prefer `w-pub-<repo>`, and it compared only counts, so it could draw from another run without a message. It
+  now picks the directory as the tables do, and refuses a half-finished run, subjects from different directories, a source
+  file that is not the one in a subject's own clone, results of another SPEC major, tables cut without the noise gate, and
+  held-out tables that are not canonical. No sample that counts had been drawn, and no published number changes. A run scored
+  under SPEC v8 has to be rescored before a draw.
 - **Results of another spec major that only the noise gate reads are marked, and strict tables refuse them** (#161). With
   `--subjects` leaving out codegraph or code-graph-rag, the gate read those runs without checking their spec version.
 - **A half-finished `w-pub-<repo>` is named, and `w-<repo>` is never read in its place** (#161). The tables, triage and the site
