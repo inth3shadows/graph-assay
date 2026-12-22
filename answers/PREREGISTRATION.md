@@ -110,11 +110,18 @@ no dev repository holds one.
     `198dc1b`: the draw equals the file in every field except `oracle`.
   - Held-out questions are asked again only of the canonical held-out run's builds (SPEC §3): codegraph at
     `1dd70eb2f9987e2110f8962557f467f6107a94ae`, code-graph-rag 0.7.180 (with Go 1.27.2), codebase-memory-mcp 0.12.1 and
-    code-review-graph 2.4.0. A reproduction with any other build of any of them asks no held-out question.
-  - The new answers are used only to count, per tool, how many responses and how many sets of returned definitions differ from
-    those of 2026-12-13. They are not scored. A comparison that is published names the adapters that changed since the canonical
-    held-out run, any tool that did not index a sampled repository, and every other such collection started since this
-    entry, finished or not.
+    code-review-graph 2.4.0. A reproduction with any other build of any of them asks no held-out question. Nothing but a
+    reproduction over every held-out row, as above, asks one again.
+  - The new answers are used only to count, per tool, how many of its questions get a different answer than on 2026-12-13. They
+    are not scored. A question's answer differs when only one of the two has an error, when the definition answered for
+    differs, or when the set of returned rows differs. Definitions are compared by file, name, and first and last line. A row
+    that maps to no definition is compared by its label, without the project name code-graph-rag derives from the index
+    directory's path (`repo__` and eight hex digits). Raw response text is not compared: it holds such paths, and only the
+    first 3,000 characters of each response are kept. Checked before this entry on the collections of 2026-12-07 and
+    2026-12-13, the rule gives 5 different answers for codegraph, 1 for codebase-memory-mcp and none for the other two.
+  - A comparison that is published names the adapters that changed since the canonical held-out run and any tool that did not
+    index a sampled repository. It also gives the counts of every other such collection started since this entry, or says
+    that it did not finish.
   - These steps run from the tree the reproduction's image was built from, not from the preregistration's commit. The six
     files frozen on 2026-12-06 are unchanged since the entries above.
 
