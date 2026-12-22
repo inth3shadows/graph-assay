@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v9.3)
+# Code-graph accuracy: scoring semantics (SPEC v9.4)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.3`. Results
-produced under SPEC v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.4`. Results
+produced under SPEC v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -113,6 +113,11 @@ repository may be used as development evidence once its results are published. T
 but the reserve rule applies only to a corpus file that registers reserves, and none of v1 to v4 does. No verdict, score
 or table changes, so this is a minor step (#108, approved by the maintainer on 2026-12-22), and earlier v9 results are
 scored with v9.3 ones.
+
+v9.4 (§9, #108): the tables also report each T2 headline rate on test code and on non-test code, and for each pair of
+subjects the paired difference over the repositories where neither failed. The oracle records each function pair's part.
+Only recorded fields and reported columns are new: no verdict, count, score or interval changes, so this is a minor step
+(§12). A result recorded before v9.4 has no split on the function-pair track until it is scored again.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -603,6 +608,19 @@ folders, is indexed through an extra project that extends that config and lists 
   that reaches or crosses zero is named. A pair where either subject has no call-site score (§3) has no
   call-site difference. These differences are reported only: never a rank, and no other average is computed
   from them.
+- Each T2 headline rate is also reported on **test code and non-test code** (v9.4), by the rules above.
+  - A file is test code by its path alone: a directory in it is named exactly `test` or `tests`, or the file is named
+    `*_test.go`, `test_*.py`, `*_test.py` or `conftest.py`. Every other file is non-test code, a library's own testing
+    helpers included (`falcon/testing/`).
+  - A call site belongs to its own file. A function pair belongs to its caller's file, and is non-test if any file that
+    defines the caller is. Each unit is in exactly one part, so the two parts sum to the score.
+  - A track is split for a subject only if the result of every repository in its averages records what the split needs.
+    Otherwise the table names the repositories that lack it and gives no number.
+- Each paired difference also stands beside the **difference where both ran** (v9.4): the same mean over the repositories
+  where neither subject failed, on all code and on each part, by the same interval rule. The paired difference counts a
+  failed subject's recall as 0 (§8), so it mixes how often a subject fails with what it finds where it runs. The tables show
+  each subject's failed runs beside the two. An interval that reaches zero is said not to show which subject is ahead.
+- The columns of these two rules are reported only: never a rank, and no other average is computed from them.
 - Beside each subject's headline call-site precision, its **bounds**: the strict precision if every unjudgeable edge
   (§7) disagreed with the oracle (worst: match ÷ (judged + unjudgeable)) or agreed with it (best: (match + unjudgeable) ÷
   (judged + unjudgeable)), averaged like it. They bound agreement with the oracle, not correctness, and carry no interval.
@@ -741,7 +759,6 @@ These are not scored in this version and carry no published numbers:
 - Any-member matching for dispatch sets (`agree-in-set`): the SCIP oracle gives one symbol per
   site.
 - Inherited constructors for the constructor equivalence.
-- A separate slice for calls in test code.
 - Held-out rotation and source-file/symbol renaming.
 
 <!-- docvet:anchors

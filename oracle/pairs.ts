@@ -15,6 +15,7 @@
 // A constructor stands for its class (§4) on both sides.
 import type { Context } from './context.ts';
 import { CTOR, defName, scipKind, unctor } from './symbols.ts';
+import { isTestFile } from '../lib/test-path.ts';
 
 /** A call-site reference the missing check considered (or skipped), as the pair track reads it. */
 export interface Unit { file: string; line: number; sym: string; decorator?: boolean }
@@ -156,8 +157,15 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const only = [...subject.keys()].filter((k) => !oracle.has(k) && !decoratorOnly.has(k) && !skippedPairs.has(k));
   const skippedSubject = [...subject.keys()].filter((k) => !oracle.has(k) && !decoratorOnly.has(k) && skippedPairs.has(k)).length;
   const subjectOnly = { oracleDisagrees: only.filter((k) => voiced.has(k)).length, oracleSilent: only.filter((k) => !voiced.has(k)).length };
+  // SPEC §9 (v9.4): the same counts over the pairs whose caller is test code and over the others. A caller with a
+  // definition in several files is non-test code if any of them is. The two sum to the counts above.
+  const testCaller = (k) => { const c = k.slice(0, k.indexOf('\u0000')); return c.startsWith('file:') ? isTestFile(c.slice(5)) : (rangesOf.get(c) ?? []).every((r) => isTestFile(r.file)); };
+  const slice = (inSlice) => { const count = (ks) => [...ks].filter(inSlice).length;
+    return { oracle: count(oracle.keys()), subject: count(subject.keys()), matched: count(matched),
+      subjectOnly: { oracleDisagrees: count(only.filter((k) => voiced.has(k))), oracleSilent: count(only.filter((k) => !voiced.has(k))) } }; };
+  const slices = { nonTest: slice((k) => !testCaller(k)), test: slice(testCaller) };
   const show = ([c, d]) => `${c.startsWith('file:') ? c : name(c)} -> ${name(d)}`;
-  return { oracle: oracle.size, subject: subject.size, matched: matched.length, guessOnly, subjectOnly, skipped: skippedSubject, decorators, unmappedEdges, skippedEdges, callerRanges, unitsAtFileLevel: atFile,
+  return { oracle: oracle.size, subject: subject.size, matched: matched.length, guessOnly, subjectOnly, skipped: skippedSubject, decorators, unmappedEdges, skippedEdges, callerRanges, unitsAtFileLevel: atFile, slices,
     ...(ALLSITES ? { sets: { oracle: [...oracle.values()].map(show).sort(), subject: [...subject.values()].map(show).sort(), matched: matched.map((k) => show(subject.get(k))).sort(),
       disagrees: only.filter((k) => voiced.has(k)).map((k) => show(subject.get(k))).sort(), silent: only.filter((k) => !voiced.has(k)).map((k) => show(subject.get(k))).sort(),
       decorators: [...decoratorOnly.values()].map(show).sort() } } : {}) };
