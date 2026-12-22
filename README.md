@@ -122,6 +122,7 @@ variable or `~/.config/graph-assay/config.json`.
 - [Usage Guide](USAGE.md): what each workflow is for and how to read the results
 - [Technical Reference](TECHNICAL.md): architecture, every file, configuration, reproduction, limits
 - [SPEC.md](SPEC.md): what is scored and how
+- [RESULTS.md](RESULTS.md): every published results release, which numbers are current, and how to cite them ([CITATION.cff](CITATION.cff))
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md) (graph-assay indexes untrusted code; read before running it on a repo), [AGENTS.md](AGENTS.md) (for coding agents)
 
 <!-- docvet:anchors
