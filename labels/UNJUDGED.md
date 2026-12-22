@@ -58,17 +58,23 @@ many unjudged edges that run has and how their call names show in the source. No
 **A run from before SPEC v9.2 has no digests, so it is rescored first.** Its tools are not run again. Tried on the whole dev
 run of 2026-12-06 (SPEC v8.2): only the verdicts SPEC v9.0 changed moved, and the draw gave the same questions.
 
+For a held-out run, steps 2 and 3 are done in the pinned image, built from the commit that scores (TECHNICAL.md), with the
+two directories mounted: SPEC §10 takes canonical tables from nowhere else. A dev run can be rescored on the host.
+
 1. Copy its `work/`, `scip/` and `noise.json` to a new directory. The old run stays as it is.
-2. For every `work/w-<repo>` and `work/w-<repo>-<tool>` there, score the stored graph with the current oracle, twice: as below
-   into `out.json`, and with `ORACLE_MODE=missing` into `out-missing.json`. Set `ORACLE_LANG` to `python` or `go` for those
-   languages, `ORACLE_SNAPSHOT` to the directory's `snapshot.json` where it has one, `ORACLE_EXCLUDE` to the repository's
-   excluded paths in the corpus file, joined by commas, and `ORACLE_SUBJECT_FAILED` to the old result's `subjectFailed` where
-   it has one.
+2. For every `work/w-<repo>` and `work/w-<repo>-<tool>` there (and `w-pub-<repo>`, which the tables read first), score the
+   stored graph with the current oracle, twice: as below into `out.json`, and with `ORACLE_MODE=missing` into
+   `out-missing.json`. Set `ORACLE_LANG` to `python` or `go` for those languages, `ORACLE_SNAPSHOT` to the directory's
+   `snapshot.json` where it has one, `ORACLE_EXCLUDE` to the repository's excluded paths in the corpus file, joined by
+   commas, and `ORACLE_SUBJECT_FAILED` to the old result's `subjectFailed` where it has one.
 
    `ORACLE_ALLSITES=1 node oracle/oracle.ts <dir>/repo <new>/scip/<repo>-<...>.scip <dir>/out.json`
 3. Cut one table of every canonical subject. T1 files of another SPEC major are refused, so `--t1` is left out:
 
    `ORACLE_WORK=<new>/work node bench/tables.ts --canonical --corpus <corpus file> --split <split> --noise <new>/noise.json --t3 <old>/t3 --json <new>/tables.json`
+
+   On the host, `--strict --subjects codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph` takes the place of
+   `--canonical`: the table then says it is a development run's, and the sampler draws from it for the dev split only.
 4. For the held-out draw, compare that table with the published ones of the same SPEC major: the rows, `averagedRepos`,
    `diagnostic`, `noiseGate` and the averages. A difference in a score or in the repositories stops the draw. Interval
    ends can differ where the published table shows fewer tools, since the resampling runs over the tools of one table.

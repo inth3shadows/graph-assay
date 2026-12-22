@@ -459,4 +459,10 @@ test('run: a digest that was never recorded is refused, and the message says to 
     assert.throws(() => drawSample(recut(makeRun(`no-graph-${f}`, ONE), f, (o) => { delete o.graphSha256; })), new RegExp(`w-app-alpha/${f} does not record .*rescore the run`));
   }
 });
+
+test('run: a row the draw leaves out needs no digests', () => {
+  const out = (t: any) => { const { alpha, beta } = t.subjects; alpha.rows.find((r) => r.repo === 'lib').failed = 'timeout'; beta.rows.find((r) => r.repo === 'app').siteLines = false; return [...alpha.rows, ...beta.rows].filter((r) => r.repo === 'lib' || r.siteLines === false); };
+  const want = drawSample(makeRun('left-out', BASE, out)); assert.deepEqual(Object.values(want.frame.leftOut).sort(), ['diagnostic language (javascript)', 'diagnostic language (javascript)', 'no judged edge', 'no site lines', 'the run failed']);
+  assert.equal(drawSample(makeRun('left-out-bare', BASE, (t) => { for (const r of out(t)) delete r.inputs; })).jsonl, want.jsonl);
+});
 console.log(`${n} unjudged-sample checks passed`);
