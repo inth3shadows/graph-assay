@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Published
+- **Correction: corpus v4's held-out repositories were read before the published run** (`corpus/ERRATA.md`, 2026-12-22).
+  They were indexed and read in a search for codegraph bugs earlier on the day of the run, 2026-12-06. The call-site,
+  function-pair and answer scores are not affected: the measured builds were released before that. The fixture replay table is:
+  nine of its 119 fixtures came from those repositories, and all nine count as BROKEN for codegraph. Later builds are not blind
+  on the rows reported to their maintainers, and held-out tables made from now on name them.
 - **Held-out results on corpus v4 for all four tools** (#109), from the 2026-12-06 run, tabled under SPEC v8.7 with every
   score unchanged; some interval ends in the new tools' tables moved, because those two tools are tabled apart.
   `results-2026-12-v4` has codegraph v1.6.7 and code-graph-rag 0.7.180. Its averages are not comparable with those of
@@ -16,6 +21,16 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **The candidate list for the next held-out corpus** (`corpus/draw/candidates.tsv`, #108): the 7,261 Python and 3,065 Go
+  repositories on GitHub that met the rules on 2026-12-22, and the nine search results rejected for their size. The commit that
+  puts it on `main` fixes the random value that splits it, so the file must not change after that. Nothing is drawn or
+  measured yet, and no score changes.
+- **A protocol for the unjudged-edge question, and the gate that enforces it** (`labels/protocol-unjudged.ts`, #258). It pins the
+  question, the known-answer cases, the pilot's questions, the pass bar and the scorer in a file of its own; the published
+  labelling protocol keeps its hash. `labels/run.ts` now asks this question, but only what that file lists, only in
+  bubblewrap, and the pilot only of labellers that passed. `labels/export.ts` keeps every try of such a sample. For every
+  sample, `labels/run.ts` now refuses a `--limit` that is not a whole number instead of asking everything, and an empty or
+  rerouted reply from kimi-k3 or glm-5.3 is recorded as an unreadable reply. Nobody has been asked yet, and no score changes.
 - **Results say which graph and which files they came from** (#339, SPEC v9.2). An oracle result records the sha256 of the
   graph it scored (`graphSha256`; a redacted result leaves it out), and each row of the tables' JSON the sha256 of its two
   result files (`inputs`). Two runs with equal counts and different edges can now be told apart. Nothing checks the
@@ -23,7 +38,7 @@ All notable changes to this project are recorded here. The format follows
 - **A script that draws the repositories for the next held-out corpus** (`tools/corpus-draw.ts`, #108). It lists every public
   Python and Go repository that meets fixed rules, puts each owner on the held-out or the bug-finding side with a public random
   value nobody can know when the list is merged, and prints each side in drawn order from committed files. The held-out order
-  waits for a second, later value. No list is drawn yet, and no score changes.
+  waits for a second, later value. No score changes.
 - **A scorer for the labellers of unjudged edges** (`labels/score-unjudged.ts`, #258). It holds each labeller to a pass bar over
   the known-answer cases, counted apart for the 60 with a right definition in the list and the 60 without, and then applies
   the pilot's rule: a tool gets an estimate only while at most 20% of its sampled edges have no result. A results file whose

@@ -500,6 +500,7 @@ test('a results file: a broken case set or first protocol is not said to be a de
   assert.match(run(), /^PROBLEM the known-answer cases: not in their form: ENOENT/m);
   fs.symlinkSync(DIR, path.join(copy, 'labels', 'unjudged'));
   for (const l of [{}, [], { opus: {}, sol: {} }, { opus: { family: 'a' } }]) { fs.writeFileSync(path.join(copy, 'labels', 'protocol.json'), JSON.stringify({ labellers: l })); const out = run(); assert.match(out, /^PROBLEM labels\/protocol\.json names no family of sol$/m); assert.doesNotMatch(out, /of one family/); }
+  fs.writeFileSync(path.join(copy, 'labels', 'protocol.json'), JSON.stringify({ labellers: { sol: { family: 'a' } } })); assert.match(run(), /^PROBLEM labels\/protocol\.json names no family of opus$/m);
   for (const text of ['{bad', '{}']) { fs.writeFileSync(path.join(copy, 'labels', 'protocol.json'), text); assert.match(run(), /^PROBLEM the labellers of labels\/protocol\.json: not in their form: /m); }
 });
 
@@ -515,7 +516,7 @@ test('a results file: a name is a string, not a list of one', () => {
 
 test('a results file: what breaks the reading is named by what was being read', () => {
   const said = (file: string) => { const m = made(); put(m.dir, file, '{"id":{"toString":1},"ok":true}\n'); return problems(m.file, true); };
-  assert.match(said('answers/sol.jsonl'), /^sol: not in their form: [^\n]*$/); assert.match(said('pilot/sol.jsonl'), /^the pilot: not in their form: [^\n]*$/);
+  assert.match(said('answers/sol.jsonl'), /^sol: not in their form: [^\n]*$/); assert.match(said('pilot/sol.jsonl'), /^sol: pilot\/sol\.jsonl: not in their form: [^\n]*$/);
   assert.match(recompute(null as any, tmp).problems.join('\n'), /^the results: not in their form: [^\n]*$/);
 });
 
@@ -561,6 +562,46 @@ test('a results file: rows of another labeller, model or protocol are named also
   const said = (change: object) => { const m = made((r) => { r.pilot.items.file = 'gone'; }); put(m.dir, 'pilot/opus.jsonl', lines([{ ...row(pilotDraw.items[0], 'opus', 'external'), ...change }])); return problems(m.file, true); };
   assert.equal(said({}).split('\n').length, 1);
   for (const [change, why] of [[{ labeller: 'sol' }, /is sol's/], [{ model: 'x' }, /was asked of x/], [{ protocol: 'b' }, /under the protocol b/], [{ ok: 1 }, /is no row of an answer file/]] as const) assert.match(said(change), why);
+});
+
+// ---- the low findings left open in #332
+
+test('a results file: a pilot has a verdict only where all three labellers passed', () => {
+  const four = [...pick('none', 1, { form: 'named', lang: 'python' }), ...pick('none', 1, { form: 'off-line', lang: 'python' }), ...pick('none', 2, { form: 'implicit' })];
+  for (const who of ['opus', 'sol', 'astra']) for (const m of [made(undefined, { [who]: with_(four) }), made((r) => { delete r.qualification[who]; })]) {
+    const { out } = cli(m.file); assert.match(out, new RegExp(`^PROBLEM the pilot: ${who} has not passed the qualification$`, 'm')); assert.doesNotMatch(out, /^pilot: /m);
+  }
+});
+
+test('a results file: a broken row in one pilot answer file is of that file, and hides none of the others', () => {
+  const m = made(); put(m.dir, 'pilot/opus.jsonl', '{"id":{"toString":1},"ok":true}\n'); for (const who of ['sol', 'astra']) put(m.dir, `pilot/${who}.jsonl`, '{bad\n');
+  const got = problems(m.file, true).split('\n'); assert.equal(got.length, 3); assert.match(got[0], /^opus: pilot\/opus\.jsonl: not in their form/); assert.match(got[1], /^sol: pilot\/sol\.jsonl: .*JSON/); assert.match(got[2], /^astra: pilot\/astra\.jsonl: .*JSON/);
+});
+
+test('a results file: a strike that is refused judges nobody', () => {
+  const four = [...pick('none', 1, { form: 'named', lang: 'python' }), ...pick('none', 1, { form: 'off-line', lang: 'python' }), ...pick('none', 2, { form: 'implicit' })];
+  const ok = { id: four[0], cites: 'nothing', note: 'n' };
+  for (const [struck, why] of [[{ ...ok, cites: 'taste' }, 'no rule is called taste'], [{ ...ok, note: { toString: 1 } }, 'no note says how its answer conflicts with the rule'], [{ ...ok, verdict: 'PASS' }, 'a strike has no field verdict']] as const) {
+    const { out, status } = cli(made((r) => { r.struck = [struck]; }, { sol: with_(four) }).file); assert.equal(status, 1);
+    assert.match(out, new RegExp(`^PROBLEM struck: ${four[0]}: ${why}$`, 'm')); assert.doesNotMatch(out, /^(sol|opus|pilot|struck[^:]*): /m); assert.match(out, /^1 problems/m);
+  }
+});
+
+test('a results file: a schema or a case set that cannot be printed is a problem like any other', () => {
+  for (const [k, why] of [['schema', /^the schema is \{"toString":1\}, not /m], ['set', /^the results are about the case set \{"toString":1\}, /m]] as const) { const m = done(); edit(m.file, (r) => { r[k] = { toString: 1 }; }); assert.match(problems(m.file), why); }
+});
+
+test('the pilot: not finished while the third has tries left, also for a caller of its own', () => {
+  const d = draw(edges('t', 'click', 1)); const said = (tie: Answers) => { const r = pilot(d.items, d.frame, [new Map([['u:0', 'external']]), new Map([['u:0', 'local']])], tie); return [r.finished, r.problems.length]; };
+  assert.deepEqual([said(new Map()), said(new Map([['u:0', undefined]])), said(new Map([['u:0', null]]))], [[false, 1], [false, 0], [true, 0]]);
+});
+
+test('a results file: a name that JavaScript gives a meaning of its own is refused or read as any other', () => {
+  const frame = (f: (s: any) => string) => { const m = made(); put(m.dir, 'pilot/frame.json', f(JSON.stringify(pilotDraw.frame))); return problems(m.file, true); };
+  assert.match(frame((s) => s.replace('"subjects":{', '"subjects":{"__proto__":{"click":{"language":"python","unaligned":0,"sampled":0}},')), /^the pilot's frame: pilot\/frame\.json: a tool, a repository or a language is called __proto__$/);
+  assert.match(frame((s) => s.replace('"t":{', '"t":{"__proto__":{"language":"python","unaligned":0,"sampled":0},')), /is called __proto__$/); assert.match(frame((s) => s.replace('"language":"python"', '"language":"__proto__"')), /is called __proto__$/);
+  const d = draw(edges('t', 'click', 2)); d.items[1].meta.edges[0].subject = 'constructor'; d.items[1].meta.target = 'name'; const a = answered(d.items);
+  assert.match(pilot(d.items, d.frame, a.first, a.tie).problems.join('\n'), /^u:1: the frame has no sample of constructor on name$/m);
 });
 
 test('the committed results, once there are any, hold; the CLI says so when there are none', () => {

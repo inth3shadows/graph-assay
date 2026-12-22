@@ -51,3 +51,57 @@ repositories and stopped at urfave-cli's Go module download: its `go.mod` requir
 about a held-out repository was that Go version requirement. The image's Go moved to 1.27.2 (mux, the dev Go
 repository, gives identical oracle output under both), and the held-out run was started again from a new image.
 The answer track's question sample was preregistered before either attempt (#182).
+
+## 2026-12-22: corpus v4's held-out repositories were read before the published run
+
+`v4.txt` was registered on 2026-12-05 at 02:21, before anything ran on its held-out rows. The published held-out run
+started on 2026-12-06 at 22:56. Earlier that day the maintainer of graph-assay used it to look for codegraph bugs. From
+04:12 to 15:15 all nine held-out repositories were indexed with a development build of codegraph (`2571b3d1`) and with the
+compiler indexers, at the pinned commits. The differences were read until at least 18:50, when the last of seven bug
+reports about them was filed. All times in this entry are UTC.
+
+These statements are therefore wrong, or true only in part:
+
+- The release notes of results-2026-12-v4 and results-2026-12-v4-new-tools: held-out repositories are "kept out of
+  graph-assay's development and indexed only for published results". The first adds that this "holds fully for corpus v4".
+- `v4.txt`: "`heldout` repos are indexed only for published tables".
+- `answers/PREREGISTRATION.md`: frozen "before any corpus v4 held-out repository was cloned, indexed or read", and "the
+  held-out repositories have no oracle output until that run". The comment at the top of `answers/sample.ts` and the
+  CHANGELOG entry on the answer track's preregistration say the same.
+- The entry of 2026-12-06 above: "the only fact seen about a held-out repository was that Go version requirement". That
+  holds for the attempt it describes, not for the maintainer.
+
+**The call-site, function-pair and answer scores are not affected.**
+- The four measured builds were released before the first reading: codegraph v1.6.7 on 2026-11-30, code-graph-rag 0.7.180
+  on 2026-12-01, codebase-memory-mcp 0.12.1 on 2026-10-16 and code-review-graph 2.4.0 on 2026-11-11.
+- One scoring rule was merged between the first reading and the run: SPEC v8.2, which removes a tool's own config files
+  before indexing. It removed no file from any of the nine repositories (`masked` in the run's manifest).
+- Later rules were settled on the dev split. Only SPEC v9.0 moved held-out scores, code-graph-rag's, as
+  results-2026-12-v4-spec9 shows. The maintainer had read the repositories by then, so a table under SPEC v8.3 or later is
+  not blind for the scorer.
+- The answer track's seed and number of questions per stratum were committed on 2026-12-05 at 13:18, for the dev spike,
+  before the first reading.
+
+**One published table is affected: the fixture replay (T1).** Nine of its 119 fixtures were made from those seven reports and
+merged on the day of the run (`issue-3670`, `issue-3670-subclass`, `issue-3671`, `issue-3681`, `issue-3682`, `issue-3685`,
+`issue-3686`, `issue-3688`, `issue-3688-same-file`). SPEC §9 allows fixtures from dev repositories only. They are
+codegraph bugs, so they count against codegraph most. The table is a chosen set of bugs and enters no average.
+
+| Tool | Published replay, 119 fixtures | The nine | Without the nine, 110 fixtures |
+|---|---|---|---|
+| codegraph | FIXED 77, BROKEN 38, CHANGED 4 | BROKEN 9 | FIXED 77, BROKEN 29, CHANGED 4 |
+| code-graph-rag | FIXED 62, BROKEN 24, CHANGED 23, GUESSED 10 | FIXED 8, BROKEN 1 | FIXED 54, BROKEN 23, CHANGED 23, GUESSED 10 |
+| codebase-memory-mcp | FIXED 41, BROKEN 36, CHANGED 32, GUESSED 10 | FIXED 3, BROKEN 6 | FIXED 38, BROKEN 30, CHANGED 32, GUESSED 10 |
+| code-review-graph | FIXED 49, BROKEN 35, CHANGED 30, GUESSED 5 | FIXED 4, BROKEN 4, CHANGED 1 | FIXED 45, BROKEN 31, CHANGED 29, GUESSED 5 |
+
+**Later builds are not blind on these rows.** The maintainer of graph-assay filed these reports that name them:
+
+| Tool | Rows | Issues and pull requests |
+|---|---|---|
+| codegraph | urllib3, falcon, typer, resty, urfave-cli, echo, find-my-way | colbymchenry/codegraph#3670, #3671, #3681, #3682, #3685, #3686, #3688, #3699, #3700, #3723, #3724, pull requests #3804 and #3805, and a comment on #3643 |
+| code-graph-rag | urllib3, falcon, typer, resty, urfave-cli, echo | vitali87/code-graph-rag#3920, #3921, #3930, #3931, and a comment on #3115 |
+| codebase-memory-mcp | urllib3, falcon, typer | DeusData/codebase-memory-mcp#3288 |
+| code-review-graph | urllib3, falcon, typer, resty, urfave-cli, echo | tirth8205/code-review-graph#1259 to #1262, #1292, #1294, #1296, #1297, #1302, #1303 |
+
+No report names superagent or restify. `corpus/errata.json` marks all nine rows, so every held-out table made from now on
+names them. A blind run of a newer build needs a new corpus (#108).

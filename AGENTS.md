@@ -101,6 +101,8 @@ These notices may be automated later.
 - `SPEC.md` semantics: bump `SPEC_VERSION` in `lib/spec.ts` and SPEC.md together (`lib/spec-test.ts`).
 - `corpus/v3.txt`, `corpus/v4.txt`: preregistered (#108, #149); `tools/repro.ts --corpus v3|v4` reads them. v4 supersedes v3
   for the held-out run (`corpus/ERRATA.md`).
+- `corpus/draw/candidates.tsv`: frozen (#108). The commit that put it on `main` fixes the random value that splits it, and
+  `tools/corpus-draw.ts` refuses a list that changed there afterwards. A new list is a second draw (`corpus/ERRATA.md`).
 - `corpus/v1.txt`, `corpus/v2.txt`: preregistered; their sha256 is recorded in reproduction manifests.
 - `labels/protocol.json` and the files it pins: `node labels/protocol.ts` must exit 0; `--update` makes
   a new protocol.

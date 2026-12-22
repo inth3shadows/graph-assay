@@ -225,17 +225,33 @@ All of it is published whatever it shows, whether or not it is near the headline
 ## 8. Order of work
 
 1. This text and the sampler (#258). Nothing labelled.
-2. The question's changes and their tests (done), tried on the dev run only: its questions were built and read, none was asked. Until
-   step 3, `labels/run.ts` refuses these items and `labels/protocol.ts` counts a pinned `.jsonl` file holding one as a problem and will not pin one, so no answer to
-   the question exists under a protocol that does not pin its wording.
-3. A new labelling protocol that pins the question, and the qualification of each labeller; a pilot on the dev run first. The
-   known-answer cases are written (`labels/unjudged/`, checked by `labels/qualify-unjudged.ts --check`), and so is the scorer that
-   holds the pass bar and the pilot's rule (`labels/score-unjudged.ts`, §4). The protocol is not, and nobody has been asked. With it,
-   `labels/run.ts` and `labels/export.ts` have to follow the scorer's rules: `protocol` in every row, 3 tries at most, an answer that another
-   model served asked again, and the third labeller also where one of the first two has no answer. `labels/export.ts` now keeps only
-   the last valid answer to a question, not its failed tries, and rewrites the questions (`repo`, `stubs`), so their hash is no longer the
-   one the frame records. The scorer refuses those questions, but it cannot see that a failed try before a valid answer is gone, so the
-   limit of 3 tries holds only where every row is kept: the export has to keep them all, and the questions as they were drawn.
+2. The question's changes and their tests (done), tried on the dev run only: its questions were built and read, none was asked.
+   `labels/protocol.ts` counts a pinned `.jsonl` file holding such a question as a problem and will not pin one, so no answer to it
+   exists under the first protocol, which does not pin its wording.
+3. A protocol of its own (`labels/protocol-unjudged.json`, done), then the qualification of each labeller and a pilot on the dev run.
+   Nobody has been asked. The protocol pins the question over every branch of its wording, the known-answer cases with their answers,
+   the pilot's questions with the repositories they are about, the bar, the scorer's code, how a reply is read and what counts as a try, the spares' settings
+   (`labels/harness_label.py`), the models, and the order of the spares.
+   Its sha256 is in every answer row and in the results, and it holds no answer, so asking does not change it.
+   `node labels/protocol-unjudged.ts` fails where any of that has changed, but it cannot look at the pilot: its questions, their frame
+   and its repositories are not in the repository. The gate compares all three, and once the results hold a pilot, this script compares
+   the hashes they record for its questions and frame. The options and the time limit that
+   `labels/labellers.ts` gives a labeller are in no hash, nor is what the scorer imports, nor the harness checkout behind the spares: a
+   change to any of them while answers are still being collected has to be stated with the results. `labels/run.ts` asks these questions only through its gate:
+   - only the two item files the protocol pins, only in bubblewrap, and only after a check that the sandbox hides the answer key, the
+     draw, the run it is from and the answers, with each labeller's own programs in it;
+   - the cases first, of opus, sol and astra, and of a spare (kimi-k3, then glm-5.3) only where one of them failed;
+   - the pilot only of labellers with a PASS in `labels/unjudged/results.json`, and the third only after the first two, where they differ. Neither is asked again once
+     its verdict is recorded;
+   - each question up to 3 times, counted in the answer directory: keep to one directory for the cases and one for the pilot, since a
+     fresh one starts the count again. One run at a time asks a labeller there (`<labeller>.lock`). A reply that cannot be read, an empty one, one another model served, or 15 minutes without one is a
+     try. A labeller that could not be asked (its CLI, login, quota or network failed) used up none, and
+     neither did a question that was out when the run was stopped: both go to `failed-<labeller>.log` beside the answers
+     (a run ended by `kill -9` logs nothing, and leaves its lock to be deleted by hand). The spares' gateway
+     gives up on a call after 10 minutes, which is a failed network. A question that can never be asked leaves its labeller without a verdict.
+
+   `labels/export.ts` copies the questions, the frame and every row as they are: the scorer cannot see that a failed try before a valid
+   answer is gone, nor an earlier valid answer, so the limit of 3 tries holds only where every row is kept.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.
 
