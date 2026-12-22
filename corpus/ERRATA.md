@@ -55,6 +55,6 @@ The answer track's question sample was preregistered before either attempt (#182
 ## 2026-12-22: a published held-out repository may be used for development
 
 The headers of `v1.txt`, `v3.txt` and `v4.txt` say that `heldout` repositories are indexed only for published tables.
-From SPEC v9.3 (§9) that holds until the results of every tool in the held-out run are published. After that, the run's
-repositories may be used to settle a rule, a fixture or a sample. None has been used under this rule yet. Each one that
-is gets an entry here and in `corpus/errata.json`. The corpus files stay as registered.
+From SPEC v9.3 (§9) that holds until the results of every tool on the repository are published. After that it may be used
+for a rule, a fixture or a sample, and each use gets an entry here and in `corpus/errata.json`. The corpus files stay as
+registered.

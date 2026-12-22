@@ -102,12 +102,13 @@ ranges (§3) on the Go repositories whose index names them, by the functions tho
 results-2026-12-v4-spec9 already shows. That count is a diagnostic, not a score, so this is a minor step by the
 maintainer's ruling of 2026-12-22, and v9.0 results are scored with v9.1 ones (§12).
 
-v9.3 (§8, §9, §10, #108): rules for a corpus whose repositories are drawn with a public random value. They say when such
-a corpus is blind, that a repository whose held-out results are published may be used as development evidence, that the
-oracle may be run alone on a candidate before the corpus is registered, and that a registered reserve takes the place of
-a row whose oracle failed before any subject ran. The failure policy is a major matter in §12, but the reserve rule
-applies only to a corpus file that registers reserves, and none of v1 to v4 does. No verdict, score or table changes, so
-this is a minor step (#108, approved by the maintainer on 2026-12-22), and earlier v9 results are scored with v9.3 ones.
+v9.3 (§8, §9, §10, #108): rules for a corpus whose repositories are drawn with a public random value. Such a corpus has a
+preregistration that fixes every choice before the draw, and it is blind only for the subject versions named there. A
+registered reserve takes the place of a row whose oracle failed before any subject ran. The oracle may be run alone on a
+candidate, and a held-out repository may be used as development evidence once its results are published. The failure
+policy is a major matter in §12, but the reserve rule applies only to a corpus file that registers reserves, and none of
+v1 to v4 does. No verdict, score or table changes, so this is a minor step (#108, approved by the maintainer on
+2026-12-22), and earlier v9 results are scored with v9.3 ones.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -457,18 +458,18 @@ folders, is indexed through an extra project that extends that config and lists 
   reserve took the row's place (next rule).
 - **A registered reserve replaces a row whose oracle failed** (v9.3), only for a corpus file that registers reserves: an
   ordered list for each language, marked apart from the rows of both splits. In a held-out run of such a corpus:
-  - the oracle must finish on every row before any subject indexes any of them;
-  - the oracle fails on a row when fetching it at its pinned commit, setting it up or indexing it fails or times out in
-    the pinned image, twice. The second attempt is made on an otherwise idle machine. An attempt cut short by a fault of
-    the machine itself does not count, and is recorded;
+  - the oracle is tried on every row before any subject indexes any of them. What counts as an oracle failure, and how
+    many attempts a row gets, is fixed in the corpus's preregistration (§9);
   - failed rows are taken in the corpus file's order. Each is replaced by the next unused reserve of its language on which
     the oracle finishes. The replaced row is then no part of the run, and the reserve is scored like any other row;
-  - the replacements are settled once for a corpus version, by the first run in which a subject starts. They are recorded
-    in `corpus/ERRATA.md`, and every later run uses the same rows, whatever the oracle does on them then;
+  - before any subject starts, the replacements are recorded in `corpus/ERRATA.md`. They are then settled for that corpus
+    version: every later run uses the same rows, and one in which the oracle fails on any of them gives no canonical table;
   - every table names each replaced row and each reserve that failed, with the reason, and the reserve that took each
     row's place;
-  - when a language has no reserve left, the run stops before any subject starts and nothing from it is published.
-    `corpus/ERRATA.md` records the stopped run, its reason and what changed, before the corpus is run again;
+  - when a failed row has no reserve left to replace it, the run stops before any subject starts;
+  - a run that stops before a subject starts, for whatever reason, publishes nothing. `corpus/ERRATA.md` records its
+    failed attempts, why it stopped and what changed, before the corpus is run again. Its failed attempts still count in
+    the next run, unless what changed is the oracle or its image;
   - nothing else brings in a reserve. A subject failure keeps its row and is scored by the first rule, and an oracle
     failure after a subject has started makes the canonical table invalid.
 - **Not run is not the same as failed.** A missing run that was never attempted makes a canonical
@@ -629,24 +630,34 @@ folders, is indexed through an extra project that extends that config and lists 
   tables, with the two exceptions below).
 - It must list each repository's vendored and generated path exclusions.
 - A rule change prompted by a held-out result is re-validated on dev.
-- **When a drawn corpus is blind** (v9.3). The order of a drawn corpus's held-out candidates comes from one public random
-  value. A commit on `main` must fix which value that is before it exists, and everything that could influence the draw
-  must be on `main` by then too: the candidate list, the sample size, the screens and their results, the path patterns,
-  the pass rule of the oracle-only check, and the versions of the subjects and of the oracle. The corpus is blind only
-  for the subject versions fixed that way, and a table that shows any other version must say so. A second draw, or a
-  later change to any of these, needs an entry in `corpus/ERRATA.md`. Corpora v1 to v4 were chosen by hand; that file
-  records the rows known not to be blind.
-- **Oracle-only check before registration** (v9.3). The oracle may be run on a held-out candidate, with no subject, to see
-  whether it finishes and leaves enough scored sites. Candidates are checked in drawn order. The first that pass are
-  registered as rows, and the next that pass as reserves. The outcome of every checked candidate is committed, with the
-  reason for each that failed. After a change to the oracle the checks start again from the first candidate. No subject
-  may index a held-out candidate before the published run, unless its results are already published.
-- **Published repositories as development evidence** (v9.3). Once the results of every subject in a held-out run are
-  published, rules, fixtures and samples may be tuned on its repositories, and they may be indexed for that. While any
-  subject's results from that run are private, as in a notice period, all of its repositories stay closed. The rows in the
-  corpus file do not change. A rule settled this way is still re-validated on dev, and the row is no longer blind for the
-  scorer: `corpus/ERRATA.md` and `corpus/errata.json` record it before a table is scored under that rule, so the table
-  names the row.
+- **A drawn corpus has a preregistration** (v9.3): a file on `main` that fixes, before the public random value that orders
+  the held-out candidates exists, every choice a person could otherwise make after seeing an order, a check or a result:
+  - which random value it is, the candidate list, the sample size and the number of reserves;
+  - the screens that run before the draw, and their results. They must remove every repository of an earlier corpus;
+  - the checks that run after it, in drawn order, and their pass rules: the oracle-only check, and the comparison with
+    copies of other repositories;
+  - what counts as an oracle failure, what does not (a network outage, a fault of the machine), and how many attempts a
+    candidate or a row gets;
+  - the path patterns, and the versions of the subjects and of the oracle.
+- **When a drawn corpus is blind** (v9.3). It is blind only for the subject versions its preregistration fixes, and a table
+  that shows any other version must say so. A departure from the preregistration needs an entry in `corpus/ERRATA.md`
+  before it takes effect. If it comes after the random value exists, the corpus is no longer blind, unless a new value,
+  fixed on `main` after the departure, orders the candidates again. The one exception is a change to the oracle: before
+  the corpus is registered, the checks start again from the first candidate in the same order; after that, the registered
+  rows stay. Corpora v1 to v4 were chosen by hand and have no such preregistration.
+- **Oracle-only check** (v9.3). The oracle may be run on a held-out candidate with no subject. Candidates are checked in
+  drawn order, in each language. The first that pass every check are registered as rows, and the next as reserves. Every
+  attempt is committed with its outcome, and with the reason for a failure.
+- **Published repositories as development evidence** (v9.3). A held-out repository opens when the results of every subject
+  in a held-out run of it are published. It is closed while any subject's results on it from any held-out run are private,
+  as in a notice period. While it is closed, no subject may index it outside a held-out run. That covers a replaced row, an
+  unused reserve and a candidate that was never registered: they have no published results. Once it is open, rules,
+  fixtures and samples may be tuned on it, and it may be indexed for that. Its row in the corpus file does not change, and
+  a rule settled on it is still re-validated on dev.
+- **An opened row that is used is marked** (v9.3). Each use is recorded in `corpus/ERRATA.md` and `corpus/errata.json`
+  before the next table that shows the row, so that the table names it. The entry says for whom the row is no longer blind:
+  the scorer, when a rule or a sample was settled on it; a subject, when a fixture or a report from it reached that
+  subject's maintainers.
 
 ## 10. Run identity
 
