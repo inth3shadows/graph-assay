@@ -8,7 +8,7 @@ import * as path from 'node:path';
 
 export function forward(ctx: Context): Tally {
   const { on, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
-    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, compositeLiteral, bindsModule } = ctx;
+    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, compositeLiteral, bindsModule, valueUse } = ctx;
   const ALLSITES = ctx.opts.allSites;
   for (const e of allEdges) {
     if (!CALL_KINDS.has(e.kind) || !LANGS.has(e.slang)) continue;
@@ -93,11 +93,21 @@ export function forward(ctx: Context): Tally {
         const bound = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => lineOf(d[0].file, d[0].line + k)).join(' ');
         verdict = on('local-module-alias') && (on('local-module-alias-binding') ? bindsModule(r.symbol) : /^[^;]*\b(import|require)\(/.test(bound)) ? 'local-module-alias' : 'local-shadow';
       } else verdict = 'wrong-target';
+      // SPEC §5 `wrong-value-use`: the edge holds the right definition, but the name there is plainly a value,
+      // not a call. With no column, only when every reference to the target on the line is one
+      // (`apply(double, 2), double(2)` keeps `ok`).
+      const target = (c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol));
+      const asValue = (c) => on('wrong-value-use') && valueUse(e.sfile, e.line, c.start, c.end, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol));
+      if (verdict === 'ok' && (col != null ? [r] : cands.filter(target)).every(asValue)) verdict = 'wrong-value-use';
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
-      if (verdict !== 'ok' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {
+      if (verdict !== 'ok' && verdict !== 'wrong-value-use' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {
         // the same target as the first comparison: the class, after `ctor-init` (#42)
-        const other = on('ok-other-column') && cands.slice(1).find((c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol)));
+        // Another reference on the line holds the target. When every such reference is a value use, the edge is
+        // `wrong-value-use` (it refines what would be `ok-other-column`, so the site keeps its stratum, SPEC §9; review F1).
+        const others = on('ok-other-column') ? cands.slice(1).filter(target) : [];
+        const other = others.find((c) => !asValue(c));
         if (other) { verdict = 'ok-other-column'; scip = unctor(other.symbol); }
+        else if (others.length > 0) { verdict = 'wrong-value-use'; scip = unctor(others[0].symbol); }
         // SPEC §4 overload set, Python: the target is a later stub or the implementation of the `@overload` stubs SCIP defines.
         else if (holdsOverloadImpl(d, e, member)) verdict = 'ok-overload-set';
         else if (on('noise:scip-shorthand-property') && scipKind(scip) === 'meta' && d && d.some((x) => new RegExp(`^\\s*[{,]?\\s*${reLit(member)}\\s*[,}]?\\s*$`).test(lineOf(x.file, x.line)))) verdict = 'noise:scip-shorthand-property';

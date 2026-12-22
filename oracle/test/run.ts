@@ -20,7 +20,7 @@
 //   "patch": edits applied to the frozen snapshot at test time, to give the oracle a subject error no
 //   real subject makes on the case: { "op": "drop", "at": "file:line", "kind" } removes call edges;
 //   { "op": "retarget", "at", "to": NODE } points them at another node; { "op": "add", "from": NODE,
-//   "to": NODE, "line", "provenance"? } adds a call edge (a guessed one with "provenance");
+//   "to": NODE, "line", "col"?, "provenance"? } adds a call edge (with no column unless "col", 0-based; a guessed one with "provenance");
 //   { "op": "span", "node": NODE, "start"?, "end"?, "kind"?, "name"?, "id"? } moves a node's span or changes
 //   its kind, name or id (its edges follow), as a subject that starts a decorated definition at its decorator does.
 //   NODE is { "name", "kind"?, "start"?, "file"? } and must match exactly one snapshot node (as patched
@@ -96,7 +96,7 @@ function prepare(name) {
         n.start = p.start ?? n.start; n.end = p.end ?? n.end; n.kind = p.kind ?? n.kind; n.name = p.name ?? n.name;
         if (n.start > n.end) throw new Error(`${name}: patch: span gives ${n.name} start ${n.start} > end ${n.end}`);
       }
-      else if (p.op === 'add') snap.edges.push({ kind: 'calls', src: node(p.from).id, dst: node(p.to).id, line: p.line, col: null, provenance: p.provenance ?? null, ref: p.ref ?? p.to.name, resolvedBy: null });
+      else if (p.op === 'add') snap.edges.push({ kind: 'calls', src: node(p.from).id, dst: node(p.to).id, line: p.line, col: p.col ?? null, provenance: p.provenance ?? null, ref: p.ref ?? p.to.name, resolvedBy: null });
       else throw new Error(`${name}: unknown patch op ${p.op}`);
     }
     if (spec.dropLines) {

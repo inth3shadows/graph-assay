@@ -551,9 +551,71 @@ export function createContext(opts: Options) {
     return refs.some((r) => typeSymbol(r, name) && go.inLiteralType(e.sfile, e.line, r.s) && !go.inSignature(e.sfile, e.line, r.s));
   };
 
+  // SPEC §5 `wrong-value-use`: the reference at `start`..`end` of `file`'s `line` is plainly a value, not a call:
+  // a function passed, listed, stored, assigned or returned (`invoke(handler)`, `[f, g]`, `{ fetch: f }`,
+  // `cb = f`, `return f`). The test is narrow and two-sided on the raw line, and every case it does not
+  // recognise keeps its verdict: a reference inside a string, comment, f-string or template literal is never
+  // tested; a name after `@`, `new`, `raise`, `throw`, `<`, an operator or a keyword is not a value position;
+  // nor is one followed by `(`, `<`, `[`, a backtick, `.`, `!` or `?.`, here or (after only `)`s, spaces or a
+  // comment) at the start of the next line that holds code; after any `)`s, only `,` `]` `}` `;`, a comment or the
+  // line's end may follow (so `if isinstance(x, C):` keeps its verdict, the safe direction); and a read of a TS/JS getter (`get name(`) is left alone,
+  // as Python property reads are (`skip-property-read`).
+  const lexedMask = new Map<string, Uint8Array>();
+  const lexed = (file: string) => {
+    let m = lexedMask.get(file);
+    if (!m) {
+      const s = fileText(file); m = new Uint8Array(s.length); let prev = '';
+      for (let i = 0; i < s.length;) {
+        const k = lex.skipLex(s, i, prev); if (k !== i) { m.fill(s[i] === '/' && (s[i + 1] === '/' || s[i + 1] === '*') ? 2 : 1, i, k); i = k; prev = 'x'; continue; }
+        if (s[i] === '\n') prev = '\n'; else if (!/\s/.test(s[i])) prev = s[i];
+        i++;
+      }
+      lexedMask.set(file, m);
+    }
+    return m;
+  };
+  // a line with its comments (strings, regexes and templates stay) blanked: 1 marks a lexed string, 2 a comment
+  const codeOf = (file: string, line: number) => {
+    const text = lineOf(file, line);
+    if (PY) return text;
+    const m = lexed(file), at = lex.lineStarts(file)[line - 1];
+    let out = '';
+    for (let i = 0; i < text.length; i++) out += m[at + i] === 2 ? ' ' : text[i];
+    return out;
+  };
+  const COMMENT = PY ? '#' : '\\/\\/|\\/\\*';
+  const ENDS = new RegExp(`^\\s*(?:$|[,\\]};]|${COMMENT})`);
+  const valueUse = (file: string, line: number, start: number, end: number, defsOf: { file: string; line: number }[] | undefined) => {
+    const text = lineOf(file, line);
+    const name = text.slice(start, end);
+    // 1. outside strings and comments
+    if (PY ? pyLine(file, line).slice(start, end) !== name : lexed(file)[lex.lineStarts(file)[line - 1] + start] !== 0) return false;
+    // 2. a value position on the left, after an optional dotted chain (`self.`, `a.b.`)
+    const left = text.slice(0, start).replace(/(?:[\p{L}\p{N}_$]+\s*(?:\?\.|\.)\s*)*$/u, '').replace(/\s+$/, '');
+    if (!(left === '' || /[([{,:]$/.test(left) || /(?:^|[^=!<>])=$/.test(left) || /(?:^|[^\w$])(?:return|yield)$/.test(left))) return false;
+    if (!PY && /(?:^|[^\w$])new\s*\($/.test(left)) return false; // `new (Foo)` constructs (review F4)
+    // 3. the value ends on the right: `,` `]` `}` `;`, a comment, the end of the line, or `)`s not followed by `(`
+    // Outside Python, comments are blanked first with the lexer's own spans, so a comment between the name and its `(`,
+    // on this line or across lines, is passed over: `handler /* c */ (x)` is a call (review F3, R2-1)
+    const rest = codeOf(file, line).slice(end).replace(/^(?:\s*\))*/, '');
+    if (!ENDS.test(rest)) return false;
+    // 4. not continued as a call on the next line that holds code (blank and comment-only lines are passed over)
+    if (new RegExp(`^\\s*(?:$|${COMMENT})`).test(rest)) {
+      for (let l = line + 1; l <= lex.lineStarts(file).length; l++) {
+        const next = codeOf(file, l);
+        if (!next.trim() || (PY && /^\s*#/.test(next))) continue;
+        if (/^(?:\s*\))*\s*(?:\(|\.|\?\.|`|<)/.test(next)) return false;
+        break;
+      }
+    }
+    // 5. not a TS/JS getter read
+    if (!PY && (defsOf ?? []).some((x) => new RegExp(`\\bget\\s+${reLit(name)}\\s*\\(`).test(lineOf(x.file, x.line)))) return false;
+    return true;
+  };
+
   return {
     opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }
 

@@ -1,0 +1,31 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "note": "SPEC §5 wrong-value-use (#316): a function used as a value (an array element, an object property's value) is no call; a construction without parentheses, a tagged template, `fn.call(...)`, a getter read, a call inside a template literal, a call with a comment before its `(` (same line or a comment-only line), `new (Foo)` and a generic call split over lines keep their verdict (review F3, F4). Line 44: the first `handler` on the line is another class's method and the function `handler` is only a value there, so the edge is wrong-value-use, not ok-other-column nor the wrong-target that would move its stratum (review F1). Lines 47 and 49: a block comment that spans lines between the name and its `(` keeps `ok` (review R2-1).",
+ "patch": [
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler", "kind": "function" }, "line": 18, "col": 15},
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler", "kind": "function" }, "line": 19, "col": 24},
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "Foo" }, "line": 20},
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler", "kind": "function" }, "line": 22},
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "size" }, "line": 23},
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler", "kind": "function" }, "line": 24},
+  { "op": "add", "from": { "name": "more" }, "to": { "name": "Foo" }, "line": 43},
+  { "op": "add", "from": { "name": "more" }, "to": { "name": "handler", "kind": "function" }, "line": 44}
+ ],
+ "expect": [
+  { "at": "app.ts:18", "name": "handler", "key": "wrong-value-use|" },
+  { "at": "app.ts:19", "name": "handler", "key": "wrong-value-use|" },
+  { "at": "app.ts:20", "name": "Foo", "key": "ok|", "all": true },
+  { "at": "app.ts:21", "name": "tag", "key": "ok|", "all": true },
+  { "at": "app.ts:22", "name": "handler", "key": "ok|", "all": true },
+  { "at": "app.ts:23", "name": "size", "key": "ok|", "all": true },
+  { "at": "app.ts:24", "name": "handler", "key": "ok|", "all": true },
+  { "at": "app.ts:39", "name": "handler", "key": "ok|", "all": true },
+  { "at": "app.ts:40", "name": "handler", "key": "ok|", "all": true },
+  { "at": "app.ts:43", "name": "Foo", "key": "ok|", "all": true },
+  { "at": "app.ts:44", "name": "handler", "key": "wrong-value-use|" },
+  { "at": "app.ts:45", "name": "ident", "key": "ok|", "all": true },
+  { "at": "app.ts:47", "name": "handler", "key": "ok|", "all": true },
+  { "at": "app.ts:49", "name": "handler", "key": "ok|", "all": true }
+ ]
+}

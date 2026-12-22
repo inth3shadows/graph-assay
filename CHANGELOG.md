@@ -44,6 +44,13 @@ All notable changes to this project are recorded here. The format follows
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
 ### Changed
+- **SPEC v9.0: a function used as a value is no call on the call-site track** (#316). An edge that holds the oracle's
+  callee where the code passes, lists, stores, assigns or returns the name, without calling it, is the new verdict
+  `wrong-value-use`, a non-match in both variants; it was `ok`. The test reads the site's line and fires only where the
+  name is plainly a value, so a call, a construction, a decorator, a tagged template, a getter read and a name inside a
+  string keep their verdict. Recall, the function-pair and answer tracks, and the oracle-noise strata are unchanged.
+  On the dev split's recorded inputs, 661 of code-graph-rag's edges change verdict and no other subject's does. A call
+  in a Python signature, the other rule #316 first named, moved to #322.
 - **SPEC v8.8** (minor, §12, #161): every table names the spec versions its oracle results were recorded under (`specsRead`
   in the JSON), those of runs only the noise gate reads included, and §10 says a canonical table's results share its spec major, not its exact version. No rule and no number
   changes: SPEC v8.x results are scored as before. The development marker reads "another spec major", and the per-language

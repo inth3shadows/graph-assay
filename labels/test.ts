@@ -130,6 +130,12 @@ check('snapshot: items have relative repos and stubs, no home paths', snap.lengt
   ]);
   check('strata: SCIP-answered sites exclude a local SCIP never defines and a site with no symbol', ans.disagree.sites === 3 && ans.disagree.scipSites === 1);
   // One subject's results alone (the other failed): `agree` needs that subject's edge to agree.
+  // #316: a `wrong-value-use` edge is stratified as the `ok` it refines, so the drawn sample's strata do not move (SPEC §9).
+  const valueUse = stratumCounts([
+    { fwd: { sites: [{ site: 'v:1', name: 'h', key: 'wrong-value-use|calls|-|function>term', scip: 's#' }] }, miss: { sites: [] } },
+    { fwd: { sites: [{ site: 'v:1', name: 'h', key: 'ok|calls|-', scip: 's#' }] }, miss: { sites: [] } },
+  ]);
+  check('strata: a wrong-value-use edge counts as the ok it refines (#316)', valueUse.agree?.sites === 1 && valueUse.agree?.scipSites === 1 && Object.keys(valueUse).join() === 'agree');
   const one = stratumCounts([{ fwd: { sites: [{ site: 'c:1', name: 'f', key: 'ok|x', scip: 's#' }, { site: 'c:2', name: 'f', key: 'wrong-target|x', scip: 's#' }] }, miss: { sites: [] } }]);
   check('strata: counted over one subject, an agreeing site is agree (R6)', one.agree?.scipSites === 1 && one.disagree?.scipSites === 1);
 }

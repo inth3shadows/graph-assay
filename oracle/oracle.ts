@@ -13,6 +13,8 @@
 //                  but codegraph linked a project node: a fabricated edge
 //   scip-local     SCIP says it is a local binding (parameter, local const)
 //   no-scip-ref    no SCIP reference with that name on that line (alignment gap)
+//   wrong-value-use  as ok, but the name there is plainly a value (passed, listed, stored, returned),
+//                  not a call (SPEC §5, #316); with no column, every reference to the target on the line is one
 // Refinements of a disagreement (checked in this order):
 //   ok-other-column              the name appears twice on the line; the other occurrence agrees
 //   noise:pytest-fixture-param   Python: SCIP sees a parameter, codegraph links the pytest

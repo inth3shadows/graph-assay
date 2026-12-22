@@ -5,6 +5,8 @@
 //   disagree      some subject's edge contradicts SCIP (wrong-target, external, local-*, ...)
 //   scip-only     SCIP resolves a call there and some subject has no edge (missing: no-ref, ...)
 //   subject-only  a subject has an edge where SCIP has no reference (`no-scip-ref`)
+// A `wrong-value-use` edge counts as the `ok` it refines: SCIP names the subject's target there, and the strata ask
+// whether SCIP names the right definition, so the sample's strata do not move with the forward rule (SPEC §9, #316).
 // Anything else (a guessed or skipped edge, a subject without a forward result) is in no stratum.
 
 export const STRATA = ['agree', 'disagree', 'scip-only', 'subject-only'] as const;
@@ -17,7 +19,7 @@ export function stratumOf(fwd: string[], miss: string[], subjects: number): Stra
   if (fwd.some((k) => /^(wrong-target|external|local-shadow|cross-file-unimported|scip-local-undefined)/.test(k)) || miss.some((k) => /^missing\|wrong-edge/.test(k))) return 'disagree';
   if (miss.some((k) => /^missing\|(no-ref|unresolved-ref|not-extracted|target-not-a-node)/.test(k))) return 'scip-only';
   if (fwd.some((k) => k.startsWith('no-scip-ref'))) return 'subject-only';
-  return fwd.length === subjects && fwd.every((k) => k.startsWith('ok')) ? 'agree' : null;
+  return fwd.length === subjects && fwd.every((k) => k.startsWith('ok') || k.startsWith('wrong-value-use|')) ? 'agree' : null;
 }
 
 export interface StratumCount { sites: number; scipSites: number }

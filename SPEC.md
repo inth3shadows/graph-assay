@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v8.8)
+# Code-graph accuracy: scoring semantics (SPEC v9.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-21. Results produced under it record `SPEC v8.8`. Results
-produced under SPEC v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-21. Results produced under it record `SPEC v9.0`. Results
+produced under SPEC v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -84,6 +84,16 @@ v8.8 is a minor step (§12): every table names the spec versions the oracle resu
 and §10 says what §12 already did, that a canonical table's results share the table's spec major, not its exact
 version. It changes no rule and no number, and v8.0 to v8.7 results are scored with v8.8 ones (§12).
 
+v9.0 adds the forward verdict `wrong-value-use` (§1, §5, #316): an edge that holds the oracle's callee at a name
+the code only uses as a value there (passed, listed, stored, assigned or returned, not called) is a non-match,
+where it was `ok`. The function-pair track already counted such a pair as a disagreement; recall, the
+function-pair and answer tracks, and the oracle-noise strata (§9) are unchanged. It is a major step because
+call-site precision moves. Scored again from the dev split's recorded inputs (corpus v4, run of e31a6ec), 661
+of code-graph-rag's edges go from `ok` to `wrong-value-use` (click 491, ky 106, express 42, requests 21, mux 1),
+every one of 270 read by hand (all of them outside click, a seeded 100 in click) a function or class used as a
+value; no other subject's verdict changes, and each repository's strata counts are identical. v8 results keep
+their labels and are not compared with v9 ones (§12).
+
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
 TECHNICAL.md and are not part of this specification.
@@ -119,7 +129,10 @@ TECHNICAL.md and are not part of this specification.
 - **In scope:** call relations between definitions in the project. These are a function or method
   call, a constructor call (`new X()`, Python `X()`), and a call through a member (`a.b.m()`).
   A Go composite literal (`T{...}`, `&T{...}`, `pkg.T{...}`, `G[int]{...}`) is not a call, as a Go
-  conversion `T(x)` is not: it is in neither track (§5, `skip-composite-literal`).
+  conversion `T(x)` is not: it is in neither track (§5, `skip-composite-literal`). A function or
+  class used as a value (`invoke(handler)`, `[f, g]`, `{ fetch: f }`, `cb = f`) is not a call
+  either: an edge there is a non-match on the call-site track (§5, `wrong-value-use`), as its pair is a
+  disagreement on the function-pair track.
 - **Reported separately, not in the headline:** decorator applications (`@d`) (§4) and guessed
   edges (§4). Edges to bodiless declarations (`@decl`, §4) count in the headline and are also
   reported in their own column.
@@ -283,11 +296,12 @@ Each unit receives exactly one verdict. An implementation that produces a verdic
 tables is in error, and must fail the run rather than leave the unit out.
 
 **Precedence.** Where several verdicts could apply, the first in this order wins.
-- Forward: `scip-name-mismatch`, `ok`, `receiver-fallback`, then `scip-local-undefined` or
+- Forward: `scip-name-mismatch`, `ok` (then `wrong-value-use`, which refines it), `receiver-fallback`, then `scip-local-undefined` or
   `external` (no oracle definition), `local-module-alias` or `local-shadow` (an oracle local),
   `wrong-target`. A disagreement other than `receiver-fallback`, `local-module-alias`,
   `scip-local-undefined` or `scip-name-mismatch` is
-  then refined by the first that applies of `ok-other-column`, `ok-overload-set`, the noise rules
+  then refined by the first that applies of `ok-other-column` (or `wrong-value-use` when every other occurrence of
+  the callee on the line is a value use), `ok-overload-set`, the noise rules
   in table order, and `cross-file-unimported`.
 - Missing: `found`, `found-heuristic-only`, `found-other-line`, `receiver-fallback`,
   `wrong-edge`, `file-not-indexed`, `target-file-not-indexed`, `target-not-a-node`,
@@ -306,6 +320,7 @@ tables is in error, and must fail the run rather than leave the unit out.
 | `local-shadow` | the oracle resolves to a local binding that shadows the name | non-match | non-match |
 | `cross-file-unimported` | Python: an unqualified call linked to a file the caller never imports | non-match | non-match |
 | `receiver-fallback` | the edge links the receiver, not the member | non-match | non-match |
+| `wrong-value-use` | the edge holds the oracle's callee, but the name there is a value, not a call | non-match | non-match |
 | `noise:<rule>` | a documented oracle artifact (rule table below) | non-match | excluded |
 | `no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch` | no oracle answer at the site | unaligned | unaligned |
 
@@ -345,6 +360,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `dts-sibling-impl` | both and function pairs, TS/JS | §4 declaration sibling: a reference into `X.d.ts` is read as one to the definition at the same path in the indexed sibling `X.js`, whose sites include the declaration's |
 | `ok-overload-set`, `ok-other-column`, `local-module-alias`, `cross-file-unimported`, `found-other-line`, `decl-tag` | as in the verdict tables | produce the verdict or tag of the same name |
 | `receiver-fallback` | forward | produces the forward verdict; the missing-direction cause of that name is a plain verdict, not a rule |
+| `wrong-value-use` | forward | an `ok` edge whose name is plainly a value is `wrong-value-use`. The test reads the site's raw line and fires only when all hold: the name is outside strings, comments, f-strings and template literals; after an optional dotted chain, the text before it ends with `(` `[` `{` `,` `:`, an assignment `=`, `return` or `yield`, or is empty; it is not `new (X)`; after it, past any `)`s and comments (outside Python, also a block comment that runs over lines), come only `,` `]` `}` `;`, a comment or the line's end (so `if isinstance(x, C):` keeps its verdict); when nothing but those `)`s, spaces or a comment follow, the next line that holds code (blank and comment-only lines are passed over) does not start with `(`, `.`, `?.`, `<` or a backtick (after any `)`s); and the target is not a TS/JS getter (`get name(`). With no column (§2), every reference to the target on the line must pass. An edge that would be `ok-other-column` is `wrong-value-use` when every other reference to its target on the line passes. Anything else keeps its verdict |
 | `corpus-exclude` | both | a unit from or to a path the corpus entry excludes (§1) is skipped |
 | `scip-name-mismatch` | both, Python | the oracle's symbol for a function, method or class the project defines names another definition than the identifier it sits on, and no `import A as B` rename (directly or through a chain of them) explains it: the oracle has no answer there. Forward, the verdict is unaligned; missing, the site is skipped; on the function-pair track the reference does not count as an oracle answer for the pair |
 | `noise:scip-shorthand-property` | forward | the oracle defines the name at an object literal's shorthand property |
@@ -475,7 +491,8 @@ folders, is indexed through an extra project that extends that config and lists 
   shown and marked, and left out of the T2 averages. The rule is mechanical, per tabled language:
   - The sample's quotas over-represent some strata by design, so its pooled rate is never the gate.
     Each stratum where the oracle answers (agree, disagree, oracle-only) is weighted by its share of
-    the tabled run's sites where the oracle answers. The strata are counted as the sample drew them:
+    the tabled run's sites where the oracle answers. A `wrong-value-use` edge counts as the `ok` it refines (v9.0), so no
+    site changes stratum. The strata are counted as the sample drew them:
     over codegraph's and code-graph-rag's per-site results (the subjects the sample was drawn from), whatever
     subjects a table shows and however many subjects are canonical, over the averaged repositories. Where one of them failed on a repository, that repository's strata come from the
     other's results alone. That is an approximation: sites shift between strata, mostly toward agree

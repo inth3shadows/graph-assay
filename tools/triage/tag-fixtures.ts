@@ -21,6 +21,7 @@ import { copySeed } from '../../lib/fixture-install.ts';
 import * as codegraph from '../../lib/subjects/codegraph.ts';
 import { coverPath, coverTsconfig } from '../../oracle/ts-cover.ts';
 import { ignored, langOf } from './lang.ts';
+import { FORWARD_MISMATCH } from '../../lib/scores.ts';
 
 const qa = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const root = path.join(qa, 'fixtures', 'oracle-candidates');
@@ -29,7 +30,7 @@ const ai = args.indexOf('--allow-failures'); const allowFailures = ai >= 0; if (
 const oi = args.indexOf('--out'); const out = oi >= 0 ? args.splice(oi, 2)[1] : path.join(qa, 'fixtures', 'known-shapes.json');
 const [build, ...only] = args;
 if (!build || !fs.existsSync(build)) { console.error('usage: tag-fixtures.ts <codegraph.js> [--out file] [--allow-failures] [fixture ...]'); process.exit(2); }
-const FORWARD_BAD = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback)\|/;
+const FORWARD_BAD = FORWARD_MISMATCH;
 
 const run = (cmd, argv, opts = {}) => {
   const r = spawnSync(cmd, argv, { encoding: 'utf8', maxBuffer: 256 << 20, ...opts });

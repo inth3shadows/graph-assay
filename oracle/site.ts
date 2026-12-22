@@ -44,6 +44,7 @@ export const MEANING = {
   'wrong-target': "SCIP resolves the call to a different definition than the subject's target",
   external: 'SCIP resolves the call outside the repo; the subject linked an in-repo node',
   'local-shadow': 'SCIP resolves to a local binding that shadows the name the subject linked',
+  'wrong-value-use': "the subject's target is SCIP's definition, but the name there is a value (passed, listed, stored or returned), not a call",
   'cross-file-unimported': 'the subject linked a same-named definition in a file this one never imports (Python)',
   'no-scip-ref': 'SCIP has no reference at this call (unaligned, not scored)',
   'outside-scip': 'the file is outside the SCIP index (unaligned, not scored)',

@@ -197,7 +197,7 @@ try {
   const { oracleRules } = await import('./test/rules.ts');
   check('--mutate rules come from the modules the oracle imports', JSON.stringify(oracleRules(path.join(tmp, 'oracle.ts'))) === '["rule-a","rule-b"]');
   const real = oracleRules(path.join(here, 'oracle.ts'));
-  check('the real oracle has 31 rules, corpus-exclude, def-slack-own-node, skip-framework-self-site and dts-sibling-impl among them', real.length === 31 && real.includes('dts-sibling-impl') && real.includes('corpus-exclude') && real.includes('def-slack-own-node') && real.includes('skip-framework-self-site'));
+  check('the real oracle has 32 rules, corpus-exclude, def-slack-own-node, skip-framework-self-site, dts-sibling-impl and wrong-value-use among them', real.length === 32 && real.includes('wrong-value-use') && real.includes('dts-sibling-impl') && real.includes('corpus-exclude') && real.includes('def-slack-own-node') && real.includes('skip-framework-self-site'));
 } catch (e) {
   check(`--mutate rule discovery (${e?.message})`, false);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

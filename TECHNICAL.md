@@ -219,6 +219,7 @@ entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
 | `cross-file-unimported` | Python: a bare-name call linked into another file that the caller never imports (checked by import text, including function-local imports and packages) | **bug candidate**; the shape of #3230–#3232 and #2958 |
 | `ok-other-column` | the name appears twice on the line and the other occurrence agrees | agreement (column alignment) |
 | `ok-overload-set` | Python: the target is the implementation of the `@overload` stub SCIP defines the symbol at (the first later `def` of the name in the stub's block, with no `@overload`); applied in precision, recall (`found`) and on the pair track (scip-python defines at the first stub; code-graph-rag keeps only the implementation) | agreement (SPEC §4 overload set) |
+| `wrong-value-use` | the edge holds SCIP's definition, but the name there is a value (passed, listed, stored, returned), not a call (#316; `valueUse` in `oracle/context.ts`) | **non-match** |
 | `skip-property-read` | Python, precision and pairs: the edge's target is a property and its line never calls that name, so it is a read (code-graph-rag links them, codegraph does not) | skipped |
 | `skip-def-name` | Python, recall: the name sits right after `def`, so it is a definition (scip-python references the first stub from each later `def` of an overloaded function) | skipped, no unit of either track |
 | `noise:pytest-fixture-param` | Python: SCIP sees a parameter, codegraph links the `@pytest.fixture` it receives | deliberate (`isFixtureInReach`) |

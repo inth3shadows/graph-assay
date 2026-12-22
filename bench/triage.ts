@@ -29,7 +29,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
-import { forward, missing } from '../lib/scores.ts';
+import { FORWARD_MISMATCH, forward, missing } from '../lib/scores.ts';
 import { isMain } from '../lib/main.ts';
 import { issueLabel } from '../lib/expect.ts';
 import { SUBJECT_NAMES, TAG, baseWorkDir, parseSubjects, runDir, halfFinishedNote } from '../lib/subjects/names.ts';
@@ -41,7 +41,7 @@ const t3Dir = opt('--t3', null); const t1Dir = opt('--t1', null); const top = Nu
 const knownFile = opt('--known', path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'known-shapes.json'));
 const mdOut = opt('--md', null); const jsonOut = opt('--json', null);
 const subjectsOpt = opt('--subjects', null); const tablesFile = opt('--tables', null);
-const FORWARD_BAD = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback)\|/;
+const FORWARD_BAD = FORWARD_MISMATCH;
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
 /** Plain words for a shape key. */
