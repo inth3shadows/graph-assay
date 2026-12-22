@@ -22,7 +22,7 @@
 //
 // T2 call-site, forward (precision of the subject's located call edges against SCIP):
 //   match     ok, ok-overload-set (SPEC §4 equivalences)       + tolerant: ok-other-column, local-module-alias
-//   mismatch  wrong-target, external, local-shadow, cross-file-unimported, receiver-fallback;
+//   mismatch  wrong-target, external, local-shadow, cross-file-unimported, receiver-fallback, wrong-value-use;
 //             noise:* counts as mismatch in strict and is left out in tolerant
 //   unaligned no-scip-ref, outside-scip, scip-local-undefined (SCIP names a local it never defines:
 //             the oracle has no answer, e.g. CommonJS require under an inferred tsconfig), scip-name-mismatch

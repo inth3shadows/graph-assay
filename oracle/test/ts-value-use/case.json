@@ -1,0 +1,22 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "note": "SPEC §5 wrong-value-use (#316): a function used as a value (an array element, an object property's value) is no call; a construction without parentheses, a tagged template, `fn.call(...)`, a getter read and a call inside a template literal keep their verdict.",
+ "patch": [
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler" }, "line": 18, "col": 15 },
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler" }, "line": 19, "col": 24 },
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "Foo" }, "line": 20 },
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler" }, "line": 22 },
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "size" }, "line": 23 },
+  { "op": "add", "from": { "name": "run" }, "to": { "name": "handler" }, "line": 24 }
+ ],
+ "expect": [
+  { "at": "app.ts:18", "name": "handler", "key": "wrong-value-use|" },
+  { "at": "app.ts:19", "name": "handler", "key": "wrong-value-use|" },
+  { "at": "app.ts:20", "name": "Foo", "key": "ok|", "all": true },
+  { "at": "app.ts:21", "name": "tag", "key": "ok|", "all": true },
+  { "at": "app.ts:22", "name": "handler", "key": "ok|", "all": true },
+  { "at": "app.ts:23", "name": "size", "key": "ok|", "all": true },
+  { "at": "app.ts:24", "name": "handler", "key": "ok|", "all": true }
+ ]
+}

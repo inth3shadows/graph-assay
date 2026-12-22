@@ -1,0 +1,23 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "subject": "code-graph-rag",
+ "note": "SPEC §5 wrong-value-use (#316): code-graph-rag records a call where a function is passed, listed or stored as a value (#316's repro shape); a decorator, a call next to a value use of the same function, and a call inside an f-string keep `ok`. The added edges at line 29 point one at the value `double` (col 17) and one with no column, which stays `ok` because the line also calls `double`.",
+ "patch": [
+  { "op": "add", "from": { "name": "main" }, "to": { "name": "double" }, "line": 29, "col": 17 },
+  { "op": "add", "from": { "name": "main" }, "to": { "name": "double" }, "line": 29 },
+  { "op": "add", "from": { "name": "main" }, "to": { "name": "option" }, "line": 30 },
+  { "op": "add", "from": { "name": "main" }, "to": { "name": "handler" }, "line": 27 }
+ ],
+ "expect": [
+  { "at": "app.py:27", "name": "handler", "key": "wrong-value-use|", "all": true },
+  { "at": "app.py:28", "name": "handler", "key": "wrong-value-use|", "all": true },
+  { "at": "app.py:28", "name": "option", "key": "wrong-value-use|", "all": true },
+  { "at": "app.py:31", "name": "handler", "key": "wrong-value-use|", "all": true },
+  { "at": "app.py:29", "name": "double", "key": "wrong-value-use|" },
+  { "at": "app.py:29", "name": "double", "key": "ok|" },
+  { "at": "app.py:29", "name": "apply", "key": "ok|", "all": true },
+  { "at": "app.py:30", "name": "option", "key": "ok|", "all": true },
+  { "at": "app.py:21", "name": "register", "key": "ok|", "all": true }
+ ]
+}

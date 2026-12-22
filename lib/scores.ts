@@ -1,6 +1,6 @@
 // Shared T2 bucket mapping for benchmark tables and build-vs-build effect-size gating.
 const STRICT_OK = /^(ok|ok-overload-set)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
-const MISMATCH = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback)\|/;
+const MISMATCH = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback|wrong-value-use)\|/;
 /** The §5 reasons a forward unit has no oracle answer (unaligned), in SPEC order; the tables show each (SPEC §7, v8.5). */
 export const UNALIGNED_REASONS = ['no-scip-ref', 'outside-scip', 'scip-local-undefined', 'scip-name-mismatch'] as const;
 const NOISE = /^noise:/; const UNALIGNED = new RegExp(`^(${UNALIGNED_REASONS.join('|')})\\|`);

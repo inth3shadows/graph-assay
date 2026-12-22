@@ -41,7 +41,7 @@ const t3Dir = opt('--t3', null); const t1Dir = opt('--t1', null); const top = Nu
 const knownFile = opt('--known', path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'known-shapes.json'));
 const mdOut = opt('--md', null); const jsonOut = opt('--json', null);
 const subjectsOpt = opt('--subjects', null); const tablesFile = opt('--tables', null);
-const FORWARD_BAD = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback)\|/;
+const FORWARD_BAD = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback|wrong-value-use)\|/;
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
 /** Plain words for a shape key. */
