@@ -22,6 +22,8 @@ import type { Snapshot, SnapshotNode } from '../lib/types.ts';
 
 /** Candidates per question: letters A..U, so that V is free for "no such call" (UNJUDGED.md §4). */
 export const MAX_CANDIDATES = 21;
+/** The draw the method fixes (UNJUDGED.md §3). */
+export const DRAW = { schema: 'graph-assay/unjudged-frame@1', method: 'labels/UNJUDGED.md', seed: '258', n: 100, min: 10 };
 /** What a question calls a target whose name is not in the source. */
 export const UNNAMED = 'a function without a name';
 export const FORMS = ['named', 'constructor', 'unnamed', 'implicit', 'off-line'] as const;
@@ -62,6 +64,10 @@ export function formOf(text: string, shown: string): Form {
   return /^__\w+__$/.test(shown) ? 'implicit' : 'off-line';
 }
 
+/** Why no edge on a question about this name is ever read, whatever it links (UNJUDGED.md §4): no known-answer case qualifies a
+ * labeller on a function without a name, nor on a constructor by its own name. Null for any other name. */
+export const neverRead = (name: string) => (name === UNNAMED ? 'unnamed' as const : CTOR.test(name) ? 'constructor' as const : null);
+
 /** Sample sizes: `n` shared over the repositories in proportion to each one's unjudged share, which is its
  * weight in the macro average; at least `min` in each, at most every edge there. */
 export function allocate(strata: { judged: number; frame: number }[], n: number, min: number): number[] {
@@ -100,7 +106,7 @@ export function overloadEnd(lines: string[], start: number, name: string): numbe
 }
 
 /** Why an edge's answer cannot be read, known before any label (UNJUDGED.md §4). */
-type Unread = 'shared-line' | 'constructor' | 'typescript';
+type Unread = 'shared-line' | 'constructor' | 'unnamed' | 'typescript';
 interface Edge { reason: string; form: Form; target: string; unread: Unread | null; rank: string; question: string }
 const suffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);
 /** codegraph keeps no snapshot file in a run: read its database from a copy, since opening it in place writes beside it. */
@@ -123,7 +129,7 @@ const splitAt = (s: string) => { const i = s.lastIndexOf(':'); return [s.slice(0
 
 /** Draw the sample from a finished run. Reads tables.json for which repositories the headline averages, and each
  * subject's out.json and snapshot; throws when out.json does not give the counts the tables show. */
-export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } = {}) {
+export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min = DRAW.min } = {}) {
   if (!Number.isInteger(n) || n < 1 || !Number.isInteger(min) || min < 1) throw new Error(`--n and --min must be whole numbers of at least 1, got ${n} and ${min}`);
   const work = path.join(runDir, 'work');
   const inputs: Record<string, string> = {};
@@ -138,7 +144,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
   if (ts) throw new Error(`${ts}: the method has no rule yet for TypeScript's overload signatures and declaration files (labels/UNJUDGED.md §2)`);
   const sourceHashes: (() => void)[] = []; // written once the questions are built: building them reads sources too
   const frame = {
-    schema: 'graph-assay/unjudged-frame@1', method: 'labels/UNJUDGED.md', run: path.basename(path.resolve(runDir)), spec: tables.spec, corpus: tables.corpus,
+    schema: DRAW.schema, method: DRAW.method, run: path.basename(path.resolve(runDir)), spec: tables.spec, corpus: tables.corpus,
     seed, n, min, repos, leftOut: {} as Record<string, string>, subjects: {} as Record<string, Record<string, any>>, items: 0, itemsSha256: '', inputs,
   };
   for (const s of subjects) for (const r of [...languageOf.keys()].sort()) if (!repos.includes(r)) {
@@ -202,11 +208,12 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
       return m;
     });
     /** An answer is a line. Where a subject starts several definitions on the target's, it says which only if the
-     * question's name is the target's and no other definition's there (or only one there has no name, and the question says so). */
+     * question's name is the target's and no other definition's there. */
     const unread = (to: SnapshotNode, name: string): Unread | null => {
       if (TYPESCRIPT.test(to.file)) return 'typescript';
-      const picks = name === UNNAMED ? coined : name === to.name ? (x: SnapshotNode) => x.name === name : () => false;
-      return startsAt.map((m) => m.get(at(to)) ?? []).some((there) => there.length > 1 && there.filter(picks).length !== 1) ? 'shared-line' : null;
+      const why = neverRead(name); if (why === 'unnamed') return why;
+      const picks = (x: SnapshotNode) => name === to.name && x.name === name;
+      return startsAt.map((m) => m.get(at(to)) ?? []).some((there) => there.length > 1 && there.filter(picks).length !== 1) ? 'shared-line' : why;
     };
     for (const { subject, f, sites, unjudged, nodes } of runs) {
       const nodeAt = new Map(nodes.map((x) => [`${x.file}:${full(x)}:${x.start}`, x]));
@@ -221,7 +228,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
           questions.set(id, { repo, site: s.site, name, form: formOf(text, name), linked: new Map(), same: () => new Map((name === UNNAMED ? [] : byName.get(name) ?? []).map(canon).map((x) => [at(x), x])) });
         }
         const q = questions.get(id)!; if (!q.linked.has(at(to))) q.linked.set(at(to), to);
-        return { id, form: q.form, target: at(to), unread: unread(to, name) ?? (CTOR.test(name) ? 'constructor' as const : null) };
+        return { id, form: q.form, target: at(to), unread: unread(to, name) };
       };
       for (const s of sites) claim(s); // judged edges too: what they link is a candidate
       const seen = new Map<string, number>();
@@ -276,7 +283,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (k: string, d: string) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] ?? '' : d; };
-  const seed = opt('--seed', '258'); const n = Number(opt('--n', '100')); const min = Number(opt('--min', '10'));
+  const seed = opt('--seed', DRAW.seed); const n = Number(opt('--n', `${DRAW.n}`)); const min = Number(opt('--min', `${DRAW.min}`));
   const [runDir, outDir] = args;
   if (args.length !== 2 || !seed || args.some((a) => a.startsWith('--'))) { console.error('usage: sample-unjudged.ts <run dir> <out dir> [--seed 258] [--n 100] [--min 10]'); process.exit(2); }
   const [itemsFile, frameFile] = ['items.jsonl', 'frame.json'].map((f) => path.join(outDir, f));

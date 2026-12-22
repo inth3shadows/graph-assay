@@ -40,7 +40,7 @@ export interface CaseSet { root: string; items: Item[]; key: Key[]; exceptions: 
 export interface Run { reached: boolean; called: string[]; error?: string }
 
 /** The sentences of the question an answer can rest on, and the answers each can give. The text must be in the prompt. */
-const CITES: Record<string, { text: string; gives: string[] }> = {
+export const CITES: Record<string, { text: string; gives: string[] }> = {
   'this-line': { text: 'Count a call that the statement on this line makes: on this line', gives: ['listed', 'other-in-repo', 'external'] },
   'later-line': { text: 'on a later line of the statement', gives: ['listed', 'other-in-repo', 'external'] },
   'other-name': { text: 'through another name for it', gives: ['listed'] },
@@ -119,7 +119,7 @@ export function load(root = DIR): CaseSet {
   const rows = (f: string) => fs.readFileSync(path.join(root, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   return { root, items: rows('items.jsonl'), key: rows('key.jsonl'), exceptions: JSON.parse(fs.readFileSync(path.join(root, 'exceptions.json'), 'utf8')) };
 }
-const dirOf = (set: CaseSet, item: Item) => path.join(set.root, 'cases', item.id);
+export const dirOf = (set: CaseSet, item: Item) => path.join(set.root, 'cases', item.id);
 
 /** What is wrong with one case, without running it. */
 function caseProblems(set: CaseSet, item: Item, key: Key): string[] {

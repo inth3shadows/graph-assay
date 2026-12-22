@@ -65,7 +65,7 @@ not say that there is a call. An item without one is asked as before, word for w
 |---|---|---|
 | `named` | the name is on the line | nothing more |
 | `constructor` | the question is about a constructor by its own name, not written on the line: the line does not construct the class by name (`x: Base = make()`), or another class has that name; always unread (below) | not on the line; if the statement runs a constructor, that is by making an object of a class or by `super(...)` |
-| `unnamed` | the linked definition has no name in the source | "a function without a name" instead of a name; a candidate line is where one starts |
+| `unnamed` | the linked definition has no name in the source; always unread (below) | "a function without a name" instead of a name; a candidate line is where one starts |
 | `implicit` | an operator method (`__getitem__`) whose name is not on the line | not on the line; if the statement calls it, that is through other syntax: an operator, an attribute, `with` or `for`, calling an object, or a built-in that stands for it (`len(x)` calls `__len__`) |
 | `off-line` | any other name that is not on the line | not on the line; if the statement calls it, that is on a later line or through another name for it |
 
@@ -104,7 +104,7 @@ whatever the answer is, so they cannot move the rate either way:
 
 - `shared-line`: an answer is a line, and a subject starts several definitions on the linked one's
   (`a = bind(x), b = bind(y)`). The edge is still read when the question's name is the linked definition's and no other's
-  there, or when both the question and only that definition there have no name.
+  there.
 - `constructor`: the question is about a constructor by its own name (`__init__`, `constructor`, `__new__`), because the line
   does not construct the linked constructor's class by name, another class has that name, or the line writes the constructor's
   name (`Base.__init__(self)`). Which constructor such a line runs has no answer one question can pin down: an inherited one,
@@ -115,8 +115,36 @@ whatever the answer is, so they cannot move the rate either way:
   Rules 3 to 5 of the question say what such an edge would need to be right, but it is not read: an edge to a constructor that
   the line never runs (`f(Base, "x")`), which would be wrong, is unresolved like the others. Every report shows how many edges
   this marks per subject and repository (`frame.json`, `unread`), and the estimate's range with all of them wrong or right.
+- `unnamed`: the question is about a function without a name. No known-answer case has this form, so nobody is qualified on it.
+  Like a `constructor` question it is still written to the sample, and its answers do not count.
 - `typescript`: the linked definition is in a TypeScript file of a repository in another language, such as a declaration file
   beside the JavaScript that runs.
+
+**Who may label: the pass bar.** Each labeller first answers the known-answer cases (`labels/unjudged/`): 60 whose answer is a listed
+definition and 60 where none is. `labels/score-unjudged.ts` holds each half to the bar on its own, never the two pooled, since a
+labeller who tends to say yes would be hidden by the half where yes is right:
+
+| In a half of 60 | At most |
+|---|---|
+| wrong | 3 |
+| wrong in one form (`named`, `off-line`, `implicit`) | 2 |
+| wrong in JavaScript, and in Go | 2 each |
+| wrong on one of the seven hard rules | 1 |
+| without a usable answer | 6 |
+
+*Wrong* is what the estimate would read wrongly: a definition judged right that is not, or the reverse. *Without a usable answer* is
+"cannot tell", no valid answer in 3 tries, or, where no listed definition is right, another "none of these" answer than the right
+one: three labellers who split over those leave the edge without a result. An answer that a gateway says another model served is a
+failed try. For the labellers asked through the Claude and Codex CLIs (opus, sol, astra) the row holds the model that was asked for, so another
+one that answered would not show. A case is struck only for a documented conflict between its answer and the rules, for every
+labeller at once, and the list is published.
+
+Two labellers of different families that pass, and a third that passes as the tie-breaker, are needed; otherwise nothing more is
+asked. The third is asked where the first two differ, also where one of them has no answer, but not on a question with no edge that is
+read. **The pilot** on the dev draw
+then has to leave every tool its own estimate by §5's rule. Its language cells are reported and decide nothing, since each rests on one or
+two repositories, and its labels enter no published estimate. `labels/unjudged/results.json` will record all of it, failures included. A pilot
+on a draw with another seed or size than §3's, or for a tool with no repository in it, does not pass.
 
 ## 5. The estimate
 
@@ -195,8 +223,10 @@ All of it is published whatever it shows, whether or not it is near the headline
    step 3, `labels/run.ts` refuses these items and `labels/protocol.ts` counts a pinned `.jsonl` file holding one as a problem and will not pin one, so no answer to
    the question exists under a protocol that does not pin its wording.
 3. A new labelling protocol that pins the question, and the qualification of each labeller; a pilot on the dev run first. The
-   known-answer cases are written (`labels/unjudged/`, checked by `labels/qualify-unjudged.ts --check`); the pass bar and the
-   protocol are not, and nobody has been asked.
+   known-answer cases are written (`labels/unjudged/`, checked by `labels/qualify-unjudged.ts --check`), and so is the scorer that
+   holds the pass bar and the pilot's rule (`labels/score-unjudged.ts`, §4). The protocol is not, and nobody has been asked. With it,
+   `labels/run.ts` and `labels/export.ts` have to follow the scorer's rules: `protocol` in every row, 3 tries at most, an answer that another
+   model served asked again, and the third labeller also where one of the first two has no answer.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.
 

@@ -216,8 +216,8 @@ test('questions: an edge whose answer could mean several definitions on one line
     ['m.js:8', 'go', UN, 'm.js:anonymous_5_3:6'], ['m.js:18', 'cls', UN, 'm.js:E::constructor:7']];
   const { items, frame } = drawSample(makeRun('line', { alpha: { app: [['m.js:17', 'b', OK, 'm.js:b:1'], ...un] } }, undefined, { src, nodes }));
   const marked = Object.fromEntries(items.map((i) => [`${i.site.line} ${i.site.name}`, i.meta.edges[0].unread ?? 'read']));
-  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'read', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'shared-line', [`12 ${UNNAMED}`]: 'read', '8 E': 'read', '8 go': 'read', '18 constructor': 'constructor' });
-  assert.equal(frame.subjects.alpha.app.unread, 6);
+  assert.deepEqual(marked, { '8 b': 'shared-line', '9 b': 'read', '8 d': 'shared-line', '8 get': 'shared-line', '8 ky': 'read', [`10 ${UNNAMED}`]: 'unnamed', '8 cb': 'shared-line', [`11 ${UNNAMED}`]: 'unnamed', [`12 ${UNNAMED}`]: 'unnamed', '8 E': 'read', '8 go': 'read', '18 constructor': 'constructor' });
+  assert.equal(frame.subjects.alpha.app.unread, 8);
   for (const i of items) { const { meta, ...open } = i; assert.ok(meta); assert.doesNotMatch(JSON.stringify(open), /anonymous/); }
 });
 
