@@ -229,7 +229,8 @@ All of it is published whatever it shows, whether or not it is near the headline
    (`labels/harness_label.py`), the models, and the order of the spares.
    Its sha256 is in every answer row and in the results, and it holds no answer, so asking does not change it.
    `node labels/protocol-unjudged.ts` fails where any of that has changed, but it cannot look at the pilot: its questions, their frame
-   and its repositories are not in the repository, and only the gate and the scorer compare them. The options and the time limit that
+   and its repositories are not in the repository. The gate compares all three, and once the results hold a pilot, this script compares
+   the hashes they record for its questions and frame. The options and the time limit that
    `labels/labellers.ts` gives a labeller are in no hash, nor is what the scorer imports, nor the harness checkout behind the spares: a
    change to any of them while answers are still being collected has to be stated with the results. `labels/run.ts` asks these questions only through its gate:
    - only the two item files the protocol pins, only in bubblewrap, and only after a check that the sandbox hides the answer key, the
