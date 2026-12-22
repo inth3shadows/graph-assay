@@ -412,10 +412,10 @@ export async function check(set: CaseSet, run: (item: Item, key: Key) => Promise
   return { problems, runs };
 }
 
-/** Whether a labeller in its sandbox, with only `copy` bound, can read `file`. The sandbox hides $HOME, /tmp and /run and
+/** Whether a labeller in its sandbox, with `copy` and its own programs `ro` bound, can read `file`, or list it if it is a directory. The sandbox hides $HOME, /tmp and /run and
  * nothing else, so an answer key in a checkout elsewhere is readable: nobody may be asked from there. */
-export function readableInSandbox(file: string, copy: string): boolean {
-  const r = spawnSync('bwrap', boxedArgs(['/bin/sh', '-c', 'test -d "$1" || exit 3; cat "$2" > /dev/null 2>&1 && exit 4; exit 0', 'sh', copy, file], copy, [], []), { encoding: 'utf8', timeout: 10_000 });
+export function readableInSandbox(file: string, copy: string, ro: string[] = []): boolean {
+  const r = spawnSync('bwrap', boxedArgs(['/bin/sh', '-c', 'test -d "$1" || exit 3; if test -d "$2"; then ls -A "$2" 2> /dev/null | grep -q . && exit 4; else cat "$2" > /dev/null 2>&1 && exit 4; fi; exit 0', 'sh', copy, file], copy, ro, []), { encoding: 'utf8', timeout: 10_000 });
   if (r.status !== 0 && r.status !== 4) throw new Error(`the labeller sandbox did not start: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(-200)}`);
   return r.status === 4;
 }
