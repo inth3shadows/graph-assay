@@ -16,6 +16,11 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **Rules for a corpus drawn at random** (SPEC v9.3, §8 and §9, #108). Such a corpus is blind only for the tool versions fixed
+  before its random value was published. A repository whose held-out results are published may be used as development
+  evidence. The compiler reference may be run alone on a candidate before the corpus is registered. A registered reserve
+  replaces a row whose reference failed before any tool ran, and the tables name both. No registered corpus has reserves
+  yet, so no score or table changes. The runner does not apply the reserve rule yet.
 - **A script that draws the repositories for the next held-out corpus** (`tools/corpus-draw.ts`, #108). It lists every public
   Python and Go repository that meets fixed rules, puts each owner on the held-out or the bug-finding side with a public random
   value nobody can know when the list is merged, and prints each side in drawn order from committed files. The held-out order

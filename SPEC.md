@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v9.1)
+# Code-graph accuracy: scoring semantics (SPEC v9.3)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.1`. Results
-produced under SPEC v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.3`. Results
+produced under SPEC v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -101,6 +101,13 @@ the corpus v4 runs (dev and held-out) no scored site lies in such a file. It mov
 ranges (§3) on the Go repositories whose index names them, by the functions those files define, which
 results-2026-12-v4-spec9 already shows. That count is a diagnostic, not a score, so this is a minor step by the
 maintainer's ruling of 2026-12-22, and v9.0 results are scored with v9.1 ones (§12).
+
+v9.3 (§8, §9, #108): rules for a corpus whose repositories are drawn with a public random value. They say for which
+subject versions such a corpus is blind, that a repository whose held-out results are published may be used as
+development evidence, that the oracle may be run alone on a candidate before the corpus is registered, and that a
+registered reserve takes the place of a row whose oracle failed before any subject ran. The reserve rule applies only to
+a corpus file that registers reserves. None of v1 to v4 does, so no verdict, score or table changes, and this is a minor
+step (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -446,7 +453,17 @@ folders, is indexed through an extra project that extends that config and lists 
   - the failure is listed with the averages it affects.
 - **An oracle failure stops that repository's run.** No subject is scored on it, it is listed as
   not run, and every subject's averages leave it out, so subjects are always averaged over the same
-  repositories. A canonical table with an oracle failure is invalid, as for any run not made.
+  repositories. A canonical table with an oracle failure is invalid, as for any run not made, unless a registered
+  reserve took the row's place (next rule).
+- **A registered reserve replaces a row whose oracle failed** (v9.3), only for a corpus file that registers reserves: an
+  ordered list for each language, fixed when the corpus is registered. In a held-out run of such a corpus:
+  - the oracle must finish on every row before any subject indexes any of them;
+  - a row on which it fails is replaced by the next unused reserve of the same language, which must pass the same way
+    before any subject starts. The replaced row is then no part of the run, and the reserve is scored like any other row;
+  - every table of the run names each replaced row with the reason, and the reserve that took its place;
+  - when a language has no reserve left, the run stops before any subject starts, and nothing from it is published;
+  - nothing else brings in a reserve. A subject failure keeps its row and is scored by the first rule, and an oracle
+    failure found after a subject has started makes the canonical table invalid.
 - **Not run is not the same as failed.** A missing run that was never attempted makes a canonical
   table invalid. It is never scored as a pass or as zero. A canonical table is invalid when any canonical
   subject's run is missing on any repository of its run, whether the table shows that subject or not (§10).
@@ -602,9 +619,21 @@ folders, is indexed through an extra project that extends that config and lists 
 **Corpus.**
 - A preregistered public corpus file pins each repository's commit, license, category and split
   (`dev`: rules, fixtures and samples may be tuned on it; `heldout`: indexed only for published
-  tables).
+  tables, with the two exceptions below).
 - It must list each repository's vendored and generated path exclusions.
 - A rule change prompted by a held-out result is re-validated on dev.
+- **When a drawn corpus is blind** (v9.3). Where the order of the held-out candidates comes from a public random value,
+  the corpus is blind only for the subject versions fixed, in a file on `main`, before that value was published. It is not
+  blind for any later version, and a table that shows one must say so. Corpora v1 to v4 were chosen by hand;
+  `corpus/ERRATA.md` records the rows known not to be blind.
+- **Published repositories as development evidence** (v9.3). Once a held-out repository's results are published, rules,
+  fixtures and samples may be tuned on it, and it may be indexed for that. Its row in the corpus file does not change. A
+  result that is still private, such as one inside a notice period, does not open its repository. A rule settled this way
+  is still re-validated on dev.
+- **Oracle-only check before registration** (v9.3). The oracle may be run on a held-out candidate, with no subject, to see
+  whether it finishes and leaves enough scored sites. The pass rule is fixed before the first candidate is checked, and
+  the outcome of every checked candidate is committed, with the reason for each that failed. No subject may index a
+  held-out candidate before the published run, unless its results are already published.
 
 ## 10. Run identity
 
