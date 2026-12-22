@@ -54,11 +54,11 @@ The answer track's question sample was preregistered before either attempt (#182
 
 ## 2026-12-22: corpus v4's held-out repositories were read before the published run
 
-`v4.txt` was registered on 2026-12-05 (02:21 UTC), before anything ran on its held-out rows. The published held-out run
-started on 2026-12-06 at 22:56 UTC. Earlier that day, from 04:12 to 15:15 UTC, the maintainer of graph-assay used it to look
-for codegraph bugs: all nine held-out repositories were indexed with a development build of codegraph (`2571b3d1`) and with
-the compiler indexers, at the pinned commits, and the differences were read. Seven bug reports about them were filed before
-the published run. All times in this entry are UTC.
+`v4.txt` was registered on 2026-12-05 at 02:21, before anything ran on its held-out rows. The published held-out run
+started on 2026-12-06 at 22:56. Earlier that day the maintainer of graph-assay used it to look for codegraph bugs. From
+04:12 to 15:15 all nine held-out repositories were indexed with a development build of codegraph (`2571b3d1`) and with the
+compiler indexers, at the pinned commits. The differences were read until at least 18:50, when the last of seven bug
+reports about them was filed. All times in this entry are UTC.
 
 These statements are therefore wrong, or true only in part:
 
