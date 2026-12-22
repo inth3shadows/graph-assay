@@ -561,18 +561,27 @@ export function createContext(opts: Options) {
   // line's end may follow (so `if isinstance(x, C):` keeps its verdict, the safe direction); and a read of a TS/JS getter (`get name(`) is left alone,
   // as Python property reads are (`skip-property-read`).
   const lexedMask = new Map<string, Uint8Array>();
-  const lexed = (file: string, off: number) => {
+  const lexed = (file: string) => {
     let m = lexedMask.get(file);
     if (!m) {
       const s = fileText(file); m = new Uint8Array(s.length); let prev = '';
       for (let i = 0; i < s.length;) {
-        const k = lex.skipLex(s, i, prev); if (k !== i) { m.fill(1, i, k); i = k; prev = 'x'; continue; }
+        const k = lex.skipLex(s, i, prev); if (k !== i) { m.fill(s[i] === '/' && (s[i + 1] === '/' || s[i + 1] === '*') ? 2 : 1, i, k); i = k; prev = 'x'; continue; }
         if (s[i] === '\n') prev = '\n'; else if (!/\s/.test(s[i])) prev = s[i];
         i++;
       }
       lexedMask.set(file, m);
     }
-    return m[off] === 1;
+    return m;
+  };
+  // a line with its comments (strings, regexes and templates stay) blanked: 1 marks a lexed string, 2 a comment
+  const codeOf = (file: string, line: number) => {
+    const text = lineOf(file, line);
+    if (PY) return text;
+    const m = lexed(file), at = lex.lineStarts(file)[line - 1];
+    let out = '';
+    for (let i = 0; i < text.length; i++) out += m[at + i] === 2 ? ' ' : text[i];
+    return out;
   };
   const COMMENT = PY ? '#' : '\\/\\/|\\/\\*';
   const ENDS = new RegExp(`^\\s*(?:$|[,\\]};]|${COMMENT})`);
@@ -580,23 +589,21 @@ export function createContext(opts: Options) {
     const text = lineOf(file, line);
     const name = text.slice(start, end);
     // 1. outside strings and comments
-    if (PY ? pyLine(file, line).slice(start, end) !== name : lexed(file, lex.lineStarts(file)[line - 1] + start)) return false;
+    if (PY ? pyLine(file, line).slice(start, end) !== name : lexed(file)[lex.lineStarts(file)[line - 1] + start] !== 0) return false;
     // 2. a value position on the left, after an optional dotted chain (`self.`, `a.b.`)
     const left = text.slice(0, start).replace(/(?:[\p{L}\p{N}_$]+\s*(?:\?\.|\.)\s*)*$/u, '').replace(/\s+$/, '');
     if (!(left === '' || /[([{,:]$/.test(left) || /(?:^|[^=!<>])=$/.test(left) || /(?:^|[^\w$])(?:return|yield)$/.test(left))) return false;
     if (!PY && /(?:^|[^\w$])new\s*\($/.test(left)) return false; // `new (Foo)` constructs (review F4)
     // 3. the value ends on the right: `,` `]` `}` `;`, a comment, the end of the line, or `)`s not followed by `(`
-    const after = text.slice(end);
-    // `)`s and, outside Python, `/* ... */` comments that close on this line are passed over: `handler /* c */ (x)` is a call (review F3)
-    let rest = after;
-    for (let was = ''; was !== rest;) { was = rest; rest = rest.replace(/^\s*\)/, ''); if (!PY) rest = rest.replace(/^\s*\/\*.*?\*\//, ''); }
+    // Outside Python, comments are blanked first with the lexer's own spans, so a comment between the name and its `(`,
+    // on this line or across lines, is passed over: `handler /* c */ (x)` is a call (review F3, R2-1)
+    const rest = codeOf(file, line).slice(end).replace(/^(?:\s*\))*/, '');
     if (!ENDS.test(rest)) return false;
-    // 4. not continued as a call on the next line that holds code (blank and comment-only lines are passed over, review F3)
+    // 4. not continued as a call on the next line that holds code (blank and comment-only lines are passed over)
     if (new RegExp(`^\\s*(?:$|${COMMENT})`).test(rest)) {
       for (let l = line + 1; l <= lex.lineStarts(file).length; l++) {
-        let next = lineOf(file, l);
-        if (!PY) next = next.replace(/^(?:\s*\/\*.*?\*\/)+/, '');
-        if (!next.trim() || (PY ? /^\s*#/ : /^\s*(?:\/\/|\/\*|\*)/).test(next)) continue;
+        const next = codeOf(file, l);
+        if (!next.trim() || (PY && /^\s*#/.test(next))) continue;
         if (/^(?:\s*\))*\s*(?:\(|\.|\?\.|`|<)/.test(next)) return false;
         break;
       }

@@ -44,5 +44,12 @@ export function more(o: Other): unknown {
   const d = [o.handler(), handler];
   const e = ident
     <number>(1);
-  return [a, b, c, d, e];
+  const f = handler /* a
+    more */ (1);
+  const g = handler
+    /*
+     why
+    */
+    (1);
+  return [a, b, c, d, e, f, g];
 }
