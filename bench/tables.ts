@@ -36,6 +36,8 @@
 // repo-cluster bootstrap, over the repos every subject ran (SPEC §8). A failed subject run is scored.
 // Per language (#151, SPEC §9 v8.1): each track's macro strict precision and recall per language, over the same rows, each
 // cell's bootstrap on its own seeded stream; reported only, no average above moves.
+// Test and non-test code (#108, SPEC §9 v9.4): the same four rates over each part, and the paired differences over the repos
+// where neither subject failed; each cell on its own seeded stream, reported only.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -43,7 +45,7 @@ import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
 import { SUBJECT_NAMES, TAG, parseSubjects, CANONICAL_SUBJECTS, NOISE_SUBJECTS, SITE_LINES, runDir, halfFinishedNote } from '../lib/subjects/names.ts';
 import { recordedAdapterHash } from '../lib/provenance.ts';
-import { forward, forwardTiers, missing, pairs, UNALIGNED_REASONS } from '../lib/scores.ts';
+import { forward, forwardTiers, missing, pairs, sliceScores, SLICES, UNALIGNED_REASONS } from '../lib/scores.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { DIAGNOSTIC_FLOOR, MIN_STRATUM_LABELS, MIN_STRATUM_WEIGHT, noiseGate } from '../labels/score.ts';
 import { stratumCounts, type StratumCount } from '../labels/strata.ts';
@@ -135,7 +137,7 @@ for (const subj of Object.keys(SUBJECTS)) {
       // its adapter's property (names.ts SITE_LINES), so it holds on a repo where it failed too: run.sh's failure stub
       // records no capability of the adapter's, and a failed run must not read as a call-site recall of 0 (SPEC §8).
       siteLines: SITE_LINES[subj] === false ? false : fwd.siteLines ?? miss.siteLines ?? null,
-      adapters: { forward: recordedAdapterHash(fwd), missing: recordedAdapterHash(miss) }, fwd: forward(fwd), ...(forwardTiers(fwd) ? { tiers: forwardTiers(fwd) } : {}), miss: missing(miss), pairs: pairs(miss),
+      adapters: { forward: recordedAdapterHash(fwd), missing: recordedAdapterHash(miss) }, fwd: forward(fwd), ...(forwardTiers(fwd) ? { tiers: forwardTiers(fwd) } : {}), miss: missing(miss), pairs: pairs(miss), slices: sliceScores(fwd, miss),
       // SPEC §8: a failed subject run is scored (recall 0 against the oracle's denominator; precision 0/0, left out)
       failed: fwd.subjectFailed ?? miss.subjectFailed ?? null,
       waterfall: miss.waterfall ?? fwd.waterfall ?? null, missSkipped: miss.skipped ?? {},
@@ -384,9 +386,75 @@ function sensitivity(a: string, b: string, repoList: string[], diff: number) {
   const qOther = Y.s ? 1 - snap(1 - (X.p - Y.L) / Y.s) : 1;
   return { range, line, state: 'slice', lead, q: q > 0 ? q : null, qOther: qOther < 1 ? qOther : null };
 }
+// SPEC §9 (v9.4, #108): each headline rate over non-test code and over test code (lib/test-path.ts), over the rows the
+// headline uses. A track is split only when every one of those rows can be: a split over fewer repositories would not stand
+// beside the headline. Reported only; each cell draws from a stream of its own, so no other number moves.
+const SLICE_TRACKS = { callSite: { precision: 'precision strict', recall: 'recall strict' }, functionPair: { precision: 'pair precision', recall: 'pair recall' } };
+const pickSlice = (metric: string, slice: string) => (x) => x.slices[metric.startsWith('pair') ? 'functionPair' : 'callSite'][slice]?.[metric.includes('precision') ? 'precision' : 'recall'];
+for (const [s, v] of Object.entries<any>(result.subjects)) {
+  v.slices = Object.fromEntries(Object.entries(SLICE_TRACKS).map(([track, metrics]) => {
+    if (track === 'callSite' && !v.callSite) return [track, { notApplicable: NO_SITES }];
+    // a result with no function pairs at all is in no pair average, so it does not stop the split of the others
+    const all = scoredRows(v, metrics.recall); const rows = track === 'functionPair' && all.some((x) => x.pairs) ? all.filter((x) => x.pairs) : all;
+    const without = rows.filter((x) => x.slices[track].notRecorded);
+    if (without.length) return [track, { notRecorded: without.map((x) => ({ repo: x.repo, reason: x.slices[track].notRecorded })) }];
+    return [track, Object.fromEntries(SLICES.map((slice) => [slice, Object.fromEntries(Object.entries(metrics).map(([k, metric]) =>
+      [k, languageCell(average(rows, pickSlice(metric, slice), cellDraw(`${metric}\0${slice}`, s, '')))]))]))];
+  }));
+}
+// SPEC §9 (v9.4, #108): the paired difference over the repositories where neither subject failed, on all code and on each
+// part. The difference above counts a failed subject's recall as 0 (SPEC §8), so it mixes how often a subject fails with what
+// it finds where it runs; both stand, with each subject's failures. On all code the draws are the ones above, so where
+// neither subject failed the two are the same. `diffs` holds the per-repo differences, in the order of `repos`.
+const bothRan = (a: string, b: string, metric: string, slice: string | null) => {
+  const pick = slice ? pickSlice(metric, slice) : PAIRED[metric]; const track = metric.startsWith('pair') ? 'functionPair' : 'callSite';
+  const na = track === 'callSite' && [a, b].find((s) => !result.subjects[s].callSite);
+  if (na) return { a, b, n: 0, repos: [], diffs: [], diff: NaN, ci: [NaN, NaN], notApplicable: `${na} ${NO_SITES}` };
+  const absent = slice ? [a, b].filter((s) => result.subjects[s].slices[track].notRecorded) : [];
+  if (absent.length) return { a, b, n: 0, repos: [], diffs: [], diff: NaN, ci: [NaN, NaN], notRecorded: absent };
+  const ran = (s: string) => new Map<string, number>(scoredRows(result.subjects[s], metric).filter((x) => !x.failed).map((x) => [x.repo, ratio(pick(x) ?? [0, 0])]));
+  const rb = ran(b); const both = [...ran(a)].filter(([r, x]) => !Number.isNaN(x) && rb.has(r) && !Number.isNaN(rb.get(r)));
+  const d = both.map(([r, x]) => x - (rb.get(r) as number)); const n = d.length;
+  return { a, b, n, repos: both.map(([r]) => r), diffs: d, diff: n ? snap(mean(d)) : NaN,
+    ci: n >= PAIRED_MIN_INTERVAL ? bootstrap(d, mean, 2000, pairDraw(slice ? `${metric}\0${slice}` : metric, a, b)).map(snap) : [NaN, NaN],
+    ...(n && n < PAIRED_MIN_INTERVAL ? { noInterval: `under ${PAIRED_MIN_INTERVAL} repositories` } : {}) };
+};
 const pairOrder = Object.keys(result.subjects).sort((x, y) => SUBJECT_NAMES.indexOf(x) - SUBJECT_NAMES.indexOf(y));
 result.pairedDifferences = Object.fromEntries(Object.keys(PAIRED).map((metric) => [metric,
   pairOrder.flatMap((a, i) => pairOrder.slice(i + 1).map((b) => pairedDifference(a, b, metric)))]));
+result.bothRan = Object.fromEntries(Object.keys(PAIRED).map((metric) => [metric, Object.fromEntries([['all', null], ...SLICES.map((s) => [s, s])].map(([name, slice]) => [name,
+  pairOrder.flatMap((a, i) => pairOrder.slice(i + 1).map((b) => bothRan(a, b, metric, slice)))]))]));
+const slicesMd = (() => {
+  const cell = (a) => `${pct(a.macro)}${ci(a.macroCI)} n=${a.n}${a.noInterval ? ` (${a.noInterval}: no interval)` : ''}`;
+  const notRecorded = (list) => `not split: ${[...new Set(list.map((x) => x.reason))].map((r) => `${r} (${list.filter((x) => x.reason === r).map((x) => x.repo).join(', ')})`).join('; ')}`;
+  const rates = (track, title, [p, r]) => ['', `### ${title}`, '', `| subject | ${p}, non-test | ${p}, test | ${r}, non-test | ${r}, test |`, '|---|---|---|---|---|',
+    ...Object.entries<any>(result.subjects).map(([s, v]) => { const x = v.slices[track];
+      if (x.notApplicable) return `| ${s} | n/a: ${x.notApplicable} | n/a | n/a | n/a |`;
+      if (x.notRecorded) return `| ${s} | ${notRecorded(x.notRecorded)} | - | - | - |`;
+      return `| ${s} | ${cell(x.nonTest.precision)} | ${cell(x.test.precision)} | ${cell(x.nonTest.recall)} | ${cell(x.test.recall)} |`; })];
+  const both = (x, f, without = '-') => (x.notRecorded ? without : `${f(x.nonTest)} / ${f(x.test)}`);
+  const units = (x) => both(x, (y) => y.recall[1], `not split: ${x.notRecorded}`);
+  const perRepo = ['', '### Per repo: non-test / test', '', '| subject | repo | SCIP call sites | precision strict | recall strict | oracle pairs | pair precision | pair recall |', '|---|---|---|---|---|---|---|---|',
+    ...Object.entries<any>(result.subjects).flatMap(([s, v]) => v.rows.map((x) => { const c = x.slices.callSite; const p = x.slices.functionPair; const na = x.siteLines === false;
+      return `| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${units(c)} | ${na ? 'n/a' : both(c, (y) => pct(ratio(y.precision)))} | ${na ? 'n/a' : both(c, (y) => pct(ratio(y.recall)))} | ${units(p)} | ${both(p, (y) => pct(ratio(y.precision)))} | ${both(p, (y) => pct(ratio(y.recall)))} |`; }))];
+  const pts = (x) => `${x < 0 ? '−' : '+'}${Math.abs(100 * x).toFixed(1)}`;
+  const gap = (d) => {
+    if (d.notApplicable) return 'n/a'; if (d.notRecorded) return `not split for ${d.notRecorded.join(', ')}`; if (!d.n) return '- (no repo where both ran and have a rate)';
+    if (Number.isNaN(d.ci[0])) return `${pts(d.diff)} pts (n=${d.n}: no interval, ${d.noInterval ?? 'under half the resamples have a rate'})`;
+    return `${pts(d.diff)} pts [${pts(d.ci[0])}, ${pts(d.ci[1])}] n=${d.n}${d.ci[0] <= 0 && d.ci[1] >= 0 ? ' (reaches zero: does not show which is ahead)' : ''}`;
+  };
+  const failures = (s, metric) => { if (!metric.startsWith('pair') && !result.subjects[s].callSite) return 'n/a'; const rows = scoredRows(result.subjects[s], metric); return `${rows.filter((x) => x.failed).length} of ${rows.length}`; };
+  const gaps = (title, [p, r]) => ['', `### ${title}`, '', `| subjects (A − B) | failed runs, A and B | ${p} | ${r} | ${p}, non-test | ${r}, non-test | ${p}, test | ${r}, test |`, '|---|---|---|---|---|---|---|---|',
+    ...result.bothRan[p].all.map((d, i) => `| ${d.a} − ${d.b} | ${failures(d.a, r)}, ${failures(d.b, r)} | ${gap(d)} | ${gap(result.bothRan[r].all[i])} | ${gap(result.bothRan[p].nonTest[i])} | ${gap(result.bothRan[r].nonTest[i])} | ${gap(result.bothRan[p].test[i])} | ${gap(result.bothRan[r].test[i])} |`)];
+  const empty = Object.entries<any>(result.subjects).flatMap(([s, v]) => Object.entries(SLICE_TRACKS).flatMap(([track, metrics]) => SLICES.flatMap((slice) => Object.entries(metrics)
+    .map(([k, metric]) => [metric, v.slices[track][slice]?.[k].zeroDenominator ?? []] as [string, string[]]).filter(([, z]) => z.length).map(([metric, z]) => `${s} ${metric}, ${slice === 'test' ? 'test' : 'non-test'}: ${z.join(', ')}`))));
+  return ['', '## T2 on test and non-test code',
+    '', `Reported only (SPEC §9, v9.4); the averages above are over all code and do not change. A file is test code by its path: a directory named \`test\` or \`tests\`, or a file named \`*_test.go\`, \`test_*.py\`, \`*_test.py\` or \`conftest.py\`. A call counts by its own file, a function pair by its caller's (non-test if any of the caller's files is). Macro averages over the repos the averages above use, a repo with nothing in a part left out of that part; 95% repo-cluster bootstrap, seed ${seed}. A track is split only if every one of those repos' results records what the split needs.`,
+    ...rates('callSite', 'Call-site track, by code', ['precision strict', 'recall strict']), ...rates('functionPair', 'Function-pair track, by code', ['pair precision', 'pair recall']),
+    ...(empty.length ? ['', `Nothing to score in a part, so left out of its average: ${empty.join('; ')}.`] : []), ...perRepo,
+    ...(pairOrder.length < 2 ? [] : ['', '## T2 differences where both subjects ran', '', `Reported only, never a ranking (SPEC §9, v9.4): the paired difference over the repos where neither subject failed, so it says what each finds where it runs. The paired differences above count a failed run's recall as 0 (SPEC §8); read both, with the failed runs beside them. Interval: 95%, resampling the same repos for both subjects, from ${PAIRED_MIN_INTERVAL} repos. The differences per repo are in the JSON (\`bothRan\`).`,
+      ...gaps('Call-site track, both ran', ['precision strict', 'recall strict']), ...gaps('Function-pair track, both ran', ['pair precision', 'pair recall'])])];
+})();
 const pairedMd = (() => {
   const pts = (x) => `${x < 0 ? '−' : '+'}${Math.abs(100 * x).toFixed(1)}`;
   const cell = (d) => {
@@ -515,6 +583,7 @@ md.push('', `Headline: macro, the mean of per-repo rates, so each repo weighs th
   ...Object.entries<any>(result.subjects).flatMap(([s, { rows }]) => rows.filter((x) => x.pairs).map((x) => { const p = x.pairs; return `| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${p.oracle} | ${p.subject} | ${p.precision[0]} | ${p.disagrees} | ${p.silent} | ${p.skipped} | ${pct(ratio(p.precision))} | ${pct(ratio(p.recall))} | ${p.guessOnly} | ${p.decorators[1] ? `${p.decorators[0]}/${p.decorators[1]}` : '-'} | ${p.unmapped} / ${p.skippedEdges ?? 'unknown (legacy)'} | ${p.callerRanges.enclosing} / ${p.callerRanges.braces} | ${p.atFile} |`; })),
   ...perLanguageMd,
   ...pairedMd,
+  ...slicesMd,
   '', '## Per repo, with the coverage waterfall', '',
   '| subject | repo | lang | call edges | skipped (guessed / other) | unaligned | scored | precision strict | missing: SCIP sites | recall strict | guess-only sites | @decl found | decorators found | index s | peak MB |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
