@@ -138,6 +138,13 @@ await test('a row names no directory of this machine: the labellers\' copy, wher
   all([[`src/a.py:12|${copy}/b.py:4`, 'src/a.py:12|<copy>/b.py:4'], [`${copy}/m.py|${copy}/x.py`, '<copy>/m.py|<copy>/x.py'], [`a.py:3→${copy}/b.py:2`, 'a.py:3→<copy>/b.py:2'], ['src/home/index.js:12', 'src/home/index.js:12'], [`src${HOME}/views/index.js:12`, `src${HOME}/views/index.js:12`], [`app${ROOT}/index.js:3`, `app${ROOT}/index.js:3`], ['m.py:3', 'm.py:3'], ['', '']]);
   // somebody else's
   all([[`${HOME}/bob/x.py:1`, '<home>/x.py:1'], [`cd ${HOME}/bob`, 'cd <home>'], [`${HOME}/bob${HOME}/carol/x`, '<home>/x'], [`${USERS}/bob/x`, '<home>/x'], [['C:', 'Users', 'bob', 'x'].join('\\'), '<home>\\x'], [`${['C:', 'Users'].join('\\')}\nfoo`, '<home>\nfoo'], [`${ROOT}/x`, '<home>/x']]);
+  // a repository's own directory of that name, quoted by its full path or after a bracket
+  all([[`${copy}${HOME}/views/x.js:12`, `<copy>${HOME}/views/x.js:12`], [`${copy}${ROOT}/x.py:3`, `<copy>${ROOT}/x.py:3`], [`${copy}${USERS}/m.js:3`, `<copy>${USERS}/m.js:3`], [`app/(site)${HOME}/page.tsx:9`, `app/(site)${HOME}/page.tsx:9`], [`app/[id]${HOME}/p.tsx`, `app/[id]${HOME}/p.tsx`], [`\`src\`${HOME}/x.js`, `\`src\`${HOME}/x.js`], [`in \`${HOME}/bob/x\``, 'in `<home>/x`']]);
+  // other ways to write one: Claude Code's directory names, letters outside ASCII, two slashes, after an escaped line break or a colour
+  const dashed = (d: string) => d.replace(/[^A-Za-z0-9]/g, '-');
+  all([[`/tmp/h/projects/${dashed(copy)}/a.txt`, '/tmp/h/projects/<copy>/a.txt'], [`/tmp/h/projects/${dashed(`${home}/.x/y`)}/a.txt`, '/tmp/h/projects/<home>--x-y/a.txt'], [`${dashed(home)}2`, `${dashed(home)}2`]]);
+  all([[`${HOME}/Ævar/x`, '<home>/x'], [`${HOME}/josé/x`, '<home>/x'], [`src/é${HOME}/x`, `src/é${HOME}/x`], [`/${HOME}//bob/x`, '/<home>/x'], [`${copy.replaceAll('/', '//')}/m.py`, '/<copy>/m.py'], [`see\\n${HOME}/bob/x`, 'see\\n<home>/x'], [`\x1b[31m${HOME}/bob/x`, '\x1b[31m<home>/x']]);
+  assert.equal(withoutPaths('/data/al/x /data/alé/x', copy, { home: '/data/al' }), '<home>/x /data/alé/x'); assert.equal(withoutPaths(`app${dashed(ROOT)}`, copy, { home: ROOT }), `app${dashed(ROOT)}`);
   // a home of one level is no part of a relative path
   assert.equal(withoutPaths(`${ROOT}/.codex app${ROOT}/x.js`, copy, { home: ROOT }), `<home>/.codex app${ROOT}/x.js`); assert.equal(withoutPaths('ls / in /a/b', copy, { home: '/' }), 'ls / in /a/b');
   // a home elsewhere, or behind a link
@@ -146,8 +153,10 @@ await test('a row names no directory of this machine: the labellers\' copy, wher
   // labellers.ts cuts an error at its start
   for (const cut of [1, 5, 8, 20, copies.length + 5]) assert.equal(t(`${copy}/m.py`.slice(cut), { cut: true }), '<copy>/m.py');
   for (const cut of [1, 3, 6, 8]) assert.equal(t(`${home}/.codex/auth.json`.slice(cut), { cut: true }), '<home>/.codex/auth.json');
+  for (const end of [': no', ' is not a directory', '"', '']) for (const cut of [1, 3, 6]) assert.equal(t(`${home}${end}`.slice(cut), { cut: true }), `<home>${end}`);
+  assert.equal(t('ice: no', { cut: true }), 'ice: no'); for (const x of ['e2/x', 'me/alice2: no']) assert.equal(t(x, { cut: true }), x);
   assert.equal(t('ice/x'), 'ice/x'); assert.equal(t('usage limit', { cut: true }), 'usage limit');
-  const t0 = Date.now(); t('a'.repeat(100_000)); t(`${HOME}/`.repeat(10_000)); assert.ok(Date.now() - t0 < 5000);
+  const t0 = Date.now(); t('a'.repeat(100_000)); t(`${HOME}/`.repeat(10_000)); t('/'.repeat(100_000)); t('-'.repeat(100_000)); t('\x1b[1'.repeat(25_000)); assert.ok(Date.now() - t0 < 5000);
 });
 
 await test('a row is cleaned after it was read: every text of it, and neither the answer nor the kind of a value', () => {
@@ -155,7 +164,13 @@ await test('a row is cleaned after it was read: every text of it, and neither th
   const a = { choice: 'A', answer: `src${HOME}/x/m.py:3`, evidence: [`${copy}/m.py:3`, 4, { [`${copy}/k`]: null }], confidence: 0.9 };
   assert.deepEqual(reply({}, a).read, { ...a, evidence: ['<copy>/m.py:3', 4, { '<copy>/k': null }] }); assert.deepEqual(reply({}, { choice: 'A', answer: 'external', evidence: null, confidence: true }).read, { choice: 'A', answer: 'external', evidence: null, confidence: true });
   assert.deepEqual(reply({}), { reply: { ok: true, text: '', error: null, served_by: ['m'] }, read: null }); assert.equal(reply({ text: `{"x":"${copy.replaceAll('/', '\\/')}\\/m.py"` }).reply.text, '{"x":"<copy>/m.py"');
-  assert.deepEqual(reply({ ok: false, error: `ce/copies/repo-1/m.py and ${copy}`, served_by: [`${HOME}/bob/x`] }).reply, { ok: false, text: '', error: '<copy>/m.py and <copy>', served_by: ['<home>/x'] });
+  // labellers.ts keeps the last 300 characters of an error: a shorter one begins where it began
+  const tail = ` and ${copy} ${'x'.repeat(300)}`;
+  assert.deepEqual(reply({ ok: false, error: `ce/copies/repo-1/m.py${tail}`, served_by: [`${HOME}/bob/x`] }).reply, { ok: false, text: '', error: `<copy>/m.py and <copy> ${'x'.repeat(300)}`, served_by: ['<home>/x'] });
+  for (const e of ['1/s limit reached', 's/foo.go:3 fails']) assert.equal(reply({ ok: false, error: e }).reply.error, e);
+  // two keys that read the same afterwards are still two, and a value nested without end costs no run
+  assert.deepEqual(reply({}, { choice: 'A', evidence: { [`${HOME}/a/x`]: 1, [`${HOME}/b/x`]: 2, [`${HOME}/c/x`]: 3 } }).read!.evidence, { '<home>/x': 1, '<home>/x (2)': 2, '<home>/x (3)': 3 });
+  const deep = JSON.parse(`${'['.repeat(100_000)}${']'.repeat(100_000)}`); const keys = JSON.parse(`${'{"a":'.repeat(100_000)}1${'}'.repeat(100_000)}`); assert.match(JSON.stringify(reply({}, { choice: 'Z', evidence: keys }).read), /"<nested deeper>"\}+$/); assert.match(JSON.stringify(reply({}, { choice: 'Z', evidence: deep, confidence: [[['ok']]] }).read), /^\{"choice":"Z","evidence":\[+"<nested deeper>"\]+,"confidence":\[\[\["ok"\]\]\]\}$/);
 });
 
 // ---- the gate, with a made-up pilot, protocol file and results
@@ -310,6 +325,12 @@ await test('a new pilot is pinned only from the sampler\'s own draw, over copies
   // and one asked for through a link from elsewhere is where its work directory is
   fs.rmSync(path.join(path.dirname(work), 'tables.json')); put(path.join(path.dirname(far), 'tables.json'), '{}'); assert.deepEqual(pilotOf(dir, (d) => { from = d; return { jsonl, frame }; }).problems, []); assert.equal(from, path.dirname(far));
   asked.length = 0; ask({ itemsFile: pilotItems, results: all3, canRead: (f) => { asked.push(f); return false; } }); assert.ok(asked.includes(path.join(path.dirname(far), 'tables.json')), asked.join());
+  // a run in the middle of a chain of links
+  const mid = path.join(tmp, 'deep', 'mid', 'work'); fs.mkdirSync(path.dirname(mid), { recursive: true }); fs.symlinkSync(path.relative(path.dirname(mid), far), mid); fs.rmSync(work); fs.symlinkSync(mid, work); put(path.join(path.dirname(mid), 'tables.json'), '{}');
+  assert.deepEqual(pilotOf(dir, (d) => { from = d; return { jsonl, frame }; }).problems, []); assert.equal(from, path.dirname(mid));
+  // and the links are followed from where they lie, a linked directory included
+  fs.rmSync(path.join(path.dirname(mid), 'tables.json')); fs.symlinkSync(path.dirname(mid), path.join(tmp, 'alias')); fs.rmSync(work); fs.symlinkSync(path.join(tmp, 'alias', 'work'), work);
+  assert.deepEqual(pilotOf(dir, (d) => { from = d; return { jsonl, frame }; }).problems, []); assert.equal(from, path.dirname(far));
   fs.rmSync(work); fs.renameSync(far, work);
   // a file that cannot be read, where the labellers' copy is there already
   const shut = put(path.join(repo, 'shut'), 'x'); fs.chmodSync(shut, 0o000); if (process.getuid?.() !== 0) assert.match(why(), /^w-app\/repo: EACCES/m); fs.rmSync(shut, { force: true }); assert.deepEqual(fs.readdirSync(process.env.TMPDIR!), []);

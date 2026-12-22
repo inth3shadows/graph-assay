@@ -291,8 +291,8 @@ All of it is published whatever it shows, whether or not it is near the headline
 
    A row quotes a labeller without this machine's directories: its copy of the repository is written `<copy>`, the directory of the
    copies `<copies>` and a home directory `<home>`, after the reply was read. A path inside the repository stays as it is. Where
-   it goes through a directory called `home`, `Users` or `root` below another, `labels/data-scan-test.ts` takes it for a home path, and the row
-   has to be ruled on by hand; no path of the pilot does. `labels/export.ts` copies the questions, the frame and every row as they are: the scorer cannot see that a failed try before a valid
+   it goes through a directory called `home`, `Users` or `root` below another, `labels/data-scan-test.ts` can take it for a home path, and the
+   row has to be ruled on by hand; no path of the pilot does. `labels/export.ts` copies the questions, the frame and every row as they are: the scorer cannot see that a failed try before a valid
    answer is gone, nor an earlier valid answer, so the limit of 3 tries holds only where every row is kept.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.

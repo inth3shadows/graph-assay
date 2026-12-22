@@ -79,10 +79,15 @@ function outdated(repo: string): string | null {
   try { now = repoCopy(link); return treeHash(now) === treeHash(kept) ? null : `${repo}: the labellers' copy (${kept}) is not what the repository holds now: delete it`; } catch (e) { return `${repo}: ${(e as Error).message}`; } finally { if (now) { open(now); fs.rmSync(now, { recursive: true, force: true }); } fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** The run a work directory is of. Where that is a link, the run is where the link lies, or else where it leads. */
+/** The run a work directory is of: the directory that holds it and the run's tables.json. Where the work directory is a link, each
+ * place it leads through is looked at, and without a tables.json anywhere it is the last. */
 function runOf(work: string): string {
-  const near = path.dirname(path.resolve(work));
-  return fs.existsSync(path.join(near, 'tables.json')) || !fs.existsSync(work) ? near : path.dirname(fs.realpathSync(work));
+  let at = path.resolve(work);
+  for (let hops = 0; hops < 40 && !fs.existsSync(path.join(path.dirname(at), 'tables.json')); hops++) {
+    if (!fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) break;
+    at = path.resolve(fs.realpathSync(path.dirname(at)), fs.readlinkSync(at));
+  }
+  return path.dirname(at);
 }
 
 /** What to pin of the pilot in `dir`, and why it cannot be: a draw the scorer would refuse, one the sampler does not make from the
@@ -176,35 +181,55 @@ const verdictsOf = (r: Results | null) => Object.fromEntries(Object.entries(r?.q
  * (a second less here). Any other failure, such as a login or a quota, says nothing about the question. */
 export const isTry = (r: { ok: boolean; error?: string | null }, ms: number) => r.ok || r.error === null || ms >= TRY_MS;
 
+const NAME = '\\p{L}\\p{M}\\p{N}_'; // what a file name is written with, beside . and -
+/** Where an absolute path can begin: after an escaped line break or a colour code, or where no relative path is under way. */
+const START = `(?:(?<=\\\\[nrt]|\\x1b\\[[\\d;]{0,20}m)|(?<!<copy>|<copies>|<home>|[${NAME}.)\\]\\-]\`?))`;
+const WINDOWS = '[A-Za-z]:\\\\{1,2}Users';
+/** Somebody else's home directory, as a text can quote it from the repository: labels/data-scan-test.ts refuses those too. */
+const OTHERS = new RegExp(`${START}(?:/(?:home|Users)/{1,3}[${NAME}.\\-]+)+|${START}/root(?=/)|${WINDOWS}(?:\\\\{1,2}[${NAME}.\\-]+)?`, 'gu');
+const literal = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** A text without this machine's directories: the labellers' copy is `<copy>`, the directory of the copies `<copies>`, a home
  * directory `<home>`. `cut`: the text may begin inside one of them. */
 export function withoutPaths(text: string, copy: string, { cut = false, home = os.homedir() } = {}): string {
   const real = (d: string) => { try { return fs.realpathSync(d); } catch { return d; } };
-  const known = [[copy, '<copy>'], [path.dirname(copy), '<copies>'], [home, '<home>']].flatMap(([d, name]) => [...new Set([d, real(d)])].filter((x) => x.length > 1).map((x) => [x, name]));
+  const known = [[copy, '<copy>'], [path.dirname(copy), '<copies>'], [home, '<home>']].flatMap(([d, name]) => [...new Set([d, real(d)])].filter((x) => x.length > 1).flatMap((x) => {
+    // /root is also how a relative path can go on; two levels and more are taken for the directory wherever they stand
+    const one = x.indexOf('/', 1) < 0; const last = path.basename(x).length;
+    const asPath = { d: x, name, last, body: (one ? START : '') + '/' + x.slice(1).split('/').map(literal).join('/{1,3}'), end: `(?![${NAME}\\-]|\\.[${NAME}])` };
+    // Claude Code names a project's directory after its path, every other character a dash
+    return one ? [asPath] : [asPath, { ...asPath, d: x.replace(/[^A-Za-z0-9]/g, '-'), body: literal(x.replace(/[^A-Za-z0-9]/g, '-')), end: '(?![A-Za-z0-9])' }];
+  }));
   let t = text;
   if (cut) {
-    const rest = known.flatMap(([d, name]) => Array.from({ length: d.length - 1 }, (_, i) => [d.slice(i + 1), name])).find(([d]) => t.startsWith(`${d}/`));
-    if (rest) t = rest[1] + t.slice(rest[0].length);
+    // the rest of one: any part where the path goes on, or else its whole last name
+    const rest = known.flatMap((k) => Array.from({ length: k.d.length - 1 }, (_, i) => ({ ...k, d: k.d.slice(i + 1) })))
+      .find((k) => t.startsWith(k.d) && (t[k.d.length] === '/' || (k.d.length >= k.last && new RegExp(`^${k.end}`, 'u').test(t.slice(k.d.length)))));
+    if (rest) t = rest.name + t.slice(rest.d.length);
   }
-  for (const [d, name] of known) {
-    // /root is also how a relative path can go on; two levels and more are taken for the directory wherever they stand
-    const before = d.indexOf('/', 1) < 0 ? '(?<![\\w.-])' : '';
-    t = t.replace(new RegExp(`${before}${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`, 'g'), () => name);
-  }
-  // somebody else's, as a text can quote it from the repository: labels/data-scan-test.ts refuses those too
-  return t.replace(/(?<![\w.-])(?:(?:\/home|\/Users)\/[\w.-]+)+|(?<![\w.-])\/root(?=\/)|[A-Za-z]:\\{1,2}Users(?:\\{1,2}[\w.-]+)?/g, '<home>');
+  for (const k of known) t = t.replace(new RegExp(k.body + k.end, 'gu'), () => k.name);
+  return t.replace(OTHERS, '<home>');
 }
 
 type Reply = { ok: boolean; text: string; error?: string | null; served_by?: string[] };
+const DEEPEST = 100; // levels of a value a row keeps
 /** A reply, and what was read in it (parseAnswer), as a published row may hold them: no text names a directory of this machine. The
- * choice, the answer and the kind of each value stay. labellers.ts keeps only the end of an error, which can begin inside a path. */
+ * choice, the answer and the kind of each value stay. */
 export function publicReply<R extends Reply, A extends { evidence?: unknown; confidence?: unknown }>(r: R, a: A | null, copy: string): { reply: R; read: A | null } {
-  const clean = (x: any): any => {
+  const clean = (x: any, level = 0): any => {
     if (typeof x === 'string') return withoutPaths(x, copy);
-    if (Array.isArray(x)) return x.map((y) => clean(y));
-    return x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [withoutPaths(k, copy), clean(v)])) : x;
+    if (!x || typeof x !== 'object') return x;
+    if (level >= DEEPEST) return '<nested deeper>';
+    if (Array.isArray(x)) return x.map((y) => clean(y, level + 1));
+    const seen = new Set<string>(); // two keys can read the same without their directories
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => {
+      const name = withoutPaths(k, copy); let key = name;
+      for (let i = 2; seen.has(key); i++) key = `${name} (${i})`;
+      seen.add(key); return [key, clean(v, level + 1)];
+    }));
   };
-  const error = r.error == null ? r.error : withoutPaths(r.error, copy, { cut: true });
+  // labellers.ts keeps the last 300 characters of an error, so only one of that length can begin inside a path
+  const error = r.error == null ? r.error : withoutPaths(r.error, copy, { cut: r.error.length >= 300 });
   // JSON may write a slash as \/, and a reply that could not be read is quoted as it is
   return { reply: { ...r, text: withoutPaths(r.text.replaceAll('\\/', '/'), copy), error, served_by: clean(r.served_by) }, read: a && { ...a, evidence: clean(a.evidence), confidence: clean(a.confidence) } };
 }
