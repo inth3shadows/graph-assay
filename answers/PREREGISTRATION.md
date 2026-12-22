@@ -58,6 +58,9 @@ behaviour change from the spike: `answers/index.ts` removes the tools' config fi
 no dev repository holds one.
 
 ## Deviations
+- **2026-12-22, a correction to the first line of this file.** The held-out repositories had been cloned, indexed and read
+  before the freeze, in a search for codegraph bugs on 2026-12-05 and 2026-12-06 (`corpus/ERRATA.md`, 2026-12-22). The
+  freeze did come before the held-out run. The procedure, the seed and the sample are unchanged, and no score moves.
 - **2026-12-07, `answers/ask.ts`, code-graph-rag only.** The frozen file asked code-graph-rag with
   `graph resolve <name> --repo-path .` and `graph callers|callees <qualified name> --repo-path .`. The adapter runs
   the CLI from the sandbox's HOME, and code-graph-rag 0.7.180 (the held-out image's; the dev spike used 0.5.0) resolves
