@@ -106,7 +106,8 @@ export function overloadEnd(lines: string[], start: number, name: string): numbe
 }
 
 /** Why an edge's answer cannot be read, known before any label (UNJUDGED.md §4). */
-type Unread = 'shared-line' | 'constructor' | 'unnamed' | 'typescript';
+export const UNREAD = ['shared-line', 'constructor', 'unnamed', 'typescript'] as const;
+type Unread = typeof UNREAD[number];
 interface Edge { reason: string; form: Form; target: string; unread: Unread | null; rank: string; question: string }
 const suffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);
 /** codegraph keeps no snapshot file in a run: read its database from a copy, since opening it in place writes beside it. */

@@ -26,7 +26,7 @@ import { isMain } from '../lib/main.ts';
 import { LABELLERS } from './labellers.ts';
 import { CITES, DIR, QA, dirOf, load, setHash, staticProblems, type CaseSet, type Item, type Key } from './qualify-unjudged.ts';
 import { FIXED, question } from './questions.ts';
-import { DRAW, neverRead } from './sample-unjudged.ts';
+import { DRAW, FORMS, MAX_CANDIDATES, UNREAD, neverRead } from './sample-unjudged.ts';
 
 export const SCHEMA = 'graph-assay/unjudged-results@1';
 /** The pass bar, for each half of 60 on its own: the most cases a labeller may get wrong in all, in one form, in one of the
@@ -62,10 +62,11 @@ const usable = (a: string | null | undefined): a is string => !!a && a !== FIXED
 
 /** One labeller's answers to `items`, and why they cannot be scored: a question not asked to the end, a row for no question,
  * of another labeller or protocol, an answer that is not the one its letter stands for, or a question asked again after its answer.
- * With `some`, a question never asked is no problem and has no entry (the tie-breaker is asked only where two others differ). */
-export function answersOf(items: Asked[], rows: Row[], labeller: string, protocol: string, some = false): { answers: Answers; problems: string[] } {
-  const problems: string[] = []; const answers: Answers = new Map(); const byId = new Map(items.map((i) => [i.id, [] as Row[]]));
-  if (!Object.hasOwn(LABELLERS, labeller)) return { answers, problems: [`no labeller is called ${labeller}`] };
+ * With `some`, a question never asked is no problem and has no entry (the tie-breaker is asked only where two others differ).
+ * `finished` is false while a question is still to be asked. */
+export function answersOf(items: Asked[], rows: Row[], labeller: string, protocol: string, some = false): { answers: Answers; problems: string[]; finished: boolean } {
+  let finished = true; const problems: string[] = []; const answers: Answers = new Map(); const byId = new Map(items.map((i) => [i.id, [] as Row[]]));
+  if (!Object.hasOwn(LABELLERS, labeller)) return { answers, problems: [`no labeller is called ${labeller}`], finished };
   const { model, deployment } = LABELLERS[labeller];
   rows.forEach((r, n) => {
     const say = (what: string) => problems.push(`${labeller}, row ${n + 1} (${r?.id}): ${what}`);
@@ -86,10 +87,10 @@ export function answersOf(items: Asked[], rows: Row[], labeller: string, protoco
     const valid = tries.findIndex((r) => r.ok && offered(r) && !!r.served_by?.length && r.served_by.every((s) => s === deployment));
     if (tries.length > TRIES) problems.push(`${labeller}, ${i.id}: ${tries.length} tries, at most ${TRIES}`);
     if (valid >= 0 && valid < tries.length - 1) problems.push(`${labeller}, ${i.id}: asked again after a valid answer`);
-    if (valid < 0 && tries.length < TRIES) problems.push(`${labeller}, ${i.id}: no valid answer yet, after ${tries.length} of ${TRIES} tries`);
+    if (valid < 0 && tries.length < TRIES) { finished = false; problems.push(`${labeller}, ${i.id}: no valid answer yet, after ${tries.length} of ${TRIES} tries`); }
     answers.set(i.id, valid < 0 ? null : tries[valid].answer!);
   }
-  return { answers, problems };
+  return { answers, problems, finished };
 }
 
 /** What the estimate would make of an answer. `wrong`: a definition judged right that is not, or the reverse. In the half
@@ -133,17 +134,19 @@ export function agreed(answers: (string | null | undefined)[]): string | null {
   return given.find((a, i) => given.indexOf(a) < i) ?? null;
 }
 
-/** What is wrong with a draw, whatever was answered: an edge its frame does not count, or one never read that is not marked so. */
-function drawProblems(items: PilotItem[], frame: Frame): string[] {
+/** What is wrong with a draw, whatever was answered: an edge never read that is not marked so, or, where the frame could be read,
+ * one it does not count. */
+function drawProblems(items: PilotItem[], frame: Frame | null): string[] {
   const out: string[] = []; const seen = new Map<string, number>(); const cell = (s: string, r: string) => JSON.stringify([s, r]);
   for (const i of items) {
     const never = neverRead(i.site.name);
     for (const e of i.meta.edges) {
       if (never && !e.unread) out.push(`${i.id}: an edge of ${e.subject} is not marked as never read (${never}): the draw is not one of this sampler`);
-      if (!frame.subjects[e.subject]?.[i.meta.target]) out.push(`${i.id}: the frame has no sample of ${e.subject} on ${i.meta.target}`);
+      if (frame && !frame.subjects[e.subject]?.[i.meta.target]) out.push(`${i.id}: the frame has no sample of ${e.subject} on ${i.meta.target}`);
       const c = cell(e.subject, i.meta.target); seen.set(c, (seen.get(c) ?? 0) + 1);
     }
   }
+  if (!frame) return out;
   for (const [s, repos] of Object.entries(frame.subjects)) for (const [r, f] of Object.entries(repos)) {
     const held = seen.get(cell(s, r)) ?? 0; if (held !== f.sampled) out.push(`${s} on ${r}: the questions hold ${held} sampled edges, the frame ${f.sampled}`);
   }
@@ -153,9 +156,10 @@ function drawProblems(items: PilotItem[], frame: Frame): string[] {
 
 /** The pilot's rule (UNJUDGED.md §5): a tool keeps its estimate while at most MAX_UNRESOLVED percent of its sampled edges have no
  * result, those never read included, and every repository with unjudged edges has at least one that does. PASS when every tool
- * keeps its own. The same is said per language, and decides nothing: each language rests on one or two repositories. */
-export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers], tiebreak: Answers): PilotResult & { problems: string[] } {
-  const problems = drawProblems(items, frame); const tools: Record<string, Tool> = {};
+ * keeps its own. The same is said per language, and decides nothing: each language rests on one or two repositories.
+ * `finished` is false while the third labeller is still to be asked. */
+export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers], tiebreak: Answers): PilotResult & { problems: string[]; finished: boolean } {
+  let finished = true; const problems = drawProblems(items, frame); const tools: Record<string, Tool> = {};
   const empty = (): Cell => ({ sampled: 0, right: 0, wrong: 0, unresolved: 0, unread: 0, estimate: true });
   for (const [s, repos] of Object.entries(frame.subjects)) {
     tools[s] = { ...empty(), why: [], languages: {}, repos: {} };
@@ -163,7 +167,7 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
   }
   for (const i of items) {
     const [a, b] = first.map((m) => m.get(i.id)); const c = tiebreak.get(i.id);
-    if (i.meta.edges.some((e) => !e.unread) && agreed([a, b]) === null && (usable(a) || usable(b)) && c === undefined) problems.push(`${i.id}: the first two labellers differ, and the third was not asked`);
+    if (i.meta.edges.some((e) => !e.unread) && agreed([a, b]) === null && (usable(a) || usable(b)) && c === undefined) { finished = false; problems.push(`${i.id}: the first two labellers differ, and the third was not asked`); }
     const answer = agreed([a, b, c]);
     for (const e of i.meta.edges) {
       const t = tools[e.subject]; const repo = t?.repos[i.meta.target];
@@ -186,18 +190,22 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
     for (const [l, c] of Object.entries(t.languages)) c.estimate = !whyNot(c, repos.filter(([, f]) => f.language === l)).length;
     t.why = whyNot(t, repos); t.estimate = !t.why.length;
   }
-  return { verdict: Object.values(tools).every((t) => t.estimate) ? 'PASS' : 'FAIL', tools, problems };
+  return { verdict: Object.values(tools).every((t) => t.estimate) ? 'PASS' : 'FAIL', tools, problems, finished };
 }
 
 const plain = (x: any) => typeof x === 'object' && x !== null && !Array.isArray(x);
 /** What `given` holds and `recorded` leaves out, as paths. */
 const gaps = (recorded: any, given: any, where = ''): string[] => (!plain(recorded) || !plain(given) ? [] : Object.keys(given).flatMap((k) => (Object.hasOwn(recorded, k) ? gaps(recorded[k], given[k], `${where}${k}.`) : [`${where}${k}`])));
-/** An entry of the results that records more than a draft does has to be whole: with a hash left out, a changed file could pass
- * for the one that was scored. */
+/** An entry of the results that records any score has to be whole: with a hash left out, a changed file could pass for the one that
+ * was scored. Where its files gave no scores to compare with, that much is said from the entry alone; a file it does not name is
+ * named by whoever reads it. */
 function halfRecorded(recorded: Results, results: Results): string[] {
-  const entries: [string, any, any, string[]][] = [['pilot', recorded.pilot, results.pilot, ['items', 'frame', 'labellers', 'tiebreak', 'answers']]];
-  for (const [n, q] of Object.entries(results.qualification)) entries.push([`qualification.${n}`, recorded.qualification[n], q, ['file', 'sha256']]);
-  const scored = entries.filter(([, r, given, draft]) => plain(r) && plain(given) && Object.keys(r).some((k) => !draft.includes(k) && Object.hasOwn(given, k)));
+  const all = (scores: string[]) => Object.fromEntries(scores.map((k) => [k, null]));
+  const hashed = (of: Record<string, any>) => Object.fromEntries(Object.entries(of).filter(([, l]) => typeof l?.file === 'string').map(([k]) => [k, { sha256: null }]));
+  const ofPilot = ['verdict', 'tools']; const ofLabeller = ['verdict', 'over', 'halves', 'misses', 'notScored']; const p: any = recorded.pilot;
+  const entries: [string, any, any, string[]][] = plain(p) ? [['pilot', p, results.pilot ?? { ...hashed({ items: p.items, frame: p.frame }), answers: hashed(p.answers ?? {}), ...all(ofPilot) }, ofPilot]] : [];
+  for (const [n, q] of Object.entries<any>(recorded.qualification ?? {})) if (plain(q)) entries.push([`qualification.${n}`, q, results.qualification[n] ?? all(['sha256', ...ofLabeller]), ofLabeller]);
+  const scored = entries.filter(([, r, , scores]) => scores.some((k) => Object.hasOwn(r, k)));
   const out = scored.flatMap(([name, r, given]) => { const left = gaps(r, given); return left.length ? [`${name} records scores and leaves out ${left.join(', ')}`] : []; });
   if (scored.length && recorded.set === undefined) out.push('scores are recorded without the case set they are about');
   return out;
@@ -214,7 +222,11 @@ type Read = { listed: Listed; bytes: Buffer };
 function readItems({ listed, bytes }: Read, problems: string[]): PilotItem[] | null {
   const bad = (why: string) => { problems.push(`the pilot's questions: ${listed.file}: ${why}`); return null; };
   let items: any[]; try { items = jsonl(bytes); } catch (e) { return bad((e as Error).message); }
-  const n = items.findIndex((i) => !plain(i) || typeof i.id !== 'string' || typeof i.site?.name !== 'string' || !Array.isArray(i.candidates) || !i.candidates.every(plain) || typeof i.meta?.target !== 'string' || !Array.isArray(i.meta.edges) || !i.meta.edges.every(plain));
+  const candidate = (c: any) => typeof c?.file === 'string' && Number.isInteger(c.line);
+  // an edge whose target is not offered could only be judged wrong
+  const edge = (e: any, offered: string[]) => typeof e?.subject === 'string' && offered.includes(e.target) && (e.unread === undefined || UNREAD.includes(e.unread));
+  const n = items.findIndex((i) => typeof i?.id !== 'string' || typeof i.site?.name !== 'string' || !FORMS.includes(i.form) || !Array.isArray(i.candidates) || i.candidates.length > MAX_CANDIDATES || !i.candidates.every(candidate)
+    || typeof i.meta?.target !== 'string' || !Array.isArray(i.meta.edges) || !i.meta.edges.every((e: any) => edge(e, i.candidates.map(at))));
   return n < 0 ? items : bad(`row ${n + 1} is no question`);
 }
 /** The same for its frame. What else it says is judged only when every count is one: a count left out would skip a rule. */
@@ -232,18 +244,20 @@ function readFrame({ listed, bytes }: Read, problems: string[]): (Frame & Record
 
 /** Everything `recorded` should say, recomputed from the files it lists, and what is wrong with it. What a draft leaves out is a
  * problem unless `draft` is set; what it says and the files do not is always one. */
-export function recompute(recorded: Results, dir: string, options: { draft?: boolean; set?: CaseSet } = {}): { results: Results; problems: string[] } {
-  const problems: string[] = []; const reading = { what: 'the results' };
-  try { return { results: recomputed(recorded, dir, options, problems, reading), problems }; } catch (e) {
-    return { results: { schema: SCHEMA, protocol: '', set: '', struck: [], qualification: {} }, problems: [...problems, `${reading.what}: not in their form: ${(e as Error).message}`] };
+export function recompute(recorded: Results, dir: string, options: { draft?: boolean; set?: CaseSet } = {}): { results: Results; problems: string[]; unfinished: string[] } {
+  const problems: string[] = []; const unfinished: string[] = []; const reading = { what: '' };
+  try { return { results: recomputed(recorded, dir, options, problems, unfinished, reading), problems, unfinished }; } catch (e) {
+    return { unfinished, results: { schema: SCHEMA, protocol: '', set: '', struck: [], qualification: {} }, problems: [...problems, `${reading.what}: not in their form: ${(e as Error).message}`] };
   }
 }
-/** Adds to `problems`, and keeps in `reading` what is being read, so a throw loses neither. */
-function recomputed(recorded: Results, dir: string, { draft = false, set = load() }: { draft?: boolean; set?: CaseSet }, problems: string[], reading: { what: string }): Results {
+/** Adds to `problems` and `unfinished` (the labellers, and the pilot, that are not asked to the end), and keeps in `reading` what is
+ * being read, so a throw loses none of it. */
+function recomputed(recorded: Results, dir: string, options: { draft?: boolean; set?: CaseSet }, problems: string[], unfinished: string[], reading: { what: string }): Results {
+  reading.what = 'the known-answer cases'; const { draft = false, set = load() } = options;
   problems.push(...staticProblems(set).map((p) => `the case set: ${p}`));
+  const setSha = setHash(set); reading.what = 'the results';
   const { protocol } = recorded; const struck = recorded.struck ?? [];
   if (!/^[0-9a-f]{64}$/.test(protocol ?? '')) problems.push(`the protocol ${JSON.stringify(protocol)} is not a sha256`);
-  const setSha = setHash(set);
   if (recorded.set !== undefined && recorded.set !== setSha) problems.push(`the results are about the case set ${recorded.set}, and this one is ${setSha}`);
   if (recorded.schema !== undefined && recorded.schema !== SCHEMA) problems.push(`the schema is ${recorded.schema}, not ${SCHEMA}`);
   const read = (l: Partial<Listed> | undefined, what: string): { listed: Listed; bytes: Buffer; there: boolean } => {
@@ -256,13 +270,15 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
     if (l?.sha256 !== undefined && l.sha256 !== sha256) problems.push(`${what}: ${file} hashes to ${sha256}, and the results record ${l.sha256}`);
     return { listed: { file, sha256 }, bytes, there: true };
   };
-  const answers = (l: Partial<Listed> | undefined, name: string, items: Asked[], some = false) => {
-    const { listed, bytes, there } = read(l, name);
-    if (!there) return { listed, there, answers: new Map() as Answers };
+  // `items` is null where the questions cannot be read: no answer can be judged then, but a file that is missing or broken is still named
+  const answers = (l: Partial<Listed> | undefined, name: string, items: Asked[] | null, some = false) => {
+    const { listed, bytes, there } = read(l, name); const none = { listed, there: false, answers: new Map() as Answers, finished: false };
+    if (!there) return none;
     let rows: Row[];
-    try { rows = jsonl<Row>(bytes); } catch (e) { problems.push(`${name}: ${listed.file}: ${(e as Error).message}`); return { listed, there: false, answers: new Map() as Answers }; }
+    try { rows = jsonl<Row>(bytes); } catch (e) { problems.push(`${name}: ${listed.file}: ${(e as Error).message}`); return none; }
+    if (!items) return none;
     const a = answersOf(items, rows, name, protocol, some); problems.push(...a.problems);
-    return { listed, there, answers: a.answers };
+    return { listed, there, answers: a.answers, finished: a.finished };
   };
 
   const key = new Map(set.key.map((k) => [k.id, k])); const items = new Map(set.items.map((i) => [i.id, i]));
@@ -271,25 +287,28 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
     const k = key.get(s.id);
     if (!k || k.scored === false) problems.push(`struck: ${s.id} is no scored case`);
     if (struck.findIndex((x) => x.id === s.id) !== n) problems.push(`struck: ${s.id} is listed twice`);
-    if (!Object.hasOwn(CITES, s.cites ?? '')) problems.push(`struck: ${s.id}: no rule is called ${s.cites}`);
+    if (typeof s.cites !== 'string' || !Object.hasOwn(CITES, s.cites)) problems.push(`struck: ${s.id}: no rule is called ${s.cites}`);
     else if (k && !question(items.get(s.id)!, dirOf(set, items.get(s.id)!)).prompt.includes(CITES[s.cites].text)) problems.push(`struck: ${s.id}: its question does not hold the rule ${s.cites}`);
     if (!s.note?.trim()) problems.push(`struck: ${s.id}: no note says how its answer conflicts with the rule`);
   });
-  const results: Results = { schema: SCHEMA, protocol, set: setSha, struck, qualification: {} }; const unread = new Set<string>();
+  const results: Results = { schema: SCHEMA, protocol, set: setSha, struck, qualification: {} }; const unjudged = new Set<string>();
   for (const [name, q] of Object.entries(recorded.qualification ?? {})) {
     reading.what = name; const a = answers(q, name, set.items);
-    if (!a.there) { unread.add(name); continue; } // no answer of it was read, so it has not failed either
+    if (a.there && !a.finished) unfinished.push(name);
+    if (!a.finished) { unjudged.add(name); continue; } // not read, or not asked to the end: it has not failed either
     results.qualification[name] = { ...a.listed, ...qualify(set, a.answers, struck) };
   }
 
   const p = recorded.pilot; reading.what = 'the pilot';
-  if (p && (!Array.isArray(p.labellers) || p.labellers.length !== 2 || new Set([...p.labellers, p.tiebreak]).size !== 3 || !p.tiebreak)) problems.push('the pilot: two labellers and a third as the tie-breaker are needed');
+  if (p && (!Array.isArray(p.labellers) || p.labellers.length !== 2 || new Set([...p.labellers, p.tiebreak]).size !== 3 || ![...p.labellers, p.tiebreak].every((n) => typeof n === 'string'))) problems.push('the pilot: two labellers and a third as the tie-breaker are needed');
   else if (p) {
     const [a, b, c] = [...p.labellers, p.tiebreak];
     // who made each model, as the first protocol records it
+    reading.what = 'the labellers of labels/protocol.json';
     const family = JSON.parse(fs.readFileSync(path.join(QA, 'labels', 'protocol.json'), 'utf8')).labellers;
     if (family[a]?.family === family[b]?.family) problems.push(`the pilot: ${a} and ${b} are of one family`);
-    for (const n of [a, b, c]) if (!unread.has(n) && results.qualification[n]?.verdict !== 'PASS') problems.push(`the pilot: ${n} has not passed the qualification`);
+    reading.what = 'the pilot';
+    for (const n of [a, b, c]) if (!unjudged.has(n) && results.qualification[n]?.verdict !== 'PASS') problems.push(`the pilot: ${n} has not passed the qualification`);
     for (const n of Object.keys(p.answers ?? {})) if (![a, b, c].includes(n)) problems.push(`the pilot: ${n} is not one of its labellers`);
     const itemsFile = read(p.items, 'the pilot\'s questions'); const frameFile = read(p.frame, 'the pilot\'s frame');
     const items = itemsFile.there ? readItems(itemsFile, problems) : null; const frame = frameFile.there ? readFrame(frameFile, problems) : null;
@@ -298,14 +317,14 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
       for (const [k, v] of Object.entries(DRAW)) if (frame[k] !== v) problems.push(`the pilot: the frame's ${k} is ${JSON.stringify(frame[k])}, not ${JSON.stringify(v)}`);
     }
     if (items && new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
-    // without the questions no answer can be judged, but a file that is missing is still named
-    const by = (n: string, some = false) => (items ? answers(p.answers?.[n], n, items, some) : { ...read(p.answers?.[n], n), answers: new Map() as Answers });
+    const by = (n: string, some = false) => answers(p.answers?.[n], n, items, some);
     const x = by(a); const y = by(b); const z = p.answers?.[c] ? by(c, true) : null; // no file where it was never asked: pilot() says where it had to be
     if (items && frame && x.there && y.there && z?.there !== false) {
-      const { problems: more, ...result } = pilot(items, frame, [x.answers, y.answers], z?.answers ?? new Map());
+      const { problems: more, finished, ...result } = pilot(items, frame, [x.answers, y.answers], z?.answers ?? new Map());
       problems.push(...more.map((m) => `the pilot: ${m}`));
-      results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };
-    } else if (items && frame) problems.push(...drawProblems(items, frame).map((m) => `the pilot: ${m}`));
+      if (!(finished && x.finished && y.finished && z?.finished !== false)) unfinished.push('pilot');
+      else results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };
+    } else if (items) problems.push(...drawProblems(items, frame).map((m) => `the pilot: ${m}`));
   }
   problems.push(...halfRecorded(recorded, results));
   if (!problems.length) problems.push(...contradictions(recorded, results));
@@ -332,12 +351,13 @@ if (isMain(import.meta.url)) {
   if (args.length > 1 || args.some((a) => a.startsWith('-'))) { console.error('usage: score-unjudged.ts [<results.json>] [--write]'); process.exit(2); }
   const file = path.resolve(args[0] ?? path.join(DIR, 'results.json'));
   if (!fs.existsSync(file)) { console.error(`${file}: no results yet`); process.exit(2); }
-  const { results, problems } = recomputeFile(file, w >= 0);
+  const { results, problems, unfinished } = recomputeFile(file, w >= 0);
   const by = (n: Record<string, number>) => Object.entries(n).filter(([, x]) => x).map(([k, x]) => `${k} ${x}`).join(', ');
   for (const [name, q] of Object.entries(results.qualification)) {
     console.log(`${name}: ${q.verdict}${q.over.length ? ` (${q.over.join('; ')})` : ''}`);
     for (const [h, x] of Object.entries(q.halves)) console.log(`  ${h}: ${x.right} of ${x.cases} right, ${x.wrong} wrong${x.wrong ? ` (${[by(x.wrongBy.form), by(x.wrongBy.language), by(x.wrongBy.rule)].filter(Boolean).join('; ')})` : ''}, ${x.unusable} without a usable answer`);
   }
+  for (const name of unfinished) console.log(`${name}: not finished`);
   if (results.struck.length) console.log(`struck for every labeller: ${results.struck.map((s) => `${s.id} (${s.cites}: ${s.note})`).join('; ')}`);
   if (results.pilot) {
     console.log(`pilot: ${results.pilot.verdict}`);
