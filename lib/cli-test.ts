@@ -82,6 +82,33 @@ try {
     assert.equal(range, JSON.parse(fs.readFileSync(path.join(qa, 'package.json'), 'utf8')).engines.node);
   });
 
+  check('graph-assay check stops before its first step when node_modules is missing, a link or not what the lockfile names', () => {
+    // a git checkout whose one step leaves a mark, so a check that went on is seen
+    const dir = path.join(tmp, 'install'); const mark = path.join(dir, 'ran'); const nm = path.join(dir, 'node_modules');
+    for (const d of ['bin', 'lib']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+    for (const f of ['bin/graph-assay', 'lib/typecheck.ts', 'lib/main.ts', 'lib/package.json', 'package.json', '.gitignore']) fs.copyFileSync(path.join(qa, f), path.join(dir, f));
+    fs.writeFileSync(path.join(dir, 'lib/expect.ts'), `import * as fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(mark)}, '');\n`);
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/typescript': { version: '1.2.3' } } }));
+    const git = (...a) => assert.equal(run('git', a, { cwd: dir }).status, 0, a.join(' '));
+    git('init', '-q'); git('add', 'bin', 'lib', 'package.json', 'package-lock.json', '.gitignore');
+    const install = (at, version) => {
+      fs.mkdirSync(path.join(at, 'typescript/bin'), { recursive: true });
+      fs.writeFileSync(path.join(at, 'typescript/bin/tsc'), ''); fs.writeFileSync(path.join(at, 'typescript/package.json'), JSON.stringify({ version }));
+    };
+    const stops = (why) => {
+      const r = run(process.execPath, [path.join(dir, 'bin/graph-assay'), 'check']);
+      assert.equal(r.status, 2, r.stdout + r.stderr); assert.match(r.stderr, why); assert.equal(fs.existsSync(mark), false, 'a step ran');
+    };
+    stops(/node_modules\/typescript is missing; run `npm ci --ignore-scripts`/);
+    // `npm ci` through a link empties the folder it names, so the link goes first
+    const other = path.join(tmp, 'other-install'); install(other, '1.2.3'); fs.symlinkSync(other, nm);
+    stops(/node_modules is a link; remove the link itself \(`rm node_modules`\), then run `npm ci --ignore-scripts`/);
+    assert.equal(run('git', ['status', '--short', '--', 'node_modules'], { cwd: dir }).stdout, '', 'git ignores the link');
+    fs.unlinkSync(nm); fs.symlinkSync(path.join(tmp, 'gone'), nm); stops(/node_modules is a link;/); fs.unlinkSync(nm);
+    install(nm, '1.2.2'); stops(/typescript 1\.2\.2 \(lockfile 1\.2\.3\)\); run `npm ci --ignore-scripts`/);
+    install(nm, '1.2.3'); run(process.execPath, [path.join(dir, 'bin/graph-assay'), 'check']); assert.equal(fs.existsSync(mark), true, 'a good install runs the steps');
+  });
+
   check('an empty graph never reads as FIXED', () => {
     const empty = { nodes: [], edges: [], files: [], unresolved: [] };
     const expect = { issue: 1, wrong: [{ from: 'caller', kind: 'calls', to: 'a.py:target' }], right: [] };

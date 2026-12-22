@@ -113,10 +113,9 @@ export function notACheck(extra: string[]): string | null {
   return null;
 }
 
-/** The check's type check: refuse a missing or stale install, then run tsc.
- * `extra`: more tsc arguments. */
-export function typecheck(root: string, extra: string[] = []): { ok: boolean, lines: string[] } {
-  const refuse = (why: string) => ({ ok: false, lines: [`FAIL  typecheck: ${why}; ${NPM_CI}`] });
+/** Why the install in `root` cannot be used, with what to run, or null: missing, or not the versions the lockfile names. */
+export function installProblem(root: string): string | null {
+  const refuse = (why: string) => `${why}; ${NPM_CI}`;
   if (!fs.existsSync(path.join(root, 'node_modules/typescript/bin/tsc'))) return refuse('node_modules/typescript is missing');
   let lock;
   try { lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8')); } catch (e) {
@@ -125,7 +124,21 @@ export function typecheck(root: string, extra: string[] = []): { ok: boolean, li
   const stale = staleInstall(lock, (dir) => {
     try { return JSON.parse(fs.readFileSync(path.join(root, dir, 'package.json'), 'utf8')).version ?? null; } catch { return null; }
   });
-  if (stale.length) return refuse(`node_modules does not match package-lock.json (${stale.join('; ')})`);
+  return stale.length ? refuse(`node_modules does not match package-lock.json (${stale.join('; ')})`) : null;
+}
+
+/** `installProblem`, and a node_modules that is a link: tests that run tsc in a sandbox do not find it there, and the
+ * link breaks with the checkout it names. `npm ci` through a link empties that checkout's folder, so the link goes first. */
+export function checkoutInstallProblem(root: string): string | null {
+  if (fs.lstatSync(path.join(root, 'node_modules'), { throwIfNoEntry: false })?.isSymbolicLink()) return `node_modules is a link; remove the link itself (\`rm node_modules\`), then ${NPM_CI}`;
+  return installProblem(root);
+}
+
+/** The check's type check: refuse a missing or stale install, then run tsc.
+ * `extra`: more tsc arguments. */
+export function typecheck(root: string, extra: string[] = []): { ok: boolean, lines: string[] } {
+  const why = installProblem(root);
+  if (why) return { ok: false, lines: [`FAIL  typecheck: ${why}`] };
   return runTsc(root, extra);
 }
 

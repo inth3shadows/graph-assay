@@ -138,6 +138,8 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- `graph-assay check` stops before its first step when `node_modules` is missing, a link, or not what `package-lock.json` names, and
+  says what to run. A missing or old install used to show only in the last step, and a linked one as a test that did not find `tsc`.
 - `graph-assay sync-fleet` gives one reason when its out-of-memory watch stops by itself: docker's own message where there is one. The
   message could arrive after the exit and was then joined to the fallback, `docker events exited 1cannot connect`. The race also
   made `differential/sync-fleet-test.ts` fail in CI now and then (#329).

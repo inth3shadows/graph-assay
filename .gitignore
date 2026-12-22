@@ -1,5 +1,6 @@
 .codegraph/
-node_modules/
+# no slash: a link of that name too
+node_modules
 *.scip
 *.log
 out*.json
