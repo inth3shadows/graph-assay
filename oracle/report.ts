@@ -4,6 +4,7 @@
 // counts and group sizes.
 import { recordedAdapterHash } from '../lib/provenance.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
+import { graphSha256 } from './graph-digest.ts';
 import type { Context } from './context.ts';
 import * as fs from 'node:fs';
 
@@ -48,6 +49,8 @@ export function result(ctx: Context, { buckets, samples, total, extra }: Tally) 
   // #325: index documents left out because they name a file outside the repository (`go test`'s build cache)
   out.outsideRepoDocuments = ctx.outsideRepoDocuments;
   out.adapterSha256 = recordedAdapterHash(snap);
+  // SPEC §10: which graph was scored. Not in a redacted result, which carries counts only.
+  if (!opts.redact) out.graphSha256 = graphSha256(snap);
   return { out, groups, sorted };
 }
 
