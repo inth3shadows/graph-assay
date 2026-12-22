@@ -17,8 +17,9 @@
 // raise the size.
 //
 // There is no size from tables that are not 10 Python and 10 Go repositories, that hold results of another SPEC major, or
-// where a measure has under 5 differences in either language: the size is for both. Which 20 repositories they are is not
-// checked, so the corpus and split the tables name are printed.
+// where a measure has under 5 differences in either language: the size is for both. As with "do not build", nothing is
+// registered then and the maintainer decides. Which 20 repositories they are is not checked, so the corpus and split the
+// tables name are printed.
 //
 // The table it prints holds the trial's scores, which stay private until their notice ends (AGENTS.md). The size, the
 // failure rate and the input's sha256 do not. Exit 0 with a size or "do not build", 1 when the tables give none, 2 on usage.
@@ -118,7 +119,7 @@ export function trialOf(tables: any): Trial {
   const measures = MEASURES.map((m) => {
     const d = tables.bothRan[m.metric]?.[m.code]?.find((x: { a: string; b: string }) => TOOLS.every((t) => x.a === t || x.b === t));
     if (!d) throw new Error(`${nameOf(m)}: the tables do not compare ${TOOLS.join(' and ')}`);
-    if (d.notRecorded) throw new Error(`${nameOf(m)}: not split for ${d.notRecorded.join(', ')} (recorded before SPEC v9.4?)`);
+    if (d.notRecorded) throw new Error(`${nameOf(m)}: not split for ${d.notRecorded.map((t: string) => `${t} (${(tables.subjects[t]?.slices?.functionPair?.notRecorded ?? []).map((x: { repo: string; reason: string }) => `${x.repo}: ${x.reason}`).join(', ')})`).join(', ')}`);
     return { ...m, repos: d.repos as string[], diffs: d.diffs as number[] };
   });
   return { repos: rows[0].map((r) => ({ repo: r.repo, language: r.language, failed: Boolean(r.failed || rows[1].find((x) => x.repo === r.repo)?.failed) })), measures };
