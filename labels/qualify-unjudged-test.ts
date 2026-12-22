@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { copySeed } from '../lib/fixture-install.ts';
 import { sandboxWorks } from './labellers.ts';
-import { repoCopy } from './questions.ts';
+import { question, repoCopy } from './questions.ts';
 import { DIR, QA, READ_SET, caseHash, check, load, readableInSandbox, setHash, staticProblems, verdict, type CaseSet, type Item, type Key, type Run } from './qualify-unjudged.ts';
 
 let n = 0;
@@ -143,11 +143,13 @@ await test('the set is the one that was read: any change to a question, an answe
     ['another end of the statement', (s) => { keyOf(s, plain.id).end += 1; }],
     ['another sentence', (s) => { keyOf(s, plain.id).cites = 'later-line'; }],
     ['another reason', (s) => { s.exceptions[exc].reason = 'not-started'; }],
-    ['another kind of candidate', (s) => { s.items.find((i) => i.id === plain.id)!.candidates.reverse(); }],
+    ['another order of the candidates', (s) => { s.items.find((i) => i.id === plain.id)!.candidates.reverse(); }],
   ];
   for (const [what, change] of changes) assert.match(problems(change).join('\n'), /the set is not the one that was read/, what);
-  // the first two are what a run and the other checks cannot tell
+  // the first is what neither a run nor the other checks can tell
   const s = copy(); changes[0][1](s); assert.deepEqual(staticProblems(s, { read: false }), []);
+  // the answers were read against the question as a labeller sees it, so another wording is another set
+  assert.notEqual(setHash(set, (i, d) => ({ ...question(i, d), prompt: question(i, d).prompt.replace('does not count, and', 'counts, and') })), READ_SET);
 });
 
 await test('an exception takes only the reason that fits its answer', () => {

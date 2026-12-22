@@ -78,8 +78,8 @@ export const REASONS: Record<string, { why: string; fits: (item: Item, truth: st
 /** The set as it was read: every answer compared, case by case, with the question it is the key to (2026-12-22, two review
  * rounds). A run cannot show an answer to be right on its own: it sees where a call came from, not which rule the call falls under
  * (a function kept for later, one handed to a built-in, a generator), and it cannot tell "no such call" from "outside". So nothing
- * in the set changes unnoticed: read each changed case again, from its rendered question, before writing the new hash here. */
-export const READ_SET = 'a48b6965347164d88ed0bc622c3e62b85258a46f27569a82a75976c0c3421856';
+ * in the set, nor in the wording of its questions, changes unnoticed: read each changed case again, from its rendered question, before writing the new hash here. */
+export const READ_SET = 'db22aad0790dd82ed6f576088f0b9154d0617391056ac54eae9122d34fd87b43';
 export const MAX_EXCEPTIONS = 10; // a half
 /** Scored cases in each half, by form and language. */
 export const QUOTA: Record<string, number> = {
@@ -198,12 +198,16 @@ export function quotaProblems(set: CaseSet): string[] {
   return out;
 }
 
-/** The questions, answers and exceptions; the programs are in it through their names. */
-export const setHash = (set: CaseSet) => sha(JSON.stringify([set.items, set.key, set.exceptions]));
+/** The questions, as rows and as the text a labeller gets, the answers and the exceptions. The programs are in it through their names. */
+export function setHash(set: CaseSet, render: (item: Item, dir: string) => { prompt: string } = question): string {
+  const asked = (i: Item) => { try { return render(i, dirOf(set, i)).prompt; } catch (e) { return `no question: ${(e as Error).message}`; } };
+  return sha(JSON.stringify([set.items, set.items.map(asked), set.key, set.exceptions]));
+}
 
 const readProblems = (set: CaseSet) => (setHash(set) === READ_SET ? [] : [`the set is not the one that was read (sha256 ${setHash(set)}): see READ_SET`]);
 
-/** Everything that can be checked without a toolchain. `quota` and `read` turn off the counts and the set's hash, for tests. */
+/** Everything that can be checked without a toolchain. `quota` and `read` turn off the counts (in tests) and the
+ * set's hash (in tests, and before `--check` runs a changed set). */
 export function staticProblems(set: CaseSet, { quota = true, read = true } = {}): string[] {
   const out: string[] = []; const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
   for (const [what, xs] of [['items.jsonl', ids(set.items)], ['key.jsonl', ids(set.key)]] as const) {
