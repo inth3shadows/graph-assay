@@ -422,7 +422,9 @@ try {
   assert.equal(cli().status, 0);
   fs.appendFileSync(linked, '// edited\n');
   rejects(/source tree digest mismatch/);
-  // a source linked out of the repository is never read: its document leaves the oracle, which refuses to score (#325)
+  // a source linked out of the repository: the oracle never reads it (its document is left out, and its text reads as
+  // empty), so the pairs differ from the frozen sample and scoring refuses (#325). The capture's source digest still
+  // reads it through the link until answers/capture.ts is fixed (#325, second PR).
   const away = path.join(tmp, 'away.ts');
   fs.writeFileSync(away, sourceBytes); fs.rmSync(source); fs.symlinkSync(away, source);
   response();
