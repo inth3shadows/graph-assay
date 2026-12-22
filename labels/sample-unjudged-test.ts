@@ -7,6 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { SPEC_VERSION } from '../lib/spec.ts';
 import { question } from './questions.ts';
 import { MAX_CANDIDATES, UNNAMED, allocate, drawSample, formOf, overloadEnd, shownName } from './sample-unjudged.ts';
 
@@ -69,18 +70,22 @@ const NODES = [node('m.py', 'm.py', 'file', 1, 48), node('m.py', 'D', 'class', 1
   node('m.py', 'run', 'function', 3, 3), node('m.py', 'go', 'function', 4, 48), node('other.py', 'run', 'function', 1, 1), node('other.py', 'run', 'import', 9, 9, 'run2')];
 const RUN = 'm.py:run:3'; const OTHER = 'other.py:run:1';
 function makeRun(name: string, sites: Record<string, Record<string, Site[]>>, change: (tables: any) => void = () => {}, { src: SOURCES = SRC as Record<string, string[]>, nodes = NODES } = {}) {
-  const dir = path.join(tmp, name); const tables: any = { spec: 'SPEC v0', corpus: 'c.txt', averagedRepos: ['lib', 'app', 'jsapp'], diagnostic: { javascript: {} }, subjects: {} };
+  const dir = path.join(tmp, name); const tables: any = { spec: SPEC_VERSION, corpus: 'c.txt', noiseGate: { python: {}, javascript: {} }, averagedRepos: ['lib', 'app', 'jsapp'], diagnostic: { javascript: {} }, subjects: {} };
   for (const [subject, repos] of Object.entries(sites)) {
     tables.subjects[subject] = { callSite: subject !== 'gamma', rows: [] };
     for (const [repo, list] of Object.entries(repos)) {
-      const src = path.join(dir, 'work', `w-${repo}`, 'repo'); const w = path.join(dir, 'work', `w-${repo}-${subject}`);
-      fs.mkdirSync(src, { recursive: true }); fs.mkdirSync(w, { recursive: true });
-      for (const [f, lines] of Object.entries(SOURCES)) fs.writeFileSync(path.join(src, f), lines.join('\n'));
+      const w = path.join(dir, 'work', `w-${repo}-${subject}`);
+      // run.sh clones the repository once per subject; codegraph's clone is the one the questions quote
+      for (const src of [path.join(dir, 'work', `w-${repo}`, 'repo'), path.join(w, 'repo')]) {
+        fs.mkdirSync(src, { recursive: true });
+        for (const [f, lines] of Object.entries(SOURCES)) fs.writeFileSync(path.join(src, f), lines.join('\n'));
+      }
       const buckets: Record<string, number> = {}; for (const s of list) buckets[s[2]] = (buckets[s[2]] ?? 0) + 1;
       fs.writeFileSync(path.join(w, 'out.json'), JSON.stringify({ buckets, skipped: { 'guessed:heuristic': 5, 'no-site-line': 2, 'skip-property-read': 3 }, sites: list.map(([site, nm, key, target]) => ({ site, name: nm, key, target })) }));
+      fs.writeFileSync(path.join(w, 'out-missing.json'), '{}');
       fs.writeFileSync(path.join(w, 'snapshot.json'), JSON.stringify({ schema: 'graph-assay/snapshot@1', subject: { name: subject }, capabilities: { siteLines: true, siteColumns: false, unresolved: false, provenance: true }, files: [{ path: 'm.py' }], nodes, edges: [], unresolved: [] }));
       const ok = list.filter((s) => s[2].startsWith('ok')).length; const un = list.filter((s) => s[2] === UN).length;
-      tables.subjects[subject].rows.push({ repo, language: repo === 'jsapp' ? 'javascript' : 'python', siteLines: subject !== 'gamma', failed: null, fwd: { strict: [ok, list.length - un], unaligned: un } });
+      tables.subjects[subject].rows.push({ repo, language: repo === 'jsapp' ? 'javascript' : 'python', siteLines: subject !== 'gamma', spec: [SPEC_VERSION, SPEC_VERSION], failed: null, fwd: { strict: [ok, list.length - un], unaligned: un } });
     }
   }
   change(tables);
@@ -253,23 +258,23 @@ test('TypeScript: no repository of it is drawn from, and an edge into a declarat
 
 test('frame: every input the sample depends on is hashed', () => {
   const dir = makeRun('hashed', BASE); const before = drawSample(dir).frame.inputs;
-  const changed = (rel: string, edit: (s: string) => string) => {
-    const f = path.join(dir, rel); const old = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, edit(old));
-    const now = drawSample(dir).frame.inputs; fs.writeFileSync(f, old);
+  const changed = (rels: string[], edit: (s: string) => string) => {
+    const files = rels.map((rel) => path.join(dir, rel)); const old = files.map((f) => fs.readFileSync(f, 'utf8')); files.forEach((f, i) => fs.writeFileSync(f, edit(old[i])));
+    const now = drawSample(dir).frame.inputs; files.forEach((f, i) => fs.writeFileSync(f, old[i]));
     return Object.keys(now).filter((k) => now[k] !== before[k]);
   };
-  assert.deepEqual(changed('work/w-app-alpha/snapshot.json', (s) => s.replace('"import"', '"function"')), ['work/w-app-alpha/snapshot.json']);
-  assert.deepEqual(changed('work/w-app/repo/m.py', (s) => `${s}\n`), ['work/w-app/repo']);
+  assert.deepEqual(changed(['work/w-app-alpha/snapshot.json'], (s) => s.replace('"import"', '"function"')), ['work/w-app-alpha/snapshot.json']);
+  assert.deepEqual(changed(['w-app', 'w-app-alpha', 'w-app-beta'].map((w) => `work/${w}/repo/m.py`), (s) => `${s}\n`), ['work/w-app/repo']);
   // read only to list candidates: no edge of `app` in this run links or names a site there
   const lone = makeRun('lone', { alpha: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, RUN]] } }); const was = drawSample(lone).frame.inputs['work/w-app/repo'];
-  fs.appendFileSync(path.join(lone, 'work', 'w-app', 'repo', 'other.py'), '\n');
+  for (const w of ['w-app', 'w-app-alpha']) fs.appendFileSync(path.join(lone, 'work', w, 'repo', 'other.py'), '\n');
   assert.notEqual(drawSample(lone).frame.inputs['work/w-app/repo'], was);
 });
 
 test('draw: reads a codegraph database without writing in the run', () => {
   const dir = makeRun('db', { alpha: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, RUN]] }, codegraph: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, RUN]] } });
   const w = path.join(dir, 'work', 'w-app'); const store = path.join(w, 'repo', '.codegraph'); fs.mkdirSync(store);
-  fs.renameSync(path.join(dir, 'work', 'w-app-codegraph', 'out.json'), path.join(w, 'out.json')); // codegraph's own place, and no snapshot
+  for (const f of ['out.json', 'out-missing.json']) fs.renameSync(path.join(dir, 'work', 'w-app-codegraph', f), path.join(w, f)); // codegraph's own place, and no snapshot
   const db = new DatabaseSync(path.join(store, 'codegraph.db'));
   db.exec(`PRAGMA journal_mode = WAL; CREATE TABLE nodes (id, kind, name, qualified_name, file_path, language, start_line, end_line);
     CREATE TABLE edges (kind, source, target, line, col, provenance, metadata); CREATE TABLE unresolved_refs (from_node_id, file_path, line, col, reference_name, reference_kind);
@@ -330,5 +335,67 @@ test('a file a snapshot names outside the repository is never read (#325)', () =
   fs.writeFileSync(secret, 'def run(): pass\n'); const a = drawSample(dir).frame.inputs;
   fs.writeFileSync(secret, 'def run(): return 1\n'); const b = drawSample(dir).frame.inputs;
   assert.deepEqual(b, a);
+});
+// Which run is read (#339): the tables' own choice of directory, and nothing that could be another run's.
+const ONE = { alpha: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, RUN]] as Site[] } };
+const inWork = (dir: string, ...rest: string[]) => path.join(dir, 'work', ...rest);
+/** Copy the run's directories for `app` to the published names, the subject's only when `base` is false. */
+const publish = (dir: string, { base: withBase = true } = {}) => { for (const s of [...(withBase ? [''] : []), '-alpha']) fs.cpSync(inWork(dir, `w-app${s}`), inWork(dir, `w-pub-app${s}`), { recursive: true }); };
+const editJson = (file: string, change: (o: any) => void) => { const o = JSON.parse(fs.readFileSync(file, 'utf8')); change(o); fs.writeFileSync(file, JSON.stringify(o)); };
+
+test('run: the published directory the tables read, not another with the same counts', () => {
+  const dir = makeRun('pub', ONE); publish(dir);
+  editJson(inWork(dir, 'w-pub-app-alpha', 'out.json'), (o) => { o.sites[1].target = OTHER; });
+  const { items: [i], frame } = drawSample(dir);
+  assert.equal(i.meta.edges[0].target, 'other.py:1'); assert.equal(i.repo, 'w-pub-app/repo');
+  assert.deepEqual(Object.keys(frame.inputs).sort(), ['tables.json', 'work/w-pub-app-alpha/out.json', 'work/w-pub-app-alpha/snapshot.json', 'work/w-pub-app/repo']);
+});
+
+test('run: only published directories', () => {
+  const dir = makeRun('pub-only', ONE); publish(dir); const want = drawSample(makeRun('plain', ONE)).items;
+  for (const s of ['', '-alpha']) fs.rmSync(inWork(dir, `w-app${s}`), { recursive: true });
+  assert.deepEqual(drawSample(dir).items, want.map((i) => ({ ...i, repo: 'w-pub-app/repo' })));
+});
+
+test('run: a half-finished directory is refused, never another in its place', () => {
+  const dir = makeRun('half', ONE); publish(dir); fs.rmSync(inWork(dir, 'w-pub-app-alpha', 'out-missing.json'));
+  assert.throws(() => drawSample(dir), /app: alpha's run is half-finished: w-pub-app-alpha/);
+  const gone = makeRun('no-run', ONE); fs.rmSync(inWork(gone, 'w-app-alpha'), { recursive: true });
+  assert.throws(() => drawSample(gone), /app: no run of alpha/);
+});
+
+test('run: one repository copy behind every subject', () => {
+  const mixed = makeRun('mixed', { ...ONE, beta: ONE.alpha }); publish(mixed);
+  assert.throws(() => drawSample(mixed), /app: the tables' runs are from different directories: w-pub-app, w-app/);
+  // the only tabled subject is published, and the copy beside it is an older run's
+  const lone = makeRun('lone-pub', ONE); publish(lone, { base: false });
+  assert.throws(() => drawSample(lone), /app: no repository copy at w-pub-app\/repo/);
+});
+
+test('run: a source file that is not the one a subject was run on is refused', () => {
+  const dir = makeRun('stale', ONE); const own = inWork(dir, 'w-app-alpha', 'repo', 'm.py'); const text = fs.readFileSync(own, 'utf8');
+  fs.writeFileSync(own, `\n${text}`); assert.throws(() => drawSample(dir), /m\.py in w-app\/repo is not the file in w-app-alpha\/repo/);
+  fs.rmSync(own); assert.throws(() => drawSample(dir), /m\.py in w-app\/repo is not the file in w-app-alpha\/repo/);
+  // a file the draw does not read decides nothing
+  fs.writeFileSync(own, text); fs.writeFileSync(inWork(dir, 'w-app-alpha', 'repo', 'README'), 'x'); assert.doesNotThrow(() => drawSample(dir));
+});
+
+test('run: tables or results of another spec major are refused', () => {
+  for (const spec of ['SPEC v8.2', null]) {
+    assert.throws(() => drawSample(makeRun(`tables-${spec}`, ONE, (t) => { t.spec = spec; })), /tables\.json is scored under .*rescore the run/);
+    for (const i of [0, 1]) assert.throws(() => drawSample(makeRun(`row-${spec}-${i}`, ONE, (t) => { t.subjects.alpha.rows[0].spec[i] = spec; })), /app: alpha's results are scored under .*rescore the run/);
+  }
+  const minor = SPEC_VERSION.replace(/\.\d+$/, '.0'); // another minor of this major moves no number (SPEC §12)
+  assert.doesNotThrow(() => drawSample(makeRun('minor', ONE, (t) => { t.spec = minor; t.subjects.alpha.rows[0].spec = [minor, minor]; })));
+});
+
+test('run: tables cut without the noise gate are refused', () => {
+  assert.throws(() => drawSample(makeRun('no-gate', BASE, (t) => { t.noiseGate = null; t.diagnostic = {}; })), /do not gate (python|javascript) for oracle noise/);
+  assert.throws(() => drawSample(makeRun('part-gate', BASE, (t) => { delete t.noiseGate.javascript; t.diagnostic = {}; })), /do not gate javascript for oracle noise/);
+});
+
+test('run: held-out tables have to be canonical', () => {
+  assert.throws(() => drawSample(makeRun('held', ONE, (t) => { t.split = 'heldout'; t.canonical = false; })), /held-out tables that are not canonical/);
+  assert.doesNotThrow(() => drawSample(makeRun('held-ok', ONE, (t) => { t.split = 'heldout'; t.canonical = true; })));
 });
 console.log(`${n} unjudged-sample checks passed`);

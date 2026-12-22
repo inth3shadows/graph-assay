@@ -17,7 +17,9 @@ import * as sandbox from '../lib/sandbox.ts';
 import { repoPath } from '../lib/scip.ts';
 import { forward, forwardClass } from '../lib/scores.ts';
 import { loadSnapshot } from '../lib/snapshot.ts';
+import { SPEC_VERSION, sameMajor } from '../lib/spec.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
+import { runDir as tabledRun, workSuffix } from '../lib/subjects/names.ts';
 import type { Snapshot, SnapshotNode } from '../lib/types.ts';
 
 /** Candidates per question: letters A..U, so that V is free for "no such call" (UNJUDGED.md §4). */
@@ -109,7 +111,6 @@ export function overloadEnd(lines: string[], start: number, name: string): numbe
 export const UNREAD = ['shared-line', 'constructor', 'unnamed', 'typescript'] as const;
 type Unread = typeof UNREAD[number];
 interface Edge { reason: string; form: Form; target: string; unread: Unread | null; rank: string; question: string }
-const suffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);
 /** codegraph keeps no snapshot file in a run: read its database from a copy, since opening it in place writes beside it. */
 function codegraphSnapshot(dir: string, hash: (file: string) => void): Snapshot {
   const store = path.join(dir, 'repo', '.codegraph');
@@ -129,13 +130,16 @@ function codegraphSnapshot(dir: string, hash: (file: string) => void): Snapshot 
 const splitAt = (s: string) => { const i = s.lastIndexOf(':'); return [s.slice(0, i), Number(s.slice(i + 1))] as const; };
 
 /** Draw the sample from a finished run. Reads tables.json for which repositories the headline averages, and each
- * subject's out.json and snapshot; throws when out.json does not give the counts the tables show. */
+ * subject's out.json and snapshot from the directory the tables read; throws when out.json does not give the counts
+ * the tables show, or when anything says the run is not the one behind them (UNJUDGED.md §3). */
 export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min = DRAW.min } = {}) {
   if (!Number.isInteger(n) || n < 1 || !Number.isInteger(min) || min < 1) throw new Error(`--n and --min must be whole numbers of at least 1, got ${n} and ${min}`);
   const work = path.join(runDir, 'work');
   const inputs: Record<string, string> = {};
   const read = (rel: string) => { const b = fs.readFileSync(path.join(runDir, rel)); inputs[rel] = sha256(b); return JSON.parse(b.toString('utf8')); };
   const tables = read('tables.json');
+  if (!sameMajor(tables.spec, SPEC_VERSION)) throw new Error(`tables.json is scored under ${tables.spec ?? 'no recorded spec'}, not ${SPEC_VERSION}'s major: rescore the run, then cut its tables again`);
+  if (tables.split === 'heldout' && !tables.canonical) throw new Error('held-out tables that are not canonical (SPEC §10) are not drawn from');
   const subjects = Object.keys(tables.subjects).filter((s) => tables.subjects[s].callSite).sort();
   if (!subjects.length) throw new Error(`${runDir}/tables.json names no subject with a call-site score`);
   const hash = (file: string) => { inputs[path.relative(runDir, file)] = sha256(fs.readFileSync(file)); };
@@ -143,6 +147,7 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
   const repos = tables.averagedRepos.filter((r) => !tables.diagnostic[languageOf.get(r)]).sort();
   const ts = repos.find((r) => languageOf.get(r) === 'typescript');
   if (ts) throw new Error(`${ts}: the method has no rule yet for TypeScript's overload signatures and declaration files (labels/UNJUDGED.md §2)`);
+  for (const lang of new Set<string>(repos.flatMap((r: string) => languageOf.get(r) ?? []))) if (!tables.noiseGate?.[lang]) throw new Error(`the tables do not gate ${lang} for oracle noise (SPEC §9): cut them with --noise`);
   const sourceHashes: (() => void)[] = []; // written once the questions are built: building them reads sources too
   const frame = {
     schema: DRAW.schema, method: DRAW.method, run: path.basename(path.resolve(runDir)), spec: tables.spec, corpus: tables.corpus,
@@ -153,25 +158,19 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
   }
   interface Question { repo: string; site: string; name: string; form: Form; linked: Map<string, SnapshotNode>; same: () => Map<string, SnapshotNode> }
   const questions = new Map<string, Question>();
+  const copyOf = new Map<string, string>(); // repository -> the copy its questions quote, relative to the work dir
   const strata = new Map<string, { repo: string; edges: Edge[]; f: ReturnType<typeof forward> }[]>(subjects.map((s) => [s, []]));
   for (const repo of repos) {
-    const src = path.resolve(work, `w-${repo}`, 'repo');
-    const texts = new Map<string, string[]>(); const sourceHash = new Map<string, string>();
-    const linesOf = (file: string) => {
-      if (!texts.has(file)) {
-        // a file a snapshot names outside the repository is never read: it has no text and no hash (#325)
-        const p = repoPath(src, file);
-        if (!p) texts.set(file, []);
-        else { const b = fs.readFileSync(p); sourceHash.set(file, sha256(b)); texts.set(file, b.toString('utf8').split('\n')); }
-      }
-      return texts.get(file)!;
-    };
     const runs = subjects.flatMap((subject) => {
       const row = tables.subjects[subject].rows.find((r) => r.repo === repo);
       // the headline has no precision here, so neither has the estimate
       const why = !row ? 'no row in the tables' : row.failed ? 'the run failed' : row.siteLines === false ? 'no site lines' : !row.fwd.strict[1] ? 'no judged edge' : null;
       if (why) { frame.leftOut[`${subject} ${repo}`] = why; return []; }
-      const rel = path.join('work', `w-${repo}${suffix(subject)}`);
+      const other = row.spec?.find((s) => !sameMajor(s, SPEC_VERSION));
+      if (!row.spec || other !== undefined) throw new Error(`${repo}: ${subject}'s results are scored under ${other ?? 'no recorded spec'}, not ${SPEC_VERSION}'s major: rescore the run, then cut its tables again`);
+      const { dir: found, halfFinished } = tabledRun(work, repo, subject);
+      if (!found) throw new Error(halfFinished ? `${repo}: ${subject}'s run is half-finished: ${path.basename(halfFinished)}` : `${repo}: no run of ${subject} in ${work}`);
+      const rel = path.join('work', path.basename(found));
       const out = read(path.join(rel, 'out.json'));
       const f = forward(out);
       if (f.strict.join() !== row.fwd.strict.join() || f.unaligned !== row.fwd.unaligned) throw new Error(`${rel}/out.json gives ${f.strict} strict and ${f.unaligned} unaligned, the tables ${row.fwd.strict} and ${row.fwd.unaligned}: not the run the tables show`);
@@ -180,8 +179,31 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
       const dir = path.join(runDir, rel); const snapFile = path.join(dir, 'snapshot.json');
       let snap: Snapshot;
       if (fs.existsSync(snapFile)) { hash(snapFile); snap = loadSnapshot(snapFile); } else snap = codegraphSnapshot(dir, hash);
-      return [{ subject, f, sites: out.sites, unjudged, nodes: snap.nodes.filter((x) => x.kind !== 'file') }];
+      return [{ subject, dir, f, sites: out.sites, unjudged, nodes: snap.nodes.filter((x) => x.kind !== 'file') }];
     });
+    if (!runs.length) continue;
+    // One repository copy, codegraph's, is quoted for every subject. Each ran on its own clone: the text has to be the same there.
+    const bases = [...new Set(runs.map(({ subject, dir }) => path.basename(dir).slice(0, -workSuffix(subject).length || undefined)))];
+    if (bases.length > 1) throw new Error(`${repo}: the tables' runs are from different directories: ${bases.join(', ')}`);
+    const base = path.join(bases[0], 'repo'); const src = path.resolve(work, base); copyOf.set(repo, base);
+    if (!fs.existsSync(src)) throw new Error(`${repo}: no repository copy at ${base}`);
+    const texts = new Map<string, string[]>(); const sourceHash = new Map<string, string>();
+    const linesOf = (file: string) => {
+      if (!texts.has(file)) {
+        // a file a snapshot names outside the repository is never read: it has no text and no hash (#325)
+        const p = repoPath(src, file);
+        if (!p) texts.set(file, []);
+        else {
+          const b = fs.readFileSync(p);
+          for (const { dir } of runs) {
+            const own = repoPath(path.resolve(dir, 'repo'), file);
+            if (!own || !fs.existsSync(own) || !fs.readFileSync(own).equals(b)) throw new Error(`${repo}: ${file} in ${base} is not the file in ${path.basename(dir)}/repo, which the run was made on`);
+          }
+          sourceHash.set(file, sha256(b)); texts.set(file, b.toString('utf8').split('\n'));
+        }
+      }
+      return texts.get(file)!;
+    };
     // Every subject starts a definition at the same line, so `file:start` is one definition for all of them.
     const at = (x: SnapshotNode) => `${x.file}:${x.start}`;
     const full = (x: SnapshotNode) => x.qname ?? x.name;
@@ -241,7 +263,7 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
       strata.get(subject)!.push({ repo, edges, f });
     }
     // one hash over the source files that decided a name, a form, a target or a candidate
-    sourceHashes.push(() => { inputs[path.join('work', `w-${repo}`, 'repo')] = sha256([...sourceHash].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([f, h]) => `${h}  ${f}\n`).join('')); });
+    sourceHashes.push(() => { inputs[path.join('work', base)] = sha256([...sourceHash].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([f, h]) => `${h}  ${f}\n`).join('')); });
   }
   const count = (edges: Edge[], k: 'reason' | 'form') => Object.fromEntries([...new Set(edges.map((e) => e[k]))].sort().map((v) => [v, edges.filter((e) => e[k] === v).length]));
   const drawn = new Map<string, { subject: string; target: string; reason: string; unread?: Unread }[]>();
@@ -269,7 +291,7 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
     return Array.from({ length: Math.ceil(targets.length / MAX_CANDIDATES) }, (_, p) => {
       const own = targets.slice(p * MAX_CANDIDATES, (p + 1) * MAX_CANDIDATES); const keys = [...own, ...others].slice(0, MAX_CANDIDATES);
       return {
-        id: p ? `${id}#${p + 1}` : id, lang: languageOf.get(q.repo), repo: `w-${q.repo}/repo`, site: { file, line, name: q.name }, form: q.form,
+        id: p ? `${id}#${p + 1}` : id, lang: languageOf.get(q.repo), repo: copyOf.get(q.repo)!, site: { file, line, name: q.name }, form: q.form,
         candidates: [...keys].sort().map((k) => { const x = q.linked.get(k) ?? same.get(k)!; return { file: x.file, line: x.start, kind: x.kind }; }),
         meta: { target: q.repo, truncated: keys.length < targets.length + others.length, edges: edges.filter((e) => own.includes(e.target)) },
       };
