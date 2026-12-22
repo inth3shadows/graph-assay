@@ -1,0 +1,2 @@
+# The draw is bound to the bytes of these files (#108): no line-ending conversion on checkout.
+corpus/draw/* -text
