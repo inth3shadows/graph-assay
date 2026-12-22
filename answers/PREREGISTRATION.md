@@ -93,6 +93,40 @@ no dev repository holds one.
   numbers what `sample.json` records (resty 5410, urfave-cli 2282, echo 4254). Only the dump's map of definition
   places loses the symbols those build-cache files define (resty 8, urfave-cli 8, echo 24), and no sampled question
   names one as its function, a caller or a callee. So no truth set moves.
+- **2026-12-22, corpus v4 gets no canonical answer run; its sample is committed, and its held-out questions are asked again
+  only to compare (#334).** This entry merges before any run it affects.
+  - The answers collected on 2026-12-13 are corpus v4's answer result. They were asked by hand, so they stay a development
+    result (SPEC §3, §10). No later collection on these repositories replaces them, is combined with them, or is called
+    canonical. Their scores are already published, from the same tool builds, so a rule that picks a canonical run now
+    could not be fixed before the results were known.
+  - The rule for a canonical answer run is written in the preregistration of the next held-out corpus, before any of that
+    corpus's questions is asked.
+  - The sample is committed as `answers/heldout-v4-sample.json`, byte for byte the file named above (sha256 `7f8176d9...`).
+    A reproduction over every held-out row of `corpus/v4.txt` draws the sample again, with the dumps given in the order of the
+    repositories' names (the order of the file's `inputs`). The draw must equal this file in every field except `oracle`,
+    the free text that names the run it was drawn from. The questions are then asked with this file. If any other field
+    differs, or the reproduction covers only some of the held-out rows, no held-out question is asked.
+  - Checked before this entry, from the recorded held-out run (`runs/heldout-v4-e31a6ec`) on `main` at
+    `198dc1b`: the draw equals the file in every field except `oracle`.
+  - Held-out questions are asked again only of the canonical held-out run's builds (SPEC §3): codegraph at
+    `1dd70eb2f9987e2110f8962557f467f6107a94ae`, code-graph-rag 0.7.180 (with Go 1.27.2), codebase-memory-mcp 0.12.1 and
+    code-review-graph 2.4.0. A reproduction with any other build of any of them asks no held-out question. Nothing but a
+    reproduction over every held-out row, as above, asks one again.
+  - The new answers are used only to count, per tool, how many of its questions get a different answer than on 2026-12-13. They
+    are not scored. A question's answer differs when only one of the two has an error, when the definition answered for
+    differs, or when the set of returned rows differs. Definitions are compared by file, name, and first and last line. A row
+    that maps to no definition is compared by its label, without the project name code-graph-rag derives from the index
+    directory's path (`repo__` and eight hex digits). Raw response text is not compared: it holds such paths, and only the
+    first 3,000 characters of each response are kept. Both sides are `answers/capture.ts` output, whose rows were mapped to
+    definitions by the same code; if that code has changed since 2026-12-13, the recorded rows are mapped again with it
+    first, so that a change in our parser never counts as a change in a tool's answer. Checked before this entry on the
+    collections of 2026-12-07, mapped that way, and 2026-12-13: 1 answer differs for codebase-memory-mcp and none for the
+    other three. As first recorded, without that mapping, 5 of codegraph's differ too, on identical responses.
+  - A comparison that is published names the adapters that changed since the canonical held-out run and any tool that did not
+    index a sampled repository. It also gives the counts of every other such collection started since this entry, or says
+    that it did not finish.
+  - These steps run from the tree the reproduction's image was built from, not from the preregistration's commit. The six
+    files frozen on 2026-12-06 are unchanged since the entries above.
 
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
@@ -103,3 +137,7 @@ c2175511be7b1c99db3b39533a7565948aebcdeaf5e21b713a3dcf44f800a88c  answers/oracle
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts
 9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
 3ca9d4afd21425087cf31893b8f9f63c81b0b8408db5e343ca76e5f8aa26ab9a  answers/package.json
+
+The held-out sample, drawn from the canonical held-out run by the files above and committed on 2026-12-22 (see Deviations):
+
+7f8176d980608eaece444f6046433c11547171567c79a89d9ae506314ae7a889  answers/heldout-v4-sample.json
