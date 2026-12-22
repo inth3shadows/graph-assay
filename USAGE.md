@@ -244,7 +244,7 @@ project.
 **Can I add another tool?** Yes, by writing one adapter that indexes a folder and exports the
 graph in the shared format. The Technical Reference describes the contract.
 
-**Where are the scores?** In two releases: [results-2026-12-v4](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4) (codegraph and code-graph-rag) and [results-2026-12-v4-new-tools](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-new-tools) (codebase-memory-mcp and code-review-graph). A tool's maintainers see their results before its tables are published.
+**Where are the scores?** In [results-2026-12-v4](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4) (codegraph and code-graph-rag) and [results-2026-12-v4-new-tools](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-new-tools) (codebase-memory-mcp and code-review-graph), rescored under SPEC v9.0 in [results-2026-12-v4-spec9](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-spec9). What each tool's own command answers (the answer track) is in [results-2026-12-v4-answers](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers). A tool's maintainers see their results before its tables are published.
 
 **What do "dev" and "held-out" mean?** They are two groups of public repositories the tools are scored on. graph-assay's
 own scoring rules are written and tuned on the dev group. The held-out group is kept out of that work and indexed only
