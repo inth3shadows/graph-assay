@@ -88,6 +88,22 @@ no dev repository holds one.
   numbers what `sample.json` records (resty 5410, urfave-cli 2282, echo 4254). Only the dump's map of definition
   places loses the symbols those build-cache files define (resty 8, urfave-cli 8, echo 24), and no sampled question
   names one as its function, a caller or a callee. So no truth set moves.
+- **2026-12-22, the held-out questions will be asked by the reproduction, from a committed copy of the sample (#334).** This
+  entry merges before any run it affects. Until now the held-out steps were run by hand, so their results are development
+  results (SPEC §3, §10).
+  - The held-out procedure runs as a stage of the reproduction, from the tree the run's image was built from, not from the
+    preregistration's commit. The six files frozen on 2026-12-06 are unchanged since the entries above.
+  - The sample is committed as `answers/heldout-v4-sample.json`, byte for byte the file named above (sha256 `7f8176d9...`).
+    A reproduction over every held-out row of `corpus/v4.txt` draws the sample again, and the draw must equal this file in
+    every field except `oracle`, the free text that names the run it was drawn from. The questions are then asked with
+    this file. If any other field differs, the stage fails and asks nothing.
+  - Checked before this entry, from the recorded held-out run (`runs/heldout-v4-e31a6ec`) on `main` at
+    `198dc1b`: the draw equals the file in every field except `oracle`.
+  - Fixed in advance: the answers collected by the first canonical held-out reproduction after this entry are the ones
+    reported as canonical. The answers collected on 2026-12-13 stay the published development result. There is no choosing
+    between runs (SPEC §8).
+  - A later major SPEC version that changes the oracle pairs makes the draw differ. It then needs a new preregistration, not
+    a new copy of this file.
 
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
@@ -98,3 +114,7 @@ c2175511be7b1c99db3b39533a7565948aebcdeaf5e21b713a3dcf44f800a88c  answers/oracle
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts
 9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
 3ca9d4afd21425087cf31893b8f9f63c81b0b8408db5e343ca76e5f8aa26ab9a  answers/package.json
+
+The held-out sample, drawn from the canonical held-out run by the files above and committed on 2026-12-22 (see Deviations):
+
+7f8176d980608eaece444f6046433c11547171567c79a89d9ae506314ae7a889  answers/heldout-v4-sample.json
