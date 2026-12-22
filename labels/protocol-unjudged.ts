@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config } from '../lib/config.ts';
 import { isMain } from '../lib/main.ts';
-import { LABELLERS, cli, pythonCli } from './labellers.ts';
+import { LABELLERS, boxedArgs, cli, pythonCli } from './labellers.ts';
 import { DIR, QA, caseHash, load, readableInSandbox, setHash, staticProblems } from './qualify-unjudged.ts';
 import { parseAnswer, question, repoCopy } from './questions.ts';
 import { FORMS, UNNAMED, drawSample } from './sample-unjudged.ts';
@@ -83,10 +83,14 @@ function outdated(repo: string): string | null {
  * run now, or a labellers' copy older than its repository. */
 export function pilotOf(dir: string, redraw: (runDir: string) => { jsonl: string; frame: any } = drawSample): { pilot: Pilot | null; problems: string[] } {
   const read = (f: string) => { const bytes = fs.readFileSync(path.join(dir, f)); return { listed: { file: f, sha256: sha(bytes) }, bytes, there: true }; };
-  const [asked, counted] = [read('items.jsonl'), read('frame.json')]; const problems: string[] = []; const { items, frame } = readDraw(asked, counted, problems);
+  let both: ReturnType<typeof read>[];
+  try { both = [read('items.jsonl'), read('frame.json')]; } catch (e) { return { pilot: null, problems: [(e as Error).message] }; }
+  const [asked, counted] = both; const problems: string[] = []; const { items, frame } = readDraw(asked, counted, problems);
   if (!items || !frame) return { pilot: null, problems };
   problems.push(...drawProblems(items, frame)); if (problems.length) return { pilot: null, problems };
-  const runDir = path.dirname(fs.realpathSync(config.work)); const again = redraw(runDir); const plain = (f: object) => ({ ...JSON.parse(JSON.stringify(f)), run: '' }); // the run's directory may have another name
+  const runDir = path.dirname(path.resolve(config.work)); let again: ReturnType<typeof redraw>; // where the work directory is a link, the run is where the link lies
+  try { again = redraw(runDir); } catch (e) { return { pilot: null, problems: [`the pilot cannot be drawn again from ${runDir}: ${(e as Error).message}`] }; }
+  const plain = (f: object) => ({ ...JSON.parse(JSON.stringify(f)), run: '' }); // the run's directory may have another name
   if (again.jsonl !== asked.bytes.toString('utf8')) problems.push(`the sampler draws other questions from ${runDir} now`);
   else if (!isDeepStrictEqual(plain(again.frame), plain(frame))) problems.push('the run is not what the questions were drawn from: the frame differs');
   problems.push(...[...new Set(items.map((i) => (i as unknown as { repo: string }).repo))].flatMap((r) => outdated(r) ?? []));
@@ -166,6 +170,15 @@ const verdictsOf = (r: Results | null) => Object.fromEntries(Object.entries(r?.q
  * (a second less here). Any other failure, such as a login or a quota, says nothing about the question. */
 export const isTry = (r: { ok: boolean; error?: string | null }, ms: number) => r.ok || r.error === null || ms >= TRY_MS;
 
+/** A labeller's words without this machine's paths, for a row that is published: its copy of the repository is `<copy>`, a home
+ * directory `<home>`. A copy's path can lack its start, where the text was cut there. */
+export function withoutPaths(text: string, copy: string): string {
+  const name = path.basename(copy).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(`[^\\s"'\`(),;:=<>[\\]{}]{0,300}${name}`, 'g'), '<copy>')
+    .replace(/(?:\/home|\/Users)\/[A-Za-z0-9._-]+(?=\/)|[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z0-9._-]+|\/root(?=\/)/g, '<home>') // what labels/data-scan-test.ts refuses
+    .replace(/(?<![\w.-])\/(?:home|Users)\/[A-Za-z0-9._-]+/g, '<home>');
+}
+
 /** Hold `file` as the only run that asks this labeller here; returns what lets go of it. Two would ask the same questions, and a file
  * with a question asked again after its answer counts for nothing. */
 export function lock(file: string): () => void {
@@ -189,7 +202,7 @@ function programs(name: string): string[] {
 export interface Asking { itemsFile: string; outDir: string; labellers: string[]; tiebreak: string[] | null; isolation: string; protocol?: string; results?: string; canRead?: typeof readableInSandbox; programs?: (labeller: string) => string[] }
 /** What labels/run.ts may ask: the questions, where their repositories lie, and the protocol each row has to carry. Throws with the
  * reason when it may not. */
-export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protocol: file = PROTOCOL, results: resultsFile = RESULTS, canRead = readableInSandbox, programs: programsOf = programs }: Asking): { sha256: string; items: any[]; root: string; unable: Record<string, string> } {
+export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protocol: file = PROTOCOL, results: resultsFile = RESULTS, canRead = readableInSandbox, programs: given }: Asking): { sha256: string; items: any[]; root: string; unable: Record<string, string> } {
   const bytes = fs.readFileSync(itemsFile); const all = jsonl(bytes); const formed = all.filter((i) => i.form !== undefined).length;
   const what = `${formed} item${formed === 1 ? ' asks' : 's ask'} the unjudged-edge question`;
   const { sha256, protocol, problems } = loadUnjudged(file);
@@ -215,12 +228,12 @@ export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protoc
   const root = isCases ? QA : config.work; const shown = asShown(all, root);
   if (isCases) for (const i of all) { if (caseHash(repoCopy(path.resolve(root, i.repo))) !== i.id) throw new Error(`${i.id}: the labellers' copy is not the case`); }
   else for (const p of differs({ prompts: protocol.pilot.prompts, repos: protocol.pilot.repos }, shown, 'pilot')) throw new Error(`the repositories under ${root} are not the ones the pilot was drawn from (set ORACLE_WORK=<run dir>/work): ${p}`);
-  // and what they must not see. One whose programs cannot be found cannot start, and is not asked
-  const unable: Record<string, string> = {}; const own = new Map<string, string[]>();
-  for (const n of labellers) try { own.set(n, programsOf(n)); } catch (e) { unable[n] = (e as Error).message; }
-  fs.mkdirSync(outDir, { recursive: true }); const box = repoCopy(path.resolve(root, all[0].repo)); const mark = path.join(fs.realpathSync(outDir), `.hidden-${process.pid}`); fs.writeFileSync(mark, 'x');
+  // and what they must not see. One whose programs cannot be found or bound cannot start, and is not asked
+  const box = repoCopy(path.resolve(root, all[0].repo)); const unable: Record<string, string> = {}; const own = new Map<string, string[]>();
+  for (const n of labellers) try { const ro = (given ?? programs)(n); boxedArgs(['/bin/true'], box, ro, []); own.set(n, ro); } catch (e) { unable[n] = (e as Error).message; }
+  fs.mkdirSync(outDir, { recursive: true }); const mark = path.join(fs.realpathSync(outDir), `.hidden-${process.pid}`); fs.writeFileSync(mark, 'x');
   try {
-    const secret = [path.join(DIR, 'key.jsonl'), path.join(DIR, 'exceptions.json'), mark, ...(isCases ? [] : [itemsFile, root, path.join(fs.realpathSync(root), '..', 'tables.json')]), resultsFile].filter((f) => fs.existsSync(f)).map((f) => fs.realpathSync(f));
+    const secret = [path.join(DIR, 'key.jsonl'), path.join(DIR, 'exceptions.json'), mark, ...(isCases ? [] : [itemsFile, root, path.join(path.resolve(root), '..', 'tables.json')]), resultsFile].filter((f) => fs.existsSync(f)).map((f) => fs.realpathSync(f));
     for (const ro of own.values()) for (const f of secret) if (canRead(f, box, ro)) throw new Error(`the labellers' sandbox can read ${f === mark ? 'the answers' : path.basename(f)}: keep this checkout, the run and the output directory under $HOME or /tmp, and out of the directories of the labellers' own programs`);
   } finally { fs.rmSync(mark, { force: true }); }
   // the answers so far
