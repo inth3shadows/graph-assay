@@ -364,14 +364,14 @@ check('allow: codex refuses mcp, web, image, github and search_service tools, an
   let threw = ''; try { boxedArgs(['/bin/true'], tmp, [os.homedir()], []); } catch (e) { threw = (e as Error).message; }
   check('sandbox: a path it may not bind ($HOME) fails the labeller instead of running without it', /not bound into the labeller sandbox/.test(threw));
   // the gate: forced isolation values, and no labelling on the host without the caller's word
-  // #258: the unjudged-edge question is not pinned by labels/protocol.json yet, so its items are refused before any labeller
+  // #258: the unjudged-edge question has a protocol of its own, and items it does not list are refused before any labeller
   // starts or any file is made. PATH holds no labeller CLI, so a regression cannot start a real one
   {
     const plain = { id: 'p1', repo: 'r', site: { file: 'a', line: 1, name: 'f' }, candidates: [] };
     const formed = path.join(tmp, 'formed.jsonl'); fs.writeFileSync(formed, `${JSON.stringify(plain)}\n${JSON.stringify({ ...plain, id: 'u1', form: null })}\n`);
     const out = path.join(tmp, 'formed-out');
     const no = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), formed, out, '--labellers', 'opus', '--limit', '1'], { encoding: 'utf8', env: { ...process.env, PATH: '', GRAPH_ASSAY_LABEL_SANDBOX: '1' } });
-    check('run: items with a form are refused while no protocol pins their question, whatever --limit says (#258)', no.status === 2 && /1 item asks the unjudged-edge question/.test(no.stderr) && !fs.existsSync(out));
+    check('run: items with a form are refused where their protocol does not list them, whatever --limit says (#258)', no.status === 2 && /1 item asks the unjudged-edge question, and this is neither/.test(no.stderr) && !fs.existsSync(out));
   }
   const run = (env) => spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), path.join(tmp, 'none.jsonl'), path.join(tmp, 'out')], { encoding: 'utf8', env: { ...process.env, ...env } });
   const h = run({ GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '' });

@@ -248,7 +248,7 @@ graph in the shared format. The Technical Reference describes the contract.
 
 **What do "dev" and "held-out" mean?** They are two groups of public repositories the tools are scored on. graph-assay's
 own scoring rules are written and tuned on the dev group. The held-out group is kept out of that work and indexed only
-for published results until those are out, and a rule change that one of those results prompts must first hold up on dev. Read the held-out numbers first. Both words describe
+for published results until those are out, and a rule change that one of those results prompts must first hold up on dev. Corpus v4's held-out repositories were also read in a bug search on the day of its run; `corpus/ERRATA.md` says what that affects. Read the held-out numbers first. Both words describe
 graph-assay's use of a repository, not a tool's: a tool's authors may still have seen one, and known cases are listed
 in the corpus files and in [corpus/ERRATA.md](corpus/ERRATA.md).
 

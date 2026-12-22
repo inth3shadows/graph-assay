@@ -3,7 +3,8 @@
 Every results release, newest first. Each is a GitHub release with notes and a tarball holding the inputs and outputs it
 was scored from. A later release can replace some of an earlier one's tables; the Status column says which numbers are
 current. Corrections to a corpus file are in [corpus/ERRATA.md](corpus/ERRATA.md), and departures from a
-preregistration under "Deviations" in [answers/PREREGISTRATION.md](answers/PREREGISTRATION.md).
+preregistration under "Deviations" in [answers/PREREGISTRATION.md](answers/PREREGISTRATION.md). The fixture replay table in the three corpus v4 releases with
+tables includes nine fixtures made from held-out repositories (corpus/ERRATA.md, 2026-12-22).
 
 | Release | Published | SPEC | What it holds | Status |
 |---|---|---|---|---|

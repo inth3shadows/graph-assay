@@ -130,7 +130,7 @@ const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPE
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
   repos, pycg: readPins().PYCG_COMMIT, noise: note, files: {}, status: 'running' };
 // Include actual scorer/input bytes: Docker context intentionally excludes the host's .git.
-for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema', 'corpus', 'docker', 'labels', 'metamorphic']) {
+for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema', 'corpus', 'docker', 'labels', 'metamorphic', 'answers']) {
   const walk = (d) => {
     for (const e of fs.readdirSync(path.join(qa, d), { withFileTypes: true })) {
       const f = path.join(d, e.name);

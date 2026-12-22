@@ -184,6 +184,9 @@ await test('a labeller cannot read the answer key: it is in no copy, and readabl
   assert.equal(readableInSandbox(hidden, box), false);
   assert.equal(readableInSandbox('/etc/passwd', box), true);
   assert.equal(readableInSandbox(path.join(box, plain.site.file), box), true);
+  // a directory is readable where its names are, and one of the labeller's own programs is
+  const own = path.join(tmp, 'own'); fs.mkdirSync(own); fs.writeFileSync(path.join(own, 'x'), 'x');
+  assert.deepEqual([readableInSandbox('/etc', box), readableInSandbox(own, box), readableInSandbox(own, box, [own]), readableInSandbox(path.join(own, 'x'), box, [own])], [true, false, true, true]);
   const home = fs.realpathSync(os.homedir()); const here = fs.realpathSync(DIR);
   assert.equal(readableInSandbox(path.join(here, 'key.jsonl'), box), !(here.startsWith(`${home}/`) || here.startsWith('/tmp/')));
 });

@@ -14,7 +14,7 @@ built on it confidently wrong, and these defects rarely show up in the tool's ow
 **Status.** SPEC v9.3 is in force: all four tools below are canonical subjects, measured together in
 the reproduction, and all four have published results on corpus v4. The public repositories they are scored on come
 in two groups. **Dev** repositories are the ones graph-assay's own rules are written and tuned on, so scores on them can
-look better than they would on unseen code. **Held-out** repositories are kept out of that work and indexed only for published results until those are out, so
+look better than they would on unseen code. **Held-out** repositories are kept out of that work and indexed only for published results until those are out (corpus v4's were also read in a bug search on the day of its run, see [corpus/ERRATA.md](corpus/ERRATA.md)), so
 they are the fairer test and the headline. Corpus v4 has nine held-out repositories; six count in the averages (three
 Python, three Go). The three JavaScript ones are shown but not averaged: the sample that checks the compiler
 oracle (labelled blind by AI models) has no labels for two large groups of their call sites, and [SPEC §9](SPEC.md) then leaves a language
