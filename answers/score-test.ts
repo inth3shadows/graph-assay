@@ -422,6 +422,11 @@ try {
   assert.equal(cli().status, 0);
   fs.appendFileSync(linked, '// edited\n');
   rejects(/source tree digest mismatch/);
+  // a source linked out of the repository is never read: its document leaves the oracle, which refuses to score (#325)
+  const away = path.join(tmp, 'away.ts');
+  fs.writeFileSync(away, sourceBytes); fs.rmSync(source); fs.symlinkSync(away, source);
+  response();
+  rejects(/oracle pairs differ from the frozen sample/);
   fs.rmSync(source);
   fs.writeFileSync(source, sourceBytes);
   response();

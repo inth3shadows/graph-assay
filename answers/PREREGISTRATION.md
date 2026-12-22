@@ -80,6 +80,14 @@ no dev repository holds one.
     file, and the reason is recorded here. The scoring rules are SPEC v8.7's, fixed on dev. A rule change that these
     answers prompt is validated on dev first (SPEC §9). The 2026-12-07 answers are used only to count how many responses
     differ from the new ones.
+- **2026-12-22, the oracle the answers are scored against reads only files inside the repository (#325, SPEC v9.1).**
+  A held-out Go index names the files `go test` generated in its build cache, outside the repository; the oracle no
+  longer reads them or counts their definitions. None of the frozen files changes. Measured before this entry merged,
+  with `answers/oracle-dump.ts` on the canonical held-out run's repository copies, snapshots and SCIP indexes, on
+  `main` at `69d1ffd` and with the change: the oracle pairs of all nine repositories are identical, and each still
+  numbers what `sample.json` records (resty 5410, urfave-cli 2282, echo 4254). Only the dump's map of definition
+  places loses the symbols those build-cache files define (resty 8, urfave-cli 8, echo 24), and no sampled question
+  names one as its function, a caller or a callee. So no truth set moves.
 
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.

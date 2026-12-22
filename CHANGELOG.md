@@ -67,7 +67,7 @@ All notable changes to this project are recorded here. The format follows
 - **The oracle reads only files inside the repository it scores** (#325, SPEC v9.1). An index that names a file outside
   it, as `go test`'s build-cache files are named (`../../../<cache>/go-build/...`), had that file read, its
   functions counted and its lines compared; a file a subject's snapshot names outside the repository was read too, and
-  `graph-assay site` printed lines of it. Such a document is now left out before any rule reads the index and counted
+  `graph-assay site` printed lines of it; the unjudged-edge sampler read and hashed one a snapshot named. Such a document is now left out before any rule reads the index and counted
   as `outsideRepoDocuments` in `out.json`, and every reader opens only a path that stays inside the repository, links
   followed. No verdict or score changes; the Go caller-range counts drop by the functions those files define.
 - **Git settings in an indexed directory are ignored.** A directory without `.git` that git would take for a repository

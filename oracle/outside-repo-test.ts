@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // #325: the oracle opens no file outside the repository it scores. An index can name one (`go test` lists the
-// files it generated in its build cache as `../../../tmp/home/.cache/go-build/...`), and so can a subject's
+// files it generated in its build cache as `../../../<cache>/go-build/...`), and so can a subject's
 // snapshot. Hermetic: a Go case's frozen inputs, a temporary repository beside a file outside it, and a
 // recorder on fs.readFileSync.
 import { spawnSync } from 'node:child_process';
@@ -24,7 +24,8 @@ process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 fs.mkdirSync(repo);
 for (const f of ['main.go', 'go.mod']) fs.copyFileSync(path.join(caseDir, f), path.join(repo, f));
 const MARK = 'OOB_MARKER_7f3a';
-fs.writeFileSync(path.join(tmp, 'outside.go'), `package goiife\n\nfunc init() { ${MARK}() }\n`);
+// line 3 holds a composite literal: a snapshot `instantiates` edge there makes `skip-composite-literal` read the line
+fs.writeFileSync(path.join(tmp, 'outside.go'), `package goiife\n\nfunc init() { _ = T{}; ${MARK}() }\n`);
 fs.mkdirSync(path.join(repo, '..foo'));
 fs.writeFileSync(path.join(repo, '..foo', 'a.go'), 'package foo\n');
 fs.symlinkSync('main.go', path.join(repo, 'link-in.go'));
@@ -50,7 +51,7 @@ const runSym = index.documents[0].occurrences.find((o) => /\/Run\(\)\.$/.test(o.
 const initSym = 'scip-go gomod example.com/goiife . `example.com/goiife`/init().';
 const outsideDoc = (rel: string) => ({ ...index.documents[0], relative_path: rel, occurrences: [
   { TypedRange: { SingleLineRange: { line: 2, start_character: 5, end_character: 9 } }, symbol: initSym, symbol_roles: 1, TypedEnclosingRange: null },
-  { TypedRange: { SingleLineRange: { line: 2, start_character: 14, end_character: 14 + MARK.length } }, symbol: runSym, symbol_roles: 0, TypedEnclosingRange: null },
+  { TypedRange: { SingleLineRange: { line: 2, start_character: 23, end_character: 23 + MARK.length } }, symbol: runSym, symbol_roles: 0, TypedEnclosingRange: null },
 ] });
 index.documents.push(outsideDoc('../outside.go'), outsideDoc('link-out.go'), outsideDoc('/etc/hostname'), { ...outsideDoc('..foo/a.go'), occurrences: [] });
 const indexFile = path.join(tmp, 'index.json');
@@ -58,9 +59,12 @@ fs.writeFileSync(indexFile, JSON.stringify(index));
 const snap = JSON.parse(fs.readFileSync(path.join(caseDir, 'snapshot.json'), 'utf8'));
 const run = snap.nodes.find((x) => x.name === 'Run');
 snap.nodes.push({ ...run, id: 'file:../outside.go', kind: 'file', name: 'outside.go', file: '../outside.go', start: 1, end: 3 },
-  { ...run, id: 'function:outside-init', name: 'init', file: '../outside.go', start: 3, end: 3 });
+  { ...run, id: 'function:outside-init', name: 'init', file: '../outside.go', start: 3, end: 3 },
+  { ...run, id: 'struct:T', kind: 'struct', name: 'T', file: 'main.go', start: 1, end: 1 });
 snap.edges.push({ kind: 'contains', src: 'file:../outside.go', dst: 'function:outside-init', line: null, col: null },
-  { kind: 'calls', src: 'function:outside-init', dst: run.id, line: 3, col: 14 });
+  { kind: 'calls', src: 'function:outside-init', dst: run.id, line: 3, col: 23 },
+  // read before the oracle checks that the caller's file is indexed (forward.ts: compositeLiteral, then scipFiles)
+  { kind: 'instantiates', src: 'function:outside-init', dst: 'struct:T', line: 3, col: 19 });
 const snapFile = path.join(tmp, 'snapshot.json');
 fs.writeFileSync(snapFile, JSON.stringify(snap));
 
@@ -97,6 +101,10 @@ fs.writeFileSync(snapFile, JSON.stringify(snap));
     .filter((p) => p !== indexFile && p !== snapFile && p.startsWith(`${tmp}/`) && !real(p).startsWith(`${repo}/`));
   check('oracle: no file outside the repository is opened, directly or through a link', strays.length === 0, strays.join(', '));
   check('oracle: the in-repository files are still read', opened.some((p) => path.resolve(repo, p) === path.join(repo, 'main.go')));
+  // the readers themselves, for a name no index document gives (a snapshot's): empty, never opened
+  const { ctx } = results[0];
+  check('oracle: fileText and lineOf read nothing outside the repository', ctx.fileText('../outside.go') === '' && ctx.lineOf('../outside.go', 3) === ''
+    && ctx.fileText('link-out.go') === '' && ctx.lineOf('link-out.go', 3) === '' && ctx.lineOf('main.go', 3) !== '');
   check('oracle: the outside documents are counted', results.every(({ ctx }) => ctx.outsideRepoDocuments === 3), results.map(({ ctx }) => ctx.outsideRepoDocuments).join(','));
 }
 
@@ -111,10 +119,19 @@ fs.writeFileSync(snapFile, JSON.stringify(snap));
 }
 
 {
+  // A missing repository is an error on the command line, not a run on an empty index.
+  const r = spawnSync(process.execPath, [path.join(here, 'oracle.ts'), path.join(tmp, 'no-such-repo'), indexFile, path.join(tmp, 'none.json')], { encoding: 'utf8',
+    env: { ...process.env, NODE_NO_WARNINGS: '1', ORACLE_LANG: 'go', ORACLE_SHOW: '0', ORACLE_SNAPSHOT: snapFile } });
+  check('oracle.ts: a missing repository exits non-zero and says so', r.status !== 0 && /is not a directory/.test(r.stderr) && !fs.existsSync(path.join(tmp, 'none.json')), `${r.status} ${r.stderr.trim().split('\n')[0]}`);
+}
+
+{
   // site.ts prints the source line of each SCIP definition of a site's symbol: never one outside the repository.
   const work = path.join(tmp, 'work'); const cache = path.join(tmp, 'scip');
   fs.mkdirSync(path.join(work, 'w-oob'), { recursive: true }); fs.mkdirSync(cache);
   fs.symlinkSync(repo, path.join(work, 'w-oob', 'repo'));
+  // `..` from the work dir's link to the repository is the work dir itself, so the file outside is there too
+  fs.copyFileSync(path.join(tmp, 'outside.go'), path.join(work, 'w-oob', 'outside.go'));
   const rec = { site: 'main.go:12', name: 'g', key: 'missing|no-ref|go|function', scip: initSym };
   for (const f of ['out.json', 'out-missing.json']) fs.writeFileSync(path.join(work, 'w-oob', f), JSON.stringify({ sites: f === 'out.json' ? [rec] : [], skipped: {}, buckets: {} }));
   fs.writeFileSync(path.join(cache, 'oob-1.scip'), '');
@@ -123,6 +140,9 @@ fs.writeFileSync(snapFile, JSON.stringify(snap));
   const r = spawnSync(process.execPath, [path.join(here, 'site.ts'), 'oob', 'main.go:12', 'g', '--subject', 'codegraph'], { encoding: 'utf8',
     env: { ...process.env, ORACLE_WORK: work, ORACLE_SCIP_CACHE: cache, SCIP_BIN: fake, NODE_NO_WARNINGS: '1' } });
   check('site: it runs', r.status === 0, `${r.status} ${r.stderr.trim().split('\n').slice(-2).join(' | ')}`);
+  const at = spawnSync(process.execPath, [path.join(here, 'site.ts'), 'oob', '../outside.go:3', '--subject', 'codegraph'], { encoding: 'utf8',
+    env: { ...process.env, ORACLE_WORK: work, ORACLE_SCIP_CACHE: cache, SCIP_BIN: fake, NODE_NO_WARNINGS: '1' } });
+  check('site: a site outside the repository prints none of its source', at.status === 0 && !at.stdout.includes(MARK), `${at.status} ${at.stdout.split('\n').filter((l) => l.includes(MARK)).join(' | ')}`);
   check('site: no line of a file outside the repository is printed', !r.stdout.includes(MARK) && !r.stdout.includes('outside.go'), r.stdout.split('\n').filter((l) => l.includes('outside')).join(' | '));
 }
 

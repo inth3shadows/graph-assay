@@ -14,6 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
 import * as sandbox from '../lib/sandbox.ts';
+import { repoPath } from '../lib/scip.ts';
 import { forward, forwardClass } from '../lib/scores.ts';
 import { loadSnapshot } from '../lib/snapshot.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
@@ -150,7 +151,12 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
     const src = path.resolve(work, `w-${repo}`, 'repo');
     const texts = new Map<string, string[]>(); const sourceHash = new Map<string, string>();
     const linesOf = (file: string) => {
-      if (!texts.has(file)) { const b = fs.readFileSync(path.join(src, file)); sourceHash.set(file, sha256(b)); texts.set(file, b.toString('utf8').split('\n')); }
+      if (!texts.has(file)) {
+        // a file a snapshot names outside the repository is never read: it has no text and no hash (#325)
+        const p = repoPath(src, file);
+        if (!p) texts.set(file, []);
+        else { const b = fs.readFileSync(p); sourceHash.set(file, sha256(b)); texts.set(file, b.toString('utf8').split('\n')); }
+      }
       return texts.get(file)!;
     };
     const runs = subjects.flatMap((subject) => {

@@ -11,14 +11,15 @@ import { within } from './sandbox.ts';
  * file inside `repo` (SPEC §7, #325): an absolute name, one that climbs out (`..`, `../x`, `a/../../x`, also one that
  * climbs out and back in), or one that leads outside through a link. A name that only starts with two dots
  * (`..foo/a.go`) stays inside, and a missing file is judged by its nearest existing directory. A NUL byte or any
- * error counts as outside. Best effort against a repository that changes while it is read.
+ * error counts as outside. Best effort against a repository that changes while it is read. `realRepo` is `repo` resolved,
+ * when the caller has it already (`loadScip` checks every document against one resolution).
  */
-export function repoPath(repo: string, rel: unknown): string | null {
+export function repoPath(repo: string, rel: unknown, realRepo?: string): string | null {
   if (typeof rel !== 'string' || !rel || rel.includes('\0') || path.isAbsolute(rel)) return null;
   const n = path.posix.normalize(rel);
   if (n === '..' || n.startsWith('../')) return null;
   const p = path.join(repo, rel);
-  return within(repo, p) ? p : null;
+  return within(repo, p, realRepo) ? p : null;
 }
 
 /**
@@ -37,8 +38,8 @@ export function loadScip(file: string, repo?: string) {
   }
   if (repo === undefined) return index;
   if (!fs.statSync(repo, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`[graph-assay] ${repo} is not a directory: an index's documents are read inside the repository it was made from`);
-  const docs = index.documents ?? [];
-  index.documents = docs.filter((d) => repoPath(repo, d.relative_path) !== null);
+  const docs = index.documents ?? []; const r = fs.realpathSync(repo); // resolved once, not per document
+  index.documents = docs.filter((d) => repoPath(repo, d.relative_path, r) !== null);
   index.outsideRepoDocuments = docs.length - index.documents.length;
   return index;
 }
