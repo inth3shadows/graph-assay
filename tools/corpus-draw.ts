@@ -11,7 +11,7 @@
 //        GitHub id, so all of an owner's repositories share it. The list may change on main once and the sides are drawn
 //        once: after that, any change to either would be a second draw, and is refused.
 // order  by a hash of a random value and the repository's GitHub id. The discovery side uses the sides' value. The
-//        held-out side waits for a second, later value (`heldout` in draw.json): until then nobody knows its order.
+//        held-out side waits for a second, later value: until then nobody knows its order, and `heldout` in draw.json is null.
 //        In a full clone the sides' commit and time are looked up again and must match; elsewhere it says they were not.
 //
 // Hashes: sha256 of "graph-assay/side@1\n<value>\n<owner id>" (first hex digit below 8: held-out) and of
@@ -51,7 +51,7 @@ export interface Listing { rows: Candidate[]; slices: Slice[]; rejects: Reject[]
 export interface Beacon { round: number; randomness: string; signature: string }
 /** A beacon value and the commit on main whose time chose its round. */
 export interface Value extends Beacon { commit: string; merged: string }
-export interface Draw { schema: string; chain: string; list: string; sides: Value; heldout: Value | null }
+export interface Draw { schema: string; chain: string; list: string; sides: Value; heldout: null }
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 
@@ -206,7 +206,7 @@ export const sideOf = (ownerId: number, value: string): Side => (parseInt(sha256
 /** One side in drawn order, ranked within each language. */
 export function order(rows: Candidate[], side: Side, sides: string, heldout: string | null): Ranked[] {
   const value = side === 'discovery' ? sides : heldout;
-  if (!value) throw new Error('the held-out order is not drawn yet: it needs the second random value (heldout in draw.json)');
+  if (!value) throw new Error('the held-out order is not drawn yet: it needs the second random value');
   const rank: Record<string, number> = {};
   return rows.filter((r) => sideOf(r.ownerId, sides) === side)
     .map((r) => ({ r, key: sha256(`graph-assay/order@1\n${value}\n${r.id}`) }))
@@ -224,9 +224,9 @@ export function checkBeacon(b: Beacon, round: number): Beacon {
   if (!/^[0-9a-f]{96}$/.test(b.signature ?? '') || sha256(Buffer.from(b.signature, 'hex')) !== b.randomness) throw new Error(`round ${round}: the value is not the hash of its signature`);
   return { round, randomness: b.randomness, signature: b.signature };
 }
-function checkValue(v: Value, what: string): void {
+function checkValue(v: Value): void {
   const merged = Date.parse(v?.merged);
-  if (!Number.isFinite(merged) || !/^[0-9a-f]{40}$/.test(v.commit ?? '')) throw new Error(`${DRAW} ${what}: merged or commit is missing or malformed`);
+  if (!Number.isFinite(merged) || !/^[0-9a-f]{40}$/.test(v.commit ?? '')) throw new Error(`${DRAW}: merged or commit is missing or malformed`);
   checkBeacon(v, firstRound(merged));
 }
 
@@ -238,10 +238,19 @@ export async function agreedBeacon(round: number, relays: (() => Promise<Beacon>
   return values[0];
 }
 
-const git = (root: string, ...a: string[]) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+/** The environment without what ties git to one repository. A hook sets GIT_DIR, and it beats `-C` (oracle/run.sh does the
+ * same). Settings given through the environment (GIT_CONFIG_COUNT and the like) are the caller's own, and stay. */
+export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const local = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n').filter((v) => v && !v.startsWith('GIT_CONFIG'));
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !local.includes(k)));
+}
+const git = (root: string, ...a: string[]) => execFileSync('git', ['--no-replace-objects', '-C', root, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv() });
 const isShallow = (root: string) => git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false';
-/** origin/main's own commits that touch a file, newest first: a merge counts, the branch it merged does not. */
-const touches = (root: string, file: string) => git(root, 'log', '--first-parent', '--format=%H %cI', 'origin/main', '--', file).split('\n').filter(Boolean);
+const MAIN = 'refs/remotes/origin/main';
+/** origin/main's own commits that touch a file, newest first: a merge counts, the branch it merged does not. Plumbing, since
+ * `git log` also prints or follows what the user's log.* settings say. */
+const touches = (root: string, file: string) => git(root, 'rev-list', '--first-parent', '--timestamp', MAIN, '--', file).split('\n').filter(Boolean)
+  .map((l) => l.split(' ')).map(([time, commit]) => ({ commit, merged: new Date(Number(time) * 1000).toISOString() }));
 
 /** The one commit that put the list on origin/main, its time, and the list as it is there. A second one would choose another
  * random value, so it is refused, whatever it changed. */
@@ -250,15 +259,14 @@ function listCommit(root: string): { commit: string; merged: string; text: strin
   const all = touches(root, LIST);
   if (!all.length) throw new Error(`${LIST} is not on origin/main yet`);
   if (all.length > 1) throw new Error(`${LIST} changed on origin/main ${all.length} times: a changed list is a second draw (corpus/ERRATA.md)`);
-  const [commit, time] = all[0].split(' ');
-  return { commit, merged: new Date(time).toISOString(), text: git(root, 'show', `${commit}:./${LIST}`) };
+  return { ...all[0], text: git(root, 'cat-file', 'blob', `${all[0].commit}:./${LIST}`) };
 }
 function checkListed(text: string, merged: string): void {
   if (!(Date.parse(merged) >= Date.parse(listedOn(text)))) throw new Error(`${LIST} was merged at ${merged}, before it was listed (${listedOn(text) || 'no date'})`);
 }
 /** Whether the sides' commit and time are the ones git has. False when this checkout cannot tell. */
 export function checkHistory(root: string, draw: Draw): boolean {
-  try { if (isShallow(root)) return false; git(root, 'rev-parse', '--verify', '--quiet', 'origin/main'); } catch { return false; }
+  try { if (isShallow(root)) return false; git(root, 'rev-parse', '--verify', '--quiet', MAIN); } catch { return false; }
   const { commit, merged, text } = listCommit(root);
   if (draw.sides.commit !== commit || Date.parse(draw.sides.merged) !== Date.parse(merged) || draw.list !== sha256(text)) {
     throw new Error(`${DRAW} does not match the history: ${LIST} was merged in ${commit} at ${merged}`);
@@ -278,12 +286,10 @@ export function loadDraw(root: string): { rows: Candidate[]; draw: Draw } {
   if (draw.schema !== SCHEMA) throw new Error(`${DRAW}: schema is not ${SCHEMA}`);
   if (draw.chain !== CHAIN.hash) throw new Error(`${DRAW}: another beacon chain`);
   if (draw.list !== sha256(text)) throw new Error(`${DRAW} was drawn for another list: ${LIST} has changed since`);
-  checkValue(draw.sides, 'sides');
+  checkValue(draw.sides);
   checkListed(text, draw.sides.merged);
-  if (draw.heldout) {
-    checkValue(draw.heldout, 'heldout');
-    if (draw.heldout.round <= draw.sides.round) throw new Error(`${DRAW}: the held-out value must come from a later round than the sides'`);
-  }
+  // The PR that draws the held-out value also says which commit chooses its round. Until then no value can be checked.
+  if (draw.heldout !== null) throw new Error(`${DRAW} holds a held-out value, which nothing can check yet`);
   return { rows, draw };
 }
 
@@ -324,7 +330,7 @@ async function list(root: string): Promise<void> {
 async function sides(root: string): Promise<void> {
   const once = `${DRAW} exists or was on main before: the sides are drawn once`;
   if (fs.existsSync(path.join(root, DRAW))) throw new Error(once);
-  git(root, 'fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main');
+  git(root, 'fetch', '--quiet', 'origin', `+refs/heads/main:${MAIN}`);
   // The commit is looked up, not given: a choice of commit would be a choice of random value.
   const { commit, merged, text } = listCommit(root);
   if (touches(root, DRAW).length) throw new Error(once);
@@ -348,11 +354,11 @@ function printOrder(root: string, only: Side | undefined): void {
   if (!checkHistory(root, draw)) console.error(`${DRAW} was not checked against the history: this is no full clone with origin/main`);
   const out = ['side\tlanguage\trank\tname\tid\tcommit'];
   for (const side of (only ? [only] : ['discovery', 'heldout']) as Side[]) {
-    if (side === 'heldout' && !draw.heldout && !only) {
+    if (side === 'heldout' && !only) {
       console.error(`held-out side: ${rows.filter((r) => sideOf(r.ownerId, draw.sides.randomness) === side).length} candidates, order not drawn yet`);
       continue;
     }
-    for (const r of order(rows, side, draw.sides.randomness, draw.heldout?.randomness ?? null)) out.push([r.side, r.language, r.rank, r.name, r.id, r.commit].join('\t'));
+    for (const r of order(rows, side, draw.sides.randomness, null)) out.push([r.side, r.language, r.rank, r.name, r.id, r.commit].join('\t'));
   }
   // `| head` closes the pipe early; that is no error.
   process.stdout.on('error', (e: NodeJS.ErrnoException) => { if (e.code !== 'EPIPE') throw e; });

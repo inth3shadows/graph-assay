@@ -7,12 +7,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, loadDraw, order, parseList, queryFor, roundTime,
+  CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, gitEnv, loadDraw, order, parseList, queryFor, roundTime,
   sha256, sideOf, sixMonthsBefore, type Beacon, type Candidate, type Page, type Node,
 } from './corpus-draw.ts';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'corpus-draw.ts');
 const root = path.dirname(path.dirname(script));
+// In a git hook GIT_DIR names the hook's repository, whatever `-C` says: these tests commit and push, so nothing here may see it.
+const clean = gitEnv();
+for (const k of Object.keys(process.env)) if (!(k in clean)) delete process.env[k];
 let n = 0;
 const check = async (name: string, fn: () => void | Promise<void>) => { await fn(); n++; console.log(`ok    ${name}`); };
 
@@ -233,10 +236,9 @@ try {
     assert.throws(() => loadDraw(at('round', draw({ sides: { ...value('one'), round: 5 } }))), /round/);
     assert.throws(() => loadDraw(at('value', draw({ sides: { ...value('one'), randomness: V1 } }))), /signature/);
     assert.throws(() => loadDraw(at('time', draw({ sides: { ...value('one'), merged: 'soon' } }))), /merged/);
-    assert.throws(() => loadDraw(at('second', draw({ heldout: { ...value('two'), round: 5 } }))), /round/);
-    assert.throws(() => loadDraw(at('same', draw({ heldout: value('one') }))), /later/);
     assert.throws(() => loadDraw(at('schema', draw({ schema: 'x' }))), /schema/);
-    assert.throws(() => loadDraw(at('heldvalue', draw({ heldout: { ...value('two', '2027-02-01T00:00:00Z'), randomness: V1 } }))), /signature/);
+    // No held-out value is taken yet, not even a well-formed one: nothing here can say which commit it must come from.
+    assert.throws(() => loadDraw(at('heldout', draw({ heldout: value('two', '2027-02-01T00:00:00Z') }))), /held-out value/);
     assert.throws(() => loadDraw(at('before', draw({ sides: value('one', '2026-12-21T23:59:59Z') }))), /before it was listed/);
   });
   await check('order prints the same bytes each time; the held-out side waits for its value', () => {
@@ -248,9 +250,7 @@ try {
     assert.ok(!/^heldout\t/m.test(a.stdout));
     assert.match(a.stderr, /held-out side: \d+ candidates, order not drawn yet/);
     assert.equal(run(dir, 'heldout').status, 1);
-    const both = run(at('both', draw({ heldout: value('two', '2027-02-01T00:00:00Z') })));
-    assert.equal(both.status, 0, both.stderr);
-    assert.equal(both.stdout.trim().split('\n').length, 41);
+    assert.match(run(dir, 'heldout').stderr, /second random value/);
   });
   // A bare origin and a clone of it. Dates are set, so a round is known; a merge in the future stops `sides` before the beacon.
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z' };
@@ -268,6 +268,8 @@ try {
     const origin = path.join(tmp, `${name}.git`), dir = path.join(tmp, name);
     spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env });
     spawnSync('git', ['clone', '-q', origin, dir], { env });
+    const real = fs.realpathSync(tmp) + path.sep;
+    for (const d of [git(dir, when, 'rev-parse', '--absolute-git-dir'), fs.realpathSync(git(dir, when, 'remote', 'get-url', 'origin'))]) assert.ok(d.startsWith(real), `not a throwaway repository: ${d}`);
     git(dir, when, 'checkout', '-q', '-B', 'main');
     commit(dir, hours(-900), 'start');
     at(name, null);
@@ -362,6 +364,27 @@ try {
     const flagged = run(shallow);
     assert.equal(flagged.status, 0, flagged.stderr);
     assert.match(flagged.stderr, /not checked against the history/);
+  });
+  await check('a hook\'s GIT_DIR, git settings and refs of the user\'s own do not change what the history says', () => {
+    assert.deepEqual(gitEnv({ GIT_DIR: 'x', GIT_INDEX_FILE: 'x', GIT_WORK_TREE: 'x', GIT_CONFIG_COUNT: '0', GIT_SSH_COMMAND: 's', PATH: process.env.PATH }), { GIT_CONFIG_COUNT: '0', GIT_SSH_COMMAND: 's', PATH: process.env.PATH });
+    // Signed as GitHub signs its merges, with a stand-in for gpg that also "verifies" it.
+    const gpg = path.join(tmp, 'gpg.sh');
+    fs.writeFileSync(gpg, '#!/bin/sh\ncase "$*" in *--verify*) echo "gpg: Good signature" >&2; echo "[GNUPG:] GOODSIG 1 t";; *) cat >/dev/null; echo "[GNUPG:] SIG_CREATED " >&2; printf -- "-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n";; esac\n', { mode: 0o755 });
+    const { dir } = repo('settings', hours(1));
+    const other = repo('elsewhere', hours(7)).dir;
+    for (const [k, v] of [['gpg.program', gpg], ['user.signingkey', '1'], ['log.showSignature', 'true'], ['log.follow', 'true']]) git(dir, hours(1), 'config', k, v);
+    git(dir, hours(2), 'commit', '-q', '--amend', '--allow-empty', '-S', '-m', 'list, signed');
+    git(dir, hours(2), 'push', '-q', '-f', 'origin', 'HEAD:main');
+    assert.match(git(dir, hours(2), 'log', '-1', '--format=%H'), /gpg: Good signature/); // the setting does what it does for a user
+    assert.match(sides(dir), early(hours(2)));
+    git(dir, hours(2), 'update-ref', 'refs/heads/origin/main', 'HEAD~1');
+    assert.match(sides(dir), early(hours(2)));
+    git(dir, hours(2), 'config', 'log.showSignature', 'false');
+    const later = git(dir, hours(6), 'commit-tree', '-p', 'HEAD~1', '-m', 'replaced', 'HEAD^{tree}');
+    git(dir, hours(2), 'replace', 'HEAD', later);
+    assert.match(sides(dir), early(hours(2)));
+    const hook = spawnSync(process.execPath, [script, 'sides', '--root', dir], { encoding: 'utf8', env: { ...process.env, GIT_DIR: path.join(other, '.git') } });
+    assert.match(hook.stderr, early(hours(2)));
   });
   await check('list does not replace a list', () => {
     const r = spawnSync(process.execPath, [script, 'list', '--root', at('again', null)], { encoding: 'utf8' });
