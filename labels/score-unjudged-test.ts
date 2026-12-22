@@ -139,7 +139,7 @@ test('an answer file: 3 tries at most, the first valid answer stands, and nothin
   for (const x of [{ model: 'gpt-9', deployment: 'gpt-9', served_by: ['gpt-9'] }, { model: undefined }, { deployment: undefined }]) assert.match(read([{ ...good, ...x }])[1]!, /was asked of .*, not claude-opus-5-5/);
   assert.match(read([{ ...good, served_by: [] }])[1]!, /after 1 of 3 tries/); assert.match(read([{ ...good, served_by: undefined }])[1]!, /after 1 of 3 tries/);
   // a row that is not one labelRow writes
-  for (const x of [{ ok: 'false' }, { served_by: 'x' }, { choice: 'ZZ', answer: undefined }, { choice: undefined, answer: undefined }, { choice: 'constructor', answer: undefined }]) { const [answer, why] = read([{ ...good, ...x } as any]); assert.equal(answer, null); assert.match(why!, /is no row of an answer|does not stand for/); }
+  for (const x of [{ ok: 'false' }, { served_by: 'x' }, { choice: 'ZZ', answer: undefined }, { choice: undefined, answer: undefined }, { choice: 'constructor', answer: undefined }]) { const [answer, why] = read([{ ...good, ...x } as any]); assert.equal(answer, undefined); assert.match(why!, /is no row of an answer|does not stand for/); }
   assert.match(read([null as any])[1]!, /is no row of an answer/);
   assert.match(read([{ ...good, labeller: 'sol' }])[1]!, /is sol's/); assert.match(read([{ ...good, protocol: 'b' }])[1]!, /under the protocol b, not a{64}/);
   assert.match(read([{ ...good, protocol: undefined }])[1]!, /under the protocol \(none\)/);
@@ -421,6 +421,146 @@ test('a results file: a case is struck by name, once, for a rule and with a reas
   assert.match(draft([ok, ok]), /listed twice/); assert.match(draft([{ ...ok, note: ' ' }]), /no note/); assert.match(draft([{ ...ok, cites: 'taste' }]), /no rule is called taste/);
   const py = pick('none', 1, { form: 'named', lang: 'python' })[0]; assert.equal(draft([{ ...ok, id: py, cites: 'go-type' }]), `struck: ${py}: its question does not hold the rule go-type`);
   assert.match(draft([{ ...ok, id: 'x' }]), /x is no scored case/); assert.match(draft([{ ...ok, id: set.key.find((k) => k.scored === false)!.id }]), /is no scored case/);
+});
+
+// ---- what is said about a file that cannot be judged (review of #328)
+
+test('a results file: a qualification that is not finished is said to be that, and is no FAIL', () => {
+  for (const kept of [100, 0]) {
+    const m = made(); put(m.dir, 'answers/opus.jsonl', lines(rowsOf(set.items, 'opus', right()).slice(0, kept)));
+    const { out, status } = cli(m.file, '--write'); assert.equal(status, 1); assert.match(out, /^opus: not finished$/m); assert.doesNotMatch(out, /opus: FAIL|opus has not passed/); assert.match(out, /^sol: PASS$/m);
+    assert.match(out, /^PROBLEM opus, \S+: no valid answer yet, after 0 of 3 tries$/m); assert.throws(() => passed(m.file), /no valid answer yet/);
+  }
+  assert.doesNotMatch(cli(made((r) => { r.qualification.opus.file = 'gone'; }).file).out, /not finished/); // nobody knows
+  // three failed tries are an end: that labeller is judged
+  const seven = pick('none', 7, { form: 'implicit' }); assert.match(cli(made(undefined, { opus: with_(seven, () => null) }).file).out, /^opus: FAIL \(none: 7 without/m);
+});
+
+test('a results file: a pilot that is not finished is said to be that, and has no verdict', () => {
+  const cut = (who: string) => { const m = made(); const f = path.join(m.dir, `pilot/${who}.jsonl`); fs.writeFileSync(f, `${fs.readFileSync(f, 'utf8').split('\n').slice(0, 1).join('\n')}\n`); return m; };
+  for (const [m, why] of [[cut('opus'), /PROBLEM opus, u:1: no valid answer yet/], [cut('astra'), /PROBLEM the pilot: u:1: the first two labellers differ, and the third was not asked/], [made((r) => { delete r.pilot.answers.astra; }), /PROBLEM the pilot: u:0: the first two labellers differ/]] as const) {
+    const { out, status } = cli(m.file, '--write'); assert.equal(status, 1); assert.match(out, /^pilot: not finished$/m); assert.doesNotMatch(out, /pilot: (PASS|FAIL)|opus: not finished/); assert.match(out, why);
+  }
+  // also where no disagreement shows it: the first two stopped at the same question, or the third has tries left
+  const both = made(); for (const who of ['opus', 'sol']) { const f = path.join(both.dir, `pilot/${who}.jsonl`); fs.writeFileSync(f, `${fs.readFileSync(f, 'utf8').split('\n').slice(0, 5).join('\n')}\n`); }
+  const third = made(); put(third.dir, 'pilot/astra.jsonl', lines([row(pilotDraw.items[0], 'astra', 'local'), row(pilotDraw.items[1], 'astra', null)]));
+  for (const m of [both, third]) assert.match(cli(m.file).out, /^pilot: not finished$/m);
+  // a file that is missing or broken is that, and says nothing of how far the asking got
+  assert.doesNotMatch(cli(made((r) => { r.pilot.answers.sol.file = 'gone'; }).file).out, /not finished/);
+});
+
+test('a results file: a deleted hash or set is named also where the entry\'s own files cannot be read', () => {
+  const said = (change: (r: any) => void) => { const m = done(); edit(m.file, change); return problems(m.file, true); };
+  assert.match(said((r) => { r.qualification.opus.file = 'gone'; delete r.qualification.opus.sha256; }), /opus: gone: ENOENT[^]*qualification\.opus records scores and leaves out sha256$/);
+  assert.match(said((r) => { r.pilot.items.file = 'gone'; delete r.pilot.frame.sha256; }), /questions: gone: ENOENT[^]*pilot records scores and leaves out frame\.sha256$/);
+  assert.match(said((r) => { r.pilot.items.file = 'gone'; delete r.pilot.answers.sol.sha256; delete r.pilot.tools; }), /pilot records scores and leaves out answers\.sol\.sha256, tools$/);
+  assert.match(said((r) => { delete r.pilot; for (const q of Object.values<any>(r.qualification)) q.file = 'gone'; delete r.set; }), /scores are recorded without the case set they are about$/);
+  // an entry that is missing is named once, by the reading of it
+  assert.doesNotMatch(said((r) => { r.pilot.items.file = 'gone'; delete r.pilot.answers.sol; delete r.pilot.frame; }), /leaves out/);
+  // a draft records no score, so nothing is missing from it
+  const m = made((r) => { r.qualification.opus.file = 'gone'; r.pilot.items.file = 'gone'; }); assert.doesNotMatch(problems(m.file, true), /records scores|recorded without/);
+});
+
+test('a results file: a draw that does not mark what is never read is refused also without its frame', () => {
+  const old = structuredClone(pilotDraw.items) as any[]; old[3].site.name = 'a function without a name';
+  for (const frame of ['{bad', null]) {
+    const m = made(); put(m.dir, 'pilot/items.jsonl', lines(old)); if (frame === null) fs.rmSync(path.join(m.dir, 'pilot/frame.json')); else put(m.dir, 'pilot/frame.json', frame);
+    const got = problems(m.file, true).split('\n'); assert.equal(got.length, 2); assert.match(got[0], /^the pilot's frame: /); assert.match(got[1], /^the pilot: u:3: an edge of t is not marked as never read \(unnamed\)/);
+  }
+});
+
+test('a results file: a row of the draw that the sampler does not write is no question', () => {
+  const said = (f: (i: any) => void) => {
+    const items = structuredClone(pilotDraw.items) as any[]; f(items[2]); const text = lines(items); const m = made(); put(m.dir, 'pilot/items.jsonl', text);
+    put(m.dir, 'pilot/frame.json', JSON.stringify({ ...pilotDraw.frame, itemsSha256: createHash('sha256').update(text).digest('hex') })); return problems(m.file, true);
+  };
+  assert.equal(said(() => {}), '');
+  const many = (n: number) => Array.from({ length: n }, (_, k) => ({ file: 'm.py', line: 900 + k, kind: 'function' }));
+  assert.doesNotMatch(said((i) => { i.candidates = many(21); }), /no question/); // the most there are letters for
+  const no: Record<string, (i: any) => void> = {
+    'no id': (i) => { delete i.id; }, 'no name': (i) => { delete i.site.name; }, 'no site': (i) => { delete i.site; }, 'no form': (i) => { delete i.form; }, 'another form': (i) => { i.form = 'x'; }, 'a form in a list': (i) => { i.form = ['named']; },
+    'candidates that are no list': (i) => { i.candidates = {}; }, 'candidates in a string': (i) => { i.candidates = 'ab'; }, 'no candidate': (i) => { i.candidates = []; }, 'too many': (i) => { i.candidates = many(22); }, 'a candidate that is none': (i) => { i.candidates[1] = null; },
+    'a candidate without a file': (i) => { delete i.candidates[1].file; }, 'a candidate without a line': (i) => { delete i.candidates[1].line; }, 'a line in quotes': (i) => { i.candidates[1].line = '901'; },
+    'a candidate without a kind': (i) => { delete i.candidates[1].kind; }, 'no file': (i) => { delete i.site.file; }, 'no line': (i) => { delete i.site.line; }, 'no language': (i) => { delete i.lang; }, 'an empty list of edges': (i) => { i.meta.edges = []; },
+    'no meta': (i) => { delete i.meta; }, 'no repository': (i) => { delete i.meta.target; }, 'no edges': (i) => { delete i.meta.edges; }, 'an edge that is none': (i) => { i.meta.edges[0] = null; },
+    'an edge without a subject': (i) => { delete i.meta.edges[0].subject; }, 'an edge without a target': (i) => { delete i.meta.edges[0].target; }, 'a target that is no candidate': (i) => { i.meta.edges[0].target = 'm.py:7'; },
+    'a target in a list': (i) => { i.meta.edges[0].target = ['m.py:900']; }, 'an unknown reason not to read it': (i) => { i.meta.edges[0].unread = 'x'; }, 'an unread that is none': (i) => { i.meta.edges[0].unread = false; },
+  };
+  for (const [what, f] of Object.entries(no)) assert.equal(said(f), "the pilot's questions: pilot/items.jsonl: row 3 is no question", what);
+});
+
+test('a results file: a broken case set or first protocol is not said to be a defect of the results', () => {
+  const m = made(); const read = (o: object) => recompute(JSON.parse(fs.readFileSync(m.file, 'utf8')), m.dir, { draft: true, ...o }).problems;
+  assert.match(read({ set: { ...set, items: null } }).join('\n'), /^the known-answer cases: not in their form: [^\n]*$/);
+  // the same for the files themselves, in a copy of the scripts
+  const copy = path.join(tmp, 'copy'); fs.mkdirSync(path.join(copy, 'labels'), { recursive: true });
+  for (const f of ['lib', 'oracle', 'node_modules', 'package.json', 'pins.env']) fs.symlinkSync(path.join(QA, f), path.join(copy, f));
+  for (const f of fs.readdirSync(path.join(QA, 'labels'))) if (f.endsWith('.ts')) fs.copyFileSync(path.join(QA, 'labels', f), path.join(copy, 'labels', f));
+  const run = () => spawnSync(process.execPath, [path.join(copy, 'labels', 'score-unjudged.ts'), m.file], { encoding: 'utf8', timeout: 60_000 }).stdout;
+  assert.match(run(), /^PROBLEM the known-answer cases: not in their form: ENOENT/m);
+  fs.symlinkSync(DIR, path.join(copy, 'labels', 'unjudged'));
+  for (const l of [{}, [], { opus: {}, sol: {} }, { opus: { family: 'a' } }]) { fs.writeFileSync(path.join(copy, 'labels', 'protocol.json'), JSON.stringify({ labellers: l })); const out = run(); assert.match(out, /^PROBLEM labels\/protocol\.json names no family of sol$/m); assert.doesNotMatch(out, /of one family/); }
+  for (const text of ['{bad', '{}']) { fs.writeFileSync(path.join(copy, 'labels', 'protocol.json'), text); assert.match(run(), /^PROBLEM the labellers of labels\/protocol\.json: not in their form: /m); }
+});
+
+test('a results file: an answer file with a broken line is named also where the questions cannot be read', () => {
+  for (const who of ['opus', 'sol', 'astra']) { const m = made((r) => { r.pilot.items.file = 'gone'; }); put(m.dir, `pilot/${who}.jsonl`, '{bad\n'); const got = problems(m.file, true); assert.match(got, new RegExp(`^${who}: pilot/${who}\\.jsonl: .*JSON`, 'm')); assert.equal(got.split('\n').length, 2); }
+});
+
+test('a results file: a name is a string, not a list of one', () => {
+  const draft = (f: (r: any) => void) => problems(made(f).file, true); const id = pick('none', 1, { form: 'implicit' })[0];
+  assert.match(draft((r) => { r.struck = [{ id, cites: ['nothing'], note: 'why' }]; }), /^struck: \S+: no rule is called nothing$/);
+  for (const f of [(r: any) => { r.pilot.labellers = [['opus'], 'sol']; }, (r: any) => { r.pilot.labellers = ['opus', ['sol']]; }, (r: any) => { r.pilot.tiebreak = ['astra']; }, (r: any) => { r.pilot.tiebreak = ''; }]) assert.match(draft(f), /^the pilot: two labellers and a third as the tie-breaker are needed$/);
+});
+
+test('a results file: what breaks the reading is named by what was being read', () => {
+  const said = (file: string) => { const m = made(); put(m.dir, file, '{"id":{"toString":1},"ok":true}\n'); return problems(m.file, true); };
+  assert.match(said('answers/sol.jsonl'), /^sol: not in their form: [^\n]*$/); assert.match(said('pilot/sol.jsonl'), /^the pilot: not in their form: [^\n]*$/);
+  assert.match(recompute(null as any, tmp).problems.join('\n'), /^the results: not in their form: [^\n]*$/);
+});
+
+test('a results file: what is said of the pilot fits how far each labeller got', () => {
+  const cutTo = (dir: string, f: string, n: number) => { const p = path.join(dir, f); fs.writeFileSync(p, `${fs.readFileSync(p, 'utf8').split('\n').slice(0, n).join('\n')}\n`); };
+  // each of the first two alone, stopped at a question the other could not tell: nothing but the missing answer shows it
+  const last = pilotDraw.items.length - 1;
+  for (const [who, other] of [['opus', 'sol'], ['sol', 'opus']]) {
+    const m = made(); const a = answered(pilotDraw.items, [0, 1]).first[1]; a.set(`u:${last}`, 'cannot-tell'); if (other === 'opus') a.set('u:0', 'external').set('u:1', 'external');
+    put(m.dir, `pilot/${other}.jsonl`, lines(rowsOf(pilotDraw.items, other, a))); cutTo(m.dir, `pilot/${who}.jsonl`, last);
+    const { out } = cli(m.file); assert.match(out, /^pilot: not finished$/m); assert.match(out, new RegExp(`^1 problems`, 'm'));
+  }
+  // where one of the first two has not come to a question, nobody knows yet whether they differ
+  const m = made(); cutTo(m.dir, 'pilot/opus.jsonl', 1); assert.doesNotMatch(problems(m.file, true), /the first two labellers differ/);
+  // the third has tries left on a question that needed no third
+  const more = made(); fs.appendFileSync(path.join(more.dir, 'pilot/astra.jsonl'), lines([row(pilotDraw.items[5], 'astra', null)])); assert.match(cli(more.file).out, /^pilot: not finished$/m);
+  const third = made(); put(third.dir, 'pilot/astra.jsonl', lines([row(pilotDraw.items[0], 'astra', 'local'), row(pilotDraw.items[1], 'astra', null)])); assert.equal(problems(third.file, true), 'astra, u:1: no valid answer yet, after 1 of 3 tries');
+  // no verdict that rests on a labeller who is not known to have passed
+  for (const who of ['opus', 'astra']) { const q = made(); cutTo(q.dir, `answers/${who}.jsonl`, 100); const { out } = cli(q.file); assert.match(out, /^pilot: not finished$/m); assert.match(out, new RegExp(`^PROBLEM the pilot: ${who} has not finished the qualification$`, 'm')); }
+  assert.doesNotMatch(cli(made((r) => { r.qualification.opus.file = 'gone'; }).file).out, /^pilot: /m);
+  // a name that is no labeller was asked nothing
+  const no = cli(made((r) => { r.qualification.nobody = { file: 'answers/opus.jsonl' }; }).file).out; assert.match(no, /^PROBLEM no labeller is called nobody$/m); assert.doesNotMatch(no, /^nobody: /m);
+});
+
+test('a results file: what cannot be read hides neither the verdicts reached nor a later defect', () => {
+  const m = done(); edit(m.file, (r) => { r.struck = [null]; delete r.qualification.sol.sha256; r.pilot.frame.file = 'gone'; });
+  const got = problems(m.file, true); assert.match(got, /^the struck cases: not in their form/m); assert.match(got, /frame: gone: ENOENT/); assert.match(got, /qualification\.sol records scores and leaves out sha256/); assert.equal(got.split('\n').length, 3);
+  assert.match(problems(made((r) => { r.struck = [{ id: 'x', cites: 'nothing', note: 5 }]; r.qualification.opus.file = 'gone'; }).file, true), /^struck: x is no scored case\nstruck: x: no note[^\n]*\nopus: gone: ENOENT[^\n]*$/);
+  const id = made(); put(id.dir, 'answers/sol.jsonl', '{"id":{"toString":1},"ok":true}\n'); const { out } = cli(id.file); assert.match(out, /^opus: PASS$/m); assert.match(out, /^astra: PASS$/m); assert.doesNotMatch(out, /^sol: /m);
+});
+
+test('a results file: a case set with a defect judges nobody, and blames nobody for it', () => {
+  const m = done(); edit(m.file, (r) => { r.struck = [{ id: set.items[0].id, cites: 'nothing', note: 'why' }]; });
+  const got = recompute(JSON.parse(fs.readFileSync(m.file, 'utf8')), m.dir, { draft: true, set: { ...set, items: set.items.slice(1) } });
+  assert.ok(got.problems.length); for (const p of got.problems) assert.match(p, /^the case set: /); assert.deepEqual([got.results.qualification, got.unfinished], [{}, []]);
+});
+
+test('a results file: a protocol is a string, and one that is none is not held against each row', () => {
+  for (const protocol of [[P], 'x', undefined]) assert.match(problems(made((r) => { r.protocol = protocol; }).file, true), /^the protocol [^\n]* is not a sha256$/);
+});
+
+test('a results file: rows of another labeller, model or protocol are named also without the questions', () => {
+  const said = (change: object) => { const m = made((r) => { r.pilot.items.file = 'gone'; }); put(m.dir, 'pilot/opus.jsonl', lines([{ ...row(pilotDraw.items[0], 'opus', 'external'), ...change }])); return problems(m.file, true); };
+  assert.equal(said({}).split('\n').length, 1);
+  for (const [change, why] of [[{ labeller: 'sol' }, /is sol's/], [{ model: 'x' }, /was asked of x/], [{ protocol: 'b' }, /under the protocol b/], [{ ok: 1 }, /is no row of an answer file/]] as const) assert.match(said(change), why);
 });
 
 test('the committed results, once there are any, hold; the CLI says so when there are none', () => {
