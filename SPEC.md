@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v9.1)
+# Code-graph accuracy: scoring semantics (SPEC v9.2)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.1`. Results
-produced under SPEC v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.2`. Results
+produced under SPEC v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -101,6 +101,10 @@ the corpus v4 runs (dev and held-out) no scored site lies in such a file. It mov
 ranges (§3) on the Go repositories whose index names them, by the functions those files define, which
 results-2026-12-v4-spec9 already shows. That count is a diagnostic, not a score, so this is a minor step by the
 maintainer's ruling of 2026-12-22, and v9.0 results are scored with v9.1 ones (§12).
+
+v9.2 (§10, #339): an oracle result records the sha256 of the graph it scored, and the tables record the sha256 of the
+two result files behind each row. Two runs can agree on every count and differ in their edges; the digests tell them
+apart. Only recorded fields are new: no verdict, count, score or interval changes, so this is a minor step (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -616,6 +620,11 @@ in its manifest or its result files:
 - the oracle tools and their versions;
 - the corpus version and entry (repository and commit);
 - the platform, the effective timeout, and the labelling-protocol hash where oracle noise is used.
+
+An oracle result also records the graph it scored, as `graphSha256` (v9.2): the sha256 of the snapshot without its
+`subject`, so the subject's name, configuration and adapter hash, recorded above, are not part of it. A redacted result
+leaves it out. Each row of the tables' JSON records the sha256 of the two result files it was computed from (`inputs`:
+`forward` for `out.json`, `missing` for `out-missing.json`).
 
 Results without a field have unknown provenance (`null`), never a value filled in from today's code.
 
