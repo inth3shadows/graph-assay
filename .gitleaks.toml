@@ -1,0 +1,12 @@
+# gitleaks' default rules, with one exception (#108).
+[extend]
+useDefault = true
+
+# The candidate list holds one commit id per repository. Some of its repositories have "sourcegraph" in their name, which
+# makes this rule read every 40-hex commit id in the file as a token. The file is generated and must not change
+# (tools/corpus-draw.ts). Only this rule, only this file, only a bare commit id: every other rule still reads the file.
+[[allowlists]]
+targetRules = ["sourcegraph-access-token"]
+condition = "AND"
+paths = ['''^corpus/draw/candidates\.tsv$''']
+regexes = ['''^[0-9a-f]{40}$''']
