@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v9.0)
+# Code-graph accuracy: scoring semantics (SPEC v9.1)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-21. Results produced under it record `SPEC v9.0`. Results
-produced under SPEC v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.1`. Results
+produced under SPEC v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -93,6 +93,14 @@ of code-graph-rag's edges go from `ok` to `wrong-value-use` (click 491, ky 106, 
 every one of 270 read by hand (all of them outside click, a seeded 100 in click) a function or class used as a
 value; no other subject's verdict changes, and each repository's strata counts are identical. v8 results keep
 their labels and are not compared with v9 ones (§12).
+
+v9.1 (§7, #325): the oracle reads only files inside the repository. A document its index names outside it (an
+absolute path, one that climbs out with `..`, or a link that leads out) is left out before any rule reads the index,
+and counted. `go test` lists the files it generates in its build cache that way. It changes no verdict and no score: in
+the corpus v4 runs (dev and held-out) no scored site lies in such a file. It moves the diagnostic count of caller
+ranges (§3) on the Go repositories whose index names them, by the functions those files define, which
+results-2026-12-v4-spec9 already shows. That count is a diagnostic, not a score, so this is a minor step by the
+maintainer's ruling of 2026-12-22, and v9.0 results are scored with v9.1 ones (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -415,6 +423,12 @@ Each step must also be published:
 - Index wall time and peak memory sit beside them.
 
 A unit lost at any step must be named in the waterfall, never silently dropped from a denominator.
+
+The oracle reads only files inside the repository (v9.1, #325). A document its index names outside it (an absolute
+path, a path that climbs out with `..`, or one that leads out through a link) is left out before any rule reads the
+index and counted as `outsideRepoDocuments` in the oracle's output; a file a snapshot names outside it reads as empty.
+Such a document is no file of the repository, so it leaves no unit out of the waterfall, with one exception: a tracked
+link that leads out of the repository is not `indexed by the oracle`.
 
 The oracle indexes every tracked file in a supported language, not only those a build
 configuration includes. A repository whose TypeScript config leaves files out, such as test

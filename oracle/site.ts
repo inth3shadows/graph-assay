@@ -112,7 +112,9 @@ if (isMain(import.meta.url)) {
 
   const readJson = (f) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {});
   const at = (sites) => (sites ?? []).filter((s) => s.site === site && (!name || s.name === name));
-  const lineIn = (dir, f, l) => { try { return fs.readFileSync(path.join(dir, 'repo', f), 'utf8').split('\n')[l - 1]?.trim(); } catch { return null; } };
+  // never a line of a file outside the run's repository (#325)
+  const { repoPath } = await import('../lib/scip.ts');
+  const lineIn = (dir, f, l) => { const p = repoPath(path.join(dir, 'repo'), f); try { return p ? fs.readFileSync(p, 'utf8').split('\n')[l - 1]?.trim() : null; } catch { return null; } };
 
   type Defs = (sym: string | undefined) => { file: string; line: number; text: string | null }[] | null;
   const defsCache = new Map<string, Defs>();
@@ -125,8 +127,10 @@ if (isMain(import.meta.url)) {
       .map((f) => path.join(config.scipCache, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
     if (scipFile) {
       const { loadScip } = await import('../lib/scip.ts');
+      const repoDir = path.join(run.dir, 'repo');
       const defs = new Map();
-      for (const d of loadScip(scipFile).documents ?? []) for (const o of d.occurrences ?? []) {
+      // only the definitions inside the run's repository (#325); a run kept without its repository reads no source line anyway
+      for (const d of (fs.existsSync(repoDir) ? loadScip(scipFile, repoDir) : loadScip(scipFile)).documents ?? []) for (const o of d.occurrences ?? []) {
         if (!((o.symbol_roles ?? 0) & 1) || !o.symbol) continue;
         const key = o.symbol.startsWith('local ') ? `${d.relative_path}#${o.symbol}` : o.symbol;
         const t = o.TypedRange ?? o.typed_range ?? {}; const l0 = o.range?.[0] ?? t.SingleLineRange?.line ?? t.MultiLineRange?.start_line ?? 0;

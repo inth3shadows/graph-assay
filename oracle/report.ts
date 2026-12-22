@@ -45,6 +45,8 @@ export function result(ctx: Context, { buckets, samples, total, extra }: Tally) 
   // SPEC §10: position encodings (subject, oracle documents) and whether the subject records site lines.
   out.positionEncoding = { subject: ctx.subjectEncoding, oracle: [...new Set(ctx.docEncoding.values())].sort() };
   out.siteLines = snap.capabilities?.siteLines ?? null;
+  // #325: index documents left out because they name a file outside the repository (`go test`'s build cache)
+  out.outsideRepoDocuments = ctx.outsideRepoDocuments;
   out.adapterSha256 = recordedAdapterHash(snap);
   return { out, groups, sorted };
 }

@@ -33,9 +33,10 @@ const SUBJECTS = { codegraph: '', 'code-graph-rag': '-code-graph-rag' };
 const rank = (k) => createHash('sha256').update(`${seed}|${k}`).digest('hex');
 
 const rangeOf = (o) => o.range ?? (() => { const t = o.TypedRange ?? o.typed_range ?? {}; if (t.SingleLineRange) return [t.SingleLineRange.line ?? 0]; return [t.MultiLineRange?.start_line ?? 0]; })();
-function scipDefs(file) {
+function scipDefs(file, repo) {
   const defs = new Map();
-  for (const d of loadScip(file).documents ?? []) for (const o of d.occurrences ?? []) {
+  // only the definitions inside the repository (#325)
+  for (const d of loadScip(file, repo).documents ?? []) for (const o of d.occurrences ?? []) {
     if (((o.symbol_roles ?? 0) & 1) && o.symbol) {
       // A `local N` symbol is document-scoped: the oracle names it `<file>#local N`.
       const key = o.symbol.startsWith('local ') ? `${d.relative_path}#${o.symbol}` : o.symbol;
@@ -54,7 +55,7 @@ for (const lang of [...new Set(targets.map((t) => t.lang))]) {
   for (const t of targets.filter((x) => x.lang === lang)) {
     const w = path.join(config.work, `w-${t.name}`);
     const scipFile = latest(config.scipCache, `${t.name}-`);
-    const defs = scipDefs(scipFile);
+    const defs = scipDefs(scipFile, path.join(w, 'repo'));
     const snaps = { codegraph: codegraph.snapshot(path.join(w, 'repo')), 'code-graph-rag': loadSnapshot(path.join(`${w}-code-graph-rag`, 'snapshot.json')) };
     const nodes = Object.values(snaps).flatMap((s) => s.nodes.filter((n) => n.kind !== 'file'));
     // innermost definition with that name whose span holds the line, else the line itself

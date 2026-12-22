@@ -2,7 +2,7 @@
 // SCIP index with its definitions and references, the subject's snapshot and joined edges, source
 // lines, the rule switch, and the skip counts. Nothing here runs at import time: createContext does
 // the loading, so a track can be driven in-process from a test.
-import { loadScip } from '../lib/scip.ts';
+import { loadScip, repoPath } from '../lib/scip.ts';
 import { loadSnapshot, joinedEdges } from '../lib/snapshot.ts';
 import { SAFE_GIT } from '../lib/sandbox.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
@@ -72,7 +72,8 @@ export function createContext(opts: Options) {
   const on = (rule: string) => !opts.disabled.has(rule);
   // The SCIP index: binary .scip, or decoded .json. The subject's graph: a snapshot v1 file
   // (ORACLE_SNAPSHOT), or else exported from <repo>/.codegraph by the codegraph adapter.
-  const index = loadScip(opts.scipFile);
+  // Only the documents inside the repository (#325): `go test` lists build-cache files outside it.
+  const index = loadScip(opts.scipFile, repo);
   const snap = opts.snapshot ? loadSnapshot(opts.snapshot) : codegraph.snapshot(repo);
   const allEdges = joinedEdges(snap);
   // The innermost class whose span holds `line` in `file` (from spans, not qualified names).
@@ -85,14 +86,17 @@ export function createContext(opts: Options) {
   const fileTexts = new Map<string, string>();
   const fileText = (file: string) => {
     if (!fileTexts.has(file)) {
-      try { fileTexts.set(file, noBom(file, fs.readFileSync(path.join(repo, file), 'utf8'))); } catch { fileTexts.set(file, ''); }
+      // a file outside the repository (a snapshot can name one too) reads as empty, never opened (#325)
+      const p = repoPath(repo, file);
+      try { fileTexts.set(file, p ? noBom(file, fs.readFileSync(p, 'utf8')) : ''); } catch { fileTexts.set(file, ''); }
     }
     return fileTexts.get(file);
   };
   const sources = new Map<string, string[]>();
   const lineOf = (file: string, line: number) => {
     if (!sources.has(file)) {
-      try { sources.set(file, noBom(file, fs.readFileSync(path.join(repo, file), 'utf8')).split(/\r?\n/)); } catch { sources.set(file, []); }
+      const p = repoPath(repo, file);
+      try { sources.set(file, p ? noBom(file, fs.readFileSync(p, 'utf8')).split(/\r?\n/) : []); } catch { sources.set(file, []); }
     }
     return sources.get(file)[line - 1] ?? '';
   };
@@ -614,7 +618,7 @@ export function createContext(opts: Options) {
   };
 
   return {
-    opts, on, range16, columnOf, index, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
+    opts, on, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
     fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }
