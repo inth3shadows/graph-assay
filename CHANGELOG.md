@@ -127,6 +127,9 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- `graph-assay sync-fleet` gives one reason when its out-of-memory watch stops by itself: docker's own message where there is one. The
+  message could arrive after the exit and was then joined to the fallback, `docker events exited 1cannot connect`. The race also
+  made `differential/sync-fleet-test.ts` fail in CI now and then (#329).
 - **The unjudged-edge sampler reads the run its tables show** (`labels/sample-unjudged.ts`, #339). It always read `w-<repo>`,
   while the tables prefer `w-pub-<repo>`, and it compared only counts, so it could draw from another run without a message. It
   now picks the directory as the tables do, and refuses a half-finished run, subjects from different directories, a source

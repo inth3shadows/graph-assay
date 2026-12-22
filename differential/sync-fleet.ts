@@ -399,10 +399,11 @@ export function runQueue(list: Job[], jobs: number, onStart?: (running: number) 
 
 /** Docker out-of-memory events for one run, counted per subject, and the time of the last `create` of one of the
  * run's containers (0 for none). `alive` is false once the watch has stopped by itself, when the counts are no
- * longer complete. */
+ * longer complete. `why` is then what docker said, or how the watch ended while docker has said nothing: its message can
+ * arrive after the exit (#329). */
 export function watchOoms(runId: string, docker = 'docker') {
   const counts = new Map<string, number>();
-  let alive = true; let why = ''; let lastCreate = 0;
+  let alive = true; let said = ''; let ended = ''; let lastCreate = 0;
   // In its own process group, so a Ctrl-C meant for the jobs does not end the count (the Docker CLI turns an
   // ignored SIGINT back on, so it cannot simply ignore one). Out of the fleet's group, nothing would end it if
   // the fleet died, so a shell holds the fleet's end of a pipe on fd 3 and ends `docker events` when it closes.
@@ -420,13 +421,13 @@ export function watchOoms(runId: string, docker = 'docker') {
       else if (action === 'create') lastCreate = Date.now();
     }
   });
-  child.stderr.on('data', (d) => { why += d; });
+  child.stderr.on('data', (d) => { said += d; });
   let stopping = false;
-  child.on('error', (e) => { alive = false; why ||= e.message; });
-  child.on('exit', (code) => { if (!stopping) { alive = false; why ||= `docker events exited ${code}`; } });
+  child.on('error', (e) => { alive = false; ended ||= e.message; });
+  child.on('exit', (code, signal) => { if (!stopping) { alive = false; ended ||= `docker events exited ${code ?? signal}`; } });
   return {
     counts, child,
-    get alive() { return alive; }, get why() { return why.trim(); }, get lastCreate() { return lastCreate; },
+    get alive() { return alive; }, get why() { return said.trim() || ended; }, get lastCreate() { return lastCreate; },
     stop() { stopping = true; try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } },
   };
 }
