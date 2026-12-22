@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config } from '../lib/config.ts';
 import { isMain } from '../lib/main.ts';
-import { LABELLERS, cli, pythonCli } from './labellers.ts';
+import { LABELLERS, boxedArgs, cli, pythonCli } from './labellers.ts';
 import { DIR, QA, caseHash, load, readableInSandbox, setHash, staticProblems } from './qualify-unjudged.ts';
 import { parseAnswer, question, repoCopy } from './questions.ts';
 import { FORMS, UNNAMED, drawSample } from './sample-unjudged.ts';
@@ -76,17 +76,32 @@ function outdated(repo: string): string | null {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-pilot-')); const link = path.join(dir, path.basename(src)); fs.symlinkSync(real, link);
   const open = (d: string) => { fs.chmodSync(d, 0o700); for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(path.join(d, e.name)); };
   let now: string | null = null;
-  try { now = repoCopy(link); return treeHash(now) === treeHash(kept) ? null : `${repo}: the labellers' copy (${kept}) is not what the repository holds now: delete it`; } finally { if (now) { open(now); fs.rmSync(now, { recursive: true, force: true }); } fs.rmSync(dir, { recursive: true, force: true }); }
+  try { now = repoCopy(link); return treeHash(now) === treeHash(kept) ? null : `${repo}: the labellers' copy (${kept}) is not what the repository holds now: delete it`; } catch (e) { return `${repo}: ${(e as Error).message}`; } finally { if (now) { open(now); fs.rmSync(now, { recursive: true, force: true }); } fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** The run a work directory is of: the directory that holds it and the run's tables.json. Where the work directory is a link, each
+ * place it leads through is looked at, and without a tables.json anywhere it is the last. */
+function runOf(work: string): string {
+  let at = path.resolve(work);
+  for (let hops = 0; hops < 40 && !fs.existsSync(path.join(path.dirname(at), 'tables.json')); hops++) {
+    if (!fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) break;
+    at = path.resolve(fs.realpathSync(path.dirname(at)), fs.readlinkSync(at));
+  }
+  return path.dirname(at);
 }
 
 /** What to pin of the pilot in `dir`, and why it cannot be: a draw the scorer would refuse, one the sampler does not make from the
  * run now, or a labellers' copy older than its repository. */
 export function pilotOf(dir: string, redraw: (runDir: string) => { jsonl: string; frame: any } = drawSample): { pilot: Pilot | null; problems: string[] } {
   const read = (f: string) => { const bytes = fs.readFileSync(path.join(dir, f)); return { listed: { file: f, sha256: sha(bytes) }, bytes, there: true }; };
-  const [asked, counted] = [read('items.jsonl'), read('frame.json')]; const problems: string[] = []; const { items, frame } = readDraw(asked, counted, problems);
+  let both: ReturnType<typeof read>[];
+  try { both = [read('items.jsonl'), read('frame.json')]; } catch (e) { return { pilot: null, problems: [(e as Error).message] }; }
+  const [asked, counted] = both; const problems: string[] = []; const { items, frame } = readDraw(asked, counted, problems);
   if (!items || !frame) return { pilot: null, problems };
   problems.push(...drawProblems(items, frame)); if (problems.length) return { pilot: null, problems };
-  const runDir = path.dirname(fs.realpathSync(config.work)); const again = redraw(runDir); const plain = (f: object) => ({ ...JSON.parse(JSON.stringify(f)), run: '' }); // the run's directory may have another name
+  const runDir = runOf(config.work); let again: ReturnType<typeof redraw>;
+  try { again = redraw(runDir); } catch (e) { return { pilot: null, problems: [`the pilot cannot be drawn again from ${runDir}: ${(e as Error).message}`] }; }
+  const plain = (f: object) => ({ ...JSON.parse(JSON.stringify(f)), run: '' }); // the run's directory may have another name
   if (again.jsonl !== asked.bytes.toString('utf8')) problems.push(`the sampler draws other questions from ${runDir} now`);
   else if (!isDeepStrictEqual(plain(again.frame), plain(frame))) problems.push('the run is not what the questions were drawn from: the frame differs');
   problems.push(...[...new Set(items.map((i) => (i as unknown as { repo: string }).repo))].flatMap((r) => outdated(r) ?? []));
@@ -166,6 +181,59 @@ const verdictsOf = (r: Results | null) => Object.fromEntries(Object.entries(r?.q
  * (a second less here). Any other failure, such as a login or a quota, says nothing about the question. */
 export const isTry = (r: { ok: boolean; error?: string | null }, ms: number) => r.ok || r.error === null || ms >= TRY_MS;
 
+const NAME = '\\p{L}\\p{M}\\p{N}_'; // what a file name is written with, beside . and -
+/** Where an absolute path can begin: after an escaped line break or a colour code, or where no relative path is under way. */
+const START = `(?:(?<=\\\\[nrt]|\\x1b\\[[\\d;]{0,20}m)|(?<!<copy>|<copies>|<home>|[${NAME}.)\\]\\-]\`?))`;
+const WINDOWS = '[A-Za-z]:\\\\{1,2}Users';
+/** Somebody else's home directory, as a text can quote it from the repository: labels/data-scan-test.ts refuses those too. */
+const OTHERS = new RegExp(`${START}(?:/(?:home|Users)/{1,3}[${NAME}.\\-]+)+|${START}/root(?=/)|${WINDOWS}(?:\\\\{1,2}[${NAME}.\\-]+)?`, 'gu');
+const literal = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A text without this machine's directories: the labellers' copy is `<copy>`, the directory of the copies `<copies>`, a home
+ * directory `<home>`. `cut`: the text may begin inside one of them. */
+export function withoutPaths(text: string, copy: string, { cut = false, home = os.homedir() } = {}): string {
+  const real = (d: string) => { try { return fs.realpathSync(d); } catch { return d; } };
+  const known = [[copy, '<copy>'], [path.dirname(copy), '<copies>'], [home, '<home>']].flatMap(([d, name]) => [...new Set([d, real(d)])].filter((x) => x.length > 1).flatMap((x) => {
+    // /root is also how a relative path can go on; two levels and more are taken for the directory wherever they stand
+    const one = x.indexOf('/', 1) < 0; const last = path.basename(x).length;
+    const asPath = { d: x, name, last, body: (one ? START : '') + '/' + x.slice(1).split('/').map(literal).join('/{1,3}'), end: `(?![${NAME}\\-]|\\.[${NAME}])` };
+    // Claude Code names a project's directory after its path, every other character a dash
+    return one ? [asPath] : [asPath, { ...asPath, d: x.replace(/[^A-Za-z0-9]/g, '-'), body: literal(x.replace(/[^A-Za-z0-9]/g, '-')), end: '(?![A-Za-z0-9])' }];
+  }));
+  let t = text;
+  if (cut) {
+    // the rest of one: any part where the path goes on, or else its whole last name
+    const rest = known.flatMap((k) => Array.from({ length: k.d.length - 1 }, (_, i) => ({ ...k, d: k.d.slice(i + 1) })))
+      .find((k) => t.startsWith(k.d) && (t[k.d.length] === '/' || (k.d.length >= k.last && new RegExp(`^${k.end}`, 'u').test(t.slice(k.d.length)))));
+    if (rest) t = rest.name + t.slice(rest.d.length);
+  }
+  for (const k of known) t = t.replace(new RegExp(k.body + k.end, 'gu'), () => k.name);
+  return t.replace(OTHERS, '<home>');
+}
+
+type Reply = { ok: boolean; text: string; error?: string | null; served_by?: string[] };
+const DEEPEST = 100; // levels of a value a row keeps
+/** A reply, and what was read in it (parseAnswer), as a published row may hold them: no text names a directory of this machine. The
+ * choice, the answer and the kind of each value stay. */
+export function publicReply<R extends Reply, A extends { evidence?: unknown; confidence?: unknown }>(r: R, a: A | null, copy: string): { reply: R; read: A | null } {
+  const clean = (x: any, level = 0): any => {
+    if (typeof x === 'string') return withoutPaths(x, copy);
+    if (!x || typeof x !== 'object') return x;
+    if (level >= DEEPEST) return '<nested deeper>';
+    if (Array.isArray(x)) return x.map((y) => clean(y, level + 1));
+    const seen = new Set<string>(); // two keys can read the same without their directories
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => {
+      const name = withoutPaths(k, copy); let key = name;
+      for (let i = 2; seen.has(key); i++) key = `${name} (${i})`;
+      seen.add(key); return [key, clean(v, level + 1)];
+    }));
+  };
+  // labellers.ts keeps the last 300 characters of an error, so only one of that length can begin inside a path
+  const error = r.error == null ? r.error : withoutPaths(r.error, copy, { cut: r.error.length >= 300 });
+  // JSON may write a slash as \/, and a reply that could not be read is quoted as it is
+  return { reply: { ...r, text: withoutPaths(r.text.replaceAll('\\/', '/'), copy), error, served_by: clean(r.served_by) }, read: a && { ...a, evidence: clean(a.evidence), confidence: clean(a.confidence) } };
+}
+
 /** Hold `file` as the only run that asks this labeller here; returns what lets go of it. Two would ask the same questions, and a file
  * with a question asked again after its answer counts for nothing. */
 export function lock(file: string): () => void {
@@ -189,7 +257,7 @@ function programs(name: string): string[] {
 export interface Asking { itemsFile: string; outDir: string; labellers: string[]; tiebreak: string[] | null; isolation: string; protocol?: string; results?: string; canRead?: typeof readableInSandbox; programs?: (labeller: string) => string[] }
 /** What labels/run.ts may ask: the questions, where their repositories lie, and the protocol each row has to carry. Throws with the
  * reason when it may not. */
-export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protocol: file = PROTOCOL, results: resultsFile = RESULTS, canRead = readableInSandbox, programs: programsOf = programs }: Asking): { sha256: string; items: any[]; root: string; unable: Record<string, string> } {
+export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protocol: file = PROTOCOL, results: resultsFile = RESULTS, canRead = readableInSandbox, programs: given }: Asking): { sha256: string; items: any[]; root: string; unable: Record<string, string> } {
   const bytes = fs.readFileSync(itemsFile); const all = jsonl(bytes); const formed = all.filter((i) => i.form !== undefined).length;
   const what = `${formed} item${formed === 1 ? ' asks' : 's ask'} the unjudged-edge question`;
   const { sha256, protocol, problems } = loadUnjudged(file);
@@ -211,16 +279,22 @@ export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protoc
     const [a, b, c] = who.seats;
     if (tiebreak ? [...tiebreak].sort().join() !== [a, b].sort().join() || labellers.join() !== c : labellers.some((n) => n !== a && n !== b)) throw new Error(`the pilot is labelled by ${a} and ${b}, and then by ${c} with --tiebreak ${a},${b}`);
   }
+  if (!isCases) {
+    // two runs can give the same questions; the frame says which draw this is, and is published with the answers
+    const frame = path.join(path.dirname(itemsFile), 'frame.json');
+    if (!fs.existsSync(frame)) throw new Error(`${frame} is not there: it says which draw the pilot's questions are`);
+    if (sha(fs.readFileSync(frame)) !== protocol.pilot.frame) throw new Error(`${frame} is not the frame that labels/protocol-unjudged.json pins: another draw of the same questions`);
+  }
   // what they are shown
   const root = isCases ? QA : config.work; const shown = asShown(all, root);
   if (isCases) for (const i of all) { if (caseHash(repoCopy(path.resolve(root, i.repo))) !== i.id) throw new Error(`${i.id}: the labellers' copy is not the case`); }
   else for (const p of differs({ prompts: protocol.pilot.prompts, repos: protocol.pilot.repos }, shown, 'pilot')) throw new Error(`the repositories under ${root} are not the ones the pilot was drawn from (set ORACLE_WORK=<run dir>/work): ${p}`);
-  // and what they must not see. One whose programs cannot be found cannot start, and is not asked
-  const unable: Record<string, string> = {}; const own = new Map<string, string[]>();
-  for (const n of labellers) try { own.set(n, programsOf(n)); } catch (e) { unable[n] = (e as Error).message; }
-  fs.mkdirSync(outDir, { recursive: true }); const box = repoCopy(path.resolve(root, all[0].repo)); const mark = path.join(fs.realpathSync(outDir), `.hidden-${process.pid}`); fs.writeFileSync(mark, 'x');
+  // and what they must not see. One whose programs cannot be found or bound cannot start, and is not asked
+  const box = repoCopy(path.resolve(root, all[0].repo)); const unable: Record<string, string> = {}; const own = new Map<string, string[]>();
+  for (const n of labellers) try { const ro = (given ?? programs)(n); boxedArgs(['/bin/true'], box, ro, []); own.set(n, ro); } catch (e) { unable[n] = (e as Error).message; }
+  fs.mkdirSync(outDir, { recursive: true }); const mark = path.join(fs.realpathSync(outDir), `.hidden-${process.pid}`); fs.writeFileSync(mark, 'x');
   try {
-    const secret = [path.join(DIR, 'key.jsonl'), path.join(DIR, 'exceptions.json'), mark, ...(isCases ? [] : [itemsFile, root, path.join(fs.realpathSync(root), '..', 'tables.json')]), resultsFile].filter((f) => fs.existsSync(f)).map((f) => fs.realpathSync(f));
+    const secret = [path.join(DIR, 'key.jsonl'), path.join(DIR, 'exceptions.json'), mark, ...(isCases ? [] : [itemsFile, root, path.join(runOf(root), 'tables.json')]), resultsFile].filter((f) => fs.existsSync(f)).map((f) => fs.realpathSync(f));
     for (const ro of own.values()) for (const f of secret) if (canRead(f, box, ro)) throw new Error(`the labellers' sandbox can read ${f === mark ? 'the answers' : path.basename(f)}: keep this checkout, the run and the output directory under $HOME or /tmp, and out of the directories of the labellers' own programs`);
   } finally { fs.rmSync(mark, { force: true }); }
   // the answers so far

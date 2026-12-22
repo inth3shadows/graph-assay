@@ -106,7 +106,7 @@ for (const name of labellers) {
 /** Ask one labeller the unjudged-edge questions it has not answered, by the rules labels/score-unjudged.ts holds the rows to.
  * Says whether each now has a valid answer or three tries. */
 async function askUnjudged(name: string, file: string, rows: any[]): Promise<boolean> {
-  const failedLog = path.join(outDir, `failed-${name}.log`); const { TRIES, isValid } = await import('./score-unjudged.ts'); const { isTry } = await import('./protocol-unjudged.ts');
+  const failedLog = path.join(outDir, `failed-${name}.log`); const { TRIES, isValid } = await import('./score-unjudged.ts'); const { isTry, publicReply } = await import('./protocol-unjudged.ts');
   const { deployment } = LABELLERS[name]; const mine = (id: string) => rows.filter((r) => r.id === id);
   const closed = (id: string) => { const r = mine(id); return r.length >= TRIES || r.some((x) => isValid(x, deployment)); };
   const left = items.filter((i) => !closed(i.id)); const todo = limit ? left.slice(0, limit) : left; let next = 0; let failures = 0;
@@ -121,7 +121,9 @@ async function askUnjudged(name: string, file: string, rows: any[]): Promise<boo
           failures++; fs.appendFileSync(failedLog, `${JSON.stringify({ id: item.id, at, ms, error: r.error })}\n`);
           console.error(`${name}: ${item.id} could not be asked, which is no try: ${String(r.error).slice(0, 120)}`); break;
         }
-        const row = { ...labelRow(item, name, r, r.ok ? parseAnswer(r.text, letters) : null, ms), protocol: asking!.sha256, at };
+        // read as it came, and written without this machine's directories: every row is published
+        const { reply, read } = publicReply(r, r.ok ? parseAnswer(r.text, letters) : null, repo);
+        const row = { ...labelRow(item, name, reply, read, ms), protocol: asking!.sha256, at };
         failures = isValid(row, deployment) ? 0 : failures + 1; rows.push(row); fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
         console.error(`${name} ${row.ok ? row.choice : 'ERR'} ${item.id} ${(ms / 1000).toFixed(0)}s, try ${mine(item.id).length} of ${TRIES}`);
       }
