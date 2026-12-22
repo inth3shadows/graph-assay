@@ -109,7 +109,8 @@ export function corpusSize(trial: Trial): Size {
 /** The trial in the JSON of bench/tables.ts. */
 export function trialOf(tables: any): Trial {
   if (!sameMajor(tables.spec, SPEC_VERSION)) throw new Error(`the tables are scored under ${tables.spec ?? 'no recorded spec'}, not ${SPEC_VERSION}'s major`);
-  if (tables.otherSpec?.length) throw new Error(`the tables hold results scored under another spec major: ${tables.otherSpec.join(', ')}`);
+  if (!Array.isArray(tables.otherSpec)) throw new Error('the tables do not say whether they hold results of another spec major');
+  if (tables.otherSpec.length) throw new Error(`the tables hold results scored under another spec major: ${tables.otherSpec.join(', ')}`);
   if (!tables.bothRan) throw new Error('the tables have no differences where both tools ran (SPEC v9.4): cut them again');
   const rows = TOOLS.map((t) => { const r = tables.subjects?.[t]?.rows; if (!r) throw new Error(`the tables have no ${t}`); return r as { repo: string; language: string; failed?: string | null }[]; });
   const names = rows.map((r) => r.map((x) => x.repo).sort().join(' '));

@@ -106,6 +106,8 @@ check('the trial is read from the tables, whichever tool comes first; a table th
   assert.throws(() => trialOf(tablesOf(t, { spec: 'SPEC v8.9' })), /SPEC v8\.9/);
   // the tables name their own version there, whatever the results in them were scored under
   assert.throws(() => trialOf(tablesOf(t, { otherSpec: ['r1 (codegraph: SPEC v8.9)'] })), /another spec major: r1 \(codegraph: SPEC v8\.9\)/);
+  // a table that does not say is refused too, or the check above would switch itself off
+  assert.throws(() => trialOf(tablesOf(t, { otherSpec: undefined })), /do not say whether/);
   // JSON has no NaN: a rate that is none is null there
   const hole = tablesOf(t); hole.bothRan['pair recall'].all[1].diffs[0] = null as never; assert.throws(() => corpusSize(trialOf(JSON.parse(JSON.stringify(hole)))), /not a number between/);
   assert.throws(() => trialOf(tablesOf(t, { bothRan: undefined })), /v9\.4/);
@@ -144,7 +146,8 @@ check('it reads what bench/tables.ts writes: a trial of 20 made-up results, one 
     const env = { ...process.env, NODE_NO_WARNINGS: '1', ORACLE_WORK: path.join(tmp, 'work') }; const json = path.join(tmp, 'tables.json');
     const cut = spawnSync(process.execPath, [path.join(root, 'bench', 'tables.ts'), '--corpus', path.join(tmp, 'corpus.txt'), '--split', 'dev', '--subjects', TOOLS.join(','), '--json', json, '--md', path.join(tmp, 'tables.md')], { cwd: root, encoding: 'utf8', env });
     assert.equal(cut.status, 0, cut.stderr);
-    const s = corpusSize(trialOf(JSON.parse(fs.readFileSync(json, 'utf8'))));
+    const tables = JSON.parse(fs.readFileSync(json, 'utf8')); assert.deepEqual([tables.otherSpec, tables.corpus, tables.split], [[], 'corpus.txt', 'dev']);
+    const s = corpusSize(trialOf(tables));
     // 19 differences left, 9 of them 15 points on all code and 20 on non-test code, the others 0
     const sd = (d: number) => { const m = 9 * d / 19; return Math.sqrt((9 * (d - m) ** 2 + 10 * m ** 2) / 18); };
     near(s.measures[1].sd, sd(15), 1e-9); near(s.measures[3].sd, sd(20), 1e-9); assert.deepEqual(s.measures.map((m) => m.n), [19, 19, 19, 19]);
