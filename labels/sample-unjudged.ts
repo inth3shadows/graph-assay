@@ -147,7 +147,6 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
   const repos = tables.averagedRepos.filter((r) => !tables.diagnostic[languageOf.get(r)]).sort();
   const ts = repos.find((r) => languageOf.get(r) === 'typescript');
   if (ts) throw new Error(`${ts}: the method has no rule yet for TypeScript's overload signatures and declaration files (labels/UNJUDGED.md §2)`);
-  for (const lang of new Set<string>(repos.flatMap((r: string) => languageOf.get(r) ?? []))) if (!tables.noiseGate?.[lang]) throw new Error(`the tables do not gate ${lang} for oracle noise (SPEC §9): cut them with --noise`);
   const sourceHashes: (() => void)[] = []; // written once the questions are built: building them reads sources too
   const frame = {
     schema: DRAW.schema, method: DRAW.method, run: path.basename(path.resolve(runDir)), spec: tables.spec, corpus: tables.corpus,
@@ -182,6 +181,7 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
       return [{ subject, dir, f, sites: out.sites, unjudged, nodes: snap.nodes.filter((x) => x.kind !== 'file') }];
     });
     if (!runs.length) continue;
+    if (!tables.noiseGate?.[languageOf.get(repo)!]) throw new Error(`the tables do not gate ${languageOf.get(repo)} for oracle noise (SPEC §9): cut them with --noise`);
     // One repository copy, codegraph's, is quoted for every subject. Each ran on its own clone: the text has to be the same there.
     const bases = [...new Set(runs.map(({ subject, dir }) => path.basename(dir).slice(0, -workSuffix(subject).length || undefined)))];
     if (bases.length > 1) throw new Error(`${repo}: the tables' runs are from different directories: ${bases.join(', ')}`);

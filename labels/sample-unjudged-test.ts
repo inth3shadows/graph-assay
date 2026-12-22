@@ -385,13 +385,21 @@ test('run: tables or results of another spec major are refused', () => {
     assert.throws(() => drawSample(makeRun(`tables-${spec}`, ONE, (t) => { t.spec = spec; })), /tables\.json is scored under .*rescore the run/);
     for (const i of [0, 1]) assert.throws(() => drawSample(makeRun(`row-${spec}-${i}`, ONE, (t) => { t.subjects.alpha.rows[0].spec[i] = spec; })), /app: alpha's results are scored under .*rescore the run/);
   }
+  assert.throws(() => drawSample(makeRun('row-none', ONE, (t) => { delete t.subjects.alpha.rows[0].spec; })), /app: alpha's results are scored under no recorded spec/);
   const minor = SPEC_VERSION.replace(/\.\d+$/, '.0'); // another minor of this major moves no number (SPEC §12)
   assert.doesNotThrow(() => drawSample(makeRun('minor', ONE, (t) => { t.spec = minor; t.subjects.alpha.rows[0].spec = [minor, minor]; })));
 });
 
 test('run: tables cut without the noise gate are refused', () => {
   assert.throws(() => drawSample(makeRun('no-gate', BASE, (t) => { t.noiseGate = null; t.diagnostic = {}; })), /do not gate (python|javascript) for oracle noise/);
-  assert.throws(() => drawSample(makeRun('part-gate', BASE, (t) => { delete t.noiseGate.javascript; t.diagnostic = {}; })), /do not gate javascript for oracle noise/);
+  assert.throws(() => drawSample(makeRun('part-gate', { alpha: { ...BASE.alpha, jsapp: ONE.alpha.app } }, (t) => { delete t.noiseGate.javascript; t.diagnostic = {}; })), /do not gate javascript for oracle noise/);
+});
+
+test('run: a language every subject failed on needs no noise gate, since nothing of it is drawn', () => {
+  // the tables name such a language in noiseNotGated and gate the others (SPEC §9)
+  const failed = (t: any) => { for (const s of Object.values<any>(t.subjects)) for (const r of s.rows) if (r.repo === 'jsapp') r.failed = 'timeout'; };
+  const dir = makeRun('lang-failed', BASE, (t) => { failed(t); delete t.noiseGate.javascript; t.diagnostic = {}; });
+  const { jsonl, frame } = drawSample(dir); assert.equal(jsonl, drawSample(base).jsonl); assert.equal(frame.leftOut['alpha jsapp'], 'the run failed');
 });
 
 test('run: held-out tables have to be canonical', () => {
