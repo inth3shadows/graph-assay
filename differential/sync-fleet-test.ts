@@ -412,17 +412,20 @@ await check('out-of-memory events count for this run\'s subjects only, and a wat
 });
 
 await check('a watch that stops has one reason: how it exited, until what docker said arrives (#329)', async () => {
-  // the message comes after the shell has exited, as it can on a busy machine
-  const late = watchOoms('run1', script(path.join(tmp, 'late'), 'docker', '(sleep 0.3; echo "cannot connect" >&2) &\nexit 1'));
+  // each stub holds back until the test creates its file, so no step depends on how fast the machine is
+  const held = (name: string) => `until [ -e '${path.join(tmp, name)}' ] || [ ! -d '${tmp}' ]; do sleep 0.02; done`;
+  const go = (name: string) => fs.writeFileSync(path.join(tmp, name), '');
+  const late = watchOoms('run1', script(path.join(tmp, 'late'), 'docker', `(${held('late-go')}; echo "cannot connect" >&2) &\nexit 1`));
   const closed = new Promise((r) => late.child.once('close', r));
   await new Promise((r) => late.child.once('exit', r));
   assert.equal(late.alive, false); assert.equal(late.why, 'docker events exited 1');
-  await closed; assert.equal(late.why, 'cannot connect');
+  go('late-go'); await closed; assert.equal(late.why, 'cannot connect');
   const silent = watchOoms('run1', script(path.join(tmp, 'silent'), 'docker', 'exit 3'));
   await new Promise((r) => silent.child.once('close', r)); assert.equal(silent.why, 'docker events exited 3');
-  const killed = watchOoms('run1', script(path.join(tmp, 'killed'), 'docker', 'exec sleep 30'));
+  const killed = watchOoms('run1', script(path.join(tmp, 'killed'), 'docker', held('killed-go')));
   killed.child.kill('SIGKILL');
-  await new Promise((r) => killed.child.once('exit', r)); assert.equal(killed.alive, false); assert.equal(killed.why, 'docker events exited SIGKILL');
+  await new Promise((r) => killed.child.once('exit', r)); go('killed-go');
+  assert.equal(killed.alive, false); assert.equal(killed.why, 'docker events exited SIGKILL');
 });
 
 await check('the out-of-memory watch runs in its own process group, out of reach of a Ctrl-C meant for the jobs', async () => {
