@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { readRepos } from '../differential/builds.ts';
 import { isMain } from '../lib/main.ts';
 import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
-import { loadScip } from '../lib/scip.ts';
+import { loadScip, repoPath } from '../lib/scip.ts';
 import { loadSnapshot } from '../lib/snapshot.ts';
 import type { SnapshotNode } from '../lib/types.ts';
 import { repoFiles } from '../oracle/context.ts';
@@ -35,13 +35,16 @@ function indexedFiles(scipFile: string, sha256: string): string[] {
 }
 
 /** The digest of the source files scoring can read: the repository's own files, and any other file the SCIP index or
- * the snapshot names. Contents are read through links, as the oracle reads them. A tool's store is none of these. */
+ * the snapshot names. Contents are read through links, as the oracle reads them. A tool's store is none of these.
+ * A name outside the repository, or a link that leads out of it, is never read (#325, SPEC §7): it digests as missing,
+ * as the oracle reads it as empty. */
 function sourceDigest(dir: string, named: string[]) {
   const hash = createHash('sha256');
   for (const file of [...new Set([...repoFiles(dir), ...named])].sort()) {
     // A missing file, a directory or a link that cannot be followed reads as empty to the oracle.
     let content: string | null = null;
-    try { content = fileDigest(path.join(dir, file)); } catch {}
+    const p = repoPath(dir, file);
+    try { if (p) content = fileDigest(p); } catch {}
     hash.update(JSON.stringify([file, content]));
   }
   return hash.digest('hex');

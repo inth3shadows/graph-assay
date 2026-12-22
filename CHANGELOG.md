@@ -75,6 +75,8 @@ All notable changes to this project are recorded here. The format follows
   `graph-assay site` printed lines of it; the unjudged-edge sampler read and hashed one a snapshot named. Such a document is now left out before any rule reads the index and counted
   as `outsideRepoDocuments` in `out.json`, and every reader opens only a path that stays inside the repository, links
   followed. No verdict or score changes; the Go caller-range counts drop by the functions those files define.
+  The answer capture's source digest reads none of them either: a name outside the repository, or a link that leads
+  out, digests as missing, as the oracle reads it as empty. Every recorded capture (36 held-out, 20 dev) keeps its digest.
 - **Git settings in an indexed directory are ignored.** A directory without `.git` that git would take for a repository
   is no longer one, for the measured tools' git and for graph-assay's own. code-review-graph runs from its sandbox HOME,
   no longer from the indexed directory, so its Python imports nothing from there. `oracle/run.sh` runs git in its clone
