@@ -63,6 +63,10 @@ export function formOf(text: string, shown: string): Form {
   return /^__\w+__$/.test(shown) ? 'implicit' : 'off-line';
 }
 
+/** Why no edge on a question about this name is ever read, whatever it links (UNJUDGED.md §4): no known-answer case qualifies a
+ * labeller on a function without a name, nor on a constructor by its own name. Null for any other name. */
+export const neverRead = (name: string) => (name === UNNAMED ? 'unnamed' as const : CTOR.test(name) ? 'constructor' as const : null);
+
 /** Sample sizes: `n` shared over the repositories in proportion to each one's unjudged share, which is its
  * weight in the macro average; at least `min` in each, at most every edge there. */
 export function allocate(strata: { judged: number; frame: number }[], n: number, min: number): number[] {
@@ -198,13 +202,12 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
       return m;
     });
     /** An answer is a line. Where a subject starts several definitions on the target's, it says which only if the
-     * question's name is the target's and no other definition's there. No known-answer case qualifies a labeller on a question
-     * about a function without a name or about a constructor by its own name, so no edge on one is read. */
+     * question's name is the target's and no other definition's there. */
     const unread = (to: SnapshotNode, name: string): Unread | null => {
       if (TYPESCRIPT.test(to.file)) return 'typescript';
-      if (name === UNNAMED) return 'unnamed';
+      const why = neverRead(name); if (why === 'unnamed') return why;
       const picks = (x: SnapshotNode) => name === to.name && x.name === name;
-      return startsAt.map((m) => m.get(at(to)) ?? []).some((there) => there.length > 1 && there.filter(picks).length !== 1) ? 'shared-line' : CTOR.test(name) ? 'constructor' : null;
+      return startsAt.map((m) => m.get(at(to)) ?? []).some((there) => there.length > 1 && there.filter(picks).length !== 1) ? 'shared-line' : why;
     };
     for (const { subject, f, sites, unjudged, nodes } of runs) {
       const nodeAt = new Map(nodes.map((x) => [`${x.file}:${full(x)}:${x.start}`, x]));

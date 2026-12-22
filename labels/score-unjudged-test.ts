@@ -228,6 +228,14 @@ test('the pilot: the third labeller is needed exactly where the first two differ
   const u = draw(edges('t', 'click', 1, 'unnamed')); assert.deepEqual(pilot(u.items, u.frame, [new Map([['u:0', 'external']]), new Map([['u:0', 'local']])], new Map()).problems, []);
 });
 
+test('the pilot: a draw that does not mark what is never read is refused, as one from before the rule', () => {
+  for (const [name, why] of [['a function without a name', 'unnamed'], ['__init__', 'constructor'], ['constructor', 'constructor'], ['__new__', 'constructor']]) {
+    const d = draw([...edges('t', 'click', 9), ...edges('t', 'click', 1, why)]); d.items[9].site.name = name; assert.deepEqual(run(d).problems, []);
+    delete d.items[9].meta.edges[0].unread; const a = answered(d.items);
+    assert.deepEqual(pilot(d.items, d.frame, a.first, a.tie).problems, [`u:9: an edge of t is not marked as never read (${why}): the draw is not one of this sampler`]);
+  }
+});
+
 test('the pilot: questions that are not the ones its frame counts are refused', () => {
   const d = draw(edges('t', 'click', 3)); const a = answered(d.items);
   assert.match(pilot(d.items.slice(1), d.frame, a.first, a.tie).problems.join(), /t on click: the questions hold 2 sampled edges, the frame 3/);
@@ -325,7 +333,8 @@ test('a results file: what is no results file, or lists none, is refused with a 
   const draft = (f: (r: any) => void) => problems(made(f).file, true); const shape = /^the results, or a file they list, are not in their form: /;
   for (const struck of ['x', {}, [null]]) assert.match(draft((r) => { r.struck = struck; }), shape);
   for (const [f, text] of [['pilot/items.jsonl', 'null\n'], ['pilot/items.jsonl', '3\n'], ['pilot/frame.json', JSON.stringify({ ...pilotDraw.frame, subjects: { t: { click: null } } })]]) { const m = made(); put(m.dir, f, text); assert.match(problems(m.file, true), shape); }
-  for (const text of ['null', '3', '[]']) { const m = made(); put(m.dir, 'results.json', text); const w = cli(m.file, '--write'); assert.equal(w.status, 1); assert.match(w.out, /^PROBLEM /m); assert.doesNotMatch(w.out, /at .*score-unjudged\.ts/); assert.equal(fs.readFileSync(m.file, 'utf8'), text); }
+  for (const text of ['null', '3', '[]', '{bad', '']) { const m = made(); put(m.dir, 'results.json', text); const w = cli(m.file, '--write'); assert.equal(w.status, 1); assert.match(w.out, /^PROBLEM /m); assert.doesNotMatch(w.out, /at .*score-unjudged\.ts/); assert.equal(fs.readFileSync(m.file, 'utf8'), text); }
+  { const m = made(); put(m.dir, 'results.json', '{bad'); assert.throws(() => passed(m.file), /does not hold:\n.*JSON/); }
   // a score that is there and is no score
   for (const [change, why] of [[(r: any) => { r.pilot.tools = null; }, /pilot\.tools: the results say null/], [(r: any) => { r.qualification.opus.halves = null; }, /qualification\.opus\.halves: the results say null/]] as [(r: any) => void, RegExp][]) { const m = done(); edit(m.file, change); assert.match(problems(m.file, true), why); }
   // a field nobody knows is named as that, also in a draft
@@ -345,7 +354,7 @@ test('a results file: files elsewhere, a file that is a link, an unknown labelle
   const draft = (f: (r: any) => void) => problems(made(f).file, true);
   assert.match(draft((r) => { r.qualification.opus.file = '../r1/answers/opus.jsonl'; }), /is not a file beside the results/);
   assert.match(draft((r) => { r.qualification.opus.file = path.join(DIR, 'key.jsonl'); }), /is not a file beside the results/);
-  assert.match(draft((r) => { r.qualification.opus.file = 'answers/gone.jsonl'; }), /ENOENT/);
+  assert.match(draft((r) => { delete r.pilot; r.qualification.opus.file = 'answers/gone.jsonl'; }), /^opus: answers\/gone\.jsonl: ENOENT[^\n]*$/);
   for (const x of [null, 'x', 3]) assert.match(draft((r) => { r.qualification.opus = x; }), /opus: undefined|opus: "" is not a file beside the results/);
   assert.match(draft((r) => { r.qualification.me = { file: 'answers/opus.jsonl' }; }), /no labeller is called me/);
   assert.match(draft((r) => { r.qualification.sol.file = 'answers/opus.jsonl'; }), /is opus's/);

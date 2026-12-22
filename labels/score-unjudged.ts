@@ -26,7 +26,7 @@ import { isMain } from '../lib/main.ts';
 import { LABELLERS } from './labellers.ts';
 import { CITES, DIR, QA, load, setHash, staticProblems, type CaseSet, type Item, type Key } from './qualify-unjudged.ts';
 import { FIXED, question } from './questions.ts';
-import { DRAW } from './sample-unjudged.ts';
+import { DRAW, neverRead } from './sample-unjudged.ts';
 
 export const SCHEMA = 'graph-assay/unjudged-results@1';
 /** The pass bar, for each half of 60 on its own: the most cases a labeller may get wrong in all, in one form, in one of the
@@ -145,8 +145,9 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
   for (const i of items) {
     const [a, b] = first.map((m) => m.get(i.id)); const c = tiebreak.get(i.id);
     if (i.meta.edges.some((e) => !e.unread) && agreed([a, b]) === null && (usable(a) || usable(b)) && c === undefined) problems.push(`${i.id}: the first two labellers differ, and the third was not asked`);
-    const answer = agreed([a, b, c]);
+    const answer = agreed([a, b, c]); const never = neverRead(i.site.name);
     for (const e of i.meta.edges) {
+      if (never && !e.unread) problems.push(`${i.id}: an edge of ${e.subject} is not marked as never read (${never}): the draw is not one of this sampler`);
       const t = tools[e.subject]; const repo = t?.repos[i.meta.target];
       if (!repo) { problems.push(`${i.id}: the frame has no sample of ${e.subject} on ${i.meta.target}`); continue; }
       for (const cell of [t, repo, t.languages[frame.subjects[e.subject][i.meta.target].language]]) {
@@ -208,18 +209,19 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
   const setSha = setHash(set);
   if (recorded.set !== undefined && recorded.set !== setSha) problems.push(`the results are about the case set ${recorded.set}, and this one is ${setSha}`);
   if (recorded.schema !== undefined && recorded.schema !== SCHEMA) problems.push(`the schema is ${recorded.schema}, not ${SCHEMA}`);
-  const read = (l: Partial<Listed> | undefined, what: string): { listed: Listed; bytes: Buffer } => {
-    const file = l?.file ?? ''; const none = { listed: { file, sha256: '' }, bytes: Buffer.alloc(0) };
+  const read = (l: Partial<Listed> | undefined, what: string): { listed: Listed; bytes: Buffer; there: boolean } => {
+    const file = l?.file ?? ''; const none = { listed: { file, sha256: '' }, bytes: Buffer.alloc(0), there: false };
     const full = path.resolve(dir, file);
     if (!file || path.isAbsolute(file) || !full.startsWith(`${path.resolve(dir)}${path.sep}`)) { problems.push(`${what}: ${JSON.stringify(file)} is not a file beside the results`); return none; }
     let bytes: Buffer;
     try { if (fs.realpathSync(full) !== path.join(fs.realpathSync(dir), path.normalize(file))) throw new Error('is reached through a link'); bytes = fs.readFileSync(full); } catch (e) { problems.push(`${what}: ${file}: ${(e as Error).message}`); return none; }
     const sha256 = sha(bytes);
     if (l?.sha256 !== undefined && l.sha256 !== sha256) problems.push(`${what}: ${file} hashes to ${sha256}, and the results record ${l.sha256}`);
-    return { listed: { file, sha256 }, bytes };
+    return { listed: { file, sha256 }, bytes, there: true };
   };
   const answers = (l: Partial<Listed> | undefined, name: string, items: Asked[], some = false) => {
-    const { listed, bytes } = read(l, name);
+    const { listed, bytes, there } = read(l, name);
+    if (!there) return { listed, answers: new Map() as Answers };
     let rows: Row[] = [];
     try { rows = jsonl<Row>(bytes); } catch (e) { problems.push(`${name}: ${listed.file}: ${(e as Error).message}`); }
     const a = answersOf(items, rows, name, protocol, some); problems.push(...a.problems);
@@ -267,9 +269,16 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
   return { results, problems };
 }
 
+/** `recompute` for a file; one that is no JSON is a problem like any other. */
+function recomputeFile(file: string, draft = false): ReturnType<typeof recompute> {
+  let recorded: any = null; let why: string[] = [];
+  try { recorded = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { why = [(e as Error).message]; }
+  const r = recompute(recorded, path.dirname(file), { draft }); return why.length ? { ...r, problems: why } : r;
+}
+
 /** The labellers that passed, from a results file that holds; throws with what is wrong when it does not. */
 export function passed(file: string): string[] {
-  const { results, problems } = recompute(JSON.parse(fs.readFileSync(file, 'utf8')), path.dirname(file));
+  const { results, problems } = recomputeFile(file);
   if (problems.length) throw new Error(`${file} does not hold:\n  ${problems.join('\n  ')}`);
   return Object.entries(results.qualification).filter(([, q]) => q.verdict === 'PASS').map(([n]) => n);
 }
@@ -279,7 +288,7 @@ if (isMain(import.meta.url)) {
   if (args.length > 1 || args.some((a) => a.startsWith('-'))) { console.error('usage: score-unjudged.ts [<results.json>] [--write]'); process.exit(2); }
   const file = path.resolve(args[0] ?? path.join(DIR, 'results.json'));
   if (!fs.existsSync(file)) { console.error(`${file}: no results yet`); process.exit(2); }
-  const { results, problems } = recompute(JSON.parse(fs.readFileSync(file, 'utf8')), path.dirname(file), { draft: w >= 0 });
+  const { results, problems } = recomputeFile(file, w >= 0);
   const by = (n: Record<string, number>) => Object.entries(n).filter(([, x]) => x).map(([k, x]) => `${k} ${x}`).join(', ');
   for (const [name, q] of Object.entries(results.qualification)) {
     console.log(`${name}: ${q.verdict}${q.over.length ? ` (${q.over.join('; ')})` : ''}`);
