@@ -17,11 +17,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 - **Rules for a corpus drawn at random** (SPEC v9.3, §8 to §10, #108). Such a corpus has a preregistration that fixes every
-  choice before the draw, and it is blind only for the tool versions named there. Candidates are checked in drawn order, by
+  choice before the draw, and it is blind only for the tools as fixed there. Candidates are checked in drawn order, by
   the compiler reference and with no tool, and the first that pass are registered. A registered reserve replaces a row whose
   reference failed before any tool ran, and the tables name both. A held-out repository may be used as development evidence
   once every tool's results on it are published, and each use is marked. No registered corpus has reserves yet, so no score
   or table changes. The runner does not apply the reserve rule yet.
+- **Results say which graph and which files they came from** (#339, SPEC v9.2). An oracle result records the sha256 of the
+  graph it scored (`graphSha256`; a redacted result leaves it out), and each row of the tables' JSON the sha256 of its two
+  result files (`inputs`). Two runs with equal counts and different edges can now be told apart. Nothing checks the
+  digests yet, and no verdict or score changes.
 - **A script that draws the repositories for the next held-out corpus** (`tools/corpus-draw.ts`, #108). It lists every public
   Python and Go repository that meets fixed rules, puts each owner on the held-out or the bug-finding side with a public random
   value nobody can know when the list is merged, and prints each side in drawn order from committed files. The held-out order

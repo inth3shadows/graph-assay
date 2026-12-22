@@ -75,6 +75,7 @@ on:
       - oracle/forward.ts
       - oracle/go-outside.ts
       - oracle/go-types.ts
+      - oracle/graph-digest.ts
       - oracle/mask.ts
       - oracle/missing.ts
       - oracle/oracle.ts
