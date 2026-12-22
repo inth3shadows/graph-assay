@@ -93,35 +93,30 @@ no dev repository holds one.
   numbers what `sample.json` records (resty 5410, urfave-cli 2282, echo 4254). Only the dump's map of definition
   places loses the symbols those build-cache files define (resty 8, urfave-cli 8, echo 24), and no sampled question
   names one as its function, a caller or a callee. So no truth set moves.
-- **2026-12-22, the held-out questions will be asked by the reproduction, from a committed copy of the sample (#334).** This
-  entry merges before any run it affects. Until now the held-out steps were run by hand, so their results are development
-  results (SPEC §3, §10).
-  - The held-out procedure runs as a stage of the reproduction, from the tree the run's image was built from, not from the
-    preregistration's commit. The six files frozen on 2026-12-06 are unchanged since the entries above.
+- **2026-12-22, corpus v4 gets no canonical answer run; its sample is committed, and its held-out questions are asked again
+  only to compare (#334).** This entry merges before any run it affects.
+  - The answers collected on 2026-12-13 are corpus v4's answer result. They were asked by hand, so they stay a development
+    result (SPEC §3, §10). No later collection on these repositories replaces them, is combined with them, or is called
+    canonical. Their scores are already published, from the same tool builds, so a rule that picks a canonical run now
+    could not be fixed before the results were known.
+  - The rule for a canonical answer run is written in the preregistration of the next held-out corpus, before any of that
+    corpus's questions is asked.
   - The sample is committed as `answers/heldout-v4-sample.json`, byte for byte the file named above (sha256 `7f8176d9...`).
     A reproduction over every held-out row of `corpus/v4.txt` draws the sample again, with the dumps given in the order of the
     repositories' names (the order of the file's `inputs`). The draw must equal this file in every field except `oracle`,
     the free text that names the run it was drawn from. The questions are then asked with this file. If any other field
-    differs, the stage fails and asks nothing.
+    differs, or the reproduction covers only some of the held-out rows, no held-out question is asked.
   - Checked before this entry, from the recorded held-out run (`runs/heldout-v4-e31a6ec`) on `main` at
     `198dc1b`: the draw equals the file in every field except `oracle`.
-  - The tool builds are those of the canonical held-out run: codegraph at `1dd70eb2f9987e2110f8962557f467f6107a94ae`,
-    code-graph-rag 0.7.180 (with Go 1.27.2), codebase-memory-mcp 0.12.1 and code-review-graph 2.4.0. A reproduction with any other
-    build of any of them collects no canonical held-out answers: later builds are not blind on these repositories
-    (`corpus/ERRATA.md`), and need a new corpus and a new preregistration.
-  - The answers are scored against the SCIP indexes of the reproduction that asked them, not those of the canonical
-    held-out run. SPEC §3 names the latter today; it is changed before any result of this track is called canonical.
-  - Fixed in advance: the answers reported as canonical are those of the first canonical reproduction over every held-out
-    row, with these builds, that asks a question, started after this entry merges. That run is recorded here, whatever
-    its answers are, before any of its scores is published. A held-out reproduction of fewer repositories asks its own draw,
-    which is exploratory and never canonical. The answers collected on 2026-12-13 stay the published development result.
-    There is no choosing between runs (SPEC §8).
-  - Fixed in advance, as on 2026-12-13: one collection per tool. A tool that has an answer file from that reproduction is
-    never asked again. A tool whose collection stopped before it had one is asked again, that tool alone, and the reason is
-    recorded here before it is. A tool that does not index a sampled repository has that as its result: it is reported as
-    not indexed, without a score, and is not tried again.
-  - A later major SPEC version that changes the oracle pairs makes the draw differ. It then needs a new preregistration, not
-    a new copy of this file.
+  - Held-out questions are asked again only of the canonical held-out run's builds (SPEC §3): codegraph at
+    `1dd70eb2f9987e2110f8962557f467f6107a94ae`, code-graph-rag 0.7.180 (with Go 1.27.2), codebase-memory-mcp 0.12.1 and
+    code-review-graph 2.4.0. A reproduction with any other build of any of them asks no held-out question.
+  - The new answers are used only to count, per tool, how many responses and how many sets of returned definitions differ from
+    those of 2026-12-13. They are not scored. A comparison that is published names the adapters that changed since the canonical
+    held-out run, any tool that did not index a sampled repository, and every other such collection started since this
+    entry, finished or not.
+  - These steps run from the tree the reproduction's image was built from, not from the preregistration's commit. The six
+    files frozen on 2026-12-06 are unchanged since the entries above.
 
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
