@@ -84,7 +84,7 @@ These statements are therefore wrong, or true only in part:
 
 **One published table is affected: the fixture replay (T1).** Nine of its 119 fixtures were made from those seven reports and
 merged on the day of the run (`issue-3670`, `issue-3670-subclass`, `issue-3671`, `issue-3681`, `issue-3682`, `issue-3685`,
-`issue-3686`, `issue-3688`, `issue-3688-same-file`). SPEC §9 allows fixtures from dev repositories only. They are
+`issue-3686`, `issue-3688`, `issue-3688-same-file`). SPEC §9 then allowed fixtures from dev repositories only. They are
 codegraph bugs, so they count against codegraph most. The table is a chosen set of bugs and enters no average.
 
 | Tool | Published replay, 119 fixtures | The nine | Without the nine, 110 fixtures |
@@ -105,3 +105,10 @@ codegraph bugs, so they count against codegraph most. The table is a chosen set 
 
 No report names superagent or restify. `corpus/errata.json` marks all nine rows, so every held-out table made from now on
 names them. A blind run of a newer build needs a new corpus (#108).
+
+## 2026-12-22: a published held-out repository may be used for development
+
+The headers of `v1.txt`, `v3.txt` and `v4.txt` say that `heldout` repositories are indexed only for published tables.
+From SPEC v9.3 (§9) that holds until the results of every tool on the repository are published. After that it may be used
+for a rule, a fixture or a sample, and each use gets an entry here and in `corpus/errata.json`. The corpus files stay as
+registered.

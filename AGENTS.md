@@ -44,7 +44,8 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    output or a scoring rule changes, and TECHNICAL.md when a file's job does.
 4. **If a published number could move,** it is a major SPEC step (§12), even when a rescore shows no difference. Score the
    same recorded inputs before and after, and explain every difference. Settle a rule on the dev split, also one that a
-   held-out result prompted. Whether or not a number moves, a departure from a preregistration is merged to `main` before
+   held-out result prompted, or on a held-out repository that SPEC §9 has opened as development evidence, and then
+   re-validate it on dev. Whether or not a number moves, a departure from a preregistration is merged to `main` before
    the run it affects: under "Deviations" in `answers/PREREGISTRATION.md`, or in `corpus/ERRATA.md` for a corpus file.
 5. **Verify.** `node bin/graph-assay check`, last line quoted. On a busy machine, a step killed by its timeout or a failed
    limit on elapsed time is load if your change does not touch what it runs: say so and let CI decide. Any other failure

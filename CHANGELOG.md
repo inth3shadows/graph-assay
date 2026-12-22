@@ -21,6 +21,12 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **Rules for a corpus drawn at random** (SPEC v9.3, §8 to §10, #108). Such a corpus has a preregistration that fixes every
+  choice before the draw, and it is blind only for the tools as fixed there. Candidates are checked in drawn order, by
+  the compiler reference and with no tool, and the first that pass are registered. A registered reserve replaces a row whose
+  reference failed before any tool ran, and the tables name both. A held-out repository may be used as development evidence
+  once every tool's results on it are published, and each use is marked. No registered corpus has reserves yet, so no score
+  or table changes. The runner does not apply the reserve rule yet.
 - **The candidate list for the next held-out corpus** (`corpus/draw/candidates.tsv`, #108): the 7,261 Python and 3,065 Go
   repositories on GitHub that met the rules on 2026-12-22, and the nine search results rejected for their size. The commit that
   puts it on `main` fixes the random value that splits it, so the file must not change after that. Nothing is drawn or
