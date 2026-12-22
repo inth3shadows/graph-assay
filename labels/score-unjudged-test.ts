@@ -273,7 +273,7 @@ test('a results file: any changed file, hash, score or verdict is refused', () =
     [(r: any) => { r.qualification.opus.misses = [{ id: 'x', answer: null }]; }, /qualification\.opus\.misses: the results say/],
     [(r: any) => { r.pilot.tools.t.right++; }, /pilot\.tools\.t\.right: the results say/], [(r: any) => { r.pilot.verdict = 'FAIL'; }, /pilot\.verdict: the results say "FAIL"/],
     [(r: any) => { r.note = 'x'; }, /note: the files give no such field/], [(r: any) => { delete r.struck; }, /do not say what their answer files give/],
-    [(r: any) => { delete r.qualification.opus.sha256; }, /scores are recorded without the hash/], [(r: any) => { delete r.pilot.answers.sol.sha256; }, /do not say what their answer files give/],
+    [(r: any) => { delete r.qualification.opus.sha256; }, /leaves out sha256/], [(r: any) => { delete r.pilot.answers.sol.sha256; }, /leaves out answers\.sol\.sha256/],
   ] as [(r: any) => void, RegExp][]) { const { file } = done(); edit(file, change); assert.match(problems(file), why); }
   for (const [change, why] of [
     [(r: any) => { r.set = 'b'.repeat(64); }, /about the case set b/], [(r: any) => { r.schema = 'x'; }, /the schema is x/], [(r: any) => { r.protocol = 'b'.repeat(64); }, /asked under the protocol a+, not b+/],
@@ -288,7 +288,26 @@ test('a results file: --write fills gaps and replaces nothing that is recorded',
   // a changed answer file with its hash deleted: the scores beside it still speak against it, and a score needs a hash
   const { dir, file } = done(); const id = pick('none', 1, { form: 'implicit' })[0];
   put(dir, 'answers/opus.jsonl', lines(rowsOf(set.items, 'opus', with_([id])))); edit(file, (r) => { delete r.qualification.opus.sha256; });
-  refuses(file, /opus: scores are recorded without the hash of their file/);
+  refuses(file, /qualification\.opus records scores and leaves out sha256/);
+  // the same for whatever else a score rests on, where the scores would not show the change: a block with a score is whole
+  const parts: [string, (r: any) => void, string][] = [
+    ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol.sha256; }, 'pilot records scores and leaves out answers\\.sol\\.sha256'],
+    ['pilot/frame.json', (r) => { delete r.pilot.frame.sha256; }, 'pilot records scores and leaves out frame\\.sha256'],
+    ['pilot/items.jsonl', (r) => { delete r.pilot.items.sha256; }, 'pilot records scores and leaves out items\\.sha256'],
+    ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol; }, 'pilot'], ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol.sha256; delete r.pilot.verdict; }, 'pilot records scores and leaves out answers\\.sol\\.sha256, verdict'],
+    ['', (r) => { delete r.set; }, 'scores are recorded without the case set they are about'], ['', (r) => { delete r.pilot; delete r.set; }, 'scores are recorded without the case set'],
+    ['', (r) => { delete r.qualification.sol.misses; }, 'qualification\\.sol records scores and leaves out misses'],
+  ];
+  for (const [f, change, why] of parts) {
+    const m = done(); edit(m.file, change);
+    // question 0 has no result either way, so no count in the pilot moves
+    if (f === 'pilot/sol.jsonl') { const a = answered(pilotDraw.items, [0, 1]).first[1]; a.set('u:0', 'cannot-tell'); put(m.dir, f, lines(rowsOf(pilotDraw.items, 'sol', a))); }
+    if (f === 'pilot/frame.json') put(m.dir, f, JSON.stringify({ ...pilotDraw.frame, run: 'other' }));
+    refuses(m.file, new RegExp(why));
+  }
+  // any one score left beside the file is enough
+  for (const k of ['verdict', 'over', 'halves', 'misses', 'notScored']) { const m = done(); edit(m.file, (r) => { r.qualification.sol = { file: r.qualification.sol.file, [k]: r.qualification.sol[k] }; }); refuses(m.file, /qualification\.sol records scores and leaves out sha256/); }
+  for (const k of ['verdict', 'tools']) { const m = done(); edit(m.file, (r) => { delete r.pilot.items.sha256; for (const x of ['verdict', 'tools']) if (x !== k) delete r.pilot[x]; }); refuses(m.file, /pilot records scores and leaves out items\.sha256/); }
   // a strike changes scores: the ones recorded before it have to be taken out by hand, so the change shows
   const four = [...pick('none', 1, { form: 'named', lang: 'python' }), ...pick('none', 1, { form: 'off-line', lang: 'python' }), ...pick('none', 2, { form: 'implicit' })];
   const alone = done((r) => { delete r.pilot; }, { sol: with_(four) }); edit(alone.file, (r) => { r.struck = [{ id: four[0], cites: 'nothing', note: 'n' }]; });
@@ -315,6 +334,7 @@ test('a results file: files elsewhere, a file that is a link, an unknown labelle
   assert.match(draft((r) => { r.qualification.opus.file = '../r1/answers/opus.jsonl'; }), /is not a file beside the results/);
   assert.match(draft((r) => { r.qualification.opus.file = path.join(DIR, 'key.jsonl'); }), /is not a file beside the results/);
   assert.match(draft((r) => { r.qualification.opus.file = 'answers/gone.jsonl'; }), /ENOENT/);
+  for (const x of [null, 'x', 3]) assert.match(draft((r) => { r.qualification.opus = x; }), /opus: undefined|opus: "" is not a file beside the results/);
   assert.match(draft((r) => { r.qualification.me = { file: 'answers/opus.jsonl' }; }), /no labeller is called me/);
   assert.match(draft((r) => { r.qualification.sol.file = 'answers/opus.jsonl'; }), /is opus's/);
   const { dir, file } = done(); const f = path.join(dir, 'answers', 'opus.jsonl'); const away = path.join(tmp, 'away.jsonl'); fs.renameSync(f, away); fs.symlinkSync(away, f);
@@ -332,6 +352,7 @@ test('a results file: the pilot needs two labellers of different families, a thi
   for (const [k, v] of Object.entries({ seed: '259', n: 10, min: 1, schema: 'x', method: 'y' })) {
     const other = made(); put(other.dir, 'pilot/frame.json', JSON.stringify({ ...pilotDraw.frame, [k]: v })); assert.match(problems(other.file, true), new RegExp(`the frame's ${k} is "?${v}"?, not `));
   }
+  for (const f of ['null', '3', '{}', '{"subjects":null}', '{"subjects":{"t":null}}', 'x']) { const other = made(); put(other.dir, 'pilot/frame.json', f); assert.match(problems(other.file, true), /the pilot: (the frame names no|.*JSON)/); }
   // one question twice, in a frame that counts it twice
   const two = pilotDraw.jsonl.split('\n')[5]; const twice = `${pilotDraw.jsonl}${two}\n`; const frame = structuredClone(pilotDraw.frame); frame.subjects.t.click.sampled++; frame.itemsSha256 = createHash('sha256').update(twice).digest('hex');
   put(dir, 'pilot/items.jsonl', twice); put(dir, 'pilot/frame.json', JSON.stringify(frame)); assert.equal(problems(file, true), 'the pilot: a question is listed twice');

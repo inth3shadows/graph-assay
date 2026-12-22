@@ -6,7 +6,8 @@
 //                                                             lists: exit 0 when all of it holds, 1 when anything does not
 //   node labels/score-unjudged.ts [<results.json>] --write    fill in what a draft leaves out (hashes, scores, verdicts). Nothing
 //                                                             recorded is replaced: where it differs from what the files give,
-//                                                             nothing is written. Scores that a strike changes are taken out first
+//                                                             nothing is written. An entry that records any score has to be whole,
+//                                                             so scores that a strike changes are all taken out first
 //
 // results.json (default labels/unjudged/results.json; every file in it is relative to its directory):
 //   protocol        the sha256 of the labelling protocol, which every answer row must carry too
@@ -172,9 +173,22 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
   return { verdict: Object.values(tools).every((t) => t.estimate) ? 'PASS' : 'FAIL', tools, problems };
 }
 
+const plain = (x: any) => typeof x === 'object' && x !== null && !Array.isArray(x);
+/** What `given` holds and `recorded` leaves out, as paths. */
+const gaps = (recorded: any, given: any, where = ''): string[] => (!plain(recorded) || !plain(given) ? [] : Object.keys(given).flatMap((k) => (Object.hasOwn(recorded, k) ? gaps(recorded[k], given[k], `${where}${k}.`) : [`${where}${k}`])));
+/** An entry of the results that records more than a draft does has to be whole: with a hash left out, a changed file could pass
+ * for the one that was scored. */
+function halfRecorded(recorded: Results, results: Results): string[] {
+  const entries: [string, any, any, string[]][] = [['pilot', recorded.pilot, results.pilot, ['items', 'frame', 'labellers', 'tiebreak', 'answers']]];
+  for (const [n, q] of Object.entries(results.qualification)) entries.push([`qualification.${n}`, recorded.qualification[n], q, ['file', 'sha256']]);
+  const scored = entries.filter(([, r, , draft]) => plain(r) && Object.keys(r).some((k) => !draft.includes(k)));
+  const out = scored.flatMap(([name, r, given]) => { const left = gaps(r, given); return left.length ? [`${name} records scores and leaves out ${left.join(', ')}`] : []; });
+  if (scored.length && recorded.set === undefined) out.push('scores are recorded without the case set they are about');
+  return out;
+}
+
 /** Where `recorded` says something else than `given`, or something `given` does not. What it leaves out is no contradiction. */
 function contradictions(recorded: any, given: any, where = ''): string[] {
-  const plain = (x: unknown) => typeof x === 'object' && x !== null && !Array.isArray(x);
   if (!plain(recorded) || !plain(given)) return isDeepStrictEqual(recorded, given) ? [] : [`${where}: the results say ${JSON.stringify(recorded)}, and the files give ${JSON.stringify(given)}`];
   return Object.keys(recorded).flatMap((k) => { const w = where ? `${where}.${k}` : k; return Object.hasOwn(given, k) ? contradictions(recorded[k], given[k], w) : [`${w}: the files give no such field`]; });
 }
@@ -216,7 +230,6 @@ export function recompute(recorded: Results, dir: string, { draft = false, set =
   });
   const results: Results = { schema: SCHEMA, protocol, set: setSha, struck, qualification: {} };
   for (const [name, q] of Object.entries(recorded.qualification ?? {})) {
-    if (q.sha256 === undefined && q.verdict !== undefined) problems.push(`${name}: scores are recorded without the hash of their file`);
     const a = answers(q, name, set.items);
     results.qualification[name] = { ...a.listed, ...qualify(set, a.answers, struck) };
   }
@@ -232,7 +245,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set =
     for (const n of Object.keys(p.answers ?? {})) if (![a, b, c].includes(n)) problems.push(`the pilot: ${n} is not one of its labellers`);
     const itemsFile = read(p.items, 'the pilot\'s questions'); const frameFile = read(p.frame, 'the pilot\'s frame');
     let items: PilotItem[] = []; let frame: Frame = { itemsSha256: '', subjects: {} };
-    try { items = jsonl<PilotItem>(itemsFile.bytes); frame = JSON.parse(frameFile.bytes.toString('utf8')); } catch (e) { problems.push(`the pilot: ${(e as Error).message}`); }
+    try { items = jsonl<PilotItem>(itemsFile.bytes); const f = JSON.parse(frameFile.bytes.toString('utf8')); if (plain(f) && plain(f.subjects) && Object.values(f.subjects).every(plain)) frame = f; } catch (e) { problems.push(`the pilot: ${(e as Error).message}`); }
     if (frame.itemsSha256 !== itemsFile.listed.sha256) problems.push(`the pilot: the frame is of the questions ${frame.itemsSha256}, not ${itemsFile.listed.sha256}`);
     for (const [k, v] of Object.entries(DRAW)) if (frame[k] !== v) problems.push(`the pilot: the frame's ${k} is ${JSON.stringify(frame[k])}, not ${JSON.stringify(v)}`);
     if (new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
@@ -242,6 +255,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set =
     problems.push(...more.map((m) => `the pilot: ${m}`));
     results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };
   }
+  problems.push(...halfRecorded(recorded, results));
   if (!problems.length) problems.push(...contradictions(recorded, results));
   if (!draft && !problems.length && !isDeepStrictEqual(recorded, results)) problems.push('the results do not say what their answer files give (--write shows what they give)');
   return { results, problems };
