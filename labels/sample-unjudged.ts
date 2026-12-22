@@ -99,7 +99,7 @@ export function overloadEnd(lines: string[], start: number, name: string): numbe
 }
 
 /** Why an edge's answer cannot be read, known before any label (UNJUDGED.md §4). */
-type Unread = 'shared-line' | 'constructor' | 'typescript';
+type Unread = 'shared-line' | 'constructor' | 'unnamed' | 'typescript';
 interface Edge { reason: string; form: Form; target: string; unread: Unread | null; rank: string; question: string }
 const suffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);
 /** codegraph keeps no snapshot file in a run: read its database from a copy, since opening it in place writes beside it. */
@@ -196,11 +196,13 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
       return m;
     });
     /** An answer is a line. Where a subject starts several definitions on the target's, it says which only if the
-     * question's name is the target's and no other definition's there (or only one there has no name, and the question says so). */
+     * question's name is the target's and no other definition's there. No known-answer case qualifies a labeller on a question
+     * about a function without a name or about a constructor by its own name, so no edge on one is read. */
     const unread = (to: SnapshotNode, name: string): Unread | null => {
       if (TYPESCRIPT.test(to.file)) return 'typescript';
-      const picks = name === UNNAMED ? coined : name === to.name ? (x: SnapshotNode) => x.name === name : () => false;
-      return startsAt.map((m) => m.get(at(to)) ?? []).some((there) => there.length > 1 && there.filter(picks).length !== 1) ? 'shared-line' : null;
+      if (name === UNNAMED) return 'unnamed';
+      const picks = (x: SnapshotNode) => name === to.name && x.name === name;
+      return startsAt.map((m) => m.get(at(to)) ?? []).some((there) => there.length > 1 && there.filter(picks).length !== 1) ? 'shared-line' : CTOR.test(name) ? 'constructor' : null;
     };
     for (const { subject, f, sites, unjudged, nodes } of runs) {
       const nodeAt = new Map(nodes.map((x) => [`${x.file}:${full(x)}:${x.start}`, x]));
@@ -215,7 +217,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
           questions.set(id, { repo, site: s.site, name, form: formOf(text, name), linked: new Map(), same: () => new Map((name === UNNAMED ? [] : byName.get(name) ?? []).map(canon).map((x) => [at(x), x])) });
         }
         const q = questions.get(id)!; if (!q.linked.has(at(to))) q.linked.set(at(to), to);
-        return { id, form: q.form, target: at(to), unread: unread(to, name) ?? (CTOR.test(name) ? 'constructor' as const : null) };
+        return { id, form: q.form, target: at(to), unread: unread(to, name) };
       };
       for (const s of sites) claim(s); // judged edges too: what they link is a candidate
       const seen = new Map<string, number>();

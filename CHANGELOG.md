@@ -16,6 +16,11 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **A scorer for the labellers of unjudged edges** (`labels/score-unjudged.ts`, #258). It holds each labeller to a pass bar over
+  the known-answer cases, counted apart for the 60 with a right definition in the list and the 60 without, and then applies
+  the pilot's rule: a tool gets an estimate only while at most 20% of its sampled edges have no result. A results file whose
+  answer files, hashes or verdicts do not match is refused. The sampler (`labels/sample-unjudged.ts`) now marks edges to a
+  function without a name as never read, since no known-answer case covers them. Nobody has been asked yet, and no score changes.
 - **Known-answer cases for the unjudged-edge question** (`labels/qualify-unjudged.ts`, #258): 123 small programs whose answer
   follows from the question's own rules, half of them with no right definition in the list. `--check` runs each one in a
   sandbox and compares the answer with what the program called. They will qualify the labellers before any unjudged edge

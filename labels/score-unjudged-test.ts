@@ -1,0 +1,304 @@
+#!/usr/bin/env node
+// Checks for the scorer of the unjudged-edge question (labels/score-unjudged.ts, #258), on made-up answers: every limit of the
+// pass bar and of the pilot's rule at its edge and one past it, and a results file that must not be believed. The numbers are
+// written out here, so a changed limit fails. Asks nobody.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { DIR, QA, RULES, load, type Item, type Key } from './qualify-unjudged.ts';
+import { question } from './questions.ts';
+import { agreed, answersOf, mark, passed, pilot, qualify, recompute, type Answers, type Results } from './score-unjudged.ts';
+
+let n = 0;
+const test = (name: string, f: () => void) => { f(); n++; console.log(`ok    ${name}`); };
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-score-unjudged-')));
+process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const set = load(); const itemOf = new Map(set.items.map((i) => [i.id, i])); const keyOf = new Map(set.key.map((k) => [k.id, k]));
+const at = (c: { file: string; line: number }) => `${c.file}:${c.line}`;
+type Half = Key['half']; const HALVES: Half[] = ['listed', 'none'];
+/** The first `count` scored cases of a half that fit, on no hard rule unless one is named. */
+const pick = (half: Half, count: number, want: { form?: string; lang?: string; rule?: string }) => {
+  const ids = set.key.filter((k) => k.half === half && k.scored !== false && k.rule === want.rule).map((k) => itemOf.get(k.id)!)
+    .filter((i) => (!want.form || i.form === want.form) && (!want.lang || i.lang === want.lang)).map((i) => i.id);
+  assert.ok(ids.length >= count, `${ids.length} cases for ${JSON.stringify({ half, ...want })}`);
+  return ids.slice(0, count);
+};
+/** An answer that reads as wrong: no listed definition where one is right, a listed one where none is. */
+const wrong = (id: string) => (keyOf.get(id)!.half === 'listed' ? 'no-call' : at(itemOf.get(id)!.candidates[0]));
+const right = (): Answers => new Map(set.key.map((k) => [k.id, k.truth]));
+const with_ = (bad: string[], to: (id: string) => string | null = wrong): Answers => { const a = right(); assert.equal(new Set(bad).size, bad.length); for (const id of bad) a.set(id, to(id)); return a; };
+const over = (a: Answers) => { const q = qualify(set, a); assert.equal(q.verdict, q.over.length ? 'FAIL' : 'PASS'); return q.over; };
+
+test('the bar: every answer right passes, with 60 cases in each half and the 3 others reported', () => {
+  const q = qualify(set, right());
+  assert.deepEqual([q.verdict, q.halves.listed.right, q.halves.none.right, q.misses, Object.keys(q.notScored).length], ['PASS', 60, 60, [], 3]);
+});
+
+test('the bar: 3 wrong in a half pass and 4 fail, whatever the other half', () => {
+  for (const h of HALVES) {
+    const four = [...pick(h, 1, { form: 'named', lang: 'python' }), ...pick(h, 1, { form: 'off-line', lang: 'python' }), ...pick(h, 2, { form: 'implicit' })];
+    assert.deepEqual(over(with_(four.slice(0, 3))), []);
+    assert.deepEqual(over(with_(four)), [`${h}: 4 wrong, at most 3`]);
+  }
+  // the halves are never pooled: 3 and 3 pass, 4 and 0 fail
+  const three = (h: Half) => [...pick(h, 1, { form: 'named', lang: 'python' }), ...pick(h, 2, { form: 'implicit' })];
+  assert.deepEqual(over(with_([...three('listed'), ...three('none')])), []);
+});
+
+test('the bar: 2 wrong in a form pass and 3 fail, in each form', () => {
+  for (const h of HALVES) for (const form of ['named', 'off-line']) {
+    const three = ['python', 'javascript', 'go'].flatMap((lang) => pick(h, 1, { form, lang }));
+    assert.deepEqual(over(with_(three.slice(0, 2))), []);
+    assert.deepEqual(over(with_(three)), [`${h}: 3 wrong of the form ${form}, at most 2`]);
+  }
+  for (const h of HALVES) { const three = pick(h, 3, { form: 'implicit' }); assert.deepEqual(over(with_(three.slice(0, 2))), []); assert.deepEqual(over(with_(three)), [`${h}: 3 wrong of the form implicit, at most 2`]); }
+});
+
+test('the bar: 2 wrong in JavaScript or in Go pass and 3 fail; Python has no limit of its own', () => {
+  const three = (h: Half, lang: string) => [...pick(h, 2, { form: 'named', lang }), ...pick(h, 1, { form: 'off-line', lang })];
+  for (const h of HALVES) for (const lang of ['javascript', 'go']) {
+    assert.deepEqual(over(with_(three(h, lang).slice(0, 2))), []);
+    assert.deepEqual(over(with_(three(h, lang))), [`${h}: 3 wrong in ${lang}, at most 2`]);
+  }
+  for (const h of HALVES) assert.deepEqual(over(with_(three(h, 'python'))), []);
+});
+
+test('the bar: 1 wrong on a hard rule passes and 2 fail, for each of the seven', () => {
+  assert.equal(Object.keys(RULES).length, 7);
+  for (const [rule, { half }] of Object.entries(RULES)) {
+    const two = pick(half, 2, { rule });
+    assert.deepEqual(over(with_(two.slice(0, 1))), []);
+    assert.deepEqual(over(with_(two)), [`${half}: 2 wrong on the rule ${rule}, at most 1`]);
+  }
+});
+
+test('the bar: 6 without a usable answer in a half pass and 7 fail, whether "cannot tell" or no valid answer', () => {
+  for (const h of HALVES) for (const to of ['cannot-tell', null]) {
+    const seven = pick(h, 7, { form: 'implicit' });
+    assert.deepEqual(over(with_(seven.slice(0, 6), () => to)), []);
+    assert.deepEqual(over(with_(seven, () => to)), [`${h}: 7 without a usable answer, at most 6`]);
+  }
+  // another "none of these" answer than the key's is as little use, and is no wrong one
+  const seven = set.key.filter((k) => k.truth === 'no-call' && !k.rule).slice(0, 7).map((k) => k.id);
+  assert.deepEqual(over(with_(seven.slice(0, 6), () => 'external')), []);
+  assert.deepEqual(over(with_(seven, () => 'external')), ['none: 7 without a usable answer, at most 6']);
+});
+
+test('what an answer counts as', () => {
+  const l = set.items.find((i) => keyOf.get(i.id)!.half === 'listed' && i.candidates.length > 1)!; const lk = keyOf.get(l.id)!;
+  const other = at(l.candidates.find((c) => at(c) !== lk.truth)!);
+  assert.deepEqual([lk.truth, other, 'no-call', 'external', 'local', 'other-in-repo', 'cannot-tell', null].map((a) => mark(l, lk, a)), ['right', 'wrong', 'wrong', 'wrong', 'wrong', 'wrong', 'unusable', 'unusable']);
+  const o = set.items.find((i) => keyOf.get(i.id)!.truth === 'external' && keyOf.get(i.id)!.scored !== false)!; const ok = keyOf.get(o.id)!;
+  assert.deepEqual(['external', at(o.candidates[0]), 'no-call', 'local', 'other-in-repo', 'cannot-tell', null].map((a) => mark(o, ok, a)), ['right', 'wrong', 'unusable', 'unusable', 'unusable', 'unusable', 'unusable']);
+});
+
+test('a labeller who always says yes, or never does, fails the half that shows it', () => {
+  const always = with_(set.key.filter((k) => k.half === 'none' && k.scored !== false).map((k) => k.id));
+  assert.equal(qualify(set, always).halves.none.wrong, 60); assert.equal(qualify(set, always).halves.listed.wrong, 0);
+  assert.ok(over(always).every((o) => o.startsWith('none: '))); assert.ok(over(always).length);
+  const never = new Map(set.key.map((k) => [k.id, 'no-call'])); assert.ok(over(never).includes('listed: 60 wrong, at most 3'));
+});
+
+test('a struck case and one that is not scored count for nobody', () => {
+  const four = [...pick('none', 1, { form: 'named', lang: 'python' }), ...pick('none', 1, { form: 'off-line', lang: 'python' }), ...pick('none', 2, { form: 'implicit' })];
+  const q = qualify(set, with_(four), [{ id: four[0], cites: 'nothing', note: 'n' }]);
+  assert.deepEqual([q.verdict, q.halves.none.cases, q.halves.none.wrong, q.halves.listed.cases], ['PASS', 59, 3, 60]);
+  const extra = set.key.filter((k) => k.scored === false).map((k) => k.id);
+  const asked = qualify(set, with_(extra)); assert.deepEqual([asked.verdict, asked.misses], ['PASS', []]);
+  assert.deepEqual(asked.notScored, Object.fromEntries(extra.map((id) => [id, wrong(id)])));
+});
+
+// ---- answer files
+
+const P = 'a'.repeat(64);
+const MODEL: Record<string, string> = { opus: 'claude-opus-5-5', sol: 'gpt-6.1-sol', astra: 'gpt-6-astra' };
+type Row = Parameters<typeof answersOf>[1][number];
+const row = (i: Pick<Item, 'id' | 'candidates'>, who: string, answer: string | null): Row => {
+  const base = { id: i.id, labeller: who, model: MODEL[who], deployment: MODEL[who], served_by: [MODEL[who]], protocol: P };
+  if (answer === null) return { ...base, ok: false };
+  const { letters } = question(i, ''); return { ...base, ok: true, choice: Object.keys(letters).find((l) => letters[l] === answer)!, answer };
+};
+/** A labeller's file: three failed tries where there is no answer. */
+const rowsOf = (items: Item[], who: string, a: Answers) => items.filter((i) => a.has(i.id)).flatMap((i) => (a.get(i.id) === null ? [1, 2, 3].map(() => row(i, who, null)) : [row(i, who, a.get(i.id)!)]));
+
+test('an answer file: 3 tries at most, the first valid answer stands, and nothing in it is of another set, labeller or protocol', () => {
+  const [i, j] = set.items; const good = row(i, 'opus', at(i.candidates[0])); const bad = row(i, 'opus', null);
+  const read = (rows: Row[], some = false) => { const r = answersOf([i], rows, 'opus', P, some); return [r.answers.get(i.id), r.problems.join('; ')]; };
+  const a = at(i.candidates[0]);
+  assert.deepEqual(read([good]), [a, '']); assert.deepEqual(read([bad, bad, good]), [a, '']); assert.deepEqual(read([bad, bad, bad]), [null, '']);
+  assert.match(read([bad, bad])[1]!, /no valid answer yet, after 2 of 3 tries/); assert.match(read([])[1]!, /after 0 of 3 tries/);
+  assert.match(read([bad, bad, bad, good])[1]!, /4 tries, at most 3/); assert.match(read([good, good])[1]!, /asked again after a valid answer/);
+  // another model's answer is a failed try
+  const other = { ...good, served_by: [MODEL.opus, 'fallback'] };
+  assert.match(read([other])[1]!, /after 1 of 3 tries/); assert.deepEqual(read([other, other, other]), [null, '']); assert.deepEqual(read([other, good]), [a, '']);
+  assert.match(read([{ ...good, labeller: 'sol' }])[1]!, /is sol's/); assert.match(read([{ ...good, protocol: 'b' }])[1]!, /under the protocol b, not a{64}/);
+  assert.match(read([{ ...good, protocol: undefined }])[1]!, /under the protocol \(none\)/);
+  assert.match(read([good, row(j, 'opus', 'external')])[1]!, /answers no question of this set/);
+  assert.match(read([{ ...good, answer: 'external' }])[1]!, /does not stand for external/);
+  // a tie-breaker is asked some questions only, and each of those to the end
+  assert.deepEqual(read([], true), [undefined, '']); assert.match(read([bad], true)[1]!, /after 1 of 3 tries/);
+});
+
+// ---- the pilot
+
+type Edge = { subject: string; repo: string; unread?: string };
+const LANG: Record<string, string> = { click: 'python', express: 'javascript', mux: 'go' };
+/** One question per edge, whose two candidates are the edge's target and another definition. */
+const draw = (edges: Edge[], extra: Record<string, string[]> = {}) => {
+  const items = edges.map((e, k): any => ({ id: `u:${k}`, lang: LANG[e.repo], repo: `w-${e.repo}/repo`, site: { file: 'm.py', line: k + 1, name: 'f' }, form: 'named',
+    candidates: [{ file: 'm.py', line: 900, kind: 'function' }, { file: 'm.py', line: 901, kind: 'function' }], meta: { target: e.repo, edges: [{ subject: e.subject, target: 'm.py:900', reason: 'no-scip-ref', ...(e.unread ? { unread: e.unread } : {}) }] } }));
+  const jsonl = items.map((i) => `${JSON.stringify(i)}\n`).join(''); const subjects: Record<string, any> = {};
+  for (const e of edges) { const c = ((subjects[e.subject] ??= {})[e.repo] ??= { language: LANG[e.repo], unaligned: 0, sampled: 0 }); c.unaligned++; c.sampled++; }
+  for (const [s, repos] of Object.entries(extra)) for (const r of repos) (subjects[s] ??= {})[r] = { language: LANG[r], unaligned: 0, sampled: 0 };
+  return { items, jsonl, frame: { itemsSha256: createHash('sha256').update(jsonl).digest('hex'), subjects } };
+};
+const edges = (subject: string, repo: string, count: number, unread?: string): Edge[] => Array.from({ length: count }, () => ({ subject, repo, ...(unread ? { unread } : {}) }));
+/** Two labellers who agree that the target is right, but for the questions of `split`, which stay without a result. */
+const answered = (items: any[], split: number[] = []) => { const m = (v: string): Answers => new Map(items.map((i, k) => [i.id, split.includes(k) ? v : 'm.py:900'])); return { first: [m('external'), m('no-call')] as [Answers, Answers], tie: new Map(split.map((k) => [items[k].id, 'local'])) as Answers }; };
+const run = (d: ReturnType<typeof draw>, split: number[] = []) => { const a = answered(d.items, split); const r = pilot(d.items, d.frame, a.first, a.tie); assert.deepEqual(r.problems, []); return r; };
+
+test('two of three: the answer two labellers give, never "cannot tell"', () => {
+  assert.equal(agreed(['x', 'x']), 'x'); assert.equal(agreed(['x', 'y']), null); assert.equal(agreed(['x', 'y', 'y']), 'y'); assert.equal(agreed(['x', 'y', 'x']), 'x');
+  assert.equal(agreed(['cannot-tell', 'cannot-tell']), null); assert.equal(agreed([null, null, null]), null); assert.equal(agreed([null, 'x', 'x']), 'x');
+  assert.equal(agreed(['external', 'no-call', 'local']), null);
+});
+
+test('the pilot: 20% without a result keep the estimate, one more edge makes it a range', () => {
+  const d = draw(edges('t', 'click', 10));
+  assert.deepEqual([run(d, [0, 1]).verdict, run(d, [0, 1]).tools.t.why], ['PASS', []]);
+  assert.deepEqual([run(d, [0, 1, 2]).verdict, run(d, [0, 1, 2]).tools.t.why], ['FAIL', ['3 of 10 sampled edges without a result, more than 20%']]);
+  const big = draw(edges('t', 'click', 101)); const first = (k: number) => Array.from({ length: k }, (_, x) => x);
+  assert.equal(run(big, first(20)).verdict, 'PASS'); assert.equal(run(big, first(21)).verdict, 'FAIL'); // 21 of 101 is 20.8%
+});
+
+test('the pilot: an edge that is never read counts as without a result, whatever its answer', () => {
+  const d = (unread: number) => draw([...edges('t', 'click', unread, 'unnamed'), ...edges('t', 'click', 10 - unread)]);
+  assert.equal(run(d(2)).verdict, 'PASS'); const r = run(d(3)); assert.equal(r.verdict, 'FAIL'); assert.deepEqual([r.tools.t.unread, r.tools.t.unresolved, r.tools.t.right], [3, 3, 7]);
+  assert.equal(run(d(2), [9]).verdict, 'FAIL'); // two never read and one without an agreed answer
+});
+
+test('the pilot: each tool on its own, so one that does well hides none that does not', () => {
+  const r = run(draw([...edges('good', 'click', 90), ...edges('bad', 'click', 10)]), [90, 91, 92]);
+  assert.equal(r.verdict, 'FAIL'); assert.deepEqual([r.tools.good.estimate, r.tools.bad.estimate], [true, false]);
+});
+
+test('the pilot: a language over the limit is reported and decides nothing', () => {
+  const r = run(draw([...edges('t', 'click', 20), ...edges('t', 'express', 5)]), [20, 21]);
+  assert.equal(r.verdict, 'PASS'); assert.deepEqual([r.tools.t.languages.javascript.estimate, r.tools.t.languages.python.estimate], [false, true]);
+});
+
+test('the pilot: a repository without one result has no rate, so the tool has a range only; one without unjudged edges is fine', () => {
+  const d = draw([...edges('t', 'click', 40), ...edges('t', 'express', 1)], { t: ['mux'] });
+  assert.equal(run(d).verdict, 'PASS'); assert.equal(run(d).tools.t.repos.mux.estimate, true);
+  const r = run(d, [40]); assert.deepEqual([r.verdict, r.tools.t.why], ['FAIL', ['no sampled edge of express has a result']]);
+});
+
+test('the pilot: an answer is right when it is the definition the edge links, and any other agreed one is wrong', () => {
+  const d = draw(edges('t', 'click', 4)); const a: Answers = new Map([['u:0', 'm.py:900'], ['u:1', 'm.py:901'], ['u:2', 'no-call'], ['u:3', 'external']]);
+  const r = pilot(d.items, d.frame, [a, a], new Map()); assert.deepEqual([r.tools.t.right, r.tools.t.wrong, r.tools.t.unresolved, r.problems], [1, 3, 0, []]);
+});
+
+test('the pilot: the third labeller is needed exactly where the first two differ and one of them has an answer', () => {
+  const d = draw(edges('t', 'click', 1));
+  const need = (a: string | null, b: string | null) => pilot(d.items, d.frame, [new Map([['u:0', a]]), new Map([['u:0', b]])], new Map()).problems.length;
+  assert.deepEqual([need('external', 'external'), need('external', 'local'), need('external', 'cannot-tell'), need(null, 'external'), need('cannot-tell', null), need('cannot-tell', 'cannot-tell')], [0, 1, 1, 1, 0, 0]);
+});
+
+test('the pilot: questions that are not the ones its frame counts are refused', () => {
+  const d = draw(edges('t', 'click', 3)); const a = answered(d.items);
+  assert.match(pilot(d.items.slice(1), d.frame, a.first, a.tie).problems.join(), /t on click: the questions hold 2 sampled edges, the frame 3/);
+  d.items[0].meta.edges[0].subject = 'u'; assert.match(pilot(d.items, d.frame, a.first, a.tie).problems.join(), /no sample of u on click/);
+});
+
+// ---- the results file
+
+let dirs = 0;
+const put = (dir: string, file: string, text: string) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text); };
+const lines = (rows: object[]) => rows.map((r) => `${JSON.stringify(r)}\n`).join('');
+const cli = (...args: string[]) => { const r = spawnSync(process.execPath, [path.join(QA, 'labels', 'score-unjudged.ts'), ...args], { encoding: 'utf8', timeout: 60_000 }); return { status: r.status, out: r.stdout + r.stderr }; };
+const pilotDraw = draw([...edges('t', 'click', 10), ...edges('t', 'express', 10)]);
+/** A results file of three labellers that pass and a pilot in which the third decided two questions. */
+const made = (change: (r: any) => void = () => {}, answers: Record<string, Answers> = {}) => {
+  const dir = path.join(tmp, `r${++dirs}`); const file = path.join(dir, 'results.json'); const a = answered(pilotDraw.items, [0, 1]);
+  const r: any = { protocol: P, qualification: {}, pilot: { items: { file: 'pilot/items.jsonl' }, frame: { file: 'pilot/frame.json' }, labellers: ['opus', 'sol'], tiebreak: 'astra', answers: {} } };
+  for (const who of ['opus', 'sol', 'astra']) { r.qualification[who] = { file: `answers/${who}.jsonl` }; put(dir, `answers/${who}.jsonl`, lines(rowsOf(set.items, who, answers[who] ?? right()))); }
+  put(dir, 'pilot/items.jsonl', pilotDraw.jsonl); put(dir, 'pilot/frame.json', JSON.stringify(pilotDraw.frame));
+  for (const [who, m] of [['opus', a.first[0]], ['sol', a.first[1]], ['astra', a.tie]] as const) { r.pilot.answers[who] = { file: `pilot/${who}.jsonl` }; put(dir, `pilot/${who}.jsonl`, lines(rowsOf(pilotDraw.items, who, m))); }
+  change(r); put(dir, 'results.json', JSON.stringify(r)); return { dir, file };
+};
+const problems = (file: string, draft = false) => recompute(JSON.parse(fs.readFileSync(file, 'utf8')) as Results, path.dirname(file), { draft }).problems.join('\n');
+const done = (...a: Parameters<typeof made>) => { const m = made(...a); const { results, problems: p } = recompute(JSON.parse(fs.readFileSync(m.file, 'utf8')), m.dir, { draft: true }); assert.deepEqual(p, []); fs.writeFileSync(m.file, JSON.stringify(results)); return m; };
+const edit = (file: string, f: (r: any) => void) => { const r = JSON.parse(fs.readFileSync(file, 'utf8')); f(r); fs.writeFileSync(file, JSON.stringify(r)); };
+
+test('a results file: a draft is filled in once, then holds; a draft alone does not count', () => {
+  const { file } = made(); assert.match(problems(file), /do not say what their answer files give/);
+  const w = cli(file, '--write'); assert.equal(w.status, 0, w.out); assert.match(w.out, /opus: PASS[^]*pilot: PASS/);
+  const again = cli(file); assert.equal(again.status, 0, again.out); assert.match(again.out, /the results are what their files give/);
+  assert.deepEqual(passed(file), ['opus', 'sol', 'astra']);
+});
+
+test('a results file: any changed file, hash, score or verdict is refused', () => {
+  for (const f of ['answers/opus.jsonl', 'pilot/items.jsonl', 'pilot/frame.json', 'pilot/astra.jsonl']) {
+    const { dir, file } = done(); fs.appendFileSync(path.join(dir, f), '\n');
+    assert.match(problems(file), new RegExp(`${f} hashes to [0-9a-f]{64}, and the results record`)); assert.throws(() => passed(file), /does not hold/);
+    assert.match(problems(file, true), /and the results record/); // --write does not take the new hash either
+    const before = fs.readFileSync(file, 'utf8'); assert.equal(cli(file, '--write').status, 1); assert.equal(fs.readFileSync(file, 'utf8'), before);
+  }
+  for (const change of [
+    (r: any) => { r.qualification.opus.halves.none.wrong = 1; }, (r: any) => { r.qualification.opus.misses = [{ id: 'x', answer: null }]; }, (r: any) => { r.pilot.tools.t.right++; },
+    (r: any) => { r.pilot.verdict = 'FAIL'; }, (r: any) => { r.note = 'x'; }, (r: any) => { delete r.struck; }, (r: any) => { delete r.qualification.opus.sha256; },
+  ]) { const { file } = done(); edit(file, change); assert.match(problems(file), /do not say what their answer files give/); }
+  for (const [change, why] of [
+    [(r: any) => { r.set = 'b'.repeat(64); }, /about the case set b/], [(r: any) => { r.schema = 'x'; }, /the schema is x/], [(r: any) => { r.protocol = 'b'.repeat(64); }, /asked under the protocol a+, not b+/],
+    [(r: any) => { r.protocol = undefined; }, /is not a sha256/], [(r: any) => { r.qualification.opus.sha256 = 'b'.repeat(64); }, /and the results record b+/],
+  ] as [(r: any) => void, RegExp][]) { const { file } = done(); edit(file, change); assert.match(problems(file), why); }
+});
+
+test('a results file: a FAIL cannot be recorded as a PASS, and lets nobody on to the pilot', () => {
+  const four = [...pick('none', 1, { form: 'named', lang: 'python' }), ...pick('none', 1, { form: 'off-line', lang: 'python' }), ...pick('none', 2, { form: 'implicit' })];
+  const alone = done((r) => { delete r.pilot; }, { sol: with_(four) });
+  assert.deepEqual(passed(alone.file), ['opus', 'astra']);
+  edit(alone.file, (r) => { r.qualification.sol.verdict = 'PASS'; r.qualification.sol.over = []; }); assert.match(problems(alone.file), /do not say/);
+  for (const who of ['opus', 'sol', 'astra']) assert.match(problems(made(undefined, { [who]: with_(four) }).file, true), new RegExp(`the pilot: ${who} has not passed`));
+});
+
+test('a results file: files elsewhere, a file that is a link, an unknown labeller, one file for two', () => {
+  const draft = (f: (r: any) => void) => problems(made(f).file, true);
+  assert.match(draft((r) => { r.qualification.opus.file = '../r1/answers/opus.jsonl'; }), /is not a file beside the results/);
+  assert.match(draft((r) => { r.qualification.opus.file = path.join(DIR, 'key.jsonl'); }), /is not a file beside the results/);
+  assert.match(draft((r) => { r.qualification.opus.file = 'answers/gone.jsonl'; }), /ENOENT/);
+  assert.match(draft((r) => { r.qualification.me = { file: 'answers/opus.jsonl' }; }), /no labeller is called me/);
+  assert.match(draft((r) => { r.qualification.sol.file = 'answers/opus.jsonl'; }), /is opus's/);
+  const { dir, file } = done(); const f = path.join(dir, 'answers', 'opus.jsonl'); const away = path.join(tmp, 'away.jsonl'); fs.renameSync(f, away); fs.symlinkSync(away, f);
+  assert.match(problems(file), /is reached through a link/);
+});
+
+test('a results file: the pilot needs two labellers of different families, a third, and the questions its frame is of', () => {
+  const draft = (f: (r: any) => void) => problems(made(f).file, true);
+  assert.match(draft((r) => { r.pilot.labellers = ['sol', 'astra']; r.pilot.tiebreak = 'opus'; }), /sol and astra are of one family/);
+  for (const f of [(r: any) => { r.pilot.labellers = ['opus']; }, (r: any) => { r.pilot.tiebreak = 'sol'; }, (r: any) => { delete r.pilot.tiebreak; }, (r: any) => { delete r.pilot.labellers; }]) assert.match(draft(f), /two labellers and a third/);
+  assert.match(draft((r) => { delete r.pilot.answers.astra; }), /u:0: the first two labellers differ, and the third was not asked/);
+  assert.match(draft((r) => { r.pilot.answers.sol = r.pilot.answers.opus; }), /is opus's/);
+  const { dir, file } = made(); put(dir, 'pilot/items.jsonl', pilotDraw.jsonl.replace('"line":1,', '"line":7,')); assert.match(problems(file, true), /the frame is of the questions/);
+  // one question twice, in a frame that counts it twice
+  const two = pilotDraw.jsonl.split('\n')[5]; const twice = `${pilotDraw.jsonl}${two}\n`; const frame = structuredClone(pilotDraw.frame); frame.subjects.t.click.sampled++; frame.itemsSha256 = createHash('sha256').update(twice).digest('hex');
+  put(dir, 'pilot/items.jsonl', twice); put(dir, 'pilot/frame.json', JSON.stringify(frame)); assert.equal(problems(file, true), 'the pilot: a question is listed twice');
+});
+
+test('a results file: a case is struck by name, once, for a rule and with a reason', () => {
+  const id = pick('none', 1, { form: 'implicit' })[0]; const draft = (struck: any[]) => problems(made((r) => { r.struck = struck; }).file, true); const ok = { id, cites: 'nothing', note: 'why' };
+  assert.equal(draft([ok]), '');
+  assert.match(draft([ok, ok]), /listed twice/); assert.match(draft([{ ...ok, note: ' ' }]), /no note/); assert.match(draft([{ ...ok, cites: 'taste' }]), /no rule is called taste/);
+  assert.match(draft([{ ...ok, id: 'x' }]), /x is no scored case/); assert.match(draft([{ ...ok, id: set.key.find((k) => k.scored === false)!.id }]), /is no scored case/);
+});
+
+test('the committed results, once there are any, hold; the CLI says so when there are none', () => {
+  const file = path.join(DIR, 'results.json');
+  if (fs.existsSync(file)) assert.equal(problems(file), ''); else { const r = cli(); assert.equal(r.status, 2); assert.match(r.out, /no results yet/); }
+  assert.equal(cli('--typo').status, 2);
+});
+console.log(`${n} unjudged-score checks passed`);

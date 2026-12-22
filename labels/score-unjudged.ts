@@ -1,0 +1,263 @@
+#!/usr/bin/env node
+// Scores labellers on the unjudged-edge question (labels/UNJUDGED.md, #258): the pass bar over the known-answer cases
+// (labels/qualify-unjudged.ts) and, for the labellers that pass, the rule the pilot on the dev draw is held to. Asks nobody.
+//
+//   node labels/score-unjudged.ts [<results.json>]            recompute everything the file records from the answer files it
+//                                                             lists: exit 0 when all of it holds, 1 when anything does not
+//   node labels/score-unjudged.ts [<results.json>] --write    fill in what a draft leaves out (hashes, scores, verdicts). A hash
+//                                                             that is recorded already is never changed
+//
+// results.json (default labels/unjudged/results.json; every file in it is relative to its directory):
+//   protocol        the sha256 of the labelling protocol, which every answer row must carry too
+//   set             the sha256 of the case set (setHash)
+//   struck          cases taken out for every labeller at once: [{id, cites, note}], where the answer conflicts with the rule `cites`
+//   qualification   {<labeller>: {file, sha256, verdict, over, halves, misses, notScored}}
+//   pilot           {items: {file, sha256}, frame: {file, sha256}, labellers: [a, b], tiebreak: c, answers: {<labeller>: {file, sha256}},
+//                   verdict, tools}
+// An answer file holds one row per try (labels/labellers.ts labelRow, plus `protocol`), in the order asked.
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { isMain } from '../lib/main.ts';
+import { LABELLERS } from './labellers.ts';
+import { CITES, DIR, QA, load, setHash, staticProblems, type CaseSet, type Item, type Key } from './qualify-unjudged.ts';
+import { FIXED, question } from './questions.ts';
+
+export const SCHEMA = 'graph-assay/unjudged-results@1';
+/** The pass bar, for each half of 60 on its own: the most cases a labeller may get wrong in all, in one form, in one of the
+ * languages named, and on one hard rule, and the most it may leave without a usable answer. */
+export const BAR = { wrong: 3, form: 2, language: { javascript: 2, go: 2 } as Record<string, number>, rule: 1, unusable: 6 };
+/** How often one question is asked before it counts as having no valid answer. */
+export const TRIES = 3;
+/** The largest share of sampled edges without a result that still leaves an estimate (UNJUDGED.md §5), in percent. */
+export const MAX_UNRESOLVED = 20;
+
+interface Row { id: string; labeller: string; model?: string; deployment?: string; ok: boolean; choice?: string; answer?: string; served_by?: string[]; protocol?: string }
+type Asked = Pick<Item, 'id' | 'candidates'>;
+/** Each question's answer; null where there is no valid one in TRIES tries. */
+export type Answers = Map<string, string | null>;
+export interface Strike { id: string; cites: string; note: string }
+interface Listed { file: string; sha256: string }
+interface Half { cases: number; right: number; wrong: number; unusable: number; wrongBy: { form: Record<string, number>; language: Record<string, number>; rule: Record<string, number> } }
+export interface Qualification { verdict: 'PASS' | 'FAIL'; over: string[]; halves: Record<Key['half'], Half>; misses: { id: string; answer: string | null }[]; notScored: Record<string, string | null> }
+interface Cell { sampled: number; right: number; wrong: number; unresolved: number; unread: number; estimate: boolean }
+interface Tool extends Cell { why: string[]; languages: Record<string, Cell>; repos: Record<string, Cell> }
+export interface PilotResult { verdict: 'PASS' | 'FAIL'; tools: Record<string, Tool> }
+type PilotItem = Item & { meta: { target: string; edges: { subject: string; target: string; reason: string; unread?: string }[] } };
+interface Frame { itemsSha256: string; subjects: Record<string, Record<string, { language: string; unaligned: number; sampled: number }>> }
+export interface Results {
+  schema: string; protocol: string; set: string; struck: Strike[]; qualification: Record<string, Listed & Qualification>;
+  pilot?: { items: Listed; frame: Listed; labellers: string[]; tiebreak: string; answers: Record<string, Listed> } & PilotResult;
+}
+
+const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
+const jsonl = <T>(b: Buffer) => b.toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as T);
+const at = (c: { file: string; line: number }) => `${c.file}:${c.line}`;
+const usable = (a: string | null | undefined): a is string => !!a && a !== FIXED.Z;
+
+/** One labeller's answers to `items`, and why they cannot be scored: a question not asked to the end, a row for no question,
+ * of another labeller or protocol, an answer that is not the one its letter stands for, or a question asked again after its answer.
+ * With `some`, a question never asked is no problem and has no entry (the tie-breaker is asked only where two others differ). */
+export function answersOf(items: Asked[], rows: Row[], labeller: string, protocol: string, some = false): { answers: Answers; problems: string[] } {
+  const problems: string[] = []; const answers: Answers = new Map(); const byId = new Map(items.map((i) => [i.id, [] as Row[]]));
+  rows.forEach((r, n) => {
+    const say = (what: string) => problems.push(`${labeller}, row ${n + 1} (${r.id}): ${what}`);
+    if (r.labeller !== labeller) say(`is ${r.labeller}'s`);
+    if (r.protocol !== protocol) say(`was asked under the protocol ${r.protocol ?? '(none)'}, not ${protocol}`);
+    const tries = byId.get(r.id);
+    if (!tries) say('answers no question of this set'); else tries.push(r);
+  });
+  for (const i of items) {
+    const tries = byId.get(i.id)!; if (some && !tries.length) continue;
+    const { letters } = question(i, ''); // the letters do not depend on the repository
+    for (const r of tries) if (r.ok && (!r.choice || letters[r.choice] !== r.answer)) problems.push(`${labeller}, ${i.id}: the letter ${r.choice} does not stand for ${r.answer}`);
+    // an answer another model served (a gateway's fallback) is not this labeller's, so it is a failed try
+    const valid = tries.findIndex((r) => r.ok && !(r.served_by ?? []).some((s) => s !== (r.deployment ?? r.model)));
+    if (tries.length > TRIES) problems.push(`${labeller}, ${i.id}: ${tries.length} tries, at most ${TRIES}`);
+    if (valid >= 0 && valid < tries.length - 1) problems.push(`${labeller}, ${i.id}: asked again after a valid answer`);
+    if (valid < 0 && tries.length < TRIES) problems.push(`${labeller}, ${i.id}: no valid answer yet, after ${tries.length} of ${TRIES} tries`);
+    answers.set(i.id, valid < 0 ? null : tries[valid].answer!);
+  }
+  return { answers, problems };
+}
+
+/** What the estimate would make of an answer. `wrong`: a definition judged right that is not, or the reverse. In the half
+ * without a right definition another "none of these" answer than the key's is not wrong, but three labellers who split over
+ * those leave the edge without a result, so it is as little use as "cannot tell". */
+export function mark(item: Asked, key: Key, answer: string | null): 'right' | 'wrong' | 'unusable' {
+  if (!usable(answer)) return 'unusable';
+  if (answer === key.truth) return 'right';
+  return key.half === 'listed' || item.candidates.some((c) => at(c) === answer) ? 'wrong' : 'unusable';
+}
+
+/** One labeller against the bar. */
+export function qualify(set: CaseSet, answers: Answers, struck: Strike[] = []): Qualification {
+  const items = new Map(set.items.map((i) => [i.id, i])); const out = new Set(struck.map((s) => s.id));
+  const over: string[] = []; const misses: Qualification['misses'] = [];
+  const half = (name: Key['half']): Half => {
+    const h: Half = { cases: 0, right: 0, wrong: 0, unusable: 0, wrongBy: { form: {}, language: {}, rule: {} } };
+    for (const k of set.key) {
+      if (k.half !== name || k.scored === false || out.has(k.id)) continue;
+      const i = items.get(k.id)!; const answer = answers.get(k.id) ?? null; const m = mark(i, k, answer);
+      h.cases++; h[m]++;
+      if (m !== 'right') misses.push({ id: k.id, answer });
+      const add = (by: Record<string, number>, of: string | undefined) => { if (of) by[of] = (by[of] ?? 0) + (m === 'wrong' ? 1 : 0); };
+      add(h.wrongBy.form, i.form); add(h.wrongBy.language, i.lang); add(h.wrongBy.rule, k.rule);
+    }
+    const limit = (n: number, max: number, what: string) => { if (n > max) over.push(`${name}: ${n} ${what}, at most ${max}`); };
+    limit(h.wrong, BAR.wrong, 'wrong'); limit(h.unusable, BAR.unusable, 'without a usable answer');
+    for (const [f, n] of Object.entries(h.wrongBy.form)) limit(n, BAR.form, `wrong of the form ${f}`);
+    for (const [l, max] of Object.entries(BAR.language)) limit(h.wrongBy.language[l] ?? 0, max, `wrong in ${l}`);
+    for (const [r, n] of Object.entries(h.wrongBy.rule)) limit(n, BAR.rule, `wrong on the rule ${r}`);
+    return h;
+  };
+  const halves = { listed: half('listed'), none: half('none') };
+  const notScored = Object.fromEntries(set.key.filter((k) => k.scored === false).map((k) => [k.id, answers.get(k.id) ?? null]));
+  return { verdict: over.length ? 'FAIL' : 'PASS', over, halves, misses, notScored };
+}
+
+/** The answer two labellers give; null where no two do. "Cannot tell" never counts (SPEC §9). */
+export function agreed(answers: (string | null | undefined)[]): string | null {
+  const given = answers.filter(usable);
+  return given.find((a, i) => given.indexOf(a) < i) ?? null;
+}
+
+/** The pilot's rule (UNJUDGED.md §5): a tool keeps its estimate while at most MAX_UNRESOLVED percent of its sampled edges have no
+ * result, those never read included, and every repository with unjudged edges has at least one that does. PASS when every tool
+ * keeps its own. The same is said per language, and decides nothing: each language rests on one or two repositories. */
+export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers], tiebreak: Answers): PilotResult & { problems: string[] } {
+  const problems: string[] = []; const tools: Record<string, Tool> = {};
+  const empty = (): Cell => ({ sampled: 0, right: 0, wrong: 0, unresolved: 0, unread: 0, estimate: true });
+  for (const [s, repos] of Object.entries(frame.subjects)) {
+    tools[s] = { ...empty(), why: [], languages: {}, repos: {} };
+    for (const [r, f] of Object.entries(repos)) { tools[s].repos[r] = empty(); tools[s].languages[f.language] ??= empty(); }
+  }
+  for (const i of items) {
+    const [a, b] = first.map((m) => m.get(i.id)); const c = tiebreak.get(i.id);
+    if (agreed([a, b]) === null && (usable(a) || usable(b)) && c === undefined) problems.push(`${i.id}: the first two labellers differ, and the third was not asked`);
+    const answer = agreed([a, b, c]);
+    for (const e of i.meta.edges) {
+      const t = tools[e.subject]; const repo = t?.repos[i.meta.target];
+      if (!repo) { problems.push(`${i.id}: the frame has no sample of ${e.subject} on ${i.meta.target}`); continue; }
+      for (const cell of [t, repo, t.languages[frame.subjects[e.subject][i.meta.target].language]]) {
+        cell.sampled++; if (e.unread) cell.unread++;
+        cell[e.unread || answer === null ? 'unresolved' : answer === e.target ? 'right' : 'wrong']++;
+      }
+    }
+  }
+  for (const [s, t] of Object.entries(tools)) {
+    const repos = Object.entries(frame.subjects[s]);
+    const whyNot = (c: Cell, rs: typeof repos) => {
+      const why = c.unresolved * 100 > MAX_UNRESOLVED * c.sampled ? [`${c.unresolved} of ${c.sampled} sampled edges without a result, more than ${MAX_UNRESOLVED}%`] : [];
+      for (const [r, f] of rs) if (f.unaligned > 0 && t.repos[r].sampled === t.repos[r].unresolved) why.push(`no sampled edge of ${r} has a result`);
+      return why;
+    };
+    for (const [r, f] of repos) {
+      if (t.repos[r].sampled !== f.sampled) problems.push(`${s} on ${r}: the questions hold ${t.repos[r].sampled} sampled edges, the frame ${f.sampled}`);
+      t.repos[r].estimate = !whyNot(t.repos[r], [[r, f]]).length;
+    }
+    for (const [l, c] of Object.entries(t.languages)) c.estimate = !whyNot(c, repos.filter(([, f]) => f.language === l)).length;
+    t.why = whyNot(t, repos); t.estimate = !t.why.length;
+  }
+  if (!Object.keys(tools).length) problems.push('the frame names no tool');
+  return { verdict: Object.values(tools).every((t) => t.estimate) ? 'PASS' : 'FAIL', tools, problems };
+}
+
+/** Everything `recorded` should say, recomputed from the files it lists, and what is wrong with it. What a draft leaves out is a
+ * problem unless `draft` is set; what it says and the files do not is always one. */
+export function recompute(recorded: Results, dir: string, { draft = false, set = load() } = {}): { results: Results; problems: string[] } {
+  const problems = staticProblems(set).map((p) => `the case set: ${p}`);
+  const { protocol } = recorded; const struck = recorded.struck ?? [];
+  if (!/^[0-9a-f]{64}$/.test(protocol ?? '')) problems.push(`the protocol ${JSON.stringify(protocol)} is not a sha256`);
+  const setSha = setHash(set);
+  if (recorded.set !== undefined && recorded.set !== setSha) problems.push(`the results are about the case set ${recorded.set}, and this one is ${setSha}`);
+  if (recorded.schema !== undefined && recorded.schema !== SCHEMA) problems.push(`the schema is ${recorded.schema}, not ${SCHEMA}`);
+  const read = (l: Partial<Listed> | undefined, what: string): { listed: Listed; bytes: Buffer } => {
+    const file = l?.file ?? ''; const none = { listed: { file, sha256: '' }, bytes: Buffer.alloc(0) };
+    const full = path.resolve(dir, file);
+    if (!file || path.isAbsolute(file) || !full.startsWith(`${path.resolve(dir)}${path.sep}`)) { problems.push(`${what}: ${JSON.stringify(file)} is not a file beside the results`); return none; }
+    let bytes: Buffer;
+    try { if (fs.realpathSync(full) !== path.join(fs.realpathSync(dir), path.normalize(file))) throw new Error('is reached through a link'); bytes = fs.readFileSync(full); } catch (e) { problems.push(`${what}: ${file}: ${(e as Error).message}`); return none; }
+    const sha256 = sha(bytes);
+    if (l?.sha256 !== undefined && l.sha256 !== sha256) problems.push(`${what}: ${file} hashes to ${sha256}, and the results record ${l.sha256}`);
+    return { listed: { file, sha256 }, bytes };
+  };
+  const answers = (l: Partial<Listed> | undefined, name: string, items: Asked[], some = false) => {
+    if (!Object.hasOwn(LABELLERS, name)) problems.push(`no labeller is called ${name}`);
+    const { listed, bytes } = read(l, name);
+    let rows: Row[] = [];
+    try { rows = jsonl<Row>(bytes); } catch (e) { problems.push(`${name}: ${listed.file}: ${(e as Error).message}`); }
+    const a = answersOf(items, rows, name, protocol, some); problems.push(...a.problems);
+    return { listed, answers: a.answers };
+  };
+
+  const key = new Map(set.key.map((k) => [k.id, k]));
+  struck.forEach((s, n) => {
+    const k = key.get(s.id);
+    if (!k || k.scored === false) problems.push(`struck: ${s.id} is no scored case`);
+    if (struck.findIndex((x) => x.id === s.id) !== n) problems.push(`struck: ${s.id} is listed twice`);
+    if (!Object.hasOwn(CITES, s.cites ?? '')) problems.push(`struck: ${s.id}: no rule is called ${s.cites}`);
+    if (!s.note?.trim()) problems.push(`struck: ${s.id}: no note says how its answer conflicts with the rule`);
+  });
+  const results: Results = { schema: SCHEMA, protocol, set: setSha, struck, qualification: {} };
+  for (const [name, q] of Object.entries(recorded.qualification ?? {})) {
+    const a = answers(q, name, set.items);
+    results.qualification[name] = { ...a.listed, ...qualify(set, a.answers, struck) };
+  }
+
+  const p = recorded.pilot;
+  if (p && (!Array.isArray(p.labellers) || p.labellers.length !== 2 || new Set([...p.labellers, p.tiebreak]).size !== 3 || !p.tiebreak)) problems.push('the pilot: two labellers and a third as the tie-breaker are needed');
+  else if (p) {
+    const [a, b, c] = [...p.labellers, p.tiebreak];
+    // who made each model, as the first protocol records it
+    const family = JSON.parse(fs.readFileSync(path.join(QA, 'labels', 'protocol.json'), 'utf8')).labellers;
+    if (family[a]?.family === family[b]?.family) problems.push(`the pilot: ${a} and ${b} are of one family`);
+    for (const n of [a, b, c]) if (results.qualification[n]?.verdict !== 'PASS') problems.push(`the pilot: ${n} has not passed the qualification`);
+    for (const n of Object.keys(p.answers ?? {})) if (![a, b, c].includes(n)) problems.push(`the pilot: ${n} is not one of its labellers`);
+    const itemsFile = read(p.items, 'the pilot\'s questions'); const frameFile = read(p.frame, 'the pilot\'s frame');
+    let items: PilotItem[] = []; let frame: Frame = { itemsSha256: '', subjects: {} };
+    try { items = jsonl<PilotItem>(itemsFile.bytes); frame = JSON.parse(frameFile.bytes.toString('utf8')); } catch (e) { problems.push(`the pilot: ${(e as Error).message}`); }
+    if (frame.itemsSha256 !== itemsFile.listed.sha256) problems.push(`the pilot: the frame is of the questions ${frame.itemsSha256}, not ${itemsFile.listed.sha256}`);
+    if (new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
+    const [x, y] = [a, b].map((n) => answers(p.answers?.[n], n, items));
+    const z = p.answers?.[c] ? answers(p.answers[c], c, items, true) : null; // no file where it was never asked: pilot() says where it had to be
+    const { problems: more, ...result } = pilot(items, frame, [x.answers, y.answers], z?.answers ?? new Map());
+    problems.push(...more.map((m) => `the pilot: ${m}`));
+    results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };
+  }
+  if (!draft && !problems.length && !isDeepStrictEqual(recorded, results)) problems.push('the results do not say what their answer files give (--write shows what they give)');
+  return { results, problems };
+}
+
+/** The labellers that passed, from a results file that holds; throws with what is wrong when it does not. */
+export function passed(file: string): string[] {
+  const { results, problems } = recompute(JSON.parse(fs.readFileSync(file, 'utf8')), path.dirname(file));
+  if (problems.length) throw new Error(`${file} does not hold:\n  ${problems.join('\n  ')}`);
+  return Object.entries(results.qualification).filter(([, q]) => q.verdict === 'PASS').map(([n]) => n);
+}
+
+if (isMain(import.meta.url)) {
+  const args = process.argv.slice(2); const w = args.indexOf('--write'); if (w >= 0) args.splice(w, 1);
+  if (args.length > 1 || args.some((a) => a.startsWith('-'))) { console.error('usage: score-unjudged.ts [<results.json>] [--write]'); process.exit(2); }
+  const file = path.resolve(args[0] ?? path.join(DIR, 'results.json'));
+  if (!fs.existsSync(file)) { console.error(`${file}: no results yet`); process.exit(2); }
+  const { results, problems } = recompute(JSON.parse(fs.readFileSync(file, 'utf8')), path.dirname(file), { draft: w >= 0 });
+  const by = (n: Record<string, number>) => Object.entries(n).filter(([, x]) => x).map(([k, x]) => `${k} ${x}`).join(', ');
+  for (const [name, q] of Object.entries(results.qualification)) {
+    console.log(`${name}: ${q.verdict}${q.over.length ? ` (${q.over.join('; ')})` : ''}`);
+    for (const [h, x] of Object.entries(q.halves)) console.log(`  ${h}: ${x.right} of ${x.cases} right, ${x.wrong} wrong${x.wrong ? ` (${[by(x.wrongBy.form), by(x.wrongBy.language), by(x.wrongBy.rule)].filter(Boolean).join('; ')})` : ''}, ${x.unusable} without a usable answer`);
+  }
+  if (results.struck.length) console.log(`struck for every labeller: ${results.struck.map((s) => `${s.id} (${s.cites}: ${s.note})`).join('; ')}`);
+  if (results.pilot) {
+    console.log(`pilot: ${results.pilot.verdict}`);
+    for (const [s, t] of Object.entries(results.pilot.tools)) {
+      console.log(`  ${s}: ${t.estimate ? 'keeps its estimate' : `a range only, ${t.why.join('; ')}`}: ${t.right} right, ${t.wrong} wrong, ${t.unresolved} of ${t.sampled} without a result (${t.unread} never read)`);
+      console.log(`    by language: ${Object.entries(t.languages).map(([l, c]) => `${l} ${c.unresolved} of ${c.sampled} without${c.estimate ? '' : ', a range only'}`).join('; ')}`);
+    }
+  }
+  for (const p of problems) console.log(`PROBLEM ${p}`);
+  if (w >= 0 && !problems.length) fs.writeFileSync(file, `${JSON.stringify(results, null, 1)}\n`);
+  console.log(problems.length ? `${problems.length} problems: these results do not count` : w >= 0 ? `written: ${file}` : 'the results are what their files give');
+  process.exitCode = problems.length ? 1 : 0;
+}
