@@ -1,0 +1,37 @@
+{
+ "4779b053b9974dfe": {
+  "reason": "several-values",
+  "note": "convert is a parameter: column hands it to_cents once and str.strip once, and only to_cents is listed",
+  "second": "local"
+ },
+ "4ae8b0ed6249829d": {
+  "reason": "several-values",
+  "note": "visit is a parameter: the two callers of walk hand it two different functions, and only one of them is listed",
+  "second": "local"
+ },
+ "4dc4578d238c20dc": {
+  "reason": "several-values",
+  "note": "emit is a parameter: main hands Export two different functions, and only one of them is listed",
+  "second": "local"
+ },
+ "6f27936c00843d19": {
+  "reason": "not-started",
+  "note": "walk_tree is a generator, and the program iterates over it only in a later statement",
+  "second": "tree.py:1"
+ },
+ "7d95153fca397726": {
+  "reason": "constructor",
+  "note": "DecodeError and its base class ValueError have no Python constructor, so there is no function to observe",
+  "second": "errors.py:5"
+ },
+ "c412b205785c44bc": {
+  "reason": "built-in",
+  "note": "sorted calls by_length, and the interpreter reports the statement as the caller",
+  "second": "no-call"
+ },
+ "d60640537eeb0c30": {
+  "reason": "defer-or-go",
+  "note": "the deferred call runs when the function returns, not on the line of the defer statement",
+  "second": "lease/lease.go:12"
+ }
+}
