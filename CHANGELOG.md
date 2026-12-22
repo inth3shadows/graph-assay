@@ -23,8 +23,8 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 - **The answer track runs as one step inside the reproduction image** (`answers/stage.ts`, #334). Over a finished corpus v4 run it
   draws the sample, indexes, asks and scores each tool, and records what it did in `answers/stage.json`. A held-out run is asked
-  with the committed sample and not scored, and is refused with other tool builds or with a repository missing. The
-  reproduction does not call it yet, and no published score changes.
+  with the committed sample and not scored, and is refused with other tool builds or with a repository missing. A killed or
+  timed-out index fails the step instead of counting against the tool. The reproduction does not call it yet, and no published score changes.
 - **Rules for a corpus drawn at random** (SPEC v9.3, §8 to §10, #108). Such a corpus has a preregistration that fixes every
   choice before the draw, and it is blind only for the tools as fixed there. Candidates are checked in drawn order, by
   the compiler reference and with no tool, and the first that pass are registered. A registered reserve replaces a row whose

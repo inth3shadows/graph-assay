@@ -20,15 +20,21 @@ node answers/score.ts <sample.json> <answers.json> <scratch-dir> <scip-dir> <cor
    (`<run>/scip`, `<run>/tables.json`). The tables say which languages are diagnostic (SPEC §9).
 
 `node answers/stage.ts <run> <subject>...` does all four over a finished `tools/repro.ts --corpus v4` run directory, inside
-the reproduction image. It writes only under `<run>/answers/`, which must not exist yet:
+the reproduction image, started with `--security-opt seccomp=unconfined` as the reproduction is (TECHNICAL.md). The run must be
+complete, and a dev run's tables of this SPEC major. It writes only under `<run>/answers/`, which must not exist yet:
 
 - `stage.json`: the status of the stage and of each subject, with the sha256 of the sample, the captures and the scores.
 - `captures/` and `scores/`: what steps 3 and 4 write. `dumps/`, `drawn-sample.json`, `logs/` and `scratch/` are what they were made from.
-- A subject that failed to index a sampled repository is `not-indexed`: it is not asked and has no score (SPEC §3). An index
-  that was killed or timed out fails the stage instead, since the machine may be the cause.
-- Missing Go modules stop the stage before any index: code-graph-rag would otherwise index without its Go type checker.
+- A subject that failed to index a sampled repository is `not-indexed`: it is not asked and has no score (SPEC §3). What
+  the machine may have caused fails the stage instead: an index that was killed or timed out, or one that left no snapshot
+  where the run itself had one.
+- Every tool must be the build the run used, with the same Go and type-checker setting for code-graph-rag. Switches in the
+  environment that change the questions, a tool or the oracle do not reach the steps.
+- Go modules missing from `CGQA_CGR_GOMODCACHE` stop the stage before any index: code-graph-rag would otherwise index without
+  its Go type checker. The reproduction downloads them into its own container, so a stage in a new container needs that cache
+  filled first, unless the repositories have no dependencies.
 - A held-out run is asked with the committed sample and never scored. The stage refuses one with a repository missing or with
-  other tool builds, and stops when its own draw differs from that sample. `--recorded <dir>`, a directory of
+  other builds than the canonical held-out run's, and stops when its own draw differs from that sample. `--recorded <dir>`, a directory of
   `<subject>.json` captures, counts the questions answered otherwise than there (the preregistration's entry of 2026-12-22, #334).
 
 The scorer prints one table (each cell is the mean over its questions, then the pooled rate) and writes the per-question
