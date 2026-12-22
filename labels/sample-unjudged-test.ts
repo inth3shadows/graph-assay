@@ -309,8 +309,8 @@ test('draw: reads a codegraph database without writing in the run', () => {
 });
 
 test('export.ts freezes a drawn sample', () => {
-  const out = path.join(tmp, 'export-in'); const dest = path.join(tmp, 'export-out'); const { items, jsonl } = drawSample(base, { n: 5 });
-  fs.mkdirSync(out); fs.writeFileSync(path.join(out, 'items.jsonl'), jsonl);
+  const out = path.join(tmp, 'export-in'); const dest = path.join(tmp, 'export-out'); const { items, jsonl, frame } = drawSample(base, { n: 5 });
+  fs.mkdirSync(out); fs.writeFileSync(path.join(out, 'items.jsonl'), jsonl); fs.writeFileSync(path.join(out, 'frame.json'), JSON.stringify(frame)); // the sampler writes both
   fs.writeFileSync(path.join(out, 'opus.jsonl'), `${JSON.stringify({ id: items[0].id, ok: true, answer: 'm.py:3' })}\n`);
   const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'export.ts'), path.join(out, 'items.jsonl'), out, dest], { encoding: 'utf8', cwd: tmp, env: { ...process.env, ORACLE_WORK: path.join(base, 'work') } });
   assert.equal(r.status, 0, r.stderr);
