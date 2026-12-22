@@ -167,6 +167,11 @@ const edges = (subject: string, repo: string, count: number, unread?: string): E
 const answered = (items: any[], split: number[] = []) => { const m = (v: string): Answers => new Map(items.map((i, k) => [i.id, split.includes(k) ? v : 'm.py:900'])); return { first: [m('external'), m('no-call')] as [Answers, Answers], tie: new Map(split.map((k) => [items[k].id, 'local'])) as Answers }; };
 const run = (d: ReturnType<typeof draw>, split: number[] = []) => { const a = answered(d.items, split); const r = pilot(d.items, d.frame, a.first, a.tie); assert.deepEqual(r.problems, []); return r; };
 
+test('an answer file: a failed try holds no answer', () => {
+  const i = set.items[0]; const r = row(i, 'opus', keyOf.get(i.id)!.truth);
+  for (const bad of [{ ...r, ok: false }, { ...r, ok: false, choice: undefined }, { ...r, ok: false, answer: undefined }]) assert.match(answersOf([i], [bad as any, r], 'opus', P).problems.join(), /is a failed try that holds an answer/);
+});
+
 test('two of three: the answer two labellers give, never "cannot tell"', () => {
   assert.equal(agreed(['x', 'x']), 'x'); assert.equal(agreed(['x', 'y']), null); assert.equal(agreed(['x', 'y', 'y']), 'y'); assert.equal(agreed(['x', 'y', 'x']), 'x');
   assert.equal(agreed(['cannot-tell', 'cannot-tell']), null); assert.equal(agreed([null, null, null]), null); assert.equal(agreed([null, 'x', 'x']), 'x');
@@ -330,7 +335,7 @@ test('a results file: a case set that is not the one that was read counts for no
 });
 
 test('a results file: what is no results file, or lists none, is refused with a reason and not a crash', () => {
-  const draft = (f: (r: any) => void) => problems(made(f).file, true); const shape = /^the results, or a file they list, are not in their form: /;
+  const draft = (f: (r: any) => void) => problems(made(f).file, true); const shape = /^(the struck cases: not in their form: .*|the pilot's questions: pilot\/items\.jsonl: row 1 is no question|the pilot's frame: pilot\/frame\.json: the counts of t on click .*)$/m;
   for (const struck of ['x', {}, [null]]) assert.match(draft((r) => { r.struck = struck; }), shape);
   for (const [f, text] of [['pilot/items.jsonl', 'null\n'], ['pilot/items.jsonl', '3\n'], ['pilot/frame.json', JSON.stringify({ ...pilotDraw.frame, subjects: { t: { click: null } } })]]) { const m = made(); put(m.dir, f, text); assert.match(problems(m.file, true), shape); }
   for (const text of ['null', '3', '[]', '{bad', '']) { const m = made(); put(m.dir, 'results.json', text); const w = cli(m.file, '--write'); assert.equal(w.status, 1); assert.match(w.out, /^PROBLEM /m); assert.doesNotMatch(w.out, /at .*score-unjudged\.ts/); assert.equal(fs.readFileSync(m.file, 'utf8'), text); }
@@ -340,6 +345,34 @@ test('a results file: what is no results file, or lists none, is refused with a 
   // a field nobody knows is named as that, also in a draft
   assert.equal(draft((r) => { r.qualification.opus.note = 'n'; }), 'qualification.opus.note: the files give no such field');
   assert.equal(draft((r) => { r.pilot.verdct = 'PASS'; }), 'pilot.verdct: the files give no such field');
+});
+
+test('a results file: each defect is named with its file, once, and hides no other', () => {
+  const said = (change: (r: any) => void, files: Record<string, string> = {}) => { const m = made(change); for (const [f, text] of Object.entries(files)) put(m.dir, f, text); return problems(m.file, true).split('\n'); };
+  const none = () => {};
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const frameOf = (o: object) => JSON.stringify({ ...pilotDraw.frame, ...o });
+  const one = (got: string[], why: RegExp) => { assert.equal(got.length, 1, got.slice(0, 5).join('\n')); assert.match(got[0], why); };
+  // a file that is missing, or has one broken line: no question of it is said to lack an answer, and nobody has failed
+  one(said((r) => { r.qualification.opus.file = 'gone'; }), /^opus: gone: ENOENT/);
+  one(said(none, { 'answers/opus.jsonl': lines(rowsOf(set.items, 'opus', right())).slice(0, -9) }), /^opus: answers\/opus\.jsonl: .*JSON/);
+  one(said(none, { 'pilot/sol.jsonl': '{bad\n' }), /^sol: pilot\/sol\.jsonl: .*JSON/);
+  const cut = `${pilotDraw.jsonl}{bad\n`; one(said(none, { 'pilot/items.jsonl': cut, 'pilot/frame.json': frameOf({ itemsSha256: hash(cut) }) }), /^the pilot's questions: pilot\/items\.jsonl: .*JSON/);
+  { const m = made((r) => { r.qualification.opus.file = 'gone'; }); assert.doesNotMatch(cli(m.file).out, /opus: FAIL/); }
+  // a frame with one bad count is said to have that, and not another hash, seed or size
+  for (const cell of [null, { language: 'python', sampled: 10 }, { language: 'python', sampled: 10, unaligned: '10' }, { language: 'python', sampled: 10, unaligned: 9 }, { sampled: 10, unaligned: 10 }, { language: 'python', sampled: '10', unaligned: 10 }, { language: 'python', sampled: -1, unaligned: 10 }]) {
+    const subjects = structuredClone(pilotDraw.frame.subjects) as any; subjects.t.click = cell; one(said(none, { 'pilot/frame.json': frameOf({ subjects }) }), /^the pilot's frame: pilot\/frame\.json: the counts of t on click /);
+  }
+  one(said(none, { 'pilot/frame.json': frameOf({ subjects: { t: null } }) }), /^the pilot's frame: pilot\/frame\.json: t names no repositories$/);
+  // what does not follow from the missing file is still said
+  const two = said((r) => { r.pilot.items.file = 'gone'; r.pilot.answers.sol.file = 'gone too'; }); assert.equal(two.length, 2); assert.match(two.join(), /questions: gone: ENOENT.*sol: gone too: ENOENT/);
+  const old = structuredClone(pilotDraw.items) as any[]; old[3].site.name = 'a function without a name'; const text = lines(old);
+  const draws = said((r) => { r.pilot.answers.sol.file = 'gone'; }, { 'pilot/items.jsonl': text, 'pilot/frame.json': frameOf({ itemsSha256: hash(text) }) });
+  assert.equal(draws.length, 2); assert.match(draws.join(), /sol: gone: ENOENT.*not marked as never read \(unnamed\)/);
+  { const m = done(); edit(m.file, (r) => { delete r.qualification.opus.sha256; r.pilot.frame.file = 'gone'; }); assert.match(problems(m.file, true), /frame: gone: ENOENT[^]*qualification\.opus records scores and leaves out sha256/); }
+  const both = said((r) => { r.protocol = 'x'; r.struck = [null]; }); assert.equal(both.length, 2); assert.match(both.join(), /is not a sha256.*the struck cases: not in their form/);
+  assert.match(said((r) => { delete r.pilot; r.qualification.opus.file = 3; }).join(), /^opus: 3 is not a file beside the results$/);
+  { const m = made(); put(m.dir, 'results.json', ''); assert.match(cli(m.file).out, /^PROBLEM results\.json: /m); }
 });
 
 test('a results file: a FAIL cannot be recorded as a PASS, and lets nobody on to the pilot', () => {
@@ -355,7 +388,7 @@ test('a results file: files elsewhere, a file that is a link, an unknown labelle
   assert.match(draft((r) => { r.qualification.opus.file = '../r1/answers/opus.jsonl'; }), /is not a file beside the results/);
   assert.match(draft((r) => { r.qualification.opus.file = path.join(DIR, 'key.jsonl'); }), /is not a file beside the results/);
   assert.match(draft((r) => { delete r.pilot; r.qualification.opus.file = 'answers/gone.jsonl'; }), /^opus: answers\/gone\.jsonl: ENOENT[^\n]*$/);
-  for (const x of [null, 'x', 3]) assert.match(draft((r) => { r.qualification.opus = x; }), /opus: undefined|opus: "" is not a file beside the results/);
+  for (const x of [null, 'x', 3]) assert.match(draft((r) => { r.qualification.opus = x; }), /^opus: "" is not a file beside the results$/);
   // the same for the pilot's files: the one that is missing is named, and nothing that only follows from it
   for (const [f, what] of [['items', 'the pilot\'s questions'], ['frame', 'the pilot\'s frame']]) assert.match(draft((r) => { r.pilot[f].file = 'gone'; }), new RegExp(`^${what}: gone: ENOENT[^\\n]*$`));
   for (const who of ['opus', 'sol', 'astra']) assert.match(draft((r) => { r.pilot.answers[who].file = 'gone'; }), new RegExp(`^${who}: gone: ENOENT[^\\n]*$`));
@@ -376,9 +409,9 @@ test('a results file: the pilot needs two labellers of different families, a thi
   for (const [k, v] of Object.entries({ seed: '259', n: 10, min: 1, schema: 'x', method: 'y' })) {
     const other = made(); put(other.dir, 'pilot/frame.json', JSON.stringify({ ...pilotDraw.frame, [k]: v })); assert.match(problems(other.file, true), new RegExp(`the frame's ${k} is "?${v}"?, not `));
   }
-  for (const f of ['null', '3', '{}', '{"subjects":null}', '{"subjects":{"t":null}}', 'x']) { const other = made(); put(other.dir, 'pilot/frame.json', f); assert.match(problems(other.file, true), /the pilot: (the frame names no|.*JSON)/); }
+  for (const f of ['null', '3', '{}', '{"subjects":null}', '{"subjects":{"t":null}}', 'x']) { const other = made(); put(other.dir, 'pilot/frame.json', f); assert.match(problems(other.file, true), /^the pilot's frame: pilot\/frame\.json: (is no frame|names no tools|t names no repositories|.*JSON.*)$/m); }
   // one question twice, in a frame that counts it twice
-  const two = pilotDraw.jsonl.split('\n')[5]; const twice = `${pilotDraw.jsonl}${two}\n`; const frame = structuredClone(pilotDraw.frame); frame.subjects.t.click.sampled++; frame.itemsSha256 = createHash('sha256').update(twice).digest('hex');
+  const two = pilotDraw.jsonl.split('\n')[5]; const twice = `${pilotDraw.jsonl}${two}\n`; const frame = structuredClone(pilotDraw.frame); frame.subjects.t.click.sampled++; frame.subjects.t.click.unaligned++; frame.itemsSha256 = createHash('sha256').update(twice).digest('hex');
   put(dir, 'pilot/items.jsonl', twice); put(dir, 'pilot/frame.json', JSON.stringify(frame)); assert.equal(problems(file, true), 'the pilot: a question is listed twice');
 });
 
@@ -386,6 +419,7 @@ test('a results file: a case is struck by name, once, for a rule and with a reas
   const id = pick('none', 1, { form: 'implicit' })[0]; const draft = (struck: any[]) => problems(made((r) => { r.struck = struck; }).file, true); const ok = { id, cites: 'nothing', note: 'why' };
   assert.equal(draft([ok]), '');
   assert.match(draft([ok, ok]), /listed twice/); assert.match(draft([{ ...ok, note: ' ' }]), /no note/); assert.match(draft([{ ...ok, cites: 'taste' }]), /no rule is called taste/);
+  const py = pick('none', 1, { form: 'named', lang: 'python' })[0]; assert.equal(draft([{ ...ok, id: py, cites: 'go-type' }]), `struck: ${py}: its question does not hold the rule go-type`);
   assert.match(draft([{ ...ok, id: 'x' }]), /x is no scored case/); assert.match(draft([{ ...ok, id: set.key.find((k) => k.scored === false)!.id }]), /is no scored case/);
 });
 

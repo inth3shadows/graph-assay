@@ -134,11 +134,14 @@ labeller who tends to say yes would be hidden by the half where yes is right:
 
 *Wrong* is what the estimate would read wrongly: a definition judged right that is not, or the reverse. *Without a usable answer* is
 "cannot tell", no valid answer in 3 tries, or, where no listed definition is right, another "none of these" answer than the right
-one: three labellers who split over those leave the edge without a result. An answer served by another model is a failed try. A case is
-struck only for a documented conflict between its answer and the rules, for every labeller at once, and the list is published.
+one: three labellers who split over those leave the edge without a result. An answer that a gateway says another model served is a
+failed try. For the labellers asked through the Claude and Codex CLIs (opus, sol, astra) the row holds the model that was asked for, so another
+one that answered would not show. A case is struck only for a documented conflict between its answer and the rules, for every
+labeller at once, and the list is published.
 
 Two labellers of different families that pass, and a third that passes as the tie-breaker, are needed; otherwise nothing more is
-asked. The third is asked where the first two differ, also where one of them has no answer. **The pilot** on the dev draw
+asked. The third is asked where the first two differ, also where one of them has no answer, but not on a question with no edge that is
+read. **The pilot** on the dev draw
 then has to leave every tool its own estimate by §5's rule. Its language cells are reported and decide nothing, since each rests on one or
 two repositories, and its labels enter no published estimate. `labels/unjudged/results.json` will record all of it, failures included. A pilot
 on a draw with another seed or size than §3's, or for a tool with no repository in it, does not pass.
@@ -221,7 +224,9 @@ All of it is published whatever it shows, whether or not it is near the headline
    the question exists under a protocol that does not pin its wording.
 3. A new labelling protocol that pins the question, and the qualification of each labeller; a pilot on the dev run first. The
    known-answer cases are written (`labels/unjudged/`, checked by `labels/qualify-unjudged.ts --check`), and so is the scorer that
-   holds the pass bar and the pilot's rule (`labels/score-unjudged.ts`, §4). The protocol is not, and nobody has been asked.
+   holds the pass bar and the pilot's rule (`labels/score-unjudged.ts`, §4). The protocol is not, and nobody has been asked. With it,
+   `labels/run.ts` and `labels/export.ts` have to follow the scorer's rules: `protocol` in every row, 3 tries at most, an answer that another
+   model served asked again, and the third labeller also where one of the first two has no answer.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.
 

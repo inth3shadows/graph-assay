@@ -119,7 +119,7 @@ export function load(root = DIR): CaseSet {
   const rows = (f: string) => fs.readFileSync(path.join(root, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   return { root, items: rows('items.jsonl'), key: rows('key.jsonl'), exceptions: JSON.parse(fs.readFileSync(path.join(root, 'exceptions.json'), 'utf8')) };
 }
-const dirOf = (set: CaseSet, item: Item) => path.join(set.root, 'cases', item.id);
+export const dirOf = (set: CaseSet, item: Item) => path.join(set.root, 'cases', item.id);
 
 /** What is wrong with one case, without running it. */
 function caseProblems(set: CaseSet, item: Item, key: Key): string[] {
