@@ -117,8 +117,11 @@ no dev repository holds one.
     differs, or when the set of returned rows differs. Definitions are compared by file, name, and first and last line. A row
     that maps to no definition is compared by its label, without the project name code-graph-rag derives from the index
     directory's path (`repo__` and eight hex digits). Raw response text is not compared: it holds such paths, and only the
-    first 3,000 characters of each response are kept. Checked before this entry on the collections of 2026-12-07 and
-    2026-12-13, the rule gives 5 different answers for codegraph, 1 for codebase-memory-mcp and none for the other two.
+    first 3,000 characters of each response are kept. Both sides are `answers/capture.ts` output, whose rows were mapped to
+    definitions by the same code; if that code has changed since 2026-12-13, the recorded rows are mapped again with it
+    first, so that a change in our parser never counts as a change in a tool's answer. Checked before this entry on the
+    collections of 2026-12-07, mapped that way, and 2026-12-13: 1 answer differs for codebase-memory-mcp and none for the
+    other three. As first recorded, without that mapping, 5 of codegraph's differ too, on identical responses.
   - A comparison that is published names the adapters that changed since the canonical held-out run and any tool that did not
     index a sampled repository. It also gives the counts of every other such collection started since this entry, or says
     that it did not finish.
