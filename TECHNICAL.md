@@ -449,7 +449,7 @@ manifests.
 
 Oracle noise is recomputed from the committed labels snapshot (`labels/data/`,
 every sample pooled) with `labels/noise.ts`; no labeller or credentials belong in
-this path. It covers the whole labelled sample whatever `--repo` selects. `--split heldout` runs only with `--publish`, and `--publish` only with it: held-out repos are indexed only for published tables (SPEC §9), and the manifest records `split` and `publish`. JVM targets are outside this entry point's scope.
+this path. It covers the whole labelled sample whatever `--repo` selects. `--split heldout` runs only with `--publish`, and `--publish` only with it: held-out repos are indexed only for published tables (SPEC §9, with its exceptions), and the manifest records `split` and `publish`. JVM targets are outside this entry point's scope.
 
 Run it from a clean clone (Linux amd64):
 
