@@ -6,7 +6,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { forward, missing, gate, forwardClass, FORWARD_MISMATCH } from './scores.ts';
+import { forward, missing, gate, forwardClass, sliceScores, FORWARD_MISMATCH } from './scores.ts';
+import { isTestFile } from './test-path.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let n = 0;
@@ -19,6 +20,29 @@ const baseline = (r = repo()) => ({ repos: { small: r }, replay: null, pycg: nul
 const anchored = (r) => ({ ...baseline(r), repos: { small: r, anchor: repo(100000, 100000) } });
 const perRepo = (result) => result.triggers.filter((t) => t.scope === 'small');
 const old = anchored(repo());
+
+check('test code is told by exact path patterns (SPEC §9, v9.4, #108)', () => {
+  for (const f of ['tests/app.py', 'test/router.js', 'pkg/tests/data/x.py', 'bind_test.go', 'a/b_test.go', 'test_app.py', 'pkg/test_app.py', 'pkg/app_test.py', 'conftest.py', 'docs/conftest.py']) assert.equal(isTestFile(f), true, f);
+  for (const f of ['falcon/testing/client.py', 'src/click/testing.py', 'typer/testing.py', 'test_helpers.go', 'echotest/context.go', 'e2e-tests/server/chat.py', 'Tests/app.py', 'contest.py', 'latest.py', 'test.py', 'tests.py', 'test',
+    'pkg/attest_go.py', 'x_test.go/y.go', 'my_conftest.py', 'test_app.pyi', 'app_test.go.txt', 'test-d/x.ts', 'src/app.test.ts']) assert.equal(isTestFile(f), false, f);
+});
+check('the test and non-test slices sum to the scores; a site counts by its own file, a pair as recorded (SPEC §9, v9.4, #108)', () => {
+  const pair = (o, s, m, d, q) => ({ oracle: o, subject: s, matched: m, subjectOnly: { oracleDisagrees: d, oracleSilent: q } });
+  const fwd = { buckets: { 'ok|calls': 3, 'wrong-target|calls': 1, 'no-scip-ref|calls': 1 }, sites: [
+    { site: 'a.py:1', key: 'ok|calls' }, { site: 'tests/a.py:1', key: 'ok|calls' }, { site: 'tests/a.py:2', key: 'ok|calls' }, { site: 'a.py:2', key: 'wrong-target|calls' }, { site: 'tests/a.py:3', key: 'no-scip-ref|calls' }] };
+  const miss = { buckets: { 'missing|found|py|method': 2, 'missing|no-ref|py|method': 1 }, sites: [
+    { site: 'a.py:1', key: 'missing|found|py|method' }, { site: 'tests/a.py:1', key: 'missing|found|py|method' }, { site: 'tests/a.py:9', key: 'missing|no-ref|py|method' }, { site: 'a.py:3', key: 'decorator|found|py|method' }],
+    pairs: { ...pair(5, 5, 3, 1, 1), slices: { nonTest: pair(2, 1, 1, 0, 0), test: pair(3, 4, 2, 1, 1) } } };
+  const s = sliceScores(fwd, miss);
+  assert.deepEqual(s.callSite, { nonTest: { precision: [1, 2], recall: [1, 1] }, test: { precision: [2, 2], recall: [1, 2] } });
+  assert.deepEqual(s.functionPair, { nonTest: { precision: [1, 1], recall: [1, 2] }, test: { precision: [2, 3], recall: [2, 3] } });
+  // a result that cannot be split says why, and never reads as a score
+  const { sites, ...bare } = fwd; assert.match(sliceScores(bare, miss).callSite.notRecorded, /no per-site records/);
+  assert.match(sliceScores({ ...fwd, sites: fwd.sites.slice(1) }, miss).callSite.notRecorded, /do not add up/);
+  const { slices, ...older } = miss.pairs; assert.match(sliceScores(fwd, { ...miss, pairs: older }).functionPair.notRecorded, /before SPEC v9\.4/);
+  assert.match(sliceScores(fwd, { ...miss, pairs: { ...miss.pairs, matched: 4 } }).functionPair.notRecorded, /do not add up/);
+  assert.match(sliceScores(fwd, { ...miss, pairs: undefined }).functionPair.notRecorded, /before the function-pair track/);
+});
 
 check('forward splits skipped edges into guessed, unjudgeable and out of scope, with the judged share and bounds (SPEC §7, v8.6, #257)', () => {
   const f = forward({ buckets: { 'ok|calls': 6, 'ok-other-column|calls': 1, 'wrong-target|calls': 2, 'noise:scip|calls': 1,

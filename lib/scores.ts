@@ -1,4 +1,5 @@
 // Shared T2 bucket mapping for benchmark tables and build-vs-build effect-size gating.
+import { isTestFile } from './test-path.ts';
 const STRICT_OK = /^(ok|ok-overload-set)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
 /** The forward verdicts that are a non-match in both variants (SPEC §5); triage reads the same set (bench/triage.ts, tools/triage/tag-fixtures.ts). */
 export const FORWARD_MISMATCH = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback|wrong-value-use)\|/;
@@ -102,6 +103,37 @@ export function pairs(j) {
     // null for results that predate the count (before #39)
     skippedEdges: p.skippedEdges ? Object.values(p.skippedEdges as Record<string, number>).reduce((a, b) => a + b, 0) : null,
     callerRanges: p.callerRanges, atFile: p.unitsAtFileLevel };
+}
+
+// SPEC §9 (v9.4, #108): the strict T2 scores over non-test code and over test code, by lib/test-path.ts. A call site
+// belongs to its own file, read from the per-site records, so any recorded run with them can be split; a function pair
+// to its caller's, which only the oracle knows, so it records the two counts (oracle/pairs.ts). A track whose result
+// does not carry what the split needs, or whose slices do not sum to the score, says why instead of giving a number.
+export const SLICES = ['nonTest', 'test'] as const;
+type Slice = typeof SLICES[number];
+/** One part's two rates, each [hits, total]. */
+interface PartRates { precision: number[]; recall: number[] }
+type SliceTrack = { notRecorded?: string; nonTest?: PartRates; test?: PartRates };
+export function sliceScores(fwd: any, miss: any): { callSite: SliceTrack; functionPair: SliceTrack } {
+  const UNEVEN = 'its test and non-test counts do not add up to its score';
+  const adds = (whole: number[], a: number[], b: number[]) => whole.every((v, i) => v === a[i] + b[i]);
+  const track = (whole: PartRates, of: (s: Slice) => PartRates): SliceTrack => {
+    const x = { nonTest: of('nonTest'), test: of('test') };
+    return adds(whole.precision, x.nonTest.precision, x.test.precision) && adds(whole.recall, x.nonTest.recall, x.test.recall) ? x : { notRecorded: UNEVEN };
+  };
+  const inSlice = (sites: any[], s: Slice) => {
+    const buckets: Buckets = {};
+    // a decorator site is recorded beside the buckets, never in them (SPEC §4)
+    for (const x of sites) if (!x.key.startsWith('decorator|') && isTestFile(x.site.slice(0, x.site.lastIndexOf(':'))) === (s === 'test')) buckets[x.key] = (buckets[x.key] ?? 0) + 1;
+    return buckets;
+  };
+  const callSite: SliceTrack = !Array.isArray(fwd.sites) || !Array.isArray(miss.sites) ? { notRecorded: 'no per-site records' }
+    : track({ precision: forward({ buckets: fwd.buckets }).strict, recall: missing({ buckets: miss.buckets }).strict },
+      (s) => ({ precision: forward({ buckets: inSlice(fwd.sites, s) }).strict, recall: missing({ buckets: inSlice(miss.sites, s) }).strict }));
+  const p = miss.pairs; const rates = (q: any) => ({ precision: [q.matched, q.matched + q.subjectOnly.oracleDisagrees], recall: [q.matched, q.oracle] });
+  const functionPair: SliceTrack = !p ? { notRecorded: 'recorded before the function-pair track' } : !p.slices ? { notRecorded: 'recorded before SPEC v9.4' }
+    : track(rates(p), (s) => rates(p.slices[s]));
+  return { callSite, functionPair };
 }
 
 /** Compare saved baselines. Rates use strict scores; undefined rates cannot trigger.
