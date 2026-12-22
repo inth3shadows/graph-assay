@@ -16,6 +16,10 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **A script that draws the repositories for the next held-out corpus** (`tools/corpus-draw.ts`, #108). It lists every public
+  Python and Go repository that meets fixed rules, puts each owner on the held-out or the bug-finding side with a public random
+  value nobody can know when the list is merged, and prints each side in drawn order from committed files. The held-out order
+  waits for a second, later value. No list is drawn yet, and no score changes.
 - **A scorer for the labellers of unjudged edges** (`labels/score-unjudged.ts`, #258). It holds each labeller to a pass bar over
   the known-answer cases, counted apart for the 60 with a right definition in the list and the 60 without, and then applies
   the pilot's rule: a tool gets an estimate only while at most 20% of its sampled edges have no result. A results file whose

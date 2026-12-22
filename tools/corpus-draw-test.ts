@@ -1,0 +1,256 @@
+#!/usr/bin/env node
+// tools/corpus-draw.ts: the candidate list, the two sides and the drawn order (#108). No network.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  CHAIN, LIST, DRAW, buildList, candidateOf, checkBeacon, firstRound, formatList, loadDraw, order, parseList, queryFor, roundTime,
+  sha256, sideOf, sixMonthsBefore, type Beacon, type Candidate, type Page, type Node,
+} from './corpus-draw.ts';
+
+const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'corpus-draw.ts');
+const root = path.dirname(path.dirname(script));
+let n = 0;
+const check = async (name: string, fn: () => void | Promise<void>) => { await fn(); n++; console.log(`ok    ${name}`); };
+
+const sha = (i: number) => i.toString(16).padStart(40, '0');
+const cand = (id: number, over: Partial<Candidate> = {}): Candidate =>
+  ({ language: 'python', id, ownerId: id + 5000, name: `o${id}__r${id}`, commit: sha(id), license: 'MIT', stars: 300, kb: 500, ...over });
+const node = (id: number, over: Partial<Node> = {}): Node => ({
+  databaseId: id, nameWithOwner: `o${id}/r${id}`, stargazerCount: 300, diskUsage: 500, pushedAt: '2026-12-01T00:00:00Z',
+  isFork: false, isArchived: false, isPrivate: false, licenseInfo: { spdxId: 'MIT' }, primaryLanguage: { name: 'Python' },
+  owner: { databaseId: id + 5000 }, defaultBranchRef: { target: { oid: sha(id) } }, ...over,
+});
+/** A real round of the chain (api.drand.sh, round 1000), so the check is held to what the beacon serves. */
+const R1000: Beacon = {
+  round: 1000, randomness: 'fe290beca10872ef2fb164d2aa4442de4566183ec51c56ff3cd603d930e54fdd',
+  signature: 'b44679b9a59af2ec876b1a6b1ad52ea9b1615fc3982b19576350f93447cb1125e342b73a8dd2bacbe47e4b6b63ed5e39',
+};
+const signed = (round: number, salt: string): Beacon => {
+  const signature = sha256(salt).repeat(2).slice(0, 96);
+  return { round, signature, randomness: sha256(Buffer.from(signature, 'hex')) };
+};
+const V1 = 'aa'.repeat(32), V2 = 'bb'.repeat(32);
+
+await check('the query names the whole population, public repositories only', () => {
+  assert.equal(queryFor('go', '2026-06-22', 200, 320),
+    'is:public language:Go stars:200..320 size:100..15000 license:mit license:apache-2.0 license:bsd-2-clause license:bsd-3-clause license:isc pushed:>=2026-06-22 fork:false archived:false sort:stars-asc');
+});
+await check('six months before a date, clamped to the end of a shorter month', () => {
+  assert.equal(sixMonthsBefore('2026-12-22'), '2026-06-22');
+  assert.equal(sixMonthsBefore('2027-03-15'), '2026-09-15');
+  assert.equal(sixMonthsBefore('2026-08-31'), '2026-02-28');
+});
+await check('a search result outside the population is dropped, whatever the search index said', () => {
+  const ok = (over: Partial<Node>) => candidateOf(node(1, over), 'python', '2026-06-22');
+  assert.deepEqual(ok({}), cand(1));
+  const bad: Partial<Node>[] = [{ stargazerCount: 199 }, { diskUsage: 99 }, { diskUsage: 15001 }, { isFork: true }, { isArchived: true }, { isPrivate: true },
+    { licenseInfo: { spdxId: 'GPL-3.0' } }, { licenseInfo: null }, { primaryLanguage: { name: 'Go' } }, { primaryLanguage: null },
+    { pushedAt: '2026-06-21T23:59:59Z' }, { defaultBranchRef: null }, { owner: null }];
+  for (const b of bad) assert.equal(ok(b), null, JSON.stringify(b));
+});
+await check('the builder splits a range over the result cap, reads every page, and keeps a repository seen twice once', async () => {
+  // 1,500 Python repositories over stars 200..349, ten a star; the search refuses to page past 1,000.
+  const all = Array.from({ length: 1500 }, (_, i) => node(i + 1, { stargazerCount: 200 + Math.floor(i / 10) }));
+  const asked: string[] = [];
+  const search = async (q: string, after: string | null, first: number): Promise<Page> => {
+    asked.push(q);
+    const [, lo, hi] = /stars:(\d+)\.\.(\d+)/.exec(q)!.map(Number);
+    const hit = q.includes('language:Python') ? all.filter((x) => x.stargazerCount >= lo && x.stargazerCount <= hi) : [];
+    const from = Number(after ?? 0);
+    const nodes = hit.slice(from, Math.min(from + first, 1000));
+    if (from === 0 && nodes.length) nodes.push(nodes[0]); // the same repository on two pages
+    return { repositoryCount: hit.length, nodes, pageInfo: { hasNextPage: from + first < Math.min(hit.length, 1000), endCursor: String(from + first) } };
+  };
+  const { rows, slices } = await buildList('2026-12-22', search);
+  assert.equal(rows.length, 1500);
+  assert.equal(new Set(rows.map((r) => r.id)).size, 1500);
+  assert.equal(slices.filter((s) => s.language === 'python').reduce((a, s) => a + s.found, 0), 1500);
+  assert.ok(asked.every((q) => q.includes('pushed:>=2026-06-22')));
+});
+await check('the builder asks again when pages came up short, and records what is still missing', async () => {
+  let calls = 0;
+  const search = async (q: string, _: string | null, first: number): Promise<Page> => {
+    if (!q.includes('language:Go')) return { repositoryCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+    if (first > 1) calls++;
+    const go = (i: number) => node(i, { primaryLanguage: { name: 'Go' } });
+    return { repositoryCount: 3, nodes: calls === 1 ? [go(1)] : [go(1), go(2)], pageInfo: { hasNextPage: false, endCursor: null } };
+  };
+  const { rows, slices } = await buildList('2026-12-22', search);
+  assert.deepEqual(rows.map((r) => r.id), [1, 2]);
+  const go = slices.filter((s) => s.language === 'go');
+  assert.deepEqual([go[0].reported, go[0].found], [3, 2]);
+  assert.ok(calls > 1);
+});
+await check('a single star count over the cap is an error, not a cut list', async () => {
+  const search = async (): Promise<Page> => ({ repositoryCount: 5000, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } });
+  await assert.rejects(buildList('2026-12-22', search), /more than 1000/);
+  // A range that grew past the cap after it was counted.
+  const grew = async (q: string, _: string | null, first: number): Promise<Page> => ({ ...await search(), repositoryCount: first > 1 ? 1001 : 5 });
+  await assert.rejects(buildList('2026-12-22', grew), /more than 1000/);
+});
+await check('a repository with SHA-256 commit ids is a candidate; a row the file cannot hold stops the listing at once', async () => {
+  const long = 'ab'.repeat(32); // oswarld/muse-korea has one (2026-12-22)
+  assert.equal(parseList(formatList('2026-12-22', [cand(1, { commit: long })], []))[0].commit, long);
+  let pages = 0;
+  const search = async (q: string, _: string | null, first: number): Promise<Page> => {
+    if (first > 1) pages++;
+    return { repositoryCount: 1, nodes: [node(1, { nameWithOwner: 'o/a b', primaryLanguage: { name: q.includes('language:Go') ? 'Go' : 'Python' } })], pageInfo: { hasNextPage: pages < 50, endCursor: 'x' } };
+  };
+  await assert.rejects(buildList('2026-12-22', search), /o__a b/);
+  assert.ok(pages <= 4, String(pages));
+});
+await check('the list file reads back as written, in one order whatever order it was found in', () => {
+  const rows = [cand(3), cand(1, { language: 'go' }), cand(2, { name: 'a-b___x.y' })];
+  const text = formatList('2026-12-22', rows, []);
+  assert.equal(formatList('2026-12-22', [...rows].reverse(), []), text);
+  assert.deepEqual(parseList(text), [rows[1], rows[2], rows[0]]);
+});
+await check('a list with a bad, repeated or out-of-population row is refused', () => {
+  const t = (r: Candidate[]) => () => parseList(formatList('2026-12-22', r, []));
+  assert.throws(t([cand(1), cand(1, { name: 'x__y' })]), /id 1 .*twice/);
+  assert.throws(t([cand(1), cand(2, { name: 'O1__R1' })]), /O1__R1 .*twice/);
+  for (const bad of [{ stars: 199 }, { kb: 15001 }, { license: 'GPL-3.0' }, { commit: 'main' }, { commit: 'ab'.repeat(24) }, { name: 'a/b' }, { name: 'a__b c' }, { ownerId: 0 }, { language: 'rust' as any }])
+    assert.throws(t([cand(1, bad)]), /line/, JSON.stringify(bad));
+  assert.throws(() => parseList(''), /no candidates/);
+  assert.throws(() => parseList(formatList('2026-12-22', [cand(1)], []).replace('\t500\n', '\n')), /line/);
+});
+
+await check('sides and order are the documented hashes (values from sha256sum)', () => {
+  // printf 'graph-assay/side@1\n<aa x32>\n<owner id>' | sha256sum, and the same with order@1 and a repository id.
+  const sum = (s: string) => spawnSync('sha256sum', { input: s, encoding: 'utf8' }).stdout.slice(0, 64);
+  for (const id of [1, 2, 3, 77, 123456789]) {
+    const h = sum(`graph-assay/side@1\n${V1}\n${id}`);
+    assert.equal(h.length, 64);
+    assert.equal(sideOf(id, V1), parseInt(h[0], 16) < 8 ? 'heldout' : 'discovery');
+  }
+  const rows = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => cand(i));
+  const want = rows.filter((r) => sideOf(r.ownerId, V1) === 'discovery').map((r) => r.id)
+    .sort((a, b) => (sum(`graph-assay/order@1\n${V1}\n${a}`) < sum(`graph-assay/order@1\n${V1}\n${b}`) ? -1 : 1));
+  assert.deepEqual(order(rows, 'discovery', V1, null).map((r) => r.id), want);
+});
+await check('an owner has one side for all their repositories and languages, and about half are on each', () => {
+  const rows = Array.from({ length: 4000 }, (_, i) => cand(i + 1, { ownerId: 1 + Math.floor(i / 2), language: i % 2 ? 'go' : 'python' }));
+  const held = order(rows, 'heldout', V1, V2), disc = order(rows, 'discovery', V1, V2);
+  assert.equal(held.length + disc.length, 4000);
+  const owners = new Set(held.map((r) => r.ownerId));
+  assert.ok(disc.every((r) => !owners.has(r.ownerId)));
+  assert.ok(Math.abs(held.length - 2000) < 200, String(held.length));
+});
+await check('the order is ranked within each language and does not depend on the rows before it', () => {
+  const rows = Array.from({ length: 200 }, (_, i) => cand(i + 1, { language: i % 2 ? 'go' : 'python' }));
+  const a = order(rows, 'discovery', V1, null);
+  assert.deepEqual(order([...rows].reverse(), 'discovery', V1, null), a);
+  for (const l of ['go', 'python']) assert.deepEqual(a.filter((r) => r.language === l).map((r) => r.rank), a.filter((r) => r.language === l).map((_, i) => i + 1));
+  assert.deepEqual(a.map((r) => r.language), a.map((r) => r.language).sort());
+  const fewer = order(rows.filter((r) => r.id !== a[0].id), 'discovery', V1, null);
+  assert.deepEqual(fewer.map((r) => r.id), a.slice(1).map((r) => r.id));
+});
+await check('the held-out order needs the second value; a new second value moves nobody to the other side', () => {
+  const rows = Array.from({ length: 60 }, (_, i) => cand(i + 1));
+  assert.throws(() => order(rows, 'heldout', V1, null), /second random value/);
+  const one = order(rows, 'heldout', V1, V1).map((r) => r.id), two = order(rows, 'heldout', V1, V2).map((r) => r.id);
+  assert.notDeepEqual(one, two);
+  assert.deepEqual([...one].sort(), [...two].sort());
+  assert.deepEqual(order(rows, 'discovery', V1, V2), order(rows, 'discovery', V1, null));
+});
+
+await check('the round is the first one at least 24 hours after the merge', () => {
+  const merged = Date.parse('2026-12-23T10:00:01Z');
+  const r = firstRound(merged);
+  assert.ok(roundTime(r) >= merged + 86_400_000);
+  assert.ok(roundTime(r - 1) < merged + 86_400_000);
+  assert.equal(roundTime(1), CHAIN.genesis * 1000);
+  // Exactly on a round's time: that round, not the one after.
+  assert.equal(firstRound(roundTime(5000) - 86_400_000), 5000);
+});
+await check('a beacon value is taken only when it is the hash of its signature', () => {
+  assert.equal(checkBeacon(R1000, 1000).randomness, R1000.randomness);
+  assert.throws(() => checkBeacon({ ...R1000, randomness: V1 }, 1000), /signature/);
+  assert.throws(() => checkBeacon(R1000, 1001), /round/);
+  assert.throws(() => checkBeacon({ round: 1000 } as Beacon, 1000), /round|signature/);
+});
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corpus-draw-'));
+try {
+  const rows = Array.from({ length: 40 }, (_, i) => cand(i + 1, { language: i % 2 ? 'go' : 'python' }));
+  const text = formatList('2026-12-22', rows, []);
+  const merged = '2026-12-23T10:00:01Z';
+  const value = (salt: string, at = merged) => ({ commit: sha(9), merged: at, ...signed(firstRound(Date.parse(at)), salt) });
+  const draw = (over: object = {}) => ({ schema: 'graph-assay/corpus-draw@1', chain: CHAIN.hash, list: sha256(text), sides: value('one'), heldout: null, ...over });
+  const at = (dir: string, d: object | null, list: string | null = text) => {
+    const to = path.join(tmp, dir);
+    fs.mkdirSync(path.join(to, path.dirname(LIST)), { recursive: true });
+    if (list !== null) fs.writeFileSync(path.join(to, LIST), list);
+    if (d) fs.writeFileSync(path.join(to, DRAW), JSON.stringify(d));
+    return to;
+  };
+  const run = (dir: string, ...args: string[]) => spawnSync(process.execPath, [script, 'order', ...args, '--root', dir], { encoding: 'utf8' });
+
+  await check('a draw record that does not fit its list, its merge time or its beacon is refused', () => {
+    assert.equal(loadDraw(at('ok', draw())).rows.length, 40);
+    assert.throws(() => loadDraw(at('list', draw({ list: V1 }))), /list/);
+    assert.throws(() => loadDraw(at('chain', draw({ chain: V1 }))), /chain/);
+    assert.throws(() => loadDraw(at('round', draw({ sides: { ...value('one'), round: 5 } }))), /round/);
+    assert.throws(() => loadDraw(at('value', draw({ sides: { ...value('one'), randomness: V1 } }))), /signature/);
+    assert.throws(() => loadDraw(at('time', draw({ sides: { ...value('one'), merged: 'soon' } }))), /merged/);
+    assert.throws(() => loadDraw(at('second', draw({ heldout: { ...value('two'), round: 5 } }))), /round/);
+    assert.throws(() => loadDraw(at('same', draw({ heldout: value('one') }))), /later/);
+  });
+  await check('order prints the same bytes each time; the held-out side waits for its value', () => {
+    const dir = at('cli', draw());
+    const a = run(dir), b = run(dir);
+    assert.equal(a.status, 0, a.stderr);
+    assert.equal(a.stdout, b.stdout);
+    assert.match(a.stdout, /^side\tlanguage\trank\tname\tid\tcommit\n/);
+    assert.ok(!/^heldout\t/m.test(a.stdout));
+    assert.match(a.stderr, /held-out side: \d+ candidates, order not drawn yet/);
+    assert.equal(run(dir, 'heldout').status, 1);
+    const both = run(at('both', draw({ heldout: value('two', '2027-02-01T00:00:00Z') })));
+    assert.equal(both.status, 0, both.stderr);
+    assert.equal(both.stdout.trim().split('\n').length, 41);
+  });
+  await check('sides takes its round from the last commit on origin/main that changed the list, and waits for it', () => {
+    const dir = at('git', null);
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
+    const git = (when: string, ...a: string[]) => {
+      const r = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { ...env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z' } });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    const sides = () => spawnSync(process.execPath, [script, 'sides', '--root', dir], { encoding: 'utf8' });
+    // Merged in the future, so the script stops before it asks the beacon.
+    const when = new Date(Math.floor(Date.now() / 1000) * 1000 + 3600_000).toISOString(), later = new Date(Date.now() + 7200_000).toISOString();
+    git(when, 'init', '-q', '-b', 'main');
+    git(when, 'add', LIST);
+    git(when, 'commit', '-q', '-m', 'list');
+    git(when, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const first = sides();
+    assert.equal(first.status, 1);
+    assert.match(first.stderr, new RegExp(`too early: round ${firstRound(Date.parse(when))} `));
+    git(later, 'commit', '-q', '--allow-empty', '-m', 'something else');
+    git(later, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    assert.equal(sides().stderr, first.stderr);
+    fs.appendFileSync(path.join(dir, LIST), '# edited\n');
+    assert.match(sides().stderr, /differs from the one on origin\/main/);
+    fs.writeFileSync(path.join(dir, DRAW), '{}');
+    assert.match(sides().stderr, /drawn once/);
+  });
+  await check('order without a list or a draw says what is missing', () => {
+    const none = run(at('none', null, null));
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no candidate list/);
+    const early = run(at('early', null));
+    assert.equal(early.status, 1);
+    assert.match(early.stderr, /not drawn yet/);
+  });
+} finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+
+await check('the committed list and draw, once there are any, are valid', () => {
+  if (fs.existsSync(path.join(root, LIST))) parseList(fs.readFileSync(path.join(root, LIST), 'utf8'));
+  if (fs.existsSync(path.join(root, DRAW))) loadDraw(root);
+});
+console.log(`${n} checks passed`);

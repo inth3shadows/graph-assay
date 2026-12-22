@@ -40,3 +40,5 @@ TemplateStringsArray
 ids
 zzHit
 keep
+# A Node global (tools/corpus-draw.ts: the beacon request's time limit, #108).
+AbortSignal
