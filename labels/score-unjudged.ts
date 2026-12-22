@@ -7,7 +7,8 @@
 //   node labels/score-unjudged.ts [<results.json>] --write    fill in what a draft leaves out (hashes, scores, verdicts). Nothing
 //                                                             recorded is replaced: where it differs from what the files give,
 //                                                             nothing is written. An entry that records any score has to be whole,
-//                                                             so scores that a strike changes are all taken out first
+//                                                             with `set` beside it, so scores that a strike changes are all taken
+//                                                             out first, and `set` with them where the case set changed
 //
 // results.json (default labels/unjudged/results.json; every file in it is relative to its directory):
 //   protocol        the sha256 of the labelling protocol, which every answer row must carry too
@@ -181,7 +182,7 @@ const gaps = (recorded: any, given: any, where = ''): string[] => (!plain(record
 function halfRecorded(recorded: Results, results: Results): string[] {
   const entries: [string, any, any, string[]][] = [['pilot', recorded.pilot, results.pilot, ['items', 'frame', 'labellers', 'tiebreak', 'answers']]];
   for (const [n, q] of Object.entries(results.qualification)) entries.push([`qualification.${n}`, recorded.qualification[n], q, ['file', 'sha256']]);
-  const scored = entries.filter(([, r, , draft]) => plain(r) && Object.keys(r).some((k) => !draft.includes(k)));
+  const scored = entries.filter(([, r, given, draft]) => plain(r) && plain(given) && Object.keys(r).some((k) => !draft.includes(k) && Object.hasOwn(given, k)));
   const out = scored.flatMap(([name, r, given]) => { const left = gaps(r, given); return left.length ? [`${name} records scores and leaves out ${left.join(', ')}`] : []; });
   if (scored.length && recorded.set === undefined) out.push('scores are recorded without the case set they are about');
   return out;
@@ -195,7 +196,12 @@ function contradictions(recorded: any, given: any, where = ''): string[] {
 
 /** Everything `recorded` should say, recomputed from the files it lists, and what is wrong with it. What a draft leaves out is a
  * problem unless `draft` is set; what it says and the files do not is always one. */
-export function recompute(recorded: Results, dir: string, { draft = false, set = load() } = {}): { results: Results; problems: string[] } {
+export function recompute(recorded: Results, dir: string, options: { draft?: boolean; set?: CaseSet } = {}): { results: Results; problems: string[] } {
+  try { return recomputed(recorded, dir, options); } catch (e) {
+    return { results: { schema: SCHEMA, protocol: '', set: '', struck: [], qualification: {} }, problems: [`the results, or a file they list, are not in their form: ${(e as Error).message}`] };
+  }
+}
+function recomputed(recorded: Results, dir: string, { draft = false, set = load() }: { draft?: boolean; set?: CaseSet }): { results: Results; problems: string[] } {
   const problems = staticProblems(set).map((p) => `the case set: ${p}`);
   const { protocol } = recorded; const struck = recorded.struck ?? [];
   if (!/^[0-9a-f]{64}$/.test(protocol ?? '')) problems.push(`the protocol ${JSON.stringify(protocol)} is not a sha256`);

@@ -321,6 +321,18 @@ test('a results file: a case set that is not the one that was read counts for no
   assert.match(recompute(JSON.parse(fs.readFileSync(file, 'utf8')), dir, { set: other }).problems.join('\n'), /the case set: the set is not the one that was read/);
 });
 
+test('a results file: what is no results file, or lists none, is refused with a reason and not a crash', () => {
+  const draft = (f: (r: any) => void) => problems(made(f).file, true); const shape = /^the results, or a file they list, are not in their form: /;
+  for (const struck of ['x', {}, [null]]) assert.match(draft((r) => { r.struck = struck; }), shape);
+  for (const [f, text] of [['pilot/items.jsonl', 'null\n'], ['pilot/items.jsonl', '3\n'], ['pilot/frame.json', JSON.stringify({ ...pilotDraw.frame, subjects: { t: { click: null } } })]]) { const m = made(); put(m.dir, f, text); assert.match(problems(m.file, true), shape); }
+  for (const text of ['null', '3', '[]']) { const m = made(); put(m.dir, 'results.json', text); const w = cli(m.file, '--write'); assert.equal(w.status, 1); assert.match(w.out, /^PROBLEM /m); assert.doesNotMatch(w.out, /at .*score-unjudged\.ts/); assert.equal(fs.readFileSync(m.file, 'utf8'), text); }
+  // a score that is there and is no score
+  for (const [change, why] of [[(r: any) => { r.pilot.tools = null; }, /pilot\.tools: the results say null/], [(r: any) => { r.qualification.opus.halves = null; }, /qualification\.opus\.halves: the results say null/]] as [(r: any) => void, RegExp][]) { const m = done(); edit(m.file, change); assert.match(problems(m.file, true), why); }
+  // a field nobody knows is named as that, also in a draft
+  assert.equal(draft((r) => { r.qualification.opus.note = 'n'; }), 'qualification.opus.note: the files give no such field');
+  assert.equal(draft((r) => { r.pilot.verdct = 'PASS'; }), 'pilot.verdct: the files give no such field');
+});
+
 test('a results file: a FAIL cannot be recorded as a PASS, and lets nobody on to the pilot', () => {
   const four = [...pick('none', 1, { form: 'named', lang: 'python' }), ...pick('none', 1, { form: 'off-line', lang: 'python' }), ...pick('none', 2, { form: 'implicit' })];
   const alone = done((r) => { delete r.pilot; }, { sol: with_(four) });
