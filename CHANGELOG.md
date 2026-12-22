@@ -16,6 +16,10 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **Known-answer cases for the unjudged-edge question** (`labels/qualify-unjudged.ts`, #258): 123 small programs whose answer
+  follows from the question's own rules, half of them with no right definition in the list. `--check` runs each one in a
+  sandbox and compares the answer with what the program called. They will qualify the labellers before any unjudged edge
+  is labelled. Nobody has been asked yet, and no score changes.
 - **Two Python fixtures for calls the compiler index cannot name** (#238): `m3-py-callback-parameter`, a call through a
   parameter that holds a function, and `m4-py-class-attribute-constructor`, a constructor call through a class attribute
   that holds a class. Both are reduced from click, where a run of its tests recorded the calls. The compiler index names

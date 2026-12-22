@@ -36,3 +36,7 @@ setImmediate
 len
 # TypeScript library type a tagged template's tag takes (oracle/test/ts-value-use/app.ts, #316).
 TemplateStringsArray
+# #258: a local arrow function, the probe inside a template string, a method's parameter in a known-answer case
+ids
+zzHit
+keep
