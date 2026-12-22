@@ -33,8 +33,9 @@ All notable changes to this project are recorded here. The format follows
   rerouted reply from kimi-k3 or glm-5.3 is recorded as an unreadable reply. Nobody has been asked yet, and no score changes.
 - **Results say which graph and which files they came from** (#339, SPEC v9.2). An oracle result records the sha256 of the
   graph it scored (`graphSha256`; a redacted result leaves it out), and each row of the tables' JSON the sha256 of its two
-  result files (`inputs`). Two runs with equal counts and different edges can now be told apart. Nothing checks the
-  digests yet, and no verdict or score changes.
+  result files (`inputs`). Two runs with equal counts and different edges can now be told apart. The sampler of unjudged
+  edges refuses a run where a digest is missing or differs, and `labels/UNJUDGED.md` §3 says how to rescore an older run.
+  No verdict or score changes.
 - **A script that draws the repositories for the next held-out corpus** (`tools/corpus-draw.ts`, #108). It lists every public
   Python and Go repository that meets fixed rules, puts each owner on the held-out or the bug-finding side with a public random
   value nobody can know when the list is merged, and prints each side in drawn order from committed files. The held-out order

@@ -13,8 +13,8 @@
 //   tables published separately for each subject come from one run.
 //   The averages cover the repos every chosen subject ran (SPEC §8), so a subject run on fewer repos
 //   narrows them; a default selection that narrows them says so on stderr.
-//   --canonical: tools/repro.ts passes it inside the Docker image; only those tables are canonical
-//   (SPEC §10). Without it the banner marks a development run.
+//   --canonical: only for a table cut inside the Docker image, by tools/repro.ts or from one of its runs scored
+//   again there (labels/UNJUDGED.md §3; SPEC §10). Without it the banner marks a development run.
 //   --strict: refuse the incomplete evidence --canonical refuses (a missing run, another spec's results, a noise
 //   file without the protocol, incomplete or mismatched T3), for any subjects. The tables stay a development run's.
 //   Oracle results are read from the work dirs run.sh leaves: w-pub-<name> (or, where that does not exist, w-<name>),
@@ -422,7 +422,7 @@ const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}
   'Edge tiers lead (decision 2026-11-05); T0 question accuracy is experimental and not shown here. Both T2 tracks (SPEC §3), side by side, never combined.',
   `Scored under ${SPEC_VERSION} ([SPEC.md](SPEC.md)); inputs of another spec major are marked or refused, never mixed in silently, and another minor's of this major are scored as this one's (SPEC §12).`,
   ...(result.specsRead.length ? [`Oracle results read were recorded under: ${result.specsRead.join(', ')}.`] : []),
-  `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/tables.ts\`. ${canonical ? 'Canonical: reproduced in the Docker image by `tools/repro.ts` (`manifest.json` records every input; SPEC §10).' : 'Development run: canonical tables come only from `tools/repro.ts` in the Docker image (SPEC §10); this machine\'s Python environment can resolve the standard library differently.'}`, ''];
+  `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/tables.ts\`. ${canonical ? 'Canonical: reproduced in the Docker image, by `tools/repro.ts` or by scoring one of its runs again there (labels/UNJUDGED.md §3); the manifests beside it record every input (SPEC §10).' : 'Development run: canonical tables come only from `tools/repro.ts` in the Docker image (SPEC §10); this machine\'s Python environment can resolve the standard library differently.'}`, ''];
 md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).${strayNote ? ` ${strayNote}.` : ''}`, '');
 // Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
 // entry's rows, matched by repository name and pinned commit, are named here and in the JSON for every tabled
