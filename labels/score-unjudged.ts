@@ -60,6 +60,10 @@ const jsonl = <T>(b: Buffer) => b.toString('utf8').split('\n').filter(Boolean).m
 const at = (c: { file: string; line: number }) => `${c.file}:${c.line}`;
 const usable = (a: string | null | undefined): a is string => !!a && a !== FIXED.Z;
 
+/** Whether a row holds an answer of the labeller itself: one another model served (a gateway's fallback), or no one says who did, is a
+ * failed try. */
+export const isValid = (r: Pick<Row, 'ok' | 'served_by'>, deployment: string) => r.ok && !!r.served_by?.length && r.served_by.every((s) => s === deployment);
+
 /** One labeller's answers to `items`, and why they cannot be scored: a question not asked to the end, a row for no question,
  * of another labeller or protocol, an answer that is not the one its letter stands for, or a question asked again after its answer.
  * With `some`, a question never asked is no problem and has no entry (the tie-breaker is asked only where two others differ).
@@ -85,8 +89,7 @@ export function answersOf(items: Asked[] | null, rows: Row[], labeller: string, 
     const { letters } = question(i, ''); // the letters do not depend on the repository
     const offered = (r: Row) => typeof r.choice === 'string' && Object.hasOwn(letters, r.choice) && letters[r.choice] === r.answer;
     for (const r of tries) if (r.ok && !offered(r)) problems.push(`${labeller}, ${i.id}: the letter ${r.choice} does not stand for ${r.answer}`);
-    // an answer another model served (a gateway's fallback), or no one says who did, is not this labeller's: a failed try
-    const valid = tries.findIndex((r) => r.ok && offered(r) && !!r.served_by?.length && r.served_by.every((s) => s === deployment));
+    const valid = tries.findIndex((r) => offered(r) && isValid(r, deployment));
     if (tries.length > TRIES) problems.push(`${labeller}, ${i.id}: ${tries.length} tries, at most ${TRIES}`);
     if (valid >= 0 && valid < tries.length - 1) problems.push(`${labeller}, ${i.id}: asked again after a valid answer`);
     if (valid < 0 && tries.length < TRIES) { finished = false; problems.push(`${labeller}, ${i.id}: no valid answer yet, after ${tries.length} of ${TRIES} tries`); }
@@ -350,7 +353,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set: 
 }
 
 /** `recompute` for a file; one that is no JSON is a problem like any other. */
-function recomputeFile(file: string, draft = false): ReturnType<typeof recompute> {
+export function readResults(file: string, draft = false): ReturnType<typeof recompute> {
   let recorded: any = null; let why: string[] = [];
   try { recorded = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { why = [`${path.basename(file)}: ${(e as Error).message}`]; }
   const r = recompute(recorded, path.dirname(file), { draft }); return why.length ? { ...r, problems: why } : r;
@@ -358,7 +361,7 @@ function recomputeFile(file: string, draft = false): ReturnType<typeof recompute
 
 /** The labellers that passed, from a results file that holds; throws with what is wrong when it does not. */
 export function passed(file: string): string[] {
-  const { results, problems } = recomputeFile(file);
+  const { results, problems } = readResults(file);
   if (problems.length) throw new Error(`${file} does not hold:\n  ${problems.join('\n  ')}`);
   return Object.entries(results.qualification).filter(([, q]) => q.verdict === 'PASS').map(([n]) => n);
 }
@@ -368,7 +371,7 @@ if (isMain(import.meta.url)) {
   if (args.length > 1 || args.some((a) => a.startsWith('-'))) { console.error('usage: score-unjudged.ts [<results.json>] [--write]'); process.exit(2); }
   const file = path.resolve(args[0] ?? path.join(DIR, 'results.json'));
   if (!fs.existsSync(file)) { console.error(`${file}: no results yet`); process.exit(2); }
-  const { results, problems, unfinished } = recomputeFile(file, w >= 0);
+  const { results, problems, unfinished } = readResults(file, w >= 0);
   const by = (n: Record<string, number>) => Object.entries(n).filter(([, x]) => x).map(([k, x]) => `${k} ${x}`).join(', ');
   for (const [name, q] of Object.entries(results.qualification)) {
     console.log(`${name}: ${q.verdict}${q.over.length ? ` (${q.over.join('; ')})` : ''}`);

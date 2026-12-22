@@ -5,6 +5,8 @@
 //                   `stubs`: each Python `@overload` stub answer mapped to its implementation
 //                   (SPEC §4), precomputed here because `unstub` otherwise reads the checkout
 //   <labeller>.jsonl  the last ok answer per item, for each labeller that answered
+// A sample of the unjudged-edge question (items with a `form`, #258) is copied byte for byte instead, every try included, with
+// its frame.json: labels/score-unjudged.ts holds the files to their hashes and counts the tries.
 // Usage: node labels/export.ts <sample.jsonl> <answers dir> <dest dir> [--labellers opus,sol,astra]
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -19,7 +21,14 @@ if (!sampleFile || !answersDir || !dest) { console.error('usage: export.ts <samp
 const readJsonl = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 fs.mkdirSync(dest, { recursive: true });
-const items = readJsonl(sampleFile).map((item) => {
+const drawn = readJsonl(sampleFile);
+if (drawn.some((i) => i.form !== undefined)) {
+  const files = [[sampleFile, 'items.jsonl'], [path.join(path.dirname(sampleFile), 'frame.json'), 'frame.json'], ...labellers.map((l) => [path.join(answersDir, `${l}.jsonl`), `${l}.jsonl`])].filter(([from]) => fs.existsSync(from));
+  for (const [from, to] of files) fs.copyFileSync(from, path.join(dest, to));
+  console.log(`${drawn.length} items as drawn; copied ${files.map(([, to]) => to).join(', ')} -> ${dest}`);
+  process.exit(0);
+}
+const items = drawn.map((item) => {
   const answers = new Set([...item.candidates.map((c) => `${c.file}:${c.line}`), item.meta.scip, ...Object.keys(item.meta.sources ?? {})].filter(Boolean));
   const stubs: Record<string, any> = {};
   for (const a of answers) { const u = unstub(item, a); if (u !== a) stubs[a] = u; }

@@ -127,7 +127,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   network is the host's, so a labeller with a shell tool (Codex) can reach services listening on
   localhost. Elsewhere `labels/run.ts` refuses to start
   unless `GRAPH_ASSAY_LABEL_SANDBOX=1` says it runs in a container or VM, or `--unsafe-host` accepts the
-  risk. Before labelling, each labeller's tool list is checked twice: the model's own answer, and for
+  risk. The unjudged-edge question (#258) is asked only in that sandbox, whatever those two say, and only after a check that it hides
+  the answer key and the answers. Before labelling, each labeller's tool list is checked twice: the model's own answer, and for
   opus and the harness labellers the CLI's structured output (Claude Code's `stream-json` init event,
   harness_label.py `--tools`). Codex prints no tool list, so sol and astra rest on the first check.
   Codex labellers run with codex plugins and the user's codex hooks off, and refuse to start where `/etc/codex` holds

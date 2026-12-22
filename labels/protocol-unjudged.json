@@ -1,0 +1,97 @@
+{
+ "name": "graph-assay unjudged-edge labelling protocol 1",
+ "method": "labels/UNJUDGED.md",
+ "question": {
+  "source": "labels/questions.ts question(), for an item with a form",
+  "sha256": "eac6257ce9d93b083eb5a72eb4b3db54c01312f718941baa429a688b4f86080b",
+  "hashed": "the prompt and its letters for each form, language, kind of name and kind of candidate, without a repository"
+ },
+ "cases": {
+  "dir": "labels/unjudged",
+  "set": "db22aad0790dd82ed6f576088f0b9154d0617391056ac54eae9122d34fd87b43",
+  "items": "0017f6e93bbd42e40a29dade3e50d64a64681b923340606144b285421bd95d7e",
+  "key": "a788b809ae9f131c5bdb319c54dc70dd2e487afe1fb33ccf7c088cebadd71ee4",
+  "exceptions": "4ec8d848b689d60d10ac8a371170c884824098ea45ad09cf5a65b19b02e23746"
+ },
+ "pilot": {
+  "items": "816105a28704d4e1eec197a144169a8f853c97ee9204a5f4479b367f75dfee7a",
+  "frame": "00d11abfe61bd3b423c2f9563cf64f63b0f6214628bd72d4cc146c5ad257c646",
+  "questions": 270,
+  "prompts": "0612ed3a2622fbd7ed8aa130adac218f516c83eeed421e8c3c19c89353c64284",
+  "repos": {
+   "w-click/repo": "67c223eced09c6e3f2390be0bc74b47061fa8fa412093a8531382e0c708e5a84",
+   "w-express/repo": "6d678545485a53dde70c09b4398ad36d6e094778bb36116bcc35eec5bb53014b",
+   "w-mux/repo": "9f772f2432e2688969c08eb67496ac90728294524cc4b749ab02ccda695b7898",
+   "w-requests/repo": "e48dcfbc864361ed6d46a05219e5ef0dee0bcb8dccd3deb0ab1f4901a0ab9eff"
+  }
+ },
+ "bar": {
+  "perHalfOf60": {
+   "wrong": 3,
+   "form": 2,
+   "language": {
+    "javascript": 2,
+    "go": 2
+   },
+   "rule": 1,
+   "unusable": 6
+  },
+  "triesPerQuestion": 3,
+  "mostUnresolvedPercent": 20
+ },
+ "scorer": {
+  "labels/score-unjudged.ts": "8930f80eb31200eb67ee0f36b971c48c9152b370c456c1b3f91b83ecd88cbe42"
+ },
+ "asking": {
+  "order": "every seat and each spare that is needed answers the known-answer cases first; the pilot is asked only of labellers that passed, the first two seats every question, the third only where they differ",
+  "seats": [
+   "opus",
+   "sol",
+   "astra"
+  ],
+  "spares": [
+   "kimi-k3",
+   "glm-5.3"
+  ],
+  "spare": "a seat whose labeller failed goes to the next spare that passed; a spare is asked only where one is needed",
+  "try": "a reply, readable or not, also an empty one, or 15 minutes without one; a labeller that could not be asked (its CLI, login, quota or network failed) used up no try, and that is logged apart",
+  "isolation": "bubblewrap only, after a check that the sandbox hides the answer key, the draw and the answers"
+ },
+ "labellers": {
+  "opus": {
+   "model": "claude-opus-5-5",
+   "effort": "high",
+   "deployment": "claude-opus-5-5",
+   "family": "Anthropic",
+   "runtime": "Claude Code CLI -p, tools Read/Grep/Glob only, empty HOME (no instructions, hooks or MCP servers)"
+  },
+  "sol": {
+   "model": "gpt-6.1-sol",
+   "effort": "high",
+   "deployment": "gpt-6.1-sol",
+   "family": "OpenAI",
+   "runtime": "Codex CLI exec, read-only sandbox; MCP servers, apps, web search, image generation and AGENTS.md off"
+  },
+  "astra": {
+   "model": "gpt-6-astra",
+   "effort": "high",
+   "deployment": "gpt-6-astra",
+   "family": "OpenAI",
+   "runtime": "as sol"
+  },
+  "kimi-k3": {
+   "model": "kimi-k3",
+   "effort": "default",
+   "deployment": "openai/hf:moonshotai/Kimi-K3",
+   "family": "Moonshot",
+   "runtime": "harness runtime, read-only repo tools, LiteLLM gateway; serving deployment recorded per turn"
+  },
+  "glm-5.3": {
+   "model": "glm-5.3",
+   "effort": "default",
+   "deployment": "openai/hf:zai-org/GLM-5.3",
+   "family": "Zhipu",
+   "runtime": "as kimi-k3"
+  }
+ }
+}

@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// The labelling protocol of the unjudged-edge question (labels/UNJUDGED.md §4, #258), and the gate that lets labels/run.ts ask it.
+// labels/protocol-unjudged.json is written from the code, the cases and the pilot's draw: the question over every branch of its
+// wording, the known-answer cases with their answers, both item files, the bar, the scorer's code, and who is asked in which order.
+// Its sha256 is the protocol's identity. Every answer row carries it, and no answer is in it, so asking does not change it.
+//
+//   node labels/protocol-unjudged.ts             verify: exit 1 where anything it pins has changed, or where the results
+//                                                (labels/unjudged/results.json, once there are any) are not of this protocol
+//   node labels/protocol-unjudged.ts --update [--pilot <dir>]
+//                                                write it again after a deliberate change: a new protocol. <dir> holds the pilot's
+//                                                items.jsonl and frame.json (labels/sample-unjudged.ts), with ORACLE_WORK=<run dir>/work;
+//                                                without it the pilot stays as pinned. Refused once there are results
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { config } from '../lib/config.ts';
+import { isMain } from '../lib/main.ts';
+import { LABELLERS } from './labellers.ts';
+import { DIR, QA, caseHash, load, readableInSandbox, setHash, staticProblems } from './qualify-unjudged.ts';
+import { question, repoCopy } from './questions.ts';
+import { FORMS, UNNAMED } from './sample-unjudged.ts';
+import { BAR, MAX_UNRESOLVED, TRIES, answersOf, needsThird, readResults, type Results } from './score-unjudged.ts';
+
+export const PROTOCOL = path.join(QA, 'labels', 'protocol-unjudged.json');
+export const RESULTS = path.join(DIR, 'results.json');
+/** Who labels, and who takes the place of one that fails, in this order. The third seat breaks ties. */
+export const SEATS = ['opus', 'sol', 'astra'];
+export const SPARES = ['kimi-k3', 'glm-5.3'];
+
+const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
+const jsonl = (b: Buffer | string) => b.toString().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+interface Pilot { items: string; frame: string; questions: number; prompts: string; repos: Record<string, string> }
+
+/** The question over every branch of its wording, without a repository: changes exactly when a sentence, a letter's meaning or the
+ * order of candidates does. */
+export function questionSha256(): string {
+  const out: unknown[] = []; const kinds = [['function'], ['class'], ['function', 'class'], Array(21).fill('function')];
+  for (const form of FORMS) for (const lang of ['python', 'javascript', 'go']) for (const name of ['NAME', UNNAMED, '__init__', 'constructor', '__new__']) for (const ks of kinds) {
+    out.push(question({ id: 'protocol', lang, form, site: { file: 'site.ext', line: 1, name }, candidates: ks.map((kind, i) => ({ file: 'c.ext', line: i + 1, kind })) }, '/nonexistent'));
+  }
+  return sha(JSON.stringify(out));
+}
+
+/** What a labeller is shown and can read: each question as it reads in the copy it gets, and that copy's files. */
+export function asShown(items: any[], root: string): { prompts: string; repos: Record<string, string> } {
+  const copies = new Map<string, string>(); for (const i of items) if (!copies.has(i.repo)) copies.set(i.repo, repoCopy(path.resolve(root, i.repo)));
+  return { prompts: sha(JSON.stringify(items.map((i) => question(i, copies.get(i.repo)!).prompt))), repos: Object.fromEntries([...copies].sort().map(([r, c]) => [r, treeHash(c)])) };
+}
+/** Every file, link and directory name of a copy, with the contents. */
+function treeHash(dir: string): string {
+  const out: string[][] = [];
+  const visit = (rel: string) => {
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const p = path.posix.join(rel, e.name); const abs = path.join(dir, p);
+      if (e.isDirectory()) { out.push([p, 'directory']); visit(p); } else out.push([p, e.isSymbolicLink() ? `link ${fs.readlinkSync(abs)}` : sha(fs.readFileSync(abs))]);
+    }
+  };
+  visit(''); return sha(JSON.stringify(out.sort((a, b) => (a[0] < b[0] ? -1 : 1))));
+}
+
+/** The whole protocol as the code and the cases give it. Only the pilot's draw is not in the repository, so its hashes are passed in. */
+export function describe(pilot: Pilot) {
+  const set = load(); const file = (f: string) => sha(fs.readFileSync(path.join(DIR, f)));
+  const first = JSON.parse(fs.readFileSync(path.join(QA, 'labels', 'protocol.json'), 'utf8')).labellers;
+  return {
+    name: 'graph-assay unjudged-edge labelling protocol 1', method: 'labels/UNJUDGED.md',
+    question: { source: 'labels/questions.ts question(), for an item with a form', sha256: questionSha256(), hashed: 'the prompt and its letters for each form, language, kind of name and kind of candidate, without a repository' },
+    cases: { dir: 'labels/unjudged', set: setHash(set), items: file('items.jsonl'), key: file('key.jsonl'), exceptions: file('exceptions.json') },
+    pilot,
+    bar: { perHalfOf60: BAR, triesPerQuestion: TRIES, mostUnresolvedPercent: MAX_UNRESOLVED },
+    scorer: { 'labels/score-unjudged.ts': sha(fs.readFileSync(path.join(QA, 'labels', 'score-unjudged.ts'))) },
+    asking: {
+      order: 'every seat and each spare that is needed answers the known-answer cases first; the pilot is asked only of labellers that passed, the first two seats every question, the third only where they differ',
+      seats: SEATS, spares: SPARES, spare: 'a seat whose labeller failed goes to the next spare that passed; a spare is asked only where one is needed',
+      try: 'a reply, readable or not, also an empty one, or 15 minutes without one; a labeller that could not be asked (its CLI, login, quota or network failed) used up no try, and that is logged apart',
+      isolation: 'bubblewrap only, after a check that the sandbox hides the answer key, the draw and the answers',
+    },
+    labellers: Object.fromEntries([...SEATS, ...SPARES].map((n) => { const { model, effort, deployment } = LABELLERS[n]; return [n, { model, effort, deployment, family: first[n].family, runtime: first[n].runtime }]; })),
+  };
+}
+export type Protocol = ReturnType<typeof describe>;
+
+const differs = (a: any, b: any, at = ''): string[] => {
+  const both = [a, b].every((x) => typeof x === 'object' && x !== null && !Array.isArray(x));
+  if (!both) return JSON.stringify(a) === JSON.stringify(b) ? [] : [`${at} is ${JSON.stringify(b)} now, and the protocol pins ${JSON.stringify(a)}`];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => differs(a[k], b[k], at ? `${at}.${k}` : k));
+};
+const isPilot = (p: any): p is Pilot => ['items', 'frame', 'prompts'].every((k) => /^[0-9a-f]{64}$/.test(p?.[k])) && Number.isInteger(p.questions) && Object.values(p.repos ?? {}).length > 0;
+
+/** The protocol file, its identity and what no longer matches it. */
+export function loadUnjudged(file = PROTOCOL): { sha256: string; protocol: Protocol; problems: string[] } {
+  const text = fs.readFileSync(file, 'utf8'); const protocol = JSON.parse(text);
+  const problems = staticProblems(load()).map((p) => `the case set: ${p}`);
+  if (!isPilot(protocol.pilot)) problems.push('pilot: the draw is not pinned');
+  problems.push(...differs(protocol, JSON.parse(JSON.stringify(describe(protocol.pilot)))));
+  return { sha256: sha(text), protocol, problems };
+}
+
+/** Who sits where, by the verdicts so far. `ask`: who still has to answer the cases; `none`: why nobody can go on. */
+export function cast(verdicts: Record<string, 'PASS' | 'FAIL' | undefined>): { ask: string[]; seats: string[] | null; none: string | null } {
+  const ask: string[] = []; const seats: string[] = []; const spares = [...SPARES]; let short = false;
+  for (const seat of SEATS) {
+    let who: string | undefined = seat;
+    while (who !== undefined && verdicts[who] === 'FAIL') who = spares.shift();
+    if (who === undefined) { short = true; continue; }
+    seats.push(who); if (verdicts[who] === undefined) ask.push(who);
+  }
+  if (short) return { ask: [], seats: null, none: `too few labellers passed: ${[...SEATS, ...SPARES].filter((n) => verdicts[n] === 'FAIL').join(', ')} failed` };
+  return { ask, seats: ask.length ? null : seats, none: null };
+}
+
+/** The results, if there are any, and why they are not this protocol's. */
+export function resultsOf(file: string, sha256: string, protocol: Protocol): { results: Results | null; problems: string[] } {
+  if (!fs.existsSync(file)) return { results: null, problems: [] };
+  const { results, problems } = readResults(file); const out = problems.map((p) => `the results: ${p}`);
+  if (problems.length) return { results, problems: out };
+  if (results.protocol !== sha256) out.push(`the results are of the protocol ${results.protocol}, and this one is ${sha256}`);
+  const p = results.pilot;
+  if (p) {
+    for (const k of ['items', 'frame'] as const) if (p[k].sha256 !== protocol.pilot[k]) out.push(`the results' pilot has the ${k} ${p[k].sha256}, and the protocol pins ${protocol.pilot[k]}`);
+    const { seats } = cast(verdictsOf(results));
+    if (!seats || [...p.labellers].sort().join() !== seats.slice(0, 2).sort().join() || p.tiebreak !== seats[2]) out.push(`the results' pilot was labelled by ${p.labellers.join(' and ')} with ${p.tiebreak}, and the protocol's order gives ${seats ? `${seats[0]} and ${seats[1]} with ${seats[2]}` : 'nobody yet'}`);
+  }
+  return { results, problems: out };
+}
+const verdictsOf = (r: Results | null) => Object.fromEntries(Object.entries(r?.qualification ?? {}).map(([n, q]) => [n, q.verdict]));
+
+/** Whether asking used up one of a question's tries: a reply came (an empty one too), or none in the 15 minutes labellers.ts gives
+ * (a second less here). Any other failure, such as a login or a quota, says nothing about the question. */
+export const isTry = (r: { ok: boolean; error?: string | null }, ms: number) => r.ok || r.error === null || ms >= 899_000;
+
+export interface Asking { itemsFile: string; outDir: string; labellers: string[]; tiebreak: string[] | null; isolation: string; protocol?: string; results?: string; canRead?: (file: string, copy: string) => boolean }
+/** What labels/run.ts may ask: the questions, where their repositories lie, and the protocol each row has to carry. Throws with the
+ * reason when it may not. */
+export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protocol: file = PROTOCOL, results: resultsFile = RESULTS, canRead = readableInSandbox }: Asking): { sha256: string; items: any[]; root: string } {
+  const bytes = fs.readFileSync(itemsFile); const all = jsonl(bytes); const formed = all.filter((i) => i.form !== undefined).length;
+  const what = `${formed} item${formed === 1 ? ' asks' : 's ask'} the unjudged-edge question`;
+  const { sha256, protocol, problems } = loadUnjudged(file);
+  const isCases = sha(bytes) === protocol.cases.items;
+  if (!isCases && sha(bytes) !== protocol.pilot.items) throw new Error(`${what}, and this is neither of the two item files that labels/protocol-unjudged.json pins (the known-answer cases and the pilot)`);
+  if (problems.length) throw new Error(`${what}, and labels/protocol-unjudged.json does not hold:\n  ${problems.join('\n  ')}`);
+  if (isolation !== 'bwrap') throw new Error(`${what}: they are asked only where bubblewrap works, so that no labeller can read an answer (--unsafe-host and GRAPH_ASSAY_LABEL_SANDBOX do not change that)`);
+  // who
+  const done = resultsOf(resultsFile, sha256, protocol); if (done.problems.length) throw new Error(done.problems.join('\n  '));
+  const verdicts = verdictsOf(done.results); const who = cast(verdicts);
+  const judged = labellers.filter((n) => verdicts[n]); const early = labellers.filter((n) => !who.ask.includes(n));
+  if (isCases) {
+    if (tiebreak) throw new Error('the known-answer cases have no tie-breaker: each labeller answers all of them');
+    if (judged.length) throw new Error(`${judged.join(', ')}: the qualification is over, and is not asked again`);
+    if (early.length) throw new Error(`${early.join(', ')}: not needed${who.none ? `, since ${who.none}` : ` while ${who.ask.join(', ') || 'nobody'} still ${who.ask.length === 1 ? 'has' : 'have'} to answer the cases`}`);
+  } else {
+    if (!who.seats) throw new Error(`the pilot is asked only of labellers that passed the qualification: ${who.none ?? `${who.ask.join(', ')} ${who.ask.length === 1 ? 'has' : 'have'} no verdict yet`}`);
+    const [a, b, c] = who.seats;
+    if (tiebreak ? tiebreak.length !== 2 || [...tiebreak].sort().join() !== [a, b].sort().join() || labellers.join() !== c : labellers.some((n) => n !== a && n !== b)) throw new Error(`the pilot is labelled by ${a} and ${b}, and then by ${c} with --tiebreak ${a},${b}`);
+  }
+  // what they are shown
+  const root = isCases ? QA : config.work; const shown = asShown(all, root);
+  if (isCases) for (const i of all) { if (caseHash(repoCopy(path.resolve(root, i.repo))) !== i.id) throw new Error(`${i.id}: the labellers' copy is not the case`); }
+  else for (const p of differs({ prompts: protocol.pilot.prompts, repos: protocol.pilot.repos }, shown, 'pilot')) throw new Error(`the repositories under ${root} are not the ones the pilot was drawn from (set ORACLE_WORK=<run dir>/work): ${p}`);
+  // and what they must not see
+  fs.mkdirSync(outDir, { recursive: true }); const box = repoCopy(path.resolve(root, all[0].repo)); const mark = path.join(fs.realpathSync(outDir), '.hidden'); fs.writeFileSync(mark, '');
+  try {
+    const secret = [path.join(DIR, 'key.jsonl'), path.join(DIR, 'exceptions.json'), mark, ...(isCases ? [] : [itemsFile, path.join(root, '..', 'tables.json')]), resultsFile].filter((f) => fs.existsSync(f)).map((f) => fs.realpathSync(f));
+    for (const f of secret) if (canRead(f, box)) throw new Error(`the labellers' sandbox can read ${f === mark ? 'the answers' : path.basename(f)}: keep this checkout, the run and the output directory under $HOME or /tmp`);
+  } finally { fs.rmSync(mark); }
+  // the answers so far
+  const soFar = (n: string) => {
+    const f = path.join(outDir, `${n}.jsonl`); let rows: any[] = [];
+    if (fs.existsSync(f)) try { rows = jsonl(fs.readFileSync(f)); } catch (e) { throw new Error(`${f} cannot be added to: ${(e as Error).message}`); }
+    const { answers, problems: why } = answersOf(all, rows, n, sha256, true); const wrong = why.filter((p) => !/: no valid answer yet, after \d+ of \d+ tries$/.test(p));
+    if (wrong.length) throw new Error(`${f} cannot be added to:\n  ${wrong.join('\n  ')}`);
+    return answers;
+  };
+  for (const n of labellers) soFar(n);
+  if (!tiebreak) return { sha256, items: all, root };
+  const [a, b] = tiebreak.map(soFar); const open = all.filter((i) => a.get(i.id) === undefined || b.get(i.id) === undefined).length;
+  if (open) throw new Error(`the tie-breaker is asked last: ${tiebreak.join(' or ')} still has ${open} question${open === 1 ? '' : 's'} to answer`);
+  return { sha256, items: all.filter((i) => needsThird(i, a.get(i.id)!, b.get(i.id)!)), root };
+}
+
+if (isMain(import.meta.url)) {
+  const args = process.argv.slice(2); const update = args.includes('--update'); const at = args.indexOf('--pilot'); const dir = at >= 0 ? args.splice(at, 2)[1] : null;
+  if (args.some((a) => a !== '--update') || (at >= 0 && (!dir || !update))) { console.error('usage: protocol-unjudged.ts [--update [--pilot <dir>]]'); process.exit(2); }
+  if (update) {
+    if (fs.existsSync(RESULTS)) { console.log('PROBLEM there are results under this protocol (labels/unjudged/results.json): a changed one needs new cases and a new file'); process.exit(1); }
+    let pilot: Pilot;
+    if (dir) {
+      const bytes = fs.readFileSync(path.join(dir, 'items.jsonl')); const items = jsonl(bytes); const frame = fs.readFileSync(path.join(dir, 'frame.json'));
+      if (JSON.parse(frame.toString()).itemsSha256 !== sha(bytes)) { console.log('PROBLEM the frame is not of these questions'); process.exit(1); }
+      pilot = { items: sha(bytes), frame: sha(frame), questions: items.length, ...asShown(items, config.work) };
+    } else pilot = JSON.parse(fs.readFileSync(PROTOCOL, 'utf8')).pilot;
+    fs.writeFileSync(PROTOCOL, `${JSON.stringify(describe(pilot), null, 1)}\n`);
+  }
+  const { sha256, protocol, problems } = loadUnjudged(); const done = resultsOf(RESULTS, sha256, protocol); problems.push(...done.problems);
+  console.log(`unjudged-edge labelling protocol sha256 ${sha256}`);
+  const who = cast(verdictsOf(done.results));
+  console.log(`  ${who.none ?? (who.seats ? `the pilot is labelled by ${who.seats[0]} and ${who.seats[1]}, with ${who.seats[2]} as the tie-breaker` : `to qualify: ${who.ask.join(', ')}`)}`);
+  for (const p of problems) console.log(`PROBLEM ${p}`);
+  process.exitCode = problems.length ? 1 : 0;
+}
