@@ -221,11 +221,11 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
   };
   const answers = (l: Partial<Listed> | undefined, name: string, items: Asked[], some = false) => {
     const { listed, bytes, there } = read(l, name);
-    if (!there) return { listed, answers: new Map() as Answers };
+    if (!there) return { listed, there, answers: new Map() as Answers };
     let rows: Row[] = [];
     try { rows = jsonl<Row>(bytes); } catch (e) { problems.push(`${name}: ${listed.file}: ${(e as Error).message}`); }
     const a = answersOf(items, rows, name, protocol, some); problems.push(...a.problems);
-    return { listed, answers: a.answers };
+    return { listed, there, answers: a.answers };
   };
 
   const key = new Map(set.key.map((k) => [k.id, k]));
@@ -252,6 +252,7 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
     for (const n of [a, b, c]) if (results.qualification[n]?.verdict !== 'PASS') problems.push(`the pilot: ${n} has not passed the qualification`);
     for (const n of Object.keys(p.answers ?? {})) if (![a, b, c].includes(n)) problems.push(`the pilot: ${n} is not one of its labellers`);
     const itemsFile = read(p.items, 'the pilot\'s questions'); const frameFile = read(p.frame, 'the pilot\'s frame');
+    if (!itemsFile.there || !frameFile.there) return { results, problems }; // what is missing is named: no more follows from it
     let items: PilotItem[] = []; let frame: Frame = { itemsSha256: '', subjects: {} };
     try { items = jsonl<PilotItem>(itemsFile.bytes); const f = JSON.parse(frameFile.bytes.toString('utf8')); if (plain(f) && plain(f.subjects) && Object.values(f.subjects).every(plain)) frame = f; } catch (e) { problems.push(`the pilot: ${(e as Error).message}`); }
     if (frame.itemsSha256 !== itemsFile.listed.sha256) problems.push(`the pilot: the frame is of the questions ${frame.itemsSha256}, not ${itemsFile.listed.sha256}`);
@@ -259,6 +260,7 @@ function recomputed(recorded: Results, dir: string, { draft = false, set = load(
     if (new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
     const [x, y] = [a, b].map((n) => answers(p.answers?.[n], n, items));
     const z = p.answers?.[c] ? answers(p.answers[c], c, items, true) : null; // no file where it was never asked: pilot() says where it had to be
+    if (!x.there || !y.there || z?.there === false) return { results, problems };
     const { problems: more, ...result } = pilot(items, frame, [x.answers, y.answers], z?.answers ?? new Map());
     problems.push(...more.map((m) => `the pilot: ${m}`));
     results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };

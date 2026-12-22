@@ -302,7 +302,7 @@ test('a results file: --write fills gaps and replaces nothing that is recorded',
     ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol.sha256; }, 'pilot records scores and leaves out answers\\.sol\\.sha256'],
     ['pilot/frame.json', (r) => { delete r.pilot.frame.sha256; }, 'pilot records scores and leaves out frame\\.sha256'],
     ['pilot/items.jsonl', (r) => { delete r.pilot.items.sha256; }, 'pilot records scores and leaves out items\\.sha256'],
-    ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol; }, 'pilot'], ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol.sha256; delete r.pilot.verdict; }, 'pilot records scores and leaves out answers\\.sol\\.sha256, verdict'],
+    ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol; }, 'sol: "" is not a file beside the results'], ['pilot/sol.jsonl', (r) => { delete r.pilot.answers.sol.sha256; delete r.pilot.verdict; }, 'pilot records scores and leaves out answers\\.sol\\.sha256, verdict'],
     ['', (r) => { delete r.set; }, 'scores are recorded without the case set they are about'], ['', (r) => { delete r.pilot; delete r.set; }, 'scores are recorded without the case set'],
     ['', (r) => { delete r.qualification.sol.misses; }, 'qualification\\.sol records scores and leaves out misses'],
   ];
@@ -356,6 +356,9 @@ test('a results file: files elsewhere, a file that is a link, an unknown labelle
   assert.match(draft((r) => { r.qualification.opus.file = path.join(DIR, 'key.jsonl'); }), /is not a file beside the results/);
   assert.match(draft((r) => { delete r.pilot; r.qualification.opus.file = 'answers/gone.jsonl'; }), /^opus: answers\/gone\.jsonl: ENOENT[^\n]*$/);
   for (const x of [null, 'x', 3]) assert.match(draft((r) => { r.qualification.opus = x; }), /opus: undefined|opus: "" is not a file beside the results/);
+  // the same for the pilot's files: the one that is missing is named, and nothing that only follows from it
+  for (const [f, what] of [['items', 'the pilot\'s questions'], ['frame', 'the pilot\'s frame']]) assert.match(draft((r) => { r.pilot[f].file = 'gone'; }), new RegExp(`^${what}: gone: ENOENT[^\\n]*$`));
+  for (const who of ['opus', 'sol', 'astra']) assert.match(draft((r) => { r.pilot.answers[who].file = 'gone'; }), new RegExp(`^${who}: gone: ENOENT[^\\n]*$`));
   assert.match(draft((r) => { r.qualification.me = { file: 'answers/opus.jsonl' }; }), /no labeller is called me/);
   assert.match(draft((r) => { r.qualification.sol.file = 'answers/opus.jsonl'; }), /is opus's/);
   const { dir, file } = done(); const f = path.join(dir, 'answers', 'opus.jsonl'); const away = path.join(tmp, 'away.jsonl'); fs.renameSync(f, away); fs.symlinkSync(away, f);
