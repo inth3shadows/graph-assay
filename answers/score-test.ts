@@ -403,7 +403,8 @@ try {
   fs.writeFileSync(source, Buffer.concat([sourceBytes, Buffer.from('// edited\n')]));
   rejects(/source tree digest mismatch/);
   fs.writeFileSync(source, sourceBytes);
-  // The oracle reads every file the index names, also one Git does not track or that is a link.
+  // The oracle reads every file the index names inside the repository, also one Git does not track or that is a link
+  // (one that leads out of the repository it never reads: #325).
   const git = (...args: string[]) => assert.equal(spawnSync('git', ['-C', path.join(dir, 'repo'), ...args]).status, 0);
   git('init', '-q');
   fs.symlinkSync('loop', path.join(dir, 'repo/loop'));
@@ -413,7 +414,7 @@ try {
   fs.writeFileSync(source, Buffer.concat([sourceBytes, Buffer.from('// edited\n')]));
   rejects(/source tree digest mismatch/);
   fs.rmSync(path.join(dir, 'repo/loop'));
-  const linked = path.join(tmp, 'linked.ts');
+  const linked = path.join(dir, 'repo', 'linked.ts');
   fs.writeFileSync(linked, sourceBytes);
   fs.rmSync(source);
   fs.symlinkSync(linked, source);
