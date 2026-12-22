@@ -4,8 +4,9 @@
 //
 //   node labels/score-unjudged.ts [<results.json>]            recompute everything the file records from the answer files it
 //                                                             lists: exit 0 when all of it holds, 1 when anything does not
-//   node labels/score-unjudged.ts [<results.json>] --write    fill in what a draft leaves out (hashes, scores, verdicts). A hash
-//                                                             that is recorded already is never changed
+//   node labels/score-unjudged.ts [<results.json>] --write    fill in what a draft leaves out (hashes, scores, verdicts). Nothing
+//                                                             recorded is replaced: where it differs from what the files give,
+//                                                             nothing is written. Scores that a strike changes are taken out first
 //
 // results.json (default labels/unjudged/results.json; every file in it is relative to its directory):
 //   protocol        the sha256 of the labelling protocol, which every answer row must carry too
@@ -23,6 +24,7 @@ import { isMain } from '../lib/main.ts';
 import { LABELLERS } from './labellers.ts';
 import { CITES, DIR, QA, load, setHash, staticProblems, type CaseSet, type Item, type Key } from './qualify-unjudged.ts';
 import { FIXED, question } from './questions.ts';
+import { DRAW } from './sample-unjudged.ts';
 
 export const SCHEMA = 'graph-assay/unjudged-results@1';
 /** The pass bar, for each half of 60 on its own: the most cases a labeller may get wrong in all, in one form, in one of the
@@ -61,9 +63,13 @@ const usable = (a: string | null | undefined): a is string => !!a && a !== FIXED
  * With `some`, a question never asked is no problem and has no entry (the tie-breaker is asked only where two others differ). */
 export function answersOf(items: Asked[], rows: Row[], labeller: string, protocol: string, some = false): { answers: Answers; problems: string[] } {
   const problems: string[] = []; const answers: Answers = new Map(); const byId = new Map(items.map((i) => [i.id, [] as Row[]]));
+  if (!Object.hasOwn(LABELLERS, labeller)) return { answers, problems: [`no labeller is called ${labeller}`] };
+  const { model, deployment } = LABELLERS[labeller];
   rows.forEach((r, n) => {
-    const say = (what: string) => problems.push(`${labeller}, row ${n + 1} (${r.id}): ${what}`);
+    const say = (what: string) => problems.push(`${labeller}, row ${n + 1} (${r?.id}): ${what}`);
+    if (typeof r?.ok !== 'boolean' || (r.served_by !== undefined && !Array.isArray(r.served_by))) return say('is no row of an answer file');
     if (r.labeller !== labeller) say(`is ${r.labeller}'s`);
+    if (r.model !== model || r.deployment !== deployment) say(`was asked of ${r.model} (${r.deployment}), not ${model} (${deployment})`);
     if (r.protocol !== protocol) say(`was asked under the protocol ${r.protocol ?? '(none)'}, not ${protocol}`);
     const tries = byId.get(r.id);
     if (!tries) say('answers no question of this set'); else tries.push(r);
@@ -71,9 +77,10 @@ export function answersOf(items: Asked[], rows: Row[], labeller: string, protoco
   for (const i of items) {
     const tries = byId.get(i.id)!; if (some && !tries.length) continue;
     const { letters } = question(i, ''); // the letters do not depend on the repository
-    for (const r of tries) if (r.ok && (!r.choice || letters[r.choice] !== r.answer)) problems.push(`${labeller}, ${i.id}: the letter ${r.choice} does not stand for ${r.answer}`);
-    // an answer another model served (a gateway's fallback) is not this labeller's, so it is a failed try
-    const valid = tries.findIndex((r) => r.ok && !(r.served_by ?? []).some((s) => s !== (r.deployment ?? r.model)));
+    const offered = (r: Row) => typeof r.choice === 'string' && Object.hasOwn(letters, r.choice) && letters[r.choice] === r.answer;
+    for (const r of tries) if (r.ok && !offered(r)) problems.push(`${labeller}, ${i.id}: the letter ${r.choice} does not stand for ${r.answer}`);
+    // an answer another model served (a gateway's fallback), or no one says who did, is not this labeller's: a failed try
+    const valid = tries.findIndex((r) => r.ok && offered(r) && !!r.served_by?.length && r.served_by.every((s) => s === deployment));
     if (tries.length > TRIES) problems.push(`${labeller}, ${i.id}: ${tries.length} tries, at most ${TRIES}`);
     if (valid >= 0 && valid < tries.length - 1) problems.push(`${labeller}, ${i.id}: asked again after a valid answer`);
     if (valid < 0 && tries.length < TRIES) problems.push(`${labeller}, ${i.id}: no valid answer yet, after ${tries.length} of ${TRIES} tries`);
@@ -135,7 +142,7 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
   }
   for (const i of items) {
     const [a, b] = first.map((m) => m.get(i.id)); const c = tiebreak.get(i.id);
-    if (agreed([a, b]) === null && (usable(a) || usable(b)) && c === undefined) problems.push(`${i.id}: the first two labellers differ, and the third was not asked`);
+    if (i.meta.edges.some((e) => !e.unread) && agreed([a, b]) === null && (usable(a) || usable(b)) && c === undefined) problems.push(`${i.id}: the first two labellers differ, and the third was not asked`);
     const answer = agreed([a, b, c]);
     for (const e of i.meta.edges) {
       const t = tools[e.subject]; const repo = t?.repos[i.meta.target];
@@ -150,6 +157,7 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
     const repos = Object.entries(frame.subjects[s]);
     const whyNot = (c: Cell, rs: typeof repos) => {
       const why = c.unresolved * 100 > MAX_UNRESOLVED * c.sampled ? [`${c.unresolved} of ${c.sampled} sampled edges without a result, more than ${MAX_UNRESOLVED}%`] : [];
+      if (!rs.length) why.push('no repository of it is in the draw');
       for (const [r, f] of rs) if (f.unaligned > 0 && t.repos[r].sampled === t.repos[r].unresolved) why.push(`no sampled edge of ${r} has a result`);
       return why;
     };
@@ -162,6 +170,13 @@ export function pilot(items: PilotItem[], frame: Frame, first: [Answers, Answers
   }
   if (!Object.keys(tools).length) problems.push('the frame names no tool');
   return { verdict: Object.values(tools).every((t) => t.estimate) ? 'PASS' : 'FAIL', tools, problems };
+}
+
+/** Where `recorded` says something else than `given`, or something `given` does not. What it leaves out is no contradiction. */
+function contradictions(recorded: any, given: any, where = ''): string[] {
+  const plain = (x: unknown) => typeof x === 'object' && x !== null && !Array.isArray(x);
+  if (!plain(recorded) || !plain(given)) return isDeepStrictEqual(recorded, given) ? [] : [`${where}: the results say ${JSON.stringify(recorded)}, and the files give ${JSON.stringify(given)}`];
+  return Object.keys(recorded).flatMap((k) => { const w = where ? `${where}.${k}` : k; return Object.hasOwn(given, k) ? contradictions(recorded[k], given[k], w) : [`${w}: the files give no such field`]; });
 }
 
 /** Everything `recorded` should say, recomputed from the files it lists, and what is wrong with it. What a draft leaves out is a
@@ -184,7 +199,6 @@ export function recompute(recorded: Results, dir: string, { draft = false, set =
     return { listed: { file, sha256 }, bytes };
   };
   const answers = (l: Partial<Listed> | undefined, name: string, items: Asked[], some = false) => {
-    if (!Object.hasOwn(LABELLERS, name)) problems.push(`no labeller is called ${name}`);
     const { listed, bytes } = read(l, name);
     let rows: Row[] = [];
     try { rows = jsonl<Row>(bytes); } catch (e) { problems.push(`${name}: ${listed.file}: ${(e as Error).message}`); }
@@ -202,6 +216,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set =
   });
   const results: Results = { schema: SCHEMA, protocol, set: setSha, struck, qualification: {} };
   for (const [name, q] of Object.entries(recorded.qualification ?? {})) {
+    if (q.sha256 === undefined && q.verdict !== undefined) problems.push(`${name}: scores are recorded without the hash of their file`);
     const a = answers(q, name, set.items);
     results.qualification[name] = { ...a.listed, ...qualify(set, a.answers, struck) };
   }
@@ -219,6 +234,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set =
     let items: PilotItem[] = []; let frame: Frame = { itemsSha256: '', subjects: {} };
     try { items = jsonl<PilotItem>(itemsFile.bytes); frame = JSON.parse(frameFile.bytes.toString('utf8')); } catch (e) { problems.push(`the pilot: ${(e as Error).message}`); }
     if (frame.itemsSha256 !== itemsFile.listed.sha256) problems.push(`the pilot: the frame is of the questions ${frame.itemsSha256}, not ${itemsFile.listed.sha256}`);
+    for (const [k, v] of Object.entries(DRAW)) if (frame[k] !== v) problems.push(`the pilot: the frame's ${k} is ${JSON.stringify(frame[k])}, not ${JSON.stringify(v)}`);
     if (new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
     const [x, y] = [a, b].map((n) => answers(p.answers?.[n], n, items));
     const z = p.answers?.[c] ? answers(p.answers[c], c, items, true) : null; // no file where it was never asked: pilot() says where it had to be
@@ -226,6 +242,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set =
     problems.push(...more.map((m) => `the pilot: ${m}`));
     results.pilot = { items: itemsFile.listed, frame: frameFile.listed, labellers: [a, b], tiebreak: c, answers: { [a]: x.listed, [b]: y.listed, ...(z ? { [c]: z.listed } : {}) }, ...result };
   }
+  if (!problems.length) problems.push(...contradictions(recorded, results));
   if (!draft && !problems.length && !isDeepStrictEqual(recorded, results)) problems.push('the results do not say what their answer files give (--write shows what they give)');
   return { results, problems };
 }

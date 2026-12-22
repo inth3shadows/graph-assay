@@ -140,7 +140,8 @@ struck only for a documented conflict between its answer and the rules, for ever
 Two labellers of different families that pass, and a third that passes as the tie-breaker, are needed; otherwise nothing more is
 asked. The third is asked where the first two differ, also where one of them has no answer. **The pilot** on the dev draw
 then has to leave every tool its own estimate by §5's rule. Its language cells are reported and decide nothing, since each rests on one or
-two repositories, and its labels enter no published estimate. `labels/unjudged/results.json` will record all of it, failures included.
+two repositories, and its labels enter no published estimate. `labels/unjudged/results.json` will record all of it, failures included. A pilot
+on a draw with another seed or size than §3's, or for a tool with no repository in it, does not pass.
 
 ## 5. The estimate
 

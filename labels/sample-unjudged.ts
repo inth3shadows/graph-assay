@@ -21,6 +21,8 @@ import type { Snapshot, SnapshotNode } from '../lib/types.ts';
 
 /** Candidates per question: letters A..U, so that V is free for "no such call" (UNJUDGED.md §4). */
 export const MAX_CANDIDATES = 21;
+/** The draw the method fixes (UNJUDGED.md §3). */
+export const DRAW = { schema: 'graph-assay/unjudged-frame@1', method: 'labels/UNJUDGED.md', seed: '258', n: 100, min: 10 };
 /** What a question calls a target whose name is not in the source. */
 export const UNNAMED = 'a function without a name';
 export const FORMS = ['named', 'constructor', 'unnamed', 'implicit', 'off-line'] as const;
@@ -122,7 +124,7 @@ const splitAt = (s: string) => { const i = s.lastIndexOf(':'); return [s.slice(0
 
 /** Draw the sample from a finished run. Reads tables.json for which repositories the headline averages, and each
  * subject's out.json and snapshot; throws when out.json does not give the counts the tables show. */
-export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } = {}) {
+export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min = DRAW.min } = {}) {
   if (!Number.isInteger(n) || n < 1 || !Number.isInteger(min) || min < 1) throw new Error(`--n and --min must be whole numbers of at least 1, got ${n} and ${min}`);
   const work = path.join(runDir, 'work');
   const inputs: Record<string, string> = {};
@@ -137,7 +139,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
   if (ts) throw new Error(`${ts}: the method has no rule yet for TypeScript's overload signatures and declaration files (labels/UNJUDGED.md §2)`);
   const sourceHashes: (() => void)[] = []; // written once the questions are built: building them reads sources too
   const frame = {
-    schema: 'graph-assay/unjudged-frame@1', method: 'labels/UNJUDGED.md', run: path.basename(path.resolve(runDir)), spec: tables.spec, corpus: tables.corpus,
+    schema: DRAW.schema, method: DRAW.method, run: path.basename(path.resolve(runDir)), spec: tables.spec, corpus: tables.corpus,
     seed, n, min, repos, leftOut: {} as Record<string, string>, subjects: {} as Record<string, Record<string, any>>, items: 0, itemsSha256: '', inputs,
   };
   for (const s of subjects) for (const r of [...languageOf.keys()].sort()) if (!repos.includes(r)) {
@@ -272,7 +274,7 @@ export function drawSample(runDir: string, { seed = '258', n = 100, min = 10 } =
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (k: string, d: string) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] ?? '' : d; };
-  const seed = opt('--seed', '258'); const n = Number(opt('--n', '100')); const min = Number(opt('--min', '10'));
+  const seed = opt('--seed', DRAW.seed); const n = Number(opt('--n', `${DRAW.n}`)); const min = Number(opt('--min', `${DRAW.min}`));
   const [runDir, outDir] = args;
   if (args.length !== 2 || !seed || args.some((a) => a.startsWith('--'))) { console.error('usage: sample-unjudged.ts <run dir> <out dir> [--seed 258] [--n 100] [--min 10]'); process.exit(2); }
   const [itemsFile, frameFile] = ['items.jsonl', 'frame.json'].map((f) => path.join(outDir, f));
