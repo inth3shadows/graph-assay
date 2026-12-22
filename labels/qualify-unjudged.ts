@@ -15,6 +15,10 @@
 // Two records, kept apart. The answer (`truth`) is what the question's rules give, and `cites` names the sentence that gives it.
 // The run says which listed definitions the asked statement called directly: the caller's frame lies on the statement's lines
 // (site.line to `end`). A block under the statement is not in that range; the body of an inline callback is.
+//
+// Known limits. A run cannot tell the answers of the second half apart ("no such call", "outside", "local"): there the check is
+// that the cited sentence gives that answer, and a wrong answer with a sentence to match passes. The asked line and `end` are in
+// no hash here. Both rest on people reading the set, and on the protocol that will pin these files (#258, step 3).
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -65,14 +69,23 @@ export const RULES: Record<string, { half: Key['half']; cites: string[] }> = {
   'several-values-parameter': { half: 'none', cites: ['binding'] },
   'go-type': { half: 'none', cites: ['go-type'] },
 };
-/** Why a run cannot confirm an answer that the rules give. */
-export const REASONS = {
-  'not-started': 'a generator, a coroutine or a registered callback that this run never starts',
-  constructor: 'a class without a constructor function to observe',
-  'built-in': 'a built-in calls the function it is handed, from the statement\'s own frame',
-  'defer-or-go': 'Go runs a `defer` or `go` call later, from another place',
-  'several-values': 'the run holds one of the several values the local can have',
-} as const;
+/** Why a run cannot confirm an answer that the rules give, and which answers each reason can be about. */
+export const REASONS: Record<string, { why: string; fits: (item: Item, truth: string, statement: string) => boolean }> = {
+  'not-started': { why: 'a generator, a coroutine or a registered callback that this run never starts', fits: (_, t) => kindOf(t) === 'listed' },
+  constructor: { why: 'a class without a constructor function to observe', fits: (i, t) => i.candidates.some((c) => at(c) === t && c.kind === 'class') },
+  'built-in': { why: 'a built-in calls the function it is handed, from the statement\'s own frame', fits: (_, t) => t === NO_CALL },
+  'defer-or-go': { why: 'Go runs a `defer` or `go` call later, from another place', fits: (i, t, s) => i.lang === 'go' && kindOf(t) === 'listed' && /^\s*(defer|go)\s/.test(s) },
+  'several-values': { why: 'the run holds one of the several values the local can have', fits: (_, t) => t === FIXED.Y },
+};
+/** What the run would misreport, so no case may hold it. A frame shows where a call came from and not which rule it falls
+ * under: a set author writes the call another way instead of the tracer learning every such construct. */
+const UNOBSERVED: [string, (item: Item, statement: string, file: string) => boolean][] = [
+  ['a function kept for later, whose own calls lie on the statement\'s lines', (_, s) => /(?<![=!<>])=\s*(lambda\b|async\b|function\b|func\b|\([^()]*\)\s*=>|\w+\s*=>)/.test(s)],
+  ['a constructor called on an object that exists', (_, s) => /\bsuper\b|\b__init__\s*\(/.test(s)],
+  ['a deferred call, which Go reports at the line that returns', (i, s, f) => i.lang === 'go' && /^\s*defer\s/m.test(f) && !/^\s*defer\s/.test(s)],
+];
+/** Rules whose listed answer means that the statement writes a call of the name asked about. */
+const WRITTEN = ['this-line', 'later-line', 'callback', 'one-value'];
 export const MAX_EXCEPTIONS = 10; // a half
 /** Scored cases in each half, by form and language. */
 export const QUOTA: Record<string, number> = {
@@ -148,6 +161,14 @@ function caseProblems(set: CaseSet, item: Item, key: Key): string[] {
   if ((key.half === 'listed') !== listed) out.push(`the answer ${key.truth} is in the wrong half (${key.half})`);
   if ((key.truth === FIXED.W) !== (key.elsewhere !== undefined)) out.push('`elsewhere` names the definition of an other-in-repo answer, and of no other');
   if (key.elsewhere && item.candidates.some((c) => at(c) === key.elsewhere)) out.push('the definition `elsewhere` is listed');
+  // the statement's own text: what the run cannot observe, and whether the call it is asked about is written there
+  const statement = (text.get(item.site.file) ?? '').split('\n').slice(item.site.line - 1, key.end).join('\n');
+  for (const [what, holds] of UNOBSERVED) if (holds(item, statement, text.get(item.site.file) ?? '')) out.push(`its run cannot be observed: ${what}`);
+  const writes = new RegExp(`(?<![\\w$])${item.site.name.replace(/\$/g, '\\$&')}\\s*\\(`).test(statement);
+  if (listed && !writes && (WRITTEN.includes(key.cites) || (item.form === 'named' && key.cites !== 'other-syntax'))) out.push(`its statement does not write a call of ${item.site.name}`);
+  if (key.truth === NO_CALL && writes && key.cites !== 'go-type') out.push(`its statement writes a call of ${item.site.name}`);
+  const reason = set.exceptions[item.id]?.reason;
+  if (reason && Object.hasOwn(REASONS, reason) && !REASONS[reason].fits(item, key.truth, statement)) out.push(`${reason} does not fit the answer ${key.truth}`);
   const cite = CITES[key.cites];
   if (!cite) out.push(`no rule is called ${key.cites}`);
   else {
@@ -177,6 +198,9 @@ export function quotaProblems(set: CaseSet): string[] {
     const n = Object.keys(set.exceptions).filter((id) => rows.some((r) => r.k.id === id)).length;
     if (n > MAX_EXCEPTIONS) out.push(`${half}: ${n} exceptions, more than ${MAX_EXCEPTIONS}`);
   }
+  // else a labeller who picks a listed definition whenever there are several is right nearly every time
+  const several = (half: string) => scored.filter((k) => k.half === half && (items.get(k.id)?.candidates.length ?? 0) > 1).length;
+  if (several('none') < several('listed')) out.push(`none: ${several('none')} cases list several definitions, fewer than the ${several('listed')} with a listed answer`);
   const no = scored.filter((k) => k.truth === NO_CALL).length;
   if (no < 30) out.push(`${no} cases of no such call, fewer than 30`);
   for (const r of Object.keys(RULES)) { const n = scored.filter((k) => k.rule === r).length; if (n < 3) out.push(`${n} cases of ${r}, fewer than 3`); }

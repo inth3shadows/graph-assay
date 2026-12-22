@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { copySeed } from '../lib/fixture-install.ts';
 import { sandboxWorks } from './labellers.ts';
 import { repoCopy } from './questions.ts';
+import { formOf } from './sample-unjudged.ts';
 import { DIR, QA, caseHash, check, load, readableInSandbox, staticProblems, verdict, type CaseSet, type Item, type Key, type Run } from './qualify-unjudged.ts';
 
 let n = 0;
@@ -128,8 +129,58 @@ await test('the command: exit 0 on the set, 1 for a changed answer, a changed ca
   assert.equal(cli(['--chekc']).status, 2);
 });
 
+/** A set of one case made up here, for what no committed case may hold. */
+const one = (lang: Item['lang'], files: Record<string, string>, site: [string, number, string], candidates: [string, number, string][], key: Partial<Key>, exception?: string): string[] => {
+  const root = path.join(tmp, `one${++copies}`); const d = path.join(root, 'cases', 'new');
+  for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), t); }
+  const id = caseHash(d); fs.renameSync(d, path.join(root, 'cases', id));
+  const [file, line, name] = site; const text = files[file].split('\n')[line - 1];
+  const k = { id, half: /:/.test(key.truth!) ? 'listed' : 'none', end: line, cites: 'this-line', ...key } as Key;
+  const item: Item = { id, lang, repo: `labels/unjudged/cases/${id}`, site: { file, line, name }, form: formOf(text, name), candidates: candidates.map(([f, l, kind]) => ({ file: f, line: l, kind })) };
+  return staticProblems({ root, items: [item], key: [k], exceptions: exception ? { [id]: { reason: exception, note: 'n', second: k.truth } } : {} }, { quota: false });
+};
+
+await test('a statement the run cannot observe is refused, and a call the statement writes or does not write must fit the answer', () => {
+  const keys = 'def by_length(w):\n    return len(w)\n';
+  const sorted = (truth: string, cites: string) => one('python', { 'main.py': 'from keys import by_length\nout = sorted(["b"], key=by_length)\n', 'keys.py': keys }, ['main.py', 2, 'by_length'], [['keys.py', 1, 'function']], { truth, cites, ...(cites === 'passed-along' ? { rule: 'passed-along' } : {}) }, cites === 'passed-along' ? 'built-in' : undefined);
+  assert.deepEqual(sorted('no-call', 'passed-along'), []);
+  assert.match(sorted('keys.py:1', 'this-line').join(), /its statement does not write a call of by_length/);
+  // a call the run does not see (a generator, a wrapped function) read as no call
+  const gen = (truth: string, cites: string, x?: string) => one('python', { 'main.py': 'from tree import walk\nnames = walk(3)\n', 'tree.py': 'def walk(n):\n    yield n\n' }, ['main.py', 2, 'walk'], [['tree.py', 1, 'function']], { truth, cites }, x);
+  assert.deepEqual(gen('tree.py:1', 'this-line', 'not-started'), []);
+  assert.match(gen('no-call', 'nothing').join(), /its statement writes a call of walk/);
+  // a function made on the line and called later
+  for (const [lang, main, text] of [['python', 'main.py', 'from m import save\nh = lambda: save()\nh()\n'], ['javascript', 'main.js', "const { save } = require('./m');\nconst h = () => save();\nh();\n"], ['go', 'main.go', 'package main\n\tvar h = func() { save() }\n']] as const) {
+    const m = lang === 'python' ? 'm.py' : lang === 'go' ? 'm.go' : 'm.js'; const def = lang === 'python' ? 'def save():\n    pass\n' : lang === 'go' ? 'func save() {\n}\n' : 'function save() {\n}\nmodule.exports = { save };\n';
+    assert.match(one(lang, { [main]: text, [m]: def }, [main, 2, 'save'], [[m, 1, 'function']], { truth: `${m}:1` }).join('\n'), /cannot be observed: a function kept for later/);
+  }
+  assert.match(one('python', { 'main.py': 'class Base:\n    def __init__(self, n):\n        self.n = n\nclass Child(Base):\n    def __init__(self, n):\n        super().__init__(n)\nChild(1)\n' }, ['main.py', 6, '__init__'], [['main.py', 1, 'class'], ['main.py', 4, 'class']], { truth: 'main.py:4' }).join('\n'), /cannot be observed: a constructor called on an object that exists/);
+  assert.match(one('go', { 'main.go': 'package main\nfunc release() {\n}\nfunc work() int {\n\tdefer release()\n\treturn release2()\n}\n' }, ['main.go', 6, 'release'], [['main.go', 2, 'function']], { truth: 'main.go:2', cites: 'other-name' }).join('\n'), /cannot be observed: a deferred call/);
+});
+
+await test('an exception takes only the reason that fits its answer', () => {
+  const fits: Record<string, number> = {};
+  for (const [id, e] of Object.entries(set.exceptions)) for (const reason of ['not-started', 'constructor', 'built-in', 'defer-or-go', 'several-values']) {
+    const bad = staticProblems({ ...set, exceptions: { ...set.exceptions, [id]: { ...e, reason } } }).filter((p) => p.startsWith(id));
+    if (reason === e.reason) assert.deepEqual(bad, []); else if (!bad.length) fits[id] = (fits[id] ?? 0) + 1;
+  }
+  // the class without a constructor and the deferred call are listed answers too, so `not-started` stays open to them
+  assert.ok(Object.values(fits).every((x) => x === 1) && Object.keys(fits).length <= 2, JSON.stringify(fits));
+  // a wrong answer cannot be excused by naming a reason that is not about it
+  const other = at(plain.candidates.find((c) => at(c) !== keyOf(set, plain.id).truth)!);
+  for (const reason of ['constructor', 'built-in', 'defer-or-go', 'several-values'])
+    assert.match(problems((s) => { keyOf(s, plain.id).truth = other; s.exceptions[plain.id] = { reason, note: 'n', second: other }; }).join('\n'), new RegExp(`${plain.id}: ${reason} does not fit`));
+});
+
+await test('several listed definitions do not point to a listed answer: both halves hold about as many such cases', () => {
+  const several = (half: string) => set.items.filter((i) => i.candidates.length > 1 && keyOf(set, i.id).half === half && keyOf(set, i.id).scored !== false).length;
+  assert.ok(several('none') >= several('listed'), `${several('none')} without a listed answer, ${several('listed')} with one`);
+  const s = copy(); for (const i of s.items) if (keyOf(s, i.id).half === 'none') i.candidates = i.candidates.slice(0, 1);
+  assert.match(staticProblems(s).join('\n'), /none: 0 cases list several definitions, fewer than the \d+ with a listed answer/);
+});
+
 let sandboxed = 'the key test ran';
-await test('a labeller cannot read the answer key: it is in no copy, and the sandbox hides it or the check says that it does not', () => {
+await test('a labeller cannot read the answer key: it is in no copy, and readableInSandbox says whether the sandbox hides the committed one', () => {
   const src = path.join(DIR, 'cases', plain.id);
   for (const f of ['key.jsonl', 'exceptions.json', 'items.jsonl']) assert.ok(!fs.readdirSync(src, { recursive: true }).map(String).includes(f));
   if (sandboxWorks() !== 'bwrap') { sandboxed = 'the key test did not run: bubblewrap does not work here'; return; }
@@ -140,7 +191,7 @@ await test('a labeller cannot read the answer key: it is in no copy, and the san
   assert.equal(readableInSandbox('/etc/passwd', box), true);
   assert.equal(readableInSandbox(path.join(box, plain.site.file), box), true);
   const home = fs.realpathSync(os.homedir()); const here = fs.realpathSync(DIR);
-  if (here.startsWith(`${home}/`) || here.startsWith('/tmp/')) assert.equal(readableInSandbox(path.join(here, 'key.jsonl'), box), false);
+  assert.equal(readableInSandbox(path.join(here, 'key.jsonl'), box), !(here.startsWith(`${home}/`) || here.startsWith('/tmp/')));
 });
 
 console.log(`qualify-unjudged: ${n} tests pass (${sandboxed})`);
