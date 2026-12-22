@@ -16,9 +16,7 @@
 // The run says which listed definitions the asked statement called directly: the caller's frame lies on the statement's lines
 // (site.line to `end`). A block under the statement is not in that range; the body of an inline callback is.
 //
-// Known limits. A run cannot tell the answers of the second half apart ("no such call", "outside", "local"): there the check is
-// that the cited sentence gives that answer, and a wrong answer with a sentence to match passes. The asked line and `end` are in
-// no hash here. Both rest on people reading the set, and on the protocol that will pin these files (#258, step 3).
+// A run is not enough to show an answer right, so the set is also pinned as it was read (READ_SET).
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -77,15 +75,11 @@ export const REASONS: Record<string, { why: string; fits: (item: Item, truth: st
   'defer-or-go': { why: 'Go runs a `defer` or `go` call later, from another place', fits: (i, t, s) => i.lang === 'go' && kindOf(t) === 'listed' && /^\s*(defer|go)\s/.test(s) },
   'several-values': { why: 'the run holds one of the several values the local can have', fits: (_, t) => t === FIXED.Y },
 };
-/** What the run would misreport, so no case may hold it. A frame shows where a call came from and not which rule it falls
- * under: a set author writes the call another way instead of the tracer learning every such construct. */
-const UNOBSERVED: [string, (item: Item, statement: string, file: string) => boolean][] = [
-  ['a function kept for later, whose own calls lie on the statement\'s lines', (_, s) => /(?<![=!<>])=\s*(lambda\b|async\b|function\b|func\b|\([^()]*\)\s*=>|\w+\s*=>)/.test(s)],
-  ['a constructor called on an object that exists', (_, s) => /\bsuper\b|\b__init__\s*\(/.test(s)],
-  ['a deferred call, which Go reports at the line that returns', (i, s, f) => i.lang === 'go' && /^\s*defer\s/m.test(f) && !/^\s*defer\s/.test(s)],
-];
-/** Rules whose listed answer means that the statement writes a call of the name asked about. */
-const WRITTEN = ['this-line', 'later-line', 'callback', 'one-value'];
+/** The set as it was read: every answer compared, case by case, with the question it is the key to (2026-12-22, two review
+ * rounds). A run cannot show an answer to be right on its own: it sees where a call came from, not which rule the call falls under
+ * (a function kept for later, one handed to a built-in, a generator), and it cannot tell "no such call" from "outside". So nothing
+ * in the set changes unnoticed: read each changed case again, from its rendered question, before writing the new hash here. */
+export const READ_SET = 'a48b6965347164d88ed0bc622c3e62b85258a46f27569a82a75976c0c3421856';
 export const MAX_EXCEPTIONS = 10; // a half
 /** Scored cases in each half, by form and language. */
 export const QUOTA: Record<string, number> = {
@@ -161,12 +155,7 @@ function caseProblems(set: CaseSet, item: Item, key: Key): string[] {
   if ((key.half === 'listed') !== listed) out.push(`the answer ${key.truth} is in the wrong half (${key.half})`);
   if ((key.truth === FIXED.W) !== (key.elsewhere !== undefined)) out.push('`elsewhere` names the definition of an other-in-repo answer, and of no other');
   if (key.elsewhere && item.candidates.some((c) => at(c) === key.elsewhere)) out.push('the definition `elsewhere` is listed');
-  // the statement's own text: what the run cannot observe, and whether the call it is asked about is written there
   const statement = (text.get(item.site.file) ?? '').split('\n').slice(item.site.line - 1, key.end).join('\n');
-  for (const [what, holds] of UNOBSERVED) if (holds(item, statement, text.get(item.site.file) ?? '')) out.push(`its run cannot be observed: ${what}`);
-  const writes = new RegExp(`(?<![\\w$])${item.site.name.replace(/\$/g, '\\$&')}\\s*\\(`).test(statement);
-  if (listed && !writes && (WRITTEN.includes(key.cites) || (item.form === 'named' && key.cites !== 'other-syntax'))) out.push(`its statement does not write a call of ${item.site.name}`);
-  if (key.truth === NO_CALL && writes && key.cites !== 'go-type') out.push(`its statement writes a call of ${item.site.name}`);
   const reason = set.exceptions[item.id]?.reason;
   if (reason && Object.hasOwn(REASONS, reason) && !REASONS[reason].fits(item, key.truth, statement)) out.push(`${reason} does not fit the answer ${key.truth}`);
   const cite = CITES[key.cites];
@@ -209,8 +198,13 @@ export function quotaProblems(set: CaseSet): string[] {
   return out;
 }
 
-/** Everything that can be checked without a toolchain. */
-export function staticProblems(set: CaseSet, { quota = true } = {}): string[] {
+/** The questions, answers and exceptions; the programs are in it through their names. */
+export const setHash = (set: CaseSet) => sha(JSON.stringify([set.items, set.key, set.exceptions]));
+
+const readProblems = (set: CaseSet) => (setHash(set) === READ_SET ? [] : [`the set is not the one that was read (sha256 ${setHash(set)}): see READ_SET`]);
+
+/** Everything that can be checked without a toolchain. `quota` and `read` turn off the counts and the set's hash, for tests. */
+export function staticProblems(set: CaseSet, { quota = true, read = true } = {}): string[] {
   const out: string[] = []; const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
   for (const [what, xs] of [['items.jsonl', ids(set.items)], ['key.jsonl', ids(set.key)]] as const) {
     const twice = xs.filter((x, i) => xs.indexOf(x) !== i);
@@ -234,6 +228,7 @@ export function staticProblems(set: CaseSet, { quota = true } = {}): string[] {
     if (k && e.second !== k.truth) out.push(`${id}: the second reading is ${e.second ?? 'missing'}, the answer ${k.truth}`);
   }
   if (quota) out.push(...quotaProblems(set));
+  if (read) out.push(...readProblems(set));
   return out;
 }
 
@@ -250,7 +245,8 @@ export function verdict(item: Item, key: Key, run: Run, exception?: Exception): 
   if (run.error) return `did not run: ${run.error}`;
   if (!run.reached) return 'the run never reaches the statement';
   const d = disagreement(item, key, run);
-  if (d && !exception) return d;
+  // an exception is for an answer that the run does not show, never for one it contradicts by calling another definition
+  if (d && (!exception || (key.half === 'listed' && item.candidates.some((c) => run.called.includes(at(c)))))) return d;
   if (!d && exception) return `is on the exception list (${exception.reason}), and the run confirms its answer`;
   return null;
 }
@@ -425,7 +421,7 @@ if (isMain(import.meta.url)) {
   const root = at >= 0 ? args.splice(at, 2)[1] : DIR;
   if (!root || args.some((a) => a !== '--check')) { console.error('usage: qualify-unjudged.ts [--check] [--dir <case set>]'); process.exit(2); }
   const set = load(path.resolve(root));
-  const problems = staticProblems(set);
+  const problems = staticProblems(set, { read: false }); // a changed set still runs: its author reads it again after that
   const count = (f: (k: Key) => boolean) => set.key.filter(f).length;
   console.log(`${set.items.length} cases: ${count((k) => k.half === 'listed' && k.scored !== false)} with a listed answer, ${count((k) => k.half === 'none' && k.scored !== false)} without (${count((k) => k.truth === NO_CALL)} no such call), ${count((k) => k.scored === false)} not scored; ${Object.keys(set.exceptions).length} exceptions`);
   if (running && !problems.length) {
@@ -439,6 +435,7 @@ if (isMain(import.meta.url)) {
       console.log(`${set.items.length - r.problems.length} of ${set.items.length} answers stand: ${set.items.length - r.problems.length - Object.keys(set.exceptions).length} agree with their run, ${Object.keys(set.exceptions).length} on the exception list`);
     } catch (e) { problems.push((e as Error).message); } finally { fs.rmSync(goCache, { recursive: true, force: true }); }
   }
+  problems.push(...readProblems(set));
   for (const p of problems) console.log(`PROBLEM ${p}`);
   console.log(problems.length ? `${problems.length} problems` : running ? 'every answer stands' : 'files, hashes, forms and counts are as they should be (--check runs the cases)');
   process.exitCode = problems.length ? 1 : 0;

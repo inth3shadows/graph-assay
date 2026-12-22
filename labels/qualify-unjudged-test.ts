@@ -10,8 +10,7 @@ import * as path from 'node:path';
 import { copySeed } from '../lib/fixture-install.ts';
 import { sandboxWorks } from './labellers.ts';
 import { repoCopy } from './questions.ts';
-import { formOf } from './sample-unjudged.ts';
-import { DIR, QA, caseHash, check, load, readableInSandbox, staticProblems, verdict, type CaseSet, type Item, type Key, type Run } from './qualify-unjudged.ts';
+import { DIR, QA, READ_SET, caseHash, check, load, readableInSandbox, setHash, staticProblems, verdict, type CaseSet, type Item, type Key, type Run } from './qualify-unjudged.ts';
 
 let n = 0;
 const test = async (name: string, f: () => void | Promise<void>) => { await f(); n++; console.log(`ok    ${name}`); };
@@ -53,7 +52,7 @@ await test('a changed case fails: one character, a renamed file, an added file',
 await test('a changed answer fails: another listed definition by its run, any other answer by the rule it cites', async () => {
   const other = at(plain.candidates.find((c) => at(c) !== keyOf(set, plain.id).truth)!);
   const swapped = copy(); keyOf(swapped, plain.id).truth = other;
-  assert.deepEqual(staticProblems(swapped), []); // the program still looks fine: only the run can tell
+  assert.deepEqual(staticProblems(swapped, { read: false }), []); // but for the set's hash, only the run can tell
   const real = async (i: Item) => madeUp(i, keyOf(set, i.id));
   assert.deepEqual((await check(swapped, real)).problems, [`${plain.id}: the answer is ${other}, and the run calls ${keyOf(set, plain.id).truth}`]);
   assert.deepEqual((await check(set, real)).problems, []);
@@ -61,7 +60,7 @@ await test('a changed answer fails: another listed definition by its run, any ot
   for (const k of set.key.filter((x) => x.half === 'none')) for (const to of ['no-call', 'external', 'local', 'other-in-repo', 'cannot-tell']) {
     if (to === k.truth) continue;
     const s = { ...set, key: set.key.map((x) => (x.id === k.id ? { ...x, truth: to } : x)) };
-    assert.notDeepEqual(staticProblems(s, { quota: false }), [], `${k.id}: ${k.truth} read as ${to}`);
+    assert.notDeepEqual(staticProblems(s, { quota: false, read: false }), [], `${k.id}: ${k.truth} read as ${to}`);
   }
   for (const to of ['no-call', 'external', 'nowhere.py:3']) assert.match(problems((s) => { keyOf(s, plain.id).truth = to; }).join('\n'), /is in the wrong half/);
 });
@@ -88,6 +87,9 @@ await test('the exception list: a disagreement needs an entry, an entry needs a 
   assert.match(verdict(i, k, against)!, /the answer is/);
   assert.match(verdict(i, k, agreeing(i, k), e)!, /on the exception list .* and the run confirms its answer/);
   assert.match(verdict(i, k, { ...against, reached: false }, e)!, /never reaches/); // an exception excuses no broken run
+  // nor an answer that the run contradicts by calling another listed definition
+  const other = at(plain.candidates.find((c) => at(c) !== keyOf(set, plain.id).truth)!);
+  assert.match(verdict(plain, { ...keyOf(set, plain.id), truth: other }, { reached: true, called: [keyOf(set, plain.id).truth] }, { reason: 'not-started', note: 'n', second: other })!, /the answer is/);
   assert.match(problems((s) => { s.exceptions[id].reason = 'hard'; }).join(), /no reason is called hard/);
   assert.match(problems((s) => { s.exceptions[id].second = null; }).join(), /second reading is missing/);
   assert.match(problems((s) => { s.exceptions[id].second = 'cannot-tell'; }).join(), /second reading is cannot-tell/);
@@ -120,6 +122,8 @@ await test('the command: exit 0 on the set, 1 for a changed answer, a changed ca
   assert.equal(cli([]).status, 0);
   const answer = copy(); const k = answer.key.find((x) => x.truth === 'no-call')!; k.truth = 'external'; save(answer);
   let r = cli(['--dir', answer.root]); assert.equal(r.status, 1); assert.match(r.out, /does not give the answer external/);
+  const reread = copy(); Object.assign(reread.key.find((x) => x.truth === 'external' && x.cites === 'other-syntax')!, { truth: 'no-call', cites: 'nothing' }); save(reread);
+  r = cli(['--dir', reread.root]); assert.equal(r.status, 1); assert.match(r.out, /PROBLEM the set is not the one that was read[^]*\n1 problems/);
   const edited = copy(); fs.appendFileSync(path.join(edited.root, 'cases', plain.id, plain.site.file), '\n');
   r = cli(['--check', '--dir', edited.root]); assert.equal(r.status, 1); assert.match(r.out, /a changed case is a new case/);
   const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin);
@@ -129,33 +133,21 @@ await test('the command: exit 0 on the set, 1 for a changed answer, a changed ca
   assert.equal(cli(['--chekc']).status, 2);
 });
 
-/** A set of one case made up here, for what no committed case may hold. */
-const one = (lang: Item['lang'], files: Record<string, string>, site: [string, number, string], candidates: [string, number, string][], key: Partial<Key>, exception?: string): string[] => {
-  const root = path.join(tmp, `one${++copies}`); const d = path.join(root, 'cases', 'new');
-  for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), t); }
-  const id = caseHash(d); fs.renameSync(d, path.join(root, 'cases', id));
-  const [file, line, name] = site; const text = files[file].split('\n')[line - 1];
-  const k = { id, half: /:/.test(key.truth!) ? 'listed' : 'none', end: line, cites: 'this-line', ...key } as Key;
-  const item: Item = { id, lang, repo: `labels/unjudged/cases/${id}`, site: { file, line, name }, form: formOf(text, name), candidates: candidates.map(([f, l, kind]) => ({ file: f, line: l, kind })) };
-  return staticProblems({ root, items: [item], key: [k], exceptions: exception ? { [id]: { reason: exception, note: 'n', second: k.truth } } : {} }, { quota: false });
-};
-
-await test('a statement the run cannot observe is refused, and a call the statement writes or does not write must fit the answer', () => {
-  const keys = 'def by_length(w):\n    return len(w)\n';
-  const sorted = (truth: string, cites: string) => one('python', { 'main.py': 'from keys import by_length\nout = sorted(["b"], key=by_length)\n', 'keys.py': keys }, ['main.py', 2, 'by_length'], [['keys.py', 1, 'function']], { truth, cites, ...(cites === 'passed-along' ? { rule: 'passed-along' } : {}) }, cites === 'passed-along' ? 'built-in' : undefined);
-  assert.deepEqual(sorted('no-call', 'passed-along'), []);
-  assert.match(sorted('keys.py:1', 'this-line').join(), /its statement does not write a call of by_length/);
-  // a call the run does not see (a generator, a wrapped function) read as no call
-  const gen = (truth: string, cites: string, x?: string) => one('python', { 'main.py': 'from tree import walk\nnames = walk(3)\n', 'tree.py': 'def walk(n):\n    yield n\n' }, ['main.py', 2, 'walk'], [['tree.py', 1, 'function']], { truth, cites }, x);
-  assert.deepEqual(gen('tree.py:1', 'this-line', 'not-started'), []);
-  assert.match(gen('no-call', 'nothing').join(), /its statement writes a call of walk/);
-  // a function made on the line and called later
-  for (const [lang, main, text] of [['python', 'main.py', 'from m import save\nh = lambda: save()\nh()\n'], ['javascript', 'main.js', "const { save } = require('./m');\nconst h = () => save();\nh();\n"], ['go', 'main.go', 'package main\n\tvar h = func() { save() }\n']] as const) {
-    const m = lang === 'python' ? 'm.py' : lang === 'go' ? 'm.go' : 'm.js'; const def = lang === 'python' ? 'def save():\n    pass\n' : lang === 'go' ? 'func save() {\n}\n' : 'function save() {\n}\nmodule.exports = { save };\n';
-    assert.match(one(lang, { [main]: text, [m]: def }, [main, 2, 'save'], [[m, 1, 'function']], { truth: `${m}:1` }).join('\n'), /cannot be observed: a function kept for later/);
-  }
-  assert.match(one('python', { 'main.py': 'class Base:\n    def __init__(self, n):\n        self.n = n\nclass Child(Base):\n    def __init__(self, n):\n        super().__init__(n)\nChild(1)\n' }, ['main.py', 6, '__init__'], [['main.py', 1, 'class'], ['main.py', 4, 'class']], { truth: 'main.py:4' }).join('\n'), /cannot be observed: a constructor called on an object that exists/);
-  assert.match(one('go', { 'main.go': 'package main\nfunc release() {\n}\nfunc work() int {\n\tdefer release()\n\treturn release2()\n}\n' }, ['main.go', 6, 'release'], [['main.go', 2, 'function']], { truth: 'main.go:2', cites: 'other-name' }).join('\n'), /cannot be observed: a deferred call/);
+await test('the set is the one that was read: any change to a question, an answer or an exception fails, also one the other checks let pass', () => {
+  assert.equal(setHash(set), READ_SET);
+  const none = set.key.find((k) => k.truth === 'external' && k.cites === 'other-syntax')!; const exc = Object.keys(set.exceptions)[0];
+  const other = at(plain.candidates.find((c) => at(c) !== keyOf(set, plain.id).truth)!);
+  const changes: [string, (s: CaseSet) => void][] = [
+    ['another answer with a sentence to match', (s) => Object.assign(keyOf(s, none.id), { truth: 'no-call', cites: 'nothing' })],
+    ['another listed answer with an exception for it', (s) => { keyOf(s, plain.id).truth = other; s.exceptions[plain.id] = { reason: 'not-started', note: 'n', second: other }; }],
+    ['another end of the statement', (s) => { keyOf(s, plain.id).end += 1; }],
+    ['another sentence', (s) => { keyOf(s, plain.id).cites = 'later-line'; }],
+    ['another reason', (s) => { s.exceptions[exc].reason = 'not-started'; }],
+    ['another kind of candidate', (s) => { s.items.find((i) => i.id === plain.id)!.candidates.reverse(); }],
+  ];
+  for (const [what, change] of changes) assert.match(problems(change).join('\n'), /the set is not the one that was read/, what);
+  // the first two are what a run and the other checks cannot tell
+  const s = copy(); changes[0][1](s); assert.deepEqual(staticProblems(s, { read: false }), []);
 });
 
 await test('an exception takes only the reason that fits its answer', () => {
