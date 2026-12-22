@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **The size of the next corpus comes from a rule fixed before its trial** (#108). `node tools/corpus-size.ts <tables.json>`
+  reads the trial's tables and prints how many Python and Go repositories are needed to put a 95% interval of 5 points either
+  side on the gap between codegraph and code-graph-rag, or that the corpus should not be built. No score changes.
 - **Rules for a corpus drawn at random** (SPEC v9.3, §8 to §10, #108). Such a corpus has a preregistration that fixes every
   choice before the draw, and it is blind only for the tools as fixed there. Candidates are checked in drawn order, by
   the compiler reference and with no tool, and the first that pass are registered. A registered reserve replaces a row whose
