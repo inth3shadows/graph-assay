@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { forward, missing, gate } from './scores.ts';
+import { forward, missing, gate, forwardClass, FORWARD_MISMATCH } from './scores.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let n = 0;
@@ -60,6 +60,13 @@ check('shared mapping preserves strict, tolerant, unaligned, noise and skipped c
   const m = missing({ buckets: { 'missing|found|ts': 10, 'missing|found-other-line|py': 2,
     'missing|found-heuristic-only|go': 3, 'missing|no-ref|ts': 5 } });
   assert.deepEqual(m.strict, [10, 20]); assert.deepEqual(m.tolerant, [12, 20]); assert.equal(m.guessOnly, 3);
+});
+// #316: wrong-value-use is a non-match in both variants, and triage reads the same mapping (bench/triage.ts, tools/triage/tag-fixtures.ts).
+check('wrong-value-use is a forward mismatch, in the scores and in the mapping triage reads (#316 F5)', () => {
+  assert.equal(forwardClass('wrong-value-use'), 'mismatch');
+  assert.ok(FORWARD_MISMATCH.test('wrong-value-use|calls|-|function>term|'));
+  const s = forward({ buckets: { 'ok|calls|-': 3, 'wrong-value-use|calls|-|function>term': 1 } });
+  assert.deepEqual(s.strict, [3, 4]);
 });
 check('one-site wobble is immaterial', () => assert.equal(gate(baseline(repo(900, 1000)), baseline(repo(899, 1000))).verdict, 'NO MATERIAL CHANGE'));
 check('exactly 1 point and 3 sites triggers per repo, independently of micro', () => {

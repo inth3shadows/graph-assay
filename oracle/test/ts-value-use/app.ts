@@ -24,3 +24,25 @@ export function run(b: Box): unknown {
   const s = `${handler()}`;
   return [cbs, opts, x, t, r, n, s];
 }
+
+export class Other {
+  handler(): number {
+    return 2;
+  }
+}
+
+export function ident<T>(x: T): T {
+  return x;
+}
+
+export function more(o: Other): unknown {
+  const a = handler /* retry */ ();
+  const b = handler
+    // why
+    ();
+  const c = new (Foo);
+  const d = [o.handler(), handler];
+  const e = ident
+    <number>(1);
+  return [a, b, c, d, e];
+}

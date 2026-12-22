@@ -30,3 +30,10 @@ def main(runner):
     s = f"{option()}"
     table = {"h": handler}
     return hooks, pair, s, table
+
+
+def more():
+    a = (handler  # cb
+         # note
+         ())
+    return a

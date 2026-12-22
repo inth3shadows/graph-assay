@@ -102,9 +102,12 @@ export function forward(ctx: Context): Tally {
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
       if (verdict !== 'ok' && verdict !== 'wrong-value-use' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {
         // the same target as the first comparison: the class, after `ctor-init` (#42)
-        // a value use of the target is no agreement: the refinements below still apply (SPEC §5 `wrong-value-use`)
-        const other = on('ok-other-column') && cands.slice(1).find((c) => target(c) && !asValue(c));
+        // Another reference on the line holds the target. When every such reference is a value use, the edge is
+        // `wrong-value-use` (it refines what would be `ok-other-column`, so the site keeps its stratum, SPEC §9; review F1).
+        const others = on('ok-other-column') ? cands.slice(1).filter(target) : [];
+        const other = others.find((c) => !asValue(c));
         if (other) { verdict = 'ok-other-column'; scip = unctor(other.symbol); }
+        else if (others.length > 0) { verdict = 'wrong-value-use'; scip = unctor(others[0].symbol); }
         // SPEC §4 overload set, Python: the target is a later stub or the implementation of the `@overload` stubs SCIP defines.
         else if (holdsOverloadImpl(d, e, member)) verdict = 'ok-overload-set';
         else if (on('noise:scip-shorthand-property') && scipKind(scip) === 'meta' && d && d.some((x) => new RegExp(`^\\s*[{,]?\\s*${reLit(member)}\\s*[,}]?\\s*$`).test(lineOf(x.file, x.line)))) verdict = 'noise:scip-shorthand-property';

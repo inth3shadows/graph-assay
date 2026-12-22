@@ -130,7 +130,7 @@ TECHNICAL.md and are not part of this specification.
   call, a constructor call (`new X()`, Python `X()`), and a call through a member (`a.b.m()`).
   A Go composite literal (`T{...}`, `&T{...}`, `pkg.T{...}`, `G[int]{...}`) is not a call, as a Go
   conversion `T(x)` is not: it is in neither track (§5, `skip-composite-literal`). A function or
-  class used as a value (`invoke(handler)`, `[f, g]`, `{ fetch: f }`, `isinstance(x, C)`) is not a call
+  class used as a value (`invoke(handler)`, `[f, g]`, `{ fetch: f }`, `cb = f`) is not a call
   either: an edge there is a non-match on the call-site track (§5, `wrong-value-use`), as its pair is a
   disagreement on the function-pair track.
 - **Reported separately, not in the headline:** decorator applications (`@d`) (§4) and guessed
@@ -300,8 +300,8 @@ tables is in error, and must fail the run rather than leave the unit out.
   `external` (no oracle definition), `local-module-alias` or `local-shadow` (an oracle local),
   `wrong-target`. A disagreement other than `receiver-fallback`, `local-module-alias`,
   `scip-local-undefined` or `scip-name-mismatch` is
-  then refined by the first that applies of `ok-other-column` (whose other occurrence must not be a value use),
-  `ok-overload-set`, the noise rules
+  then refined by the first that applies of `ok-other-column` (or `wrong-value-use` when every other occurrence of
+  the callee on the line is a value use), `ok-overload-set`, the noise rules
   in table order, and `cross-file-unimported`.
 - Missing: `found`, `found-heuristic-only`, `found-other-line`, `receiver-fallback`,
   `wrong-edge`, `file-not-indexed`, `target-file-not-indexed`, `target-not-a-node`,
@@ -360,7 +360,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `dts-sibling-impl` | both and function pairs, TS/JS | §4 declaration sibling: a reference into `X.d.ts` is read as one to the definition at the same path in the indexed sibling `X.js`, whose sites include the declaration's |
 | `ok-overload-set`, `ok-other-column`, `local-module-alias`, `cross-file-unimported`, `found-other-line`, `decl-tag` | as in the verdict tables | produce the verdict or tag of the same name |
 | `receiver-fallback` | forward | produces the forward verdict; the missing-direction cause of that name is a plain verdict, not a rule |
-| `wrong-value-use` | forward | an `ok` edge whose name is plainly a value is `wrong-value-use`. The test reads the site's raw line and fires only when all hold: the name is outside strings, comments, f-strings and template literals; after an optional dotted chain, the text before it ends with `(` `[` `{` `,` `:`, an assignment `=`, `return` or `yield`, or is empty; after it come `,` `]` `}` `;`, a comment, the line's end, or `)`s not followed by `(`; when only `)`s, spaces or a comment follow, the next non-blank line does not start with `(`, `.`, `?.` or a backtick (after any `)`s); and the target is not a TS/JS getter (`get name(`). With no column (§2), every reference to the target on the line must pass. Anything else keeps its verdict |
+| `wrong-value-use` | forward | an `ok` edge whose name is plainly a value is `wrong-value-use`. The test reads the site's raw line and fires only when all hold: the name is outside strings, comments, f-strings and template literals; after an optional dotted chain, the text before it ends with `(` `[` `{` `,` `:`, an assignment `=`, `return` or `yield`, or is empty; it is not `new (X)`; after it, past any `)`s and (outside Python) `/* ... */` comments that close on the line, come only `,` `]` `}` `;`, a comment or the line's end (so `if isinstance(x, C):` keeps its verdict); when nothing but those `)`s, spaces or a comment follow, the next line that holds code (blank and comment-only lines are passed over) does not start with `(`, `.`, `?.`, `<` or a backtick (after any `)`s); and the target is not a TS/JS getter (`get name(`). With no column (§2), every reference to the target on the line must pass. An edge that would be `ok-other-column` is `wrong-value-use` when every other reference to its target on the line passes. Anything else keeps its verdict |
 | `corpus-exclude` | both | a unit from or to a path the corpus entry excludes (§1) is skipped |
 | `scip-name-mismatch` | both, Python | the oracle's symbol for a function, method or class the project defines names another definition than the identifier it sits on, and no `import A as B` rename (directly or through a chain of them) explains it: the oracle has no answer there. Forward, the verdict is unaligned; missing, the site is skipped; on the function-pair track the reference does not count as an oracle answer for the pair |
 | `noise:scip-shorthand-property` | forward | the oracle defines the name at an object literal's shorthand property |

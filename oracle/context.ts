@@ -557,7 +557,8 @@ export function createContext(opts: Options) {
   // recognise keeps its verdict: a reference inside a string, comment, f-string or template literal is never
   // tested; a name after `@`, `new`, `raise`, `throw`, `<`, an operator or a keyword is not a value position;
   // nor is one followed by `(`, `<`, `[`, a backtick, `.`, `!` or `?.`, here or (after only `)`s, spaces or a
-  // comment) at the start of the next non-blank line; and a read of a TS/JS getter (`get name(`) is left alone,
+  // comment) at the start of the next line that holds code; after any `)`s, only `,` `]` `}` `;`, a comment or the
+  // line's end may follow (so `if isinstance(x, C):` keeps its verdict, the safe direction); and a read of a TS/JS getter (`get name(`) is left alone,
   // as Python property reads are (`skip-property-read`).
   const lexedMask = new Map<string, Uint8Array>();
   const lexed = (file: string, off: number) => {
@@ -583,16 +584,20 @@ export function createContext(opts: Options) {
     // 2. a value position on the left, after an optional dotted chain (`self.`, `a.b.`)
     const left = text.slice(0, start).replace(/(?:[\p{L}\p{N}_$]+\s*(?:\?\.|\.)\s*)*$/u, '').replace(/\s+$/, '');
     if (!(left === '' || /[([{,:]$/.test(left) || /(?:^|[^=!<>])=$/.test(left) || /(?:^|[^\w$])(?:return|yield)$/.test(left))) return false;
+    if (!PY && /(?:^|[^\w$])new\s*\($/.test(left)) return false; // `new (Foo)` constructs (review F4)
     // 3. the value ends on the right: `,` `]` `}` `;`, a comment, the end of the line, or `)`s not followed by `(`
     const after = text.slice(end);
-    const rest = after.replace(/^(?:\s*\))+/, '');
+    // `)`s and, outside Python, `/* ... */` comments that close on this line are passed over: `handler /* c */ (x)` is a call (review F3)
+    let rest = after;
+    for (let was = ''; was !== rest;) { was = rest; rest = rest.replace(/^\s*\)/, ''); if (!PY) rest = rest.replace(/^\s*\/\*.*?\*\//, ''); }
     if (!ENDS.test(rest)) return false;
-    // 4. not continued as a call on the next non-blank line
+    // 4. not continued as a call on the next line that holds code (blank and comment-only lines are passed over, review F3)
     if (new RegExp(`^\\s*(?:$|${COMMENT})`).test(rest)) {
       for (let l = line + 1; l <= lex.lineStarts(file).length; l++) {
-        const next = lineOf(file, l);
-        if (!next.trim()) continue;
-        if (/^(?:\s*\))*\s*(?:\(|\.|\?\.|`)/.test(next)) return false;
+        let next = lineOf(file, l);
+        if (!PY) next = next.replace(/^(?:\s*\/\*.*?\*\/)+/, '');
+        if (!next.trim() || (PY ? /^\s*#/ : /^\s*(?:\/\/|\/\*|\*)/).test(next)) continue;
+        if (/^(?:\s*\))*\s*(?:\(|\.|\?\.|`|<)/.test(next)) return false;
         break;
       }
     }
