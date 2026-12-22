@@ -5,6 +5,7 @@ import type { Tally } from './report.ts';
 import { reLit, scipKind, segs, unctor } from './symbols.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { repoPath } from '../lib/scip.ts';
 
 export function forward(ctx: Context): Tally {
   const { on, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
@@ -144,7 +145,8 @@ function python(ctx: Context) {
     if (pyImportCache.has(file)) return pyImportCache.get(file);
     let text = '';
     // without a byte order mark, so an import on line 1 is seen (round 6, B2)
-    try { text = fs.readFileSync(path.join(repo, file), 'utf8').replace(/^\uFEFF/, ''); } catch {}
+    const p = repoPath(repo, file);
+    try { if (p) text = fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''); } catch {}
     const here = path.dirname(file).split('/').filter((x) => x && x !== '.');
     const mod = (spec: string) => {
       const dots = spec.match(/^\.*/)[0].length;

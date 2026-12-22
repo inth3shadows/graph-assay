@@ -257,8 +257,7 @@ export function venvOf(script: string): { root: string | null; error: string | n
  * sandboxed subject had write access to its mounts, so the host must not follow a link it may have
  * planted there to another host path when it reads or writes the subject's output afterwards.
  */
-export function within(root: string, p: string) {
-  const r = real(root);
+export function within(root: string, p: string, r = real(root)) {
   let t: string;
   try {
     // a link that cannot be followed (dangling, a loop, no permission) counts as outside

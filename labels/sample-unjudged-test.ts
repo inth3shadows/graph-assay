@@ -319,4 +319,16 @@ test('CLI: writes the sample once and never over another', () => {
   assert.equal(fs.readFileSync(path.join(out, 'items.jsonl'), 'utf8'), bytes);
   assert.equal(run(base).status, 2); assert.equal(run(base, '--typo').status, 2); assert.equal(run(base, path.join(tmp, 'o2'), '--typo', '3').status, 2);
 });
+test('a file a snapshot names outside the repository is never read (#325)', () => {
+  // an unjudged edge whose target node is in ../secret.py, beside the repository copy
+  const o = { nodes: [...NODES, node('../secret.py', 'run', 'function', 1, 1)] };
+  const dir = makeRun('outside', { alpha: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, '../secret.py:run:1']] } }, undefined, o);
+  const secret = path.join(dir, 'work', 'w-app', 'secret.py');
+  // missing: nothing to read, and no error
+  assert.doesNotThrow(() => drawSample(dir));
+  // present: its bytes reach no input hash
+  fs.writeFileSync(secret, 'def run(): pass\n'); const a = drawSample(dir).frame.inputs;
+  fs.writeFileSync(secret, 'def run(): return 1\n'); const b = drawSample(dir).frame.inputs;
+  assert.deepEqual(b, a);
+});
 console.log(`${n} unjudged-sample checks passed`);
