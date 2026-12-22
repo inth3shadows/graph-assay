@@ -159,8 +159,14 @@ try{
   const sent=['.env','.env.local','lib/.env','lib/test/adapters/code-graph-rag/.env','lib/test/adapters/x/sub/.env.test','oracle/test/c/.env','labels/data/.env'].filter((f)=>allowed(f));
   assert.deepEqual(sent,[],`.dockerignore sends ${sent.join(', ')}`);
  });
+ check('only the answer track\'s code and documents are sent from answers/, never a sample, capture or score left there (#334)',()=>{
+  const sent=['answers/sample.json','answers/scores/codegraph.json','answers/scratch/x.ts','answers/NOTES.md'].filter((f)=>allowed(f));
+  assert.deepEqual(sent,[],`.dockerignore sends ${sent.join(', ')}`);
+ });
  check('every tracked file the manifest fingerprints ships in the image, so the no-git fingerprint equals git\'s (F5)',()=>{
   const viaGit=scorers(qa);
+  // #334: the answer track's code and the documents its hash check reads; ask.ts, index.ts and the draw run by path, so no import reaches them.
+  for(const f of ['answers/ask.ts','answers/capture.ts','answers/index.ts','answers/oracle-dump.ts','answers/pairs-full.ts','answers/sample.ts','answers/score.ts','answers/package.json','answers/PREREGISTRATION.md'])assert(f in viaGit.files,`the scorer fingerprint leaves out ${f}`);
   // Docker sends a file when its rules allow it and each parent directory is allowed or may be entered.
   const shipped=(f)=>{const parts=f.split('/');return allowed(f)&&parts.slice(0,-1).every((_,i)=>{const d=parts.slice(0,i+1).join('/');return allowed(d)||allowed.mayEnter(d);});};
   const dropped=Object.keys(viaGit.files).filter((f)=>!shipped(f));
@@ -265,6 +271,10 @@ try{
   {const d=path.join(context,'labels','data');const samples=fs.readdirSync(d).sort().flatMap(x=>[path.join(d,x,'items.jsonl'),path.join(d,x)]);
    const r=spawnSync(process.execPath,[path.join(context,'labels','noise.ts'),...samples,'--protocol',path.join(context,'labels','protocol.json'),'--json',path.join(tmp,'noise-context.json')],{encoding:'utf8'});
    assert.equal(r.status,0,`noise --protocol in the Docker context: ${r.stderr}`);}
+  // The answer track's draw and its frozen files, checked with only what the image holds (#334).
+  {const r=spawnSync(process.execPath,[path.join(context,'answers','sample-test.ts')],{cwd:context,encoding:'utf8',env:baseEnv});
+   assert.equal(r.status,0,`answers/sample-test.ts in the Docker context: ${r.stderr}`);assert.match(r.stdout,/\d+ frozen files match their sha256/);
+   assert(fs.existsSync(path.join(context,'answers','SCORING.md')),'Docker context missing answers/SCORING.md');}
   const r=spawnSync(process.execPath,[path.join(context,'bench/tables.ts')],{encoding:'utf8',env:{...baseEnv,ORACLE_WORK:path.join(tmp,'no-oracle')}});
   assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/T3 robustness/);
  });
