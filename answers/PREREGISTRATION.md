@@ -94,9 +94,10 @@ no dev repository holds one.
   - The held-out procedure runs as a stage of the reproduction, from the tree the run's image was built from, not from the
     preregistration's commit. The six files frozen on 2026-12-06 are unchanged since the entries above.
   - The sample is committed as `answers/heldout-v4-sample.json`, byte for byte the file named above (sha256 `7f8176d9...`).
-    A reproduction over every held-out row of `corpus/v4.txt` draws the sample again, and the draw must equal this file in
-    every field except `oracle`, the free text that names the run it was drawn from. The questions are then asked with
-    this file. If any other field differs, the stage fails and asks nothing.
+    A reproduction over every held-out row of `corpus/v4.txt` draws the sample again, with the dumps given in the order of the
+    repositories' names (the order of the file's `inputs`). The draw must equal this file in every field except `oracle`,
+    the free text that names the run it was drawn from. The questions are then asked with this file. If any other field
+    differs, the stage fails and asks nothing.
   - Checked before this entry, from the recorded held-out run (`runs/heldout-v4-e31a6ec`) on `main` at
     `198dc1b`: the draw equals the file in every field except `oracle`.
   - The tool builds are those of the canonical held-out run: codegraph at `1dd70eb2f9987e2110f8962557f467f6107a94ae`,
@@ -105,9 +106,11 @@ no dev repository holds one.
     (`corpus/ERRATA.md`), and need a new corpus and a new preregistration.
   - The answers are scored against the SCIP indexes of the reproduction that asked them, not those of the canonical
     held-out run. SPEC §3 names the latter today; it is changed before any result of this track is called canonical.
-  - Fixed in advance: the answers reported as canonical are those of the first canonical held-out reproduction with these
-    builds that asks a question, started after this entry merges. The answers collected on 2026-12-13 stay the published
-    development result. There is no choosing between runs (SPEC §8).
+  - Fixed in advance: the answers reported as canonical are those of the first canonical reproduction over every held-out
+    row, with these builds, that asks a question, started after this entry merges. That run is recorded here, whatever
+    its answers are, before any of its scores is published. A held-out reproduction of fewer repositories asks its own draw,
+    which is exploratory and never canonical. The answers collected on 2026-12-13 stay the published development result.
+    There is no choosing between runs (SPEC §8).
   - Fixed in advance, as on 2026-12-13: one collection per tool. A tool that has an answer file from that reproduction is
     never asked again. A tool whose collection stopped before it had one is asked again, that tool alone, and the reason is
     recorded here before it is. A tool that does not index a sampled repository has that as its result: it is reported as
