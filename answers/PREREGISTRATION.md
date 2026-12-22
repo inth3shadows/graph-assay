@@ -99,9 +99,19 @@ no dev repository holds one.
     this file. If any other field differs, the stage fails and asks nothing.
   - Checked before this entry, from the recorded held-out run (`runs/heldout-v4-e31a6ec`) on `main` at
     `198dc1b`: the draw equals the file in every field except `oracle`.
-  - Fixed in advance: the answers collected by the first canonical held-out reproduction after this entry are the ones
-    reported as canonical. The answers collected on 2026-12-13 stay the published development result. There is no choosing
-    between runs (SPEC §8).
+  - The tool builds are those of the canonical held-out run: codegraph at `1dd70eb2f9987e2110f8962557f467f6107a94ae`,
+    code-graph-rag 0.7.180 (with Go 1.27.2), codebase-memory-mcp 0.12.1 and code-review-graph 2.4.0. A reproduction with any other
+    build of any of them collects no canonical held-out answers: later builds are not blind on these repositories
+    (`corpus/ERRATA.md`), and need a new corpus and a new preregistration.
+  - The answers are scored against the SCIP indexes of the reproduction that asked them, not those of the canonical
+    held-out run. SPEC §3 names the latter today; it is changed before any result of this track is called canonical.
+  - Fixed in advance: the answers reported as canonical are those of the first canonical held-out reproduction with these
+    builds that asks a question, started after this entry merges. The answers collected on 2026-12-13 stay the published
+    development result. There is no choosing between runs (SPEC §8).
+  - Fixed in advance, as on 2026-12-13: one collection per tool. A tool that has an answer file from that reproduction is
+    never asked again. A tool whose collection stopped before it had one is asked again, that tool alone, and the reason is
+    recorded here before it is. A tool that does not index a sampled repository has that as its result: it is reported as
+    not indexed, without a score, and is not tried again.
   - A later major SPEC version that changes the oracle pairs makes the draw differ. It then needs a new preregistration, not
     a new copy of this file.
 

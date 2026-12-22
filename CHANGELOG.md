@@ -64,8 +64,9 @@ All notable changes to this project are recorded here. The format follows
 ### Changed
 - **The held-out question sample is committed, and the rule for asking it in the reproduction is fixed in advance** (#334).
   `answers/heldout-v4-sample.json` is the file `results-2026-12-v4-answers` published, now pinned with the frozen files. A new
-  Deviations entry in `answers/PREREGISTRATION.md` says that a full held-out reproduction must draw the same sample again, and
-  that the answers of the first canonical one are those reported as canonical. No code runs it yet, and no score changes.
+  Deviations entry in `answers/PREREGISTRATION.md` says that a full held-out reproduction must draw the same sample again, use
+  the held-out run's tool builds, and collect each tool's answers once: those of the first canonical one are reported as
+  canonical. No code runs it yet, and no score changes.
 - **The reproduction image holds the answer track's code, and every run records its hashes** (#334). `answers/*.ts`, the
   preregistration and the scoring notes now ship in the image, and both the run manifest and `scorers.sha256` cover them, so
   `scorers.sha256` differs from that of every earlier run. The reproduction still does not run the track, and no score changes.
