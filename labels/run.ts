@@ -37,6 +37,7 @@ const labellers = opt('--labellers', 'opus,sol').split(',');
 const jobs = Number(opt('--jobs', '4'));
 if (!Number.isInteger(jobs) || jobs < 1) { console.error('--jobs must be a positive integer'); process.exit(2); }
 const limit = Number(opt('--limit', '0'));
+if (!Number.isInteger(limit) || limit < 0) { console.error('--limit must be a whole number, 0 for none'); process.exit(2); }
 const tiebreak = opt('--tiebreak', null)?.split(',');
 const [itemsFile, outDir] = args;
 if (!itemsFile || !outDir || labellers.some((l) => !LABELLERS[l])) {
@@ -47,9 +48,15 @@ let items = fs.readFileSync(itemsFile, 'utf8').split('\n').filter(Boolean).map(J
 // An item with a `form` asks the unjudged-edge question (labels/UNJUDGED.md §4), which labels/protocol.json does not pin: it is
 // asked only through the gate of the protocol that does. All of the file is checked, whatever --limit says.
 let asking: { sha256: string; items: any[]; root: string } | null = null;
+/** The questions out at a labeller now: a run that is stopped logs them, since they were asked and gave no row. */
+const out = new Map<string, { file: string; id: string; at: string }>();
 if (items.some((i) => i.form !== undefined)) {
-  const { gate } = await import('./protocol-unjudged.ts');
-  try { asking = gate({ itemsFile, outDir, labellers, tiebreak: tiebreak ?? null, isolation: isolation.mode }); } catch (e) { console.error(`labels/run.ts: ${(e as Error).message}`); process.exit(2); }
+  const { gate, lock } = await import('./protocol-unjudged.ts');
+  process.on('exit', () => { for (const { file, id, at } of out.values()) fs.appendFileSync(file, `${JSON.stringify({ id, at, ms: Date.now() - Date.parse(at), error: 'the run was stopped' })}\n`); });
+  try {
+    asking = gate({ itemsFile, outDir, labellers, tiebreak: tiebreak ?? null, isolation: isolation.mode });
+    for (const n of new Set(labellers)) process.on('exit', lock(path.join(outDir, `${n}.lock`)));
+  } catch (e) { console.error(`labels/run.ts: ${(e as Error).message}`); process.exit(2); }
   items = asking.items;
 }
 fs.mkdirSync(outDir, { recursive: true });
@@ -98,7 +105,7 @@ for (const name of labellers) {
 /** Ask one labeller the unjudged-edge questions it has not answered, by the rules labels/score-unjudged.ts holds the rows to.
  * Says whether each now has a valid answer or three tries. */
 async function askUnjudged(name: string, file: string, rows: any[]): Promise<boolean> {
-  const { TRIES, isValid } = await import('./score-unjudged.ts'); const { isTry } = await import('./protocol-unjudged.ts');
+  const failedLog = path.join(outDir, `failed-${name}.log`); const { TRIES, isValid } = await import('./score-unjudged.ts'); const { isTry } = await import('./protocol-unjudged.ts');
   const { deployment } = LABELLERS[name]; const mine = (id: string) => rows.filter((r) => r.id === id);
   const closed = (id: string) => { const r = mine(id); return r.length >= TRIES || r.some((x) => isValid(x, deployment)); };
   const left = items.filter((i) => !closed(i.id)); const todo = limit ? left.slice(0, limit) : left; let next = 0; let failures = 0;
@@ -107,10 +114,10 @@ async function askUnjudged(name: string, file: string, rows: any[]): Promise<boo
     while (next < todo.length && failures < MAX_FAILURES) {
       const item = todo[next++]; const repo = repoCopy(path.resolve(asking!.root, item.repo)); const { prompt, letters } = question(item, repo);
       while (!closed(item.id) && failures < MAX_FAILURES) {
-        const t0 = Date.now(); const at = new Date(t0).toISOString();
-        const r = await LABELLERS[name].ask(repo, prompt).catch((e) => ({ ok: false, text: '', error: (e as Error).message, served_by: [] })); const ms = Date.now() - t0;
+        const t0 = Date.now(); const at = new Date(t0).toISOString(); out.set(`${name} ${item.id}`, { file: failedLog, id: item.id, at });
+        const r = await LABELLERS[name].ask(repo, prompt).catch((e) => ({ ok: false, text: '', error: (e as Error).message, served_by: [] })); const ms = Date.now() - t0; out.delete(`${name} ${item.id}`);
         if (!isTry(r, ms)) {
-          failures++; fs.appendFileSync(path.join(outDir, `failed-${name}.log`), `${JSON.stringify({ id: item.id, at, ms, error: r.error })}\n`);
+          failures++; fs.appendFileSync(failedLog, `${JSON.stringify({ id: item.id, at, ms, error: r.error })}\n`);
           console.error(`${name}: ${item.id} could not be asked, which is no try: ${String(r.error).slice(0, 120)}`); break;
         }
         const row = { ...labelRow(item, name, r, r.ok ? parseAnswer(r.text, letters) : null, ms), protocol: asking!.sha256, at };

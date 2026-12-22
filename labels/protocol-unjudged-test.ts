@@ -12,13 +12,13 @@ import * as path from 'node:path';
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-protocol-unjudged-')));
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 // read by lib/config.ts when it is loaded, so before the imports below
-process.env.ORACLE_WORK = path.join(tmp, 'run', 'work'); process.env.ORACLE_CACHE = path.join(tmp, 'cache', 'oracle');
+process.env.ORACLE_WORK = path.join(tmp, 'run', 'work'); process.env.ORACLE_CACHE = path.join(tmp, 'cache', 'oracle'); process.env.CGQA_HARNESS = path.join(tmp, 'harness');
 const { copySeed } = await import('../lib/fixture-install.ts');
 const { LABELLERS, labelRow, sandboxWorks } = await import('./labellers.ts');
 const { DIR, QA, load } = await import('./qualify-unjudged.ts');
 const { question } = await import('./questions.ts');
 const { recompute } = await import('./score-unjudged.ts');
-const { PROTOCOL, asShown, cast, describe, gate, isTry } = await import('./protocol-unjudged.ts');
+const { PROTOCOL, asShown, cast, describe, gate, isTry, lock } = await import('./protocol-unjudged.ts');
 
 let n = 0;
 const test = async (name: string, f: () => void | Promise<void>) => { await f(); n++; console.log(`ok    ${name}`); };
@@ -40,13 +40,18 @@ await test('the protocol file holds, and the published protocol is what it was',
 
 // ---- one changed character
 
-/** The checker's word on a copy of what the protocol is made of, with one text in one file replaced. */
+/** A copy of what the protocol is made of; and the checker's word on one with one text in one file replaced. */
 let copies = 0;
-async function changed(file: string, from: string, to: string) {
+function tree(): string {
   const root = path.join(tmp, `copy${++copies}`); fs.mkdirSync(path.join(root, 'labels'), { recursive: true });
   for (const f of ['lib', 'oracle', 'node_modules', 'package.json', 'pins.env']) fs.symlinkSync(path.join(QA, f), path.join(root, f));
   for (const f of fs.readdirSync(path.join(QA, 'labels'))) if (/\.(ts|json)$/.test(f)) fs.copyFileSync(path.join(QA, 'labels', f), path.join(root, 'labels', f));
-  copySeed(DIR, path.join(root, 'labels', 'unjudged'));
+  fs.copyFileSync(path.join(QA, 'labels', 'harness_label.py'), path.join(root, 'labels', 'harness_label.py'));
+  copySeed(DIR, path.join(root, 'labels', 'unjudged')); fs.rmSync(path.join(root, 'labels', 'unjudged', 'results.json'), { force: true }); // these tests are about a protocol nobody has answered under
+  return root;
+}
+async function changed(file: string, from: string, to: string) {
+  const root = tree();
   const at = path.join(root, file); const text = fs.readFileSync(at, 'utf8'); assert.ok(text.includes(from), `${file} holds no "${from}"`);
   fs.writeFileSync(at, text.replace(from, () => to));
   const r = await run(path.join(root, 'labels', 'protocol-unjudged.ts'), []); fs.rmSync(root, { recursive: true }); return r;
@@ -66,6 +71,8 @@ await test('one changed character fails it: a case, an answer, an item, an excep
     ['labels/score-unjudged.ts', 'Asks nobody.', 'Asks nobody', /scorer\.labels\/score-unjudged\.ts is /],
     ['labels/labellers.ts', "codexLabeller('gpt-6-astra')", "codexLabeller('gpt-6-astrb')", /labellers\.astra\.model is /],
     ['labels/protocol-unjudged.ts', "['kimi-k3', 'glm-5.3']", "['glm-5.3', 'kimi-k3']", /asking\.spares is /],
+    ['labels/harness_label.py', 'never guess when', 'Never guess when', /asking\.code\.labels\/harness_label\.py is /],
+    ['labels/questions.ts', "String(j.choice ?? '').trim().toUpperCase()", "String(j.choice ?? '').trim()", /asking\.reading is /],
     ['labels/protocol-unjudged.json', '"questions": 270', '"questions": "270"', /the draw is not pinned/],
   ], async ([file, from, to, why]) => { const r = await changed(file, from, to); assert.equal(r.status, 1, `${file}: ${from}\n${r.out}`); assert.match(r.out, new RegExp(`^PROBLEM .*${why.source}`, 'm')); });
 });
@@ -104,6 +111,15 @@ await test('who is asked: a spare takes the seat of one that failed, in order, a
 
 await test('a try: a reply of any kind or the full time; a labeller that could not be asked used none up', () => {
   assert.deepEqual([isTry({ ok: true, error: null }, 5), isTry({ ok: false, error: null }, 5), isTry({ ok: false, error: '' }, 900_000), isTry({ ok: false, error: 'usage limit' }, 5), isTry({ ok: false, error: '' }, 898_000)], [true, true, true, false, false]);
+});
+
+await test('a try, for the labellers behind the harness: an empty reply and one of another model are tries, a gateway that is down is none', async () => {
+  const roles = (code: string) => { put(path.join(tmp, 'harness', 'harness', '__init__.py'), ''); put(path.join(tmp, 'harness', 'harness', 'roles.py'), `class RoleError(RuntimeError): pass\nclass FallbackError(RoleError): pass\ndef read_only_repo_tools(repo): return []\ndef call(*a, **k):\n    ${code}\n`); };
+  const reply = async (code: string) => { roles(code); const r = await LABELLERS['kimi-k3'].ask(tmp, 'q'); return { tried: isTry(r, 5), row: labelRow(set.items[0], 'kimi-k3', r, null, 5) }; };
+  for (const [code, why] of [["raise RoleError(\"role 'scout' returned empty content from 'x'; no answer\")", /returned empty content/], ["raise FallbackError(\"asked for 'x' and was served by 'y'\")", /was served by 'y'/]] as const) {
+    const { tried, row: r } = await reply(code); assert.equal(tried, true, code); assert.deepEqual([r.ok, r.choice, r.served_by], [false, undefined, []]); assert.match(r.error, why);
+  }
+  const down = await reply("raise RoleError('gateway unreachable at x')"); assert.equal(down.tried, false); assert.match(down.row.error, /gateway unreachable/);
 });
 
 // ---- the gate, with a made-up pilot, protocol file and results
@@ -156,6 +172,9 @@ await test('the gate: the pilot only of the labellers that passed, the third las
   assert.equal(ask({ ...pilot, labellers: ['opus', 'sol'] }).items.length, 3); assert.equal(ask({ ...pilot, labellers: ['sol'] }).items.length, 3);
   const order = /the pilot is labelled by opus and sol, and then by astra with --tiebreak opus,sol/;
   for (const o of [{ labellers: ['astra'] }, { labellers: ['opus', 'astra'] }, { labellers: ['opus'], tiebreak: ['opus', 'sol'] }, { labellers: ['astra'], tiebreak: ['opus', 'astra'] }, { labellers: ['astra', 'kimi-k3'], tiebreak: ['opus', 'sol'] }]) no({ ...pilot, ...o }, order);
+  const over = JSON.parse(fs.readFileSync(all3, 'utf8')); const dir = path.dirname(all3); put(path.join(dir, 'p.items'), fs.readFileSync(pilotItems, 'utf8')); put(path.join(dir, 'p.frame'), JSON.stringify(frame)); for (const w of ['opus', 'sol']) put(path.join(dir, `p.${w}`), lines(drawn.map((i) => row(i, w, 'm.py:1'))));
+  over.pilot = { items: { file: 'p.items' }, frame: { file: 'p.frame' }, labellers: ['opus', 'sol'], tiebreak: 'astra', answers: { opus: { file: 'p.opus' }, sol: { file: 'p.sol' } } };
+  const r = recompute(over, dir, { draft: true }); assert.deepEqual(r.problems, []); assert.ok(r.results.pilot); no({ ...pilot, results: put(path.join(dir, 'over.json'), JSON.stringify(r.results)) }, /^Error: the pilot is over \((PASS|FAIL)\), and is not asked again$/);
   const outDir = fresh(); const third = { ...pilot, outDir, labellers: ['astra'], tiebreak: ['sol', 'opus'] }; const write = (who: string, a: (string | null)[]) => put(path.join(outDir, `${who}.jsonl`), lines(a.flatMap((x, k) => (x === null ? [0, 0, 0] : [0]).map(() => row(drawn[k], who, x)))));
   no(third, /the tie-breaker is asked last: sol or opus still has 3 questions to answer/);
   write('opus', ['m.py:1', 'm.py:1', 'm.py:1']); write('sol', ['m.py:1', 'external']); no(third, /still has 1 question to answer/);
@@ -165,10 +184,11 @@ await test('the gate: the pilot only of the labellers that passed, the third las
 
 await test('the gate: not where a labeller could read an answer, nor over other repositories, nor into another protocol\'s answers', () => {
   const asked: string[] = []; no({ canRead: (f) => { asked.push(f); return false; }, itemsFile: pilotItems }, /no verdict yet/); assert.deepEqual(asked, []);
-  const outDir = fresh(); ask({ canRead: (f) => { asked.push(f); return false; }, itemsFile: pilotItems, results: all3, outDir }); assert.deepEqual(asked.map((f) => path.basename(f)), ['key.jsonl', 'exceptions.json', '.hidden', 'items.jsonl', 'results.json']); assert.deepEqual(fs.readdirSync(outDir), []);
-  no({ canRead: (f) => f.endsWith('key.jsonl') }, /the labellers' sandbox can read key\.jsonl/); no({ outDir, canRead: (f) => f.endsWith('.hidden') }, /can read the answers/); assert.deepEqual(fs.readdirSync(outDir), []);
+  const outDir = fresh(); ask({ canRead: (f) => { asked.push(f); return false; }, itemsFile: pilotItems, results: all3, outDir }); assert.deepEqual(asked.map((f) => path.basename(f)), ['key.jsonl', 'exceptions.json', `.hidden-${process.pid}`, 'items.jsonl', 'work', 'results.json']); assert.deepEqual(fs.readdirSync(outDir), []);
+  no({ canRead: (f) => f.endsWith('key.jsonl') }, /the labellers' sandbox can read key\.jsonl/); no({ outDir, canRead: (f) => f.includes('.hidden') }, /can read the answers/); no({ itemsFile: pilotItems, results: all3, canRead: (f) => f === fs.realpathSync(process.env.ORACLE_WORK!) }, /can read work: keep/); assert.deepEqual(fs.readdirSync(outDir), []);
   const other = (text: string, why: RegExp) => { put(path.join(outDir, 'opus.jsonl'), text); no({ outDir }, why); };
   other(lines([row(set.items[0], 'opus', 'external', 'b'.repeat(64))]), /cannot be added to:\n.*was asked under the protocol b{64}/); other(lines([row(set.items[0], 'sol', 'external')]), /is sol's/); other('{"id":', /opus\.jsonl cannot be added to: .*JSON/);
+  put(path.join(outDir, 'opus.jsonl'), lines([row(set.items[0], 'opus', 'external', 'b'.repeat(64))])); no({ outDir, labellers: ['sol'] }, /opus\.jsonl cannot be added to:\n.*was asked under the protocol b{64}/);
   put(path.join(outDir, 'opus.jsonl'), lines([row(set.items[0], 'opus', null), row(set.items[1], 'opus', 'external')])); assert.equal(ask({ outDir }).items.length, 123);
   const p = JSON.parse(fs.readFileSync(protocol, 'utf8')); p.pilot.repos['w-app/repo'] = 'c'.repeat(64); const moved = put(path.join(tmp, 'moved.json'), JSON.stringify(p));
   no({ itemsFile: pilotItems, protocol: moved, results: results({ opus: 'PASS', sol: 'PASS', astra: 'PASS' }, sha(fs.readFileSync(moved))) }, /are not the ones the pilot was drawn from.*pilot\.repos\.w-app\/repo is /s);
@@ -178,7 +198,8 @@ await test('the gate: not where a labeller could read an answer, nor over other 
 
 let ran = 'the run did not: bubblewrap does not work here';
 if (sandboxWorks() === 'bwrap') await test('a run: rows under the protocol, three tries at most, a failed start is none, and no answer in reach', async () => {
-  const bin = path.join(tmp, 'bin'); put(path.join(bin, 'package.json'), '{}'); const out = fresh(); const opus = path.join(out, 'opus.jsonl'); const secrets = [path.join(DIR, 'key.jsonl'), opus, PROTOCOL];
+  const bin = path.join(tmp, 'bin'); put(path.join(bin, 'package.json'), '{}'); const out = fresh(); const opus = path.join(out, 'opus.jsonl');
+  const root = tree(); const own = path.join(root, 'labels', 'unjudged'); const secrets = [path.join(own, 'key.jsonl'), opus, PROTOCOL, path.join(root, 'labels', 'protocol-unjudged.json')]; const script = path.join(root, 'labels', 'run.ts'); const items = path.join(own, 'items.jsonl');
   /** A `claude` that passes the probe and does `code` with a question; it says so when it can read an answer. */
   const claude = (code: string) => {
     put(path.join(bin, 'claude'), `#!/usr/bin/env node
@@ -189,24 +210,53 @@ else if (${JSON.stringify(secrets)}.some((f) => fs.existsSync(f))) console.log('
 else { ${code} }
 `); fs.chmodSync(path.join(bin, 'claude'), 0o755);
   };
-  const go = (...args: string[]) => run(path.join(QA, 'labels', 'run.ts'), [casesFile, out, '--labellers', 'opus', '--jobs', '1', ...args], { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap' });
+  const go = (...args: string[]) => run(script, [items, out, '--labellers', 'opus', '--jobs', '1', ...args], { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap' });
   claude('console.log(\'{"choice":"A"}\')'); let r = await go('--limit', '3');
   assert.equal(r.status, 1, r.out); assert.match(r.out, /opus: 120 questions still open/); assert.deepEqual(read(opus).map((x) => [x.id, x.ok, x.choice, x.protocol, typeof x.at]), set.items.slice(0, 3).map((i) => [i.id, true, 'A', SELF, 'string']));
   claude('console.log("no idea")'); r = await go('--limit', '1'); assert.deepEqual(read(opus).slice(3).map((x) => [x.id, x.ok, x.protocol]), Array(3).fill([set.items[3].id, false, SELF]), r.out);
   // a reply that is none five times in a row stops the labeller: 3 tries of one question and 2 of the next
   r = await go(); assert.equal(read(opus).length, 11); assert.match(r.out, /stopped, no valid answer 5 times in a row/);
   claude('console.error("usage limit"); process.exit(1)'); r = await go(); assert.equal(r.status, 1); assert.equal(read(opus).length, 11); assert.match(r.out, /could not be asked, which is no try: usage limit/); assert.equal(read(path.join(out, 'failed-opus.log')).length, 5);
-  const host = await run(path.join(QA, 'labels', 'run.ts'), [casesFile, out, '--labellers', 'opus', '--unsafe-host'], { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '1' });
+  const host = await run(script, [items, out, '--labellers', 'opus', '--unsafe-host'], { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'none', GRAPH_ASSAY_LABEL_SANDBOX: '1' });
   assert.equal(host.status, 2); assert.match(host.out, /only where bubblewrap works/); assert.equal(read(opus).length, 11);
+  for (const bad of ['3x', '-1', '1.5']) { const l = await go('--limit', bad); assert.equal(l.status, 2); assert.match(l.out, /--limit must be a whole number/); }
+  // the same labeller twice at once: the second is refused, and the file stays one that can be added to
+  const twice = fresh(); const both = (who: string) => run(script, [items, twice, '--labellers', who, '--jobs', '1', '--limit', '2'], { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap' });
+  claude('setTimeout(() => console.log(\'{"choice":"A"}\'), 1500)'); const two = await Promise.all([both('opus'), both('opus')]);
+  assert.deepEqual(two.map((x) => x.status).sort(), [1, 2], two.map((x) => x.out).join('\n')); assert.match(two.find((x) => x.status === 2)!.out, /opus\.lock/); assert.equal(read(path.join(twice, 'opus.jsonl')).length, 2); assert.deepEqual(fs.readdirSync(twice).sort(), ['opus.jsonl', 'probe-opus.json']);
+  // one stopped while a question is out says so
+  const p = spawn(process.execPath, [script, items, twice, '--labellers', 'opus', '--jobs', '1'], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPH_ASSAY_LABEL_ISOLATION: 'bwrap' }, stdio: 'ignore' }); const ended = new Promise((res) => p.on('close', res));
+  while (read(path.join(twice, 'opus.jsonl')).length < 3) await new Promise((res) => setTimeout(res, 50)); await new Promise((res) => setTimeout(res, 300)); p.kill('SIGTERM'); assert.equal(await ended, 143);
+  const cut = read(path.join(twice, 'failed-opus.log')); assert.deepEqual(cut.map((x) => [x.id, x.error]), [[set.items[read(path.join(twice, 'opus.jsonl')).length].id, 'the run was stopped']]); assert.ok(!fs.existsSync(path.join(twice, 'opus.lock')));
+  // an output directory that the labeller's own programs lie around is in its sandbox: the harness checkout is bound whole
+  const kimi = { labellers: ['kimi-k3'], results: results({ opus: 'PASS', sol: 'FAIL' }), canRead: undefined }; assert.equal(ask(kimi).items.length, 123); no({ ...kimi, outDir: path.join(tmp, 'harness', 'out') }, /the labellers' sandbox can read the answers/);
   ran = 'the run did';
+});
+
+await test('a lock is held by one, and one left behind says what to do', () => {
+  const f = path.join(tmp, 'x.lock');
+  const free = lock(f); assert.throws(() => lock(f), new RegExp(`x\\.lock: process ${process.pid} is asking this labeller`)); free(); lock(f)();
+  fs.writeFileSync(f, '999999999'); assert.throws(() => lock(f), /x\.lock was left by process 999999999, which is gone: delete it and run again/); assert.ok(fs.existsSync(f));
+});
+
+await test('a new pilot is pinned only from the sampler\'s own draw, over copies that are what the repositories are', async () => {
+  const root = tree(); const script = path.join(root, 'labels', 'protocol-unjudged.ts');
+  const update = (dir: string) => run(script, ['--update', '--pilot', dir]); const was = fs.readFileSync(path.join(root, 'labels', 'protocol-unjudged.json'), 'utf8');
+  const dir = path.join(tmp, 'draw'); const to = (f: object) => put(path.join(dir, 'frame.json'), JSON.stringify(f));
+  for (const [f, why] of [[{ ...frame, seed: '1' }, /^PROBLEM .*seed is "1", not "258"$/m], [{ ...frame, n: 50 }, /n is 50, not 100/], [{ ...frame, itemsSha256: 'x' }, /the frame is of the questions x/], [{ ...frame, subjects: { t: { app: { language: 'python', unaligned: 3, sampled: 2 } } } }, /the questions hold 3 sampled edges, the frame 2/]] as const) { to(f); const r = await update(dir); assert.equal(r.status, 1, r.out); assert.match(r.out, why); }
+  to(frame); assert.equal(fs.readFileSync(path.join(root, 'labels', 'protocol-unjudged.json'), 'utf8'), was);
+  put(path.join(repo, 'm.py'), 'def f():\n    pass\n\n\nf()\nf()\nf()  # newer\n'); let r = await update(dir); assert.equal(r.status, 1); assert.match(r.out, /^PROBLEM w-app\/repo: the labellers' copy \(.*\) is not what the repository holds now: delete it$/m);
+  put(path.join(repo, 'm.py'), 'def f():\n    pass\n\n\nf()\nf()\nf()\n'); const copies = fs.readdirSync(path.join(tmp, 'cache', 'labels', 'repos')).length; r = await update(dir); assert.equal(r.status, 0, r.out); assert.notEqual(fs.readFileSync(path.join(root, 'labels', 'protocol-unjudged.json'), 'utf8'), was); assert.equal(fs.readdirSync(path.join(tmp, 'cache', 'labels', 'repos')).length, copies);
 });
 
 await test('the export keeps every try and the questions as drawn', async () => {
   const from = path.join(tmp, 'answers'); const dest = path.join(tmp, 'export'); put(path.join(tmp, 'draw', 'frame.json'), JSON.stringify(frame));
   put(path.join(from, 'opus.jsonl'), lines([row(drawn[0], 'opus', null), row(drawn[0], 'opus', 'm.py:1'), row(drawn[0], 'opus', 'external')])); put(path.join(from, 'kimi-k3.jsonl'), lines([row(drawn[0], 'kimi-k3', null)]));
-  const r = await run(path.join(QA, 'labels', 'export.ts'), [pilotItems, from, dest, '--labellers', 'opus,sol,kimi-k3']); assert.equal(r.status, 0, r.out);
+  const r = await run(path.join(QA, 'labels', 'export.ts'), [pilotItems, from, dest]); assert.equal(r.status, 0, r.out);
   assert.deepEqual(fs.readdirSync(dest).sort(), ['frame.json', 'items.jsonl', 'kimi-k3.jsonl', 'opus.jsonl']);
   for (const [f, was] of [['items.jsonl', pilotItems], ['frame.json', path.join(tmp, 'draw', 'frame.json')], ['opus.jsonl', path.join(from, 'opus.jsonl')], ['kimi-k3.jsonl', path.join(from, 'kimi-k3.jsonl')]]) assert.deepEqual(fs.readFileSync(path.join(dest, f)), fs.readFileSync(was));
+  const named = await run(path.join(QA, 'labels', 'export.ts'), [pilotItems, from, path.join(tmp, 'export2'), '--labellers', 'opus,sol']); assert.equal(named.status, 1); assert.match(named.out, /sol\.jsonl/);
+  fs.rmSync(path.join(tmp, 'draw', 'frame.json')); const bare = await run(path.join(QA, 'labels', 'export.ts'), [pilotItems, from, path.join(tmp, 'export3')]); assert.equal(bare.status, 1); assert.match(bare.out, /frame\.json/); assert.ok(!fs.existsSync(path.join(tmp, 'export3')));
 });
 
 console.log(`${n} unjudged-protocol checks passed (${ran})`);

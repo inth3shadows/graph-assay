@@ -12,14 +12,15 @@
 //                                                without it the pilot stays as pinned. Refused once there are results
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { config } from '../lib/config.ts';
 import { isMain } from '../lib/main.ts';
-import { LABELLERS } from './labellers.ts';
+import { LABELLERS, cli, pythonCli } from './labellers.ts';
 import { DIR, QA, caseHash, load, readableInSandbox, setHash, staticProblems } from './qualify-unjudged.ts';
-import { question, repoCopy } from './questions.ts';
+import { parseAnswer, question, repoCopy } from './questions.ts';
 import { FORMS, UNNAMED } from './sample-unjudged.ts';
-import { BAR, MAX_UNRESOLVED, TRIES, answersOf, needsThird, readResults, type Results } from './score-unjudged.ts';
+import { BAR, MAX_UNRESOLVED, TRIES, answersOf, drawProblems, needsThird, readDraw, readResults, type Results } from './score-unjudged.ts';
 
 export const PROTOCOL = path.join(QA, 'labels', 'protocol-unjudged.json');
 export const RESULTS = path.join(DIR, 'results.json');
@@ -41,6 +42,13 @@ export function questionSha256(): string {
   return sha(JSON.stringify(out));
 }
 
+/** How a reply is read, from what is read in a few of them. */
+export function readingSha256(): string {
+  const letters = { A: 'a.py:1', B: 'b.py:2', V: 'no-call', Z: 'cannot-tell' }; const c = (x: unknown, more = {}) => JSON.stringify({ choice: x, ...more });
+  const replies = [c('A', { evidence: 'a.py:1', confidence: 'high' }), c('b'), c(' V '), c('Q'), c('AB'), c('cannot-tell'), c(''), c(null), c(1), c(['A']), `I say ${c('A')} no, ${c('B')}`, `${c('A')} {"choice": `, c('A', { evidence: '{ p }' }), '{"answer":"A"}', '{"x":1,"choice":"A"}', 'A', 'A) a.py:1', '', `\`\`\`json\n${c('A')}\n\`\`\``];
+  return sha(JSON.stringify(replies.map((r) => parseAnswer(r, letters))));
+}
+
 /** What a labeller is shown and can read: each question as it reads in the copy it gets, and that copy's files. */
 export function asShown(items: any[], root: string): { prompts: string; repos: Record<string, string> } {
   const copies = new Map<string, string>(); for (const i of items) if (!copies.has(i.repo)) copies.set(i.repo, repoCopy(path.resolve(root, i.repo)));
@@ -58,6 +66,16 @@ function treeHash(dir: string): string {
   visit(''); return sha(JSON.stringify(out.sort((a, b) => (a[0] < b[0] ? -1 : 1))));
 }
 
+/** The labellers' copy of a repository is made once and kept; why it is not what the repository holds now, or null. */
+function outdated(repo: string): string | null {
+  const src = path.resolve(config.work, repo); const kept = repoCopy(src);
+  // a copy goes by the path it was asked for, so one asked for through a link is made anew
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-assay-pilot-')); const link = path.join(dir, path.basename(src)); fs.symlinkSync(fs.realpathSync(src), link);
+  const open = (d: string) => { fs.chmodSync(d, 0o700); for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(path.join(d, e.name)); };
+  let now: string | null = null;
+  try { now = repoCopy(link); return treeHash(now) === treeHash(kept) ? null : `${repo}: the labellers' copy (${kept}) is not what the repository holds now: delete it`; } finally { if (now) { open(now); fs.rmSync(now, { recursive: true, force: true }); } fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 /** The whole protocol as the code and the cases give it. Only the pilot's draw is not in the repository, so its hashes are passed in. */
 export function describe(pilot: Pilot) {
   const set = load(); const file = (f: string) => sha(fs.readFileSync(path.join(DIR, f)));
@@ -73,7 +91,8 @@ export function describe(pilot: Pilot) {
       order: 'every seat and each spare that is needed answers the known-answer cases first; the pilot is asked only of labellers that passed, the first two seats every question, the third only where they differ',
       seats: SEATS, spares: SPARES, spare: 'a seat whose labeller failed goes to the next spare that passed; a spare is asked only where one is needed',
       try: 'a reply, readable or not, also an empty one, or 15 minutes without one; a labeller that could not be asked (its CLI, login, quota or network failed) used up no try, and that is logged apart',
-      isolation: 'bubblewrap only, after a check that the sandbox hides the answer key, the draw and the answers',
+      isolation: 'bubblewrap only, after a check that the sandbox hides the answer key, the draw, its run and the answers',
+      reading: readingSha256(), code: { 'labels/harness_label.py': sha(fs.readFileSync(path.join(QA, 'labels', 'harness_label.py'))) },
     },
     labellers: Object.fromEntries([...SEATS, ...SPARES].map((n) => { const { model, effort, deployment } = LABELLERS[n]; return [n, { model, effort, deployment, family: first[n].family, runtime: first[n].runtime }]; })),
   };
@@ -129,10 +148,30 @@ const verdictsOf = (r: Results | null) => Object.fromEntries(Object.entries(r?.q
  * (a second less here). Any other failure, such as a login or a quota, says nothing about the question. */
 export const isTry = (r: { ok: boolean; error?: string | null }, ms: number) => r.ok || r.error === null || ms >= 899_000;
 
-export interface Asking { itemsFile: string; outDir: string; labellers: string[]; tiebreak: string[] | null; isolation: string; protocol?: string; results?: string; canRead?: (file: string, copy: string) => boolean }
+/** Hold `file` as the only run that asks this labeller here; returns what lets go of it. Two would ask the same questions, and a file
+ * with a question asked again after its answer counts for nothing. */
+export function lock(file: string): () => void {
+  try { fs.writeFileSync(file, `${process.pid}`, { flag: 'wx' }); } catch (e) {
+    if ((e as { code?: string }).code !== 'EEXIST') throw e;
+    const pid = Number(fs.readFileSync(file, 'utf8')); let there = true;
+    if (pid) try { process.kill(pid, 0); } catch (x) { there = (x as { code?: string }).code !== 'ESRCH'; }
+    throw new Error(there ? `${file}: process ${pid || '(unknown)'} is asking this labeller; wait for it to end` : `${file} was left by process ${pid}, which is gone: delete it and run again`);
+  }
+  return () => fs.rmSync(file, { force: true });
+}
+
+/** What a labeller's sandbox holds beside the copy: the programs it runs, as labellers.ts binds them. */
+function programs(name: string): string[] {
+  if (name === 'opus') return cli('claude').ro;
+  if (LABELLERS[name].deployment === LABELLERS[name].model) return cli('codex').ro;
+  if (!process.env.CGQA_HARNESS) throw new Error(`${name} needs CGQA_HARNESS (a checkout of the harness runtime)`);
+  return [...pythonCli().ro, process.env.CGQA_HARNESS];
+}
+
+export interface Asking { itemsFile: string; outDir: string; labellers: string[]; tiebreak: string[] | null; isolation: string; protocol?: string; results?: string; canRead?: (file: string, copy: string, labeller: string) => boolean }
 /** What labels/run.ts may ask: the questions, where their repositories lie, and the protocol each row has to carry. Throws with the
  * reason when it may not. */
-export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protocol: file = PROTOCOL, results: resultsFile = RESULTS, canRead = readableInSandbox }: Asking): { sha256: string; items: any[]; root: string } {
+export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protocol: file = PROTOCOL, results: resultsFile = RESULTS, canRead = (f, copy, n) => readableInSandbox(f, copy, programs(n)) }: Asking): { sha256: string; items: any[]; root: string } {
   const bytes = fs.readFileSync(itemsFile); const all = jsonl(bytes); const formed = all.filter((i) => i.form !== undefined).length;
   const what = `${formed} item${formed === 1 ? ' asks' : 's ask'} the unjudged-edge question`;
   const { sha256, protocol, problems } = loadUnjudged(file);
@@ -149,20 +188,21 @@ export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protoc
     if (judged.length) throw new Error(`${judged.join(', ')}: the qualification is over, and is not asked again`);
     if (early.length) throw new Error(`${early.join(', ')}: not needed${who.none ? `, since ${who.none}` : ` while ${who.ask.join(', ') || 'nobody'} still ${who.ask.length === 1 ? 'has' : 'have'} to answer the cases`}`);
   } else {
+    if (done.results?.pilot) throw new Error(`the pilot is over (${done.results.pilot.verdict}), and is not asked again`);
     if (!who.seats) throw new Error(`the pilot is asked only of labellers that passed the qualification: ${who.none ?? `${who.ask.join(', ')} ${who.ask.length === 1 ? 'has' : 'have'} no verdict yet`}`);
     const [a, b, c] = who.seats;
-    if (tiebreak ? tiebreak.length !== 2 || [...tiebreak].sort().join() !== [a, b].sort().join() || labellers.join() !== c : labellers.some((n) => n !== a && n !== b)) throw new Error(`the pilot is labelled by ${a} and ${b}, and then by ${c} with --tiebreak ${a},${b}`);
+    if (tiebreak ? [...tiebreak].sort().join() !== [a, b].sort().join() || labellers.join() !== c : labellers.some((n) => n !== a && n !== b)) throw new Error(`the pilot is labelled by ${a} and ${b}, and then by ${c} with --tiebreak ${a},${b}`);
   }
   // what they are shown
   const root = isCases ? QA : config.work; const shown = asShown(all, root);
   if (isCases) for (const i of all) { if (caseHash(repoCopy(path.resolve(root, i.repo))) !== i.id) throw new Error(`${i.id}: the labellers' copy is not the case`); }
   else for (const p of differs({ prompts: protocol.pilot.prompts, repos: protocol.pilot.repos }, shown, 'pilot')) throw new Error(`the repositories under ${root} are not the ones the pilot was drawn from (set ORACLE_WORK=<run dir>/work): ${p}`);
   // and what they must not see
-  fs.mkdirSync(outDir, { recursive: true }); const box = repoCopy(path.resolve(root, all[0].repo)); const mark = path.join(fs.realpathSync(outDir), '.hidden'); fs.writeFileSync(mark, '');
+  fs.mkdirSync(outDir, { recursive: true }); const box = repoCopy(path.resolve(root, all[0].repo)); const mark = path.join(fs.realpathSync(outDir), `.hidden-${process.pid}`); fs.writeFileSync(mark, 'x');
   try {
-    const secret = [path.join(DIR, 'key.jsonl'), path.join(DIR, 'exceptions.json'), mark, ...(isCases ? [] : [itemsFile, path.join(root, '..', 'tables.json')]), resultsFile].filter((f) => fs.existsSync(f)).map((f) => fs.realpathSync(f));
-    for (const f of secret) if (canRead(f, box)) throw new Error(`the labellers' sandbox can read ${f === mark ? 'the answers' : path.basename(f)}: keep this checkout, the run and the output directory under $HOME or /tmp`);
-  } finally { fs.rmSync(mark); }
+    const secret = [path.join(DIR, 'key.jsonl'), path.join(DIR, 'exceptions.json'), mark, ...(isCases ? [] : [itemsFile, root, path.join(fs.realpathSync(root), '..', 'tables.json')]), resultsFile].filter((f) => fs.existsSync(f)).map((f) => fs.realpathSync(f));
+    for (const n of labellers) for (const f of secret) if (canRead(f, box, n)) throw new Error(`the labellers' sandbox can read ${f === mark ? 'the answers' : path.basename(f)}: keep this checkout, the run and the output directory under $HOME or /tmp`);
+  } finally { fs.rmSync(mark, { force: true }); }
   // the answers so far
   const soFar = (n: string) => {
     const f = path.join(outDir, `${n}.jsonl`); let rows: any[] = [];
@@ -171,7 +211,8 @@ export function gate({ itemsFile, outDir, labellers, tiebreak, isolation, protoc
     if (wrong.length) throw new Error(`${f} cannot be added to:\n  ${wrong.join('\n  ')}`);
     return answers;
   };
-  for (const n of labellers) soFar(n);
+  // every labeller's: one directory is of one protocol and one set of questions
+  for (const n of Object.keys(LABELLERS)) soFar(n);
   if (!tiebreak) return { sha256, items: all, root };
   const [a, b] = tiebreak.map(soFar); const open = all.filter((i) => a.get(i.id) === undefined || b.get(i.id) === undefined).length;
   if (open) throw new Error(`the tie-breaker is asked last: ${tiebreak.join(' or ')} still has ${open} question${open === 1 ? '' : 's'} to answer`);
@@ -185,9 +226,11 @@ if (isMain(import.meta.url)) {
     if (fs.existsSync(RESULTS)) { console.log('PROBLEM there are results under this protocol (labels/unjudged/results.json): a changed one needs new cases and a new file'); process.exit(1); }
     let pilot: Pilot;
     if (dir) {
-      const bytes = fs.readFileSync(path.join(dir, 'items.jsonl')); const items = jsonl(bytes); const frame = fs.readFileSync(path.join(dir, 'frame.json'));
-      if (JSON.parse(frame.toString()).itemsSha256 !== sha(bytes)) { console.log('PROBLEM the frame is not of these questions'); process.exit(1); }
-      pilot = { items: sha(bytes), frame: sha(frame), questions: items.length, ...asShown(items, config.work) };
+      const read = (f: string) => { const bytes = fs.readFileSync(path.join(dir, f)); return { listed: { file: f, sha256: sha(bytes) }, bytes, there: true }; };
+      const [asked, counted] = [read('items.jsonl'), read('frame.json')]; const why: string[] = []; const { items, frame } = readDraw(asked, counted, why);
+      if (items) why.push(...drawProblems(items, frame), ...[...new Set(items.map((i) => (i as unknown as { repo: string }).repo))].flatMap((r) => outdated(r) ?? []));
+      if (!items || why.length) { for (const w of why) console.log(`PROBLEM ${w}`); process.exit(1); }
+      pilot = { items: asked.listed.sha256, frame: counted.listed.sha256, questions: items.length, ...asShown(items, config.work) };
     } else pilot = JSON.parse(fs.readFileSync(PROTOCOL, 'utf8')).pilot;
     fs.writeFileSync(PROTOCOL, `${JSON.stringify(describe(pilot), null, 1)}\n`);
   }

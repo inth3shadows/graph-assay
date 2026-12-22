@@ -40,7 +40,7 @@
   "mostUnresolvedPercent": 20
  },
  "scorer": {
-  "labels/score-unjudged.ts": "8930f80eb31200eb67ee0f36b971c48c9152b370c456c1b3f91b83ecd88cbe42"
+  "labels/score-unjudged.ts": "9c5beea40dc9beeae5748f60ebe9667bc245561a7ef00a6e4dd06c0078e7e107"
  },
  "asking": {
   "order": "every seat and each spare that is needed answers the known-answer cases first; the pilot is asked only of labellers that passed, the first two seats every question, the third only where they differ",
@@ -55,7 +55,11 @@
   ],
   "spare": "a seat whose labeller failed goes to the next spare that passed; a spare is asked only where one is needed",
   "try": "a reply, readable or not, also an empty one, or 15 minutes without one; a labeller that could not be asked (its CLI, login, quota or network failed) used up no try, and that is logged apart",
-  "isolation": "bubblewrap only, after a check that the sandbox hides the answer key, the draw and the answers"
+  "isolation": "bubblewrap only, after a check that the sandbox hides the answer key, the draw, its run and the answers",
+  "reading": "5aa0caaddd034a590166694cc6554db087ba5d6203e86fd14a633808ff195149",
+  "code": {
+   "labels/harness_label.py": "c0dbc3023733fdfeae1378cf9a3e19f1478cded677d01e43f94706e556bfb329"
+  }
  },
  "labellers": {
   "opus": {

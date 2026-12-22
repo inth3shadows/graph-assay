@@ -145,7 +145,7 @@ export const needsThird = (i: { meta: { edges: { unread?: string }[] } }, a: str
 const sampled = (f: Frame, subject: string, repo: string) => Object.hasOwn(f.subjects, subject) && Object.hasOwn(f.subjects[subject], repo);
 /** What is wrong with a draw, whatever was answered: an edge never read that is not marked so, or, where the frame could be read,
  * one it does not count. */
-function drawProblems(items: PilotItem[], frame: Frame | null): string[] {
+export function drawProblems(items: PilotItem[], frame: Frame | null): string[] {
   const out: string[] = []; const seen = new Map<string, number>(); const cell = (s: string, r: string) => JSON.stringify([s, r]);
   for (const i of items) {
     const never = neverRead(i.site.name);
@@ -258,6 +258,17 @@ function readFrame({ listed, bytes }: Read, problems: string[]): (Frame & Record
   return f;
 }
 
+/** A pilot's questions and their frame, each null where it cannot be read, and what is wrong with the two as a pair. */
+export function readDraw(itemsFile: Read & { there: boolean }, frameFile: Read & { there: boolean }, problems: string[]) {
+  const items = itemsFile.there ? readItems(itemsFile, problems) : null; const frame = frameFile.there ? readFrame(frameFile, problems) : null;
+  if (frame) {
+    if (itemsFile.there && frame.itemsSha256 !== itemsFile.listed.sha256) problems.push(`the pilot: the frame is of the questions ${frame.itemsSha256}, not ${itemsFile.listed.sha256}`);
+    for (const [k, v] of Object.entries(DRAW)) if (frame[k] !== v) problems.push(`the pilot: the frame's ${k} is ${JSON.stringify(frame[k])}, not ${JSON.stringify(v)}`);
+  }
+  if (items && new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
+  return { items, frame };
+}
+
 /** Everything `recorded` should say, recomputed from the files it lists, and what is wrong with it. What a draft leaves out is a
  * problem unless `draft` is set; what it says and the files do not is always one. `unfinished` lists the labellers, and `pilot`, that
  * were not asked to the end: those have no verdict. */
@@ -331,12 +342,7 @@ export function recompute(recorded: Results, dir: string, { draft = false, set: 
     }
     for (const n of Object.keys(p.answers ?? {})) if (![a, b, c].includes(n)) problems.push(`the pilot: ${n} is not one of its labellers`);
     const itemsFile = read(p.items, 'the pilot\'s questions'); const frameFile = read(p.frame, 'the pilot\'s frame');
-    const items = itemsFile.there ? readItems(itemsFile, problems) : null; const frame = frameFile.there ? readFrame(frameFile, problems) : null;
-    if (frame) {
-      if (itemsFile.there && frame.itemsSha256 !== itemsFile.listed.sha256) problems.push(`the pilot: the frame is of the questions ${frame.itemsSha256}, not ${itemsFile.listed.sha256}`);
-      for (const [k, v] of Object.entries(DRAW)) if (frame[k] !== v) problems.push(`the pilot: the frame's ${k} is ${JSON.stringify(frame[k])}, not ${JSON.stringify(v)}`);
-    }
-    if (items && new Set(items.map((i) => i.id)).size !== items.length) problems.push('the pilot: a question is listed twice');
+    const { items, frame } = readDraw(itemsFile, frameFile, problems);
     const by = (n: string, some = false) => part(`${n}: ${shown(p.answers?.[n]?.file)}`, () => answers(p.answers?.[n], n, items, some)) ?? { listed: { file: '', sha256: '' }, there: false, answers: new Map() as Answers, finished: false };
     const x = by(a); const y = by(b); const z = p.answers?.[c] ? by(c, true) : null; // no file where it was never asked: pilot() says where it had to be
     if (items && frame && x.there && y.there && z?.there !== false) {
