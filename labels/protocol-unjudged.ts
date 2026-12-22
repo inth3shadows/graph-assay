@@ -100,7 +100,7 @@ export function describe(pilot: Pilot) {
   return {
     name: 'graph-assay unjudged-edge labelling protocol 1', method: 'labels/UNJUDGED.md',
     question: { source: 'labels/questions.ts question(), for an item with a form', sha256: questionSha256(), hashed: 'the prompt and its letters for each form, language, kind of name and kind of candidate, without a repository' },
-    cases: { dir: 'labels/unjudged', set: setHash(set), items: file('items.jsonl'), key: file('key.jsonl'), exceptions: file('exceptions.json') },
+    cases: { dir: 'labels/unjudged', set: setHash(set), items: file('items.jsonl'), answers: file('key.jsonl'), exceptions: file('exceptions.json') },
     pilot,
     bar: { perHalfOf60: BAR, triesPerQuestion: TRIES, mostUnresolvedPercent: MAX_UNRESOLVED },
     scorer: { 'labels/score-unjudged.ts': sha(fs.readFileSync(path.join(QA, 'labels', 'score-unjudged.ts'))) },

@@ -63,7 +63,7 @@ await test('one changed character fails it: a case, an answer, an item, an excep
   const same = await changed('labels/score-unjudged.ts', 'wrong: 3', 'wrong: 3'); assert.equal(same.status, 0, same.out);
   await each<[string, string, string, RegExp]>([
     [src, start, `${start} `, /its files hash to/],
-    ['labels/unjudged/key.jsonl', '"half":"none"', '"half": "none"', /cases\.key is /],
+    ['labels/unjudged/key.jsonl', '"half":"none"', '"half": "none"', /cases\.answers is /],
     ['labels/unjudged/items.jsonl', '"lang":"python"', '"lang": "python"', /cases\.items is /],
     ['labels/unjudged/exceptions.json', 'once', 'Once', /cases\.exceptions is /],
     ['labels/score-unjudged.ts', 'unusable: 6', 'unusable: 7', /bar\.perHalfOf60\.unusable is 7 now, and the protocol pins 6/],
