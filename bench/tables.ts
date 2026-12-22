@@ -394,7 +394,8 @@ const pickSlice = (metric: string, slice: string) => (x) => x.slices[metric.star
 for (const [s, v] of Object.entries<any>(result.subjects)) {
   v.slices = Object.fromEntries(Object.entries(SLICE_TRACKS).map(([track, metrics]) => {
     if (track === 'callSite' && !v.callSite) return [track, { notApplicable: NO_SITES }];
-    const rows = scoredRows(v, metrics.recall);
+    // a result with no function pairs at all is in no pair average, so it does not stop the split of the others
+    const all = scoredRows(v, metrics.recall); const rows = track === 'functionPair' && all.some((x) => x.pairs) ? all.filter((x) => x.pairs) : all;
     const without = rows.filter((x) => x.slices[track].notRecorded);
     if (without.length) return [track, { notRecorded: without.map((x) => ({ repo: x.repo, reason: x.slices[track].notRecorded })) }];
     return [track, Object.fromEntries(SLICES.map((slice) => [slice, Object.fromEntries(Object.entries(metrics).map(([k, metric]) =>
@@ -443,12 +444,15 @@ const slicesMd = (() => {
     return `${pts(d.diff)} pts [${pts(d.ci[0])}, ${pts(d.ci[1])}] n=${d.n}${d.ci[0] <= 0 && d.ci[1] >= 0 ? ' (reaches zero: does not show which is ahead)' : ''}`;
   };
   const failures = (s, metric) => { if (!metric.startsWith('pair') && !result.subjects[s].callSite) return 'n/a'; const rows = scoredRows(result.subjects[s], metric); return `${rows.filter((x) => x.failed).length} of ${rows.length}`; };
-  const gaps = (title, [p, r]) => ['', `### ${title}`, '', `| subjects (A − B) | failed runs, A and B | ${p} | ${r} | ${p}, non-test | ${r}, non-test |`, '|---|---|---|---|---|---|',
-    ...result.bothRan[p].all.map((d, i) => `| ${d.a} − ${d.b} | ${failures(d.a, r)}, ${failures(d.b, r)} | ${gap(d)} | ${gap(result.bothRan[r].all[i])} | ${gap(result.bothRan[p].nonTest[i])} | ${gap(result.bothRan[r].nonTest[i])} |`)];
+  const gaps = (title, [p, r]) => ['', `### ${title}`, '', `| subjects (A − B) | failed runs, A and B | ${p} | ${r} | ${p}, non-test | ${r}, non-test | ${p}, test | ${r}, test |`, '|---|---|---|---|---|---|---|---|',
+    ...result.bothRan[p].all.map((d, i) => `| ${d.a} − ${d.b} | ${failures(d.a, r)}, ${failures(d.b, r)} | ${gap(d)} | ${gap(result.bothRan[r].all[i])} | ${gap(result.bothRan[p].nonTest[i])} | ${gap(result.bothRan[r].nonTest[i])} | ${gap(result.bothRan[p].test[i])} | ${gap(result.bothRan[r].test[i])} |`)];
+  const empty = Object.entries<any>(result.subjects).flatMap(([s, v]) => Object.entries(SLICE_TRACKS).flatMap(([track, metrics]) => SLICES.flatMap((slice) => Object.entries(metrics)
+    .map(([k, metric]) => [metric, v.slices[track][slice]?.[k].zeroDenominator ?? []] as [string, string[]]).filter(([, z]) => z.length).map(([metric, z]) => `${s} ${metric}, ${slice === 'test' ? 'test' : 'non-test'}: ${z.join(', ')}`))));
   return ['', '## T2 on test and non-test code',
     '', `Reported only (SPEC §9, v9.4); the averages above are over all code and do not change. A file is test code by its path: a directory named \`test\` or \`tests\`, or a file named \`*_test.go\`, \`test_*.py\`, \`*_test.py\` or \`conftest.py\`. A call counts by its own file, a function pair by its caller's (non-test if any of the caller's files is). Macro averages over the repos the averages above use, a repo with nothing in a part left out of that part; 95% repo-cluster bootstrap, seed ${seed}. A track is split only if every one of those repos' results records what the split needs.`,
-    ...rates('callSite', 'Call-site track, by code', ['precision strict', 'recall strict']), ...rates('functionPair', 'Function-pair track, by code', ['pair precision', 'pair recall']), ...perRepo,
-    ...(pairOrder.length < 2 ? [] : ['', '## T2 differences where both subjects ran', '', `Reported only, never a ranking (SPEC §9, v9.4): the paired difference over the repos where neither subject failed, so it says what each finds where it runs. The paired differences above count a failed run's recall as 0 (SPEC §8); read both, with the failed runs beside them. Interval: 95%, resampling the same repos for both subjects, from ${PAIRED_MIN_INTERVAL} repos. The differences on test code alone and per repo are in the JSON (\`bothRan\`).`,
+    ...rates('callSite', 'Call-site track, by code', ['precision strict', 'recall strict']), ...rates('functionPair', 'Function-pair track, by code', ['pair precision', 'pair recall']),
+    ...(empty.length ? ['', `Nothing to score in a part, so left out of its average: ${empty.join('; ')}.`] : []), ...perRepo,
+    ...(pairOrder.length < 2 ? [] : ['', '## T2 differences where both subjects ran', '', `Reported only, never a ranking (SPEC §9, v9.4): the paired difference over the repos where neither subject failed, so it says what each finds where it runs. The paired differences above count a failed run's recall as 0 (SPEC §8); read both, with the failed runs beside them. Interval: 95%, resampling the same repos for both subjects, from ${PAIRED_MIN_INTERVAL} repos. The differences per repo are in the JSON (\`bothRan\`).`,
       ...gaps('Call-site track, both ran', ['precision strict', 'recall strict']), ...gaps('Function-pair track, both ran', ['pair precision', 'pair recall'])])];
 })();
 const pairedMd = (() => {
