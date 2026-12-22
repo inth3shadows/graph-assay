@@ -66,6 +66,19 @@ const tables = (work, extra = []) => {
 
 try {
   const work = path.join(tmp, 'work');
+  check('each row records the sha256 of the two result files it was computed from (SPEC §10)', () => {
+    fabricate(work, { failed: repos[0] });
+    const sha = (r, f) => createHash('sha256').update(fs.readFileSync(path.join(work, `w-pub-${r}-code-graph-rag`, f))).digest('hex');
+    const rows = () => tables(work).json.subjects['code-graph-rag'].rows;
+    const before = rows();
+    assert.equal(before.length, repos.length);
+    for (const row of before) assert.deepEqual(row.inputs, { forward: sha(row.repo, 'out.json'), missing: sha(row.repo, 'out-missing.json') });
+    // the same counts from another file: only the digest can tell
+    const f = path.join(work, `w-pub-${repos[1]}-code-graph-rag`, 'out.json');
+    write(f, { ...JSON.parse(fs.readFileSync(f, 'utf8')), samples: { other: [] } });
+    const after = rows(); const { inputs: a, ...x } = before[1]; const { inputs: b, ...y } = after[1];
+    assert.deepEqual(y, x); assert.notEqual(b.forward, a.forward); assert.equal(b.missing, a.missing);
+  });
   check('a failed subject run scores recall 0 and leaves precision out (SPEC §8)', () => {
     fabricate(work, { failed: repos[0] });
     const { status, json, md } = tables(work);

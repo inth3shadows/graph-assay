@@ -69,7 +69,11 @@ const workDir = (name, subject) => runDir(config.work, name, subject).dir;
 /** A missing run as the tables name it: a half-finished one with its directory (#161). */
 const halfFinished = (name, subject) => { const d = runDir(config.work, name, subject).halfFinished; return d ? `half-finished ${path.basename(d)}` : null; };
 const missingRun = (name, subject) => `${name} (${subject}${halfFinished(name, subject) ? `: ${halfFinished(name, subject)}` : ''})`;
-const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { throw new Error(`${f}: ${e.message}`); } };
+/** A JSON file and the sha256 of the bytes it was parsed from. */
+const readHashed = (f) => {
+  try { const bytes = fs.readFileSync(f); return { json: JSON.parse(bytes.toString('utf8')), sha256: createHash('sha256').update(bytes).digest('hex') }; } catch (e) { throw new Error(`${f}: ${e.message}`); }
+};
+const readJson = (f) => readHashed(f).json;
 
 // seeded PRNG for the bootstrap
 const prng = (s: number) => { let a = s >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
@@ -125,8 +129,8 @@ for (const subj of Object.keys(SUBJECTS)) {
     // a run without both outputs (the missing-direction oracle did not finish) is a missing run, as an absent one
     if (!w) { result.missingRuns.push(missingRun(r.name, subj)); continue; }
     const time = fs.existsSync(path.join(w, 'index.time')) ? fs.readFileSync(path.join(w, 'index.time'), 'utf8').trim().split('\n').pop().split(/\s+/).map(Number) : null;
-    const fwd = readJson(path.join(w, 'out.json')); const miss = readJson(path.join(w, 'out-missing.json'));
-    rows.push({ repo: r.name, language: r.language, spec: [fwd.spec ?? null, miss.spec ?? null],
+    const { json: fwd, sha256: forwardSha } = readHashed(path.join(w, 'out.json')); const { json: miss, sha256: missingSha } = readHashed(path.join(w, 'out-missing.json'));
+    rows.push({ repo: r.name, language: r.language, spec: [fwd.spec ?? null, miss.spec ?? null], inputs: { forward: forwardSha, missing: missingSha },
       // SPEC §3: a subject without site lines has no call-site score (its edges are `skipped: no-site-line`). That is
       // its adapter's property (names.ts SITE_LINES), so it holds on a repo where it failed too: run.sh's failure stub
       // records no capability of the adapter's, and a failed run must not read as a call-site recall of 0 (SPEC §8).

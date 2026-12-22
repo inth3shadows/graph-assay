@@ -202,9 +202,29 @@ try {
   check(`--mutate rule discovery (${e?.message})`, false);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
+// SPEC §10 (v9.2): a result names the graph it scored, whatever adapter or setting wrote the snapshot.
+const graphTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-graph-'));
+try {
+  const dir = path.join(here, 'test', 'ts-forward');
+  const scored = (name: string, missingMode: boolean, edit: (s: any) => void) => {
+    const s = JSON.parse(fs.readFileSync(path.join(dir, 'snapshot.json'), 'utf8')); edit(s);
+    const snapshot = path.join(graphTmp, `${name}.json`); fs.writeFileSync(snapshot, JSON.stringify(s));
+    const ctx = createContext({ repo: dir, scipFile: path.join(dir, 'index.scip.json'), lang: undefined, missing: missingMode, redact: false, allSites: true, show: 0,
+      disabled: new Set(), exclude: '', snapshot });
+    return result(ctx, missingMode ? missing(ctx) : forward(ctx)).out.graphSha256 as string;
+  };
+  const same = scored('same', false, () => {});
+  check('a result records the sha256 of the graph it scored', /^[0-9a-f]{64}$/.test(same));
+  check('both tracks record the same graph', scored('missing', true, () => {}) === same);
+  check('the adapter hash and the kernel setting are not part of the graph',
+    scored('subject', false, (s) => { s.subject.adapterSha256 = 'f'.repeat(64); s.subject.config = { ...s.subject.config, kernel: '1' }; }) === same);
+  check('one renamed node is another graph', scored('node', false, (s) => { s.nodes.at(-1).name += 'x'; }) !== same);
+  check('one edge less is another graph', scored('edge', false, (s) => { s.edges.pop(); }) !== same);
+} finally { fs.rmSync(graphTmp, { recursive: true, force: true }); }
+
 const red = run('ts-forward', [], true);
 const out = result(red.ctx, red.tally).out;
-check('redacted result carries counts, never code or paths', out.redacted === true && !('repo' in out) && !('samples' in out) && !('sites' in out));
+check('redacted result carries counts, never code or paths', out.redacted === true && !('repo' in out) && !('samples' in out) && !('sites' in out) && !('graphSha256' in out));
 
 console.log(`${n - failed}/${n} track checks`);
 process.exitCode = failed ? 1 : 0;
