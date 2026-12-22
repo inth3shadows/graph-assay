@@ -13,6 +13,12 @@
 //
 // The size is the largest of the four, divided by the share of trial repositories where neither compared tool failed (a
 // failed run gives no difference), and rounded up to the same number for each language. Above 60 for a language: do not build.
+// A repository where both ran but one has no rate on a measure (0 of 0) is left out of that measure and named; it does not
+// raise the size.
+//
+// There is no size from tables that are not 10 Python and 10 Go repositories, that hold results of another SPEC major, or
+// where a measure has under 5 differences in either language: the size is for both. Which 20 repositories they are is not
+// checked, so the corpus and split the tables name are printed.
 //
 // The table it prints holds the trial's scores, which stay private until their notice ends (AGENTS.md). The size, the
 // failure rate and the input's sha256 do not. Exit 0 with a size or "do not build", 1 when the tables give none, 2 on usage.
@@ -34,6 +40,7 @@ const Z = 1.96;
 const CONFIDENCE = 0.8;
 const MIN_FOR_INTERVAL = 5; // SPEC §9's paired differences
 const MAX_PER_LANGUAGE = 60;
+const MIN_PER_LANGUAGE = 5; // differences of the trial, on every measure: half of its repositories
 const TRIAL = { python: 10, go: 10 } as const;
 
 /** `diffs` are fractions, A − B or B − A, one per repository in `repos`. `failed`: a compared tool failed there. */
@@ -65,7 +72,7 @@ export const repositoriesFor = (sd: number) => Math.max(MIN_FOR_INTERVAL, Math.c
 
 const repeated = (xs: string[]) => xs.find((x, i) => xs.indexOf(x) !== i);
 
-/** The size a trial gives. Throws on a trial that is not the registered one: a size from part of it would be a choice. */
+/** The size a trial gives. Throws on a trial that is not complete: a size from part of it would be a choice. */
 export function corpusSize(trial: Trial): Size {
   const { repos } = trial; const twice = repeated(repos.map((r) => r.repo));
   if (twice) throw new Error(`the trial lists ${twice} twice`);
@@ -82,9 +89,10 @@ export function corpusSize(trial: Trial): Size {
       if (!x) throw new Error(`${what} has ${r}, which is not one of the trial's repositories`);
       if (x.failed) throw new Error(`${what} has a difference for ${r}, but a tool failed there`);
     }
-    if (!m.diffs.every((d) => Math.abs(d) <= 1)) throw new Error(`${what} has a difference that is not a number between -1 and 1`);
+    if (!m.diffs.every((d) => typeof d === 'number' && Math.abs(d) <= 1)) throw new Error(`${what} has a difference that is not a number between -1 and 1`);
     const n = m.diffs.length;
-    if (n < 2) throw new Error(`${what} has a difference on ${n} of the trial's repositories; a spread needs two repositories`);
+    const [py, go] = Object.keys(TRIAL).map((l) => repos.filter((r) => r.language === l && m.repos.includes(r.repo)).length);
+    if (Math.min(py, go) < MIN_PER_LANGUAGE) throw new Error(`${what} has a difference on ${py} python and ${go} go repositories; a size for both languages needs at least ${MIN_PER_LANGUAGE} of each`);
     const points = m.diffs.map((d) => 100 * d); const mean = points.reduce((a, b) => a + b, 0) / n;
     const sd = Math.sqrt(points.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)); const limit = sd * limitFactor(n);
     return { metric: m.metric, code: m.code, n, sd, limit, needed: repositoriesFor(limit), noRate: ran.filter((r) => !m.repos.includes(r)) };
@@ -100,6 +108,7 @@ export function corpusSize(trial: Trial): Size {
 /** The trial in the JSON of bench/tables.ts. */
 export function trialOf(tables: any): Trial {
   if (!sameMajor(tables.spec, SPEC_VERSION)) throw new Error(`the tables are scored under ${tables.spec ?? 'no recorded spec'}, not ${SPEC_VERSION}'s major`);
+  if (tables.otherSpec?.length) throw new Error(`the tables hold results scored under another spec major: ${tables.otherSpec.join(', ')}`);
   if (!tables.bothRan) throw new Error('the tables have no differences where both tools ran (SPEC v9.4): cut them again');
   const rows = TOOLS.map((t) => { const r = tables.subjects?.[t]?.rows; if (!r) throw new Error(`the tables have no ${t}`); return r as { repo: string; language: string; failed?: string | null }[]; });
   const names = rows.map((r) => r.map((x) => x.repo).sort().join(' '));
@@ -115,18 +124,18 @@ export function trialOf(tables: any): Trial {
   return { repos: rows[0].map((r) => ({ repo: r.repo, language: r.language, failed: Boolean(r.failed || rows[1].find((x) => x.repo === r.repo)?.failed) })), measures };
 }
 
-function print(size: Size, input: Buffer): void {
+function print(size: Size, input: Buffer, tables: any): void {
   const cells = (xs: (string | number)[]) => `${String(xs[0]).padEnd(34)}${xs.slice(1).map((x) => String(x).padStart(14)).join('')}`;
   console.log(cells(['measure', 'repositories', 'spread', 'upper limit', 'needed']));
   for (const m of size.measures) console.log(`${cells([nameOf(m as Measure), m.n, m.sd.toFixed(1), m.limit.toFixed(1), m.needed])}${m.noRate.length ? `   no rate: ${m.noRate.join(', ')}` : ''}`);
   console.log(`a compared tool failed on ${(100 * size.failedShare).toFixed(0)}% of the trial's repositories`);
   console.log(size.build ? `${size.total} repositories: ${size.perLanguage} python and ${size.perLanguage} go` : `do not build: ${size.perLanguage} for each language is above ${MAX_PER_LANGUAGE}`);
-  console.log(`input sha256 ${createHash('sha256').update(input).digest('hex')}`);
+  console.log(`input: corpus ${tables.corpus}, split ${tables.split}, sha256 ${createHash('sha256').update(input).digest('hex')}`);
 }
 
 if (isMain(import.meta.url)) {
   const [file, ...rest] = process.argv.slice(2);
   if (!file || rest.length || file.startsWith('-')) { console.error('usage: corpus-size.ts <tables.json>'); process.exit(2); }
-  try { const input = fs.readFileSync(file); print(corpusSize(trialOf(JSON.parse(input.toString('utf8')))), input); }
+  try { const input = fs.readFileSync(file); const tables = JSON.parse(input.toString('utf8')); print(corpusSize(trialOf(tables)), input, tables); }
   catch (e) { console.error(`corpus-size: ${(e as Error).message}`); process.exitCode = 1; }
 }
