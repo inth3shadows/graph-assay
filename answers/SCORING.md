@@ -51,7 +51,8 @@ is canonical (SPEC §3, §10). The table's first line and the JSON's `split` nam
 
 - A sample whose oracle pairs differ from the pinned SCIP indexes.
 - Any changed input. Capture records hashes of the corpus file, the sample, and each repository's snapshot, SCIP index
-  and source files (tracked files and every file the index or snapshot names), and checks the sample and the repository
+  and source files (tracked files and every file the index or snapshot names inside the repository; a name outside it,
+  or a link that leads out, hashes as missing, as the oracle reads it as empty: #325), and checks the sample and the repository
   inputs again after collection. It also records a hash of the answers. That hash sits in the same file, so it catches
   an accidental edit, not a deliberate one; the result records the hash of the whole answer file.
 - Answers without capture hashes, from another subject build, with node coordinates the snapshot does not hold, given

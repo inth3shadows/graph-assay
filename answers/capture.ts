@@ -36,8 +36,9 @@ function indexedFiles(scipFile: string, sha256: string): string[] {
 
 /** The digest of the source files scoring can read: the repository's own files, and any other file the SCIP index or
  * the snapshot names. Contents are read through links, as the oracle reads them. A tool's store is none of these.
- * A name outside the repository, or a link that leads out of it, is never read (#325, SPEC §7): it digests as missing,
- * as the oracle reads it as empty. */
+ * A name outside the repository, or a link that leads out of it, is not read (#325, SPEC §7): it digests as missing,
+ * as the oracle reads it as empty. Best effort, as `repoPath` is: a link swapped between the check and the read is not
+ * caught. */
 function sourceDigest(dir: string, named: string[]) {
   const hash = createHash('sha256');
   for (const file of [...new Set([...repoFiles(dir), ...named])].sort()) {
