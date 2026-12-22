@@ -64,7 +64,7 @@
   "isolation": "bubblewrap only, after a check that the sandbox hides the answer key, the draw, its run and the answers",
   "reading": "8bd966a0a48a250bfe07531d523306d8408bc895307a566af0d8062ede5aac03",
   "code": {
-   "labels/harness_label.py": "2dba7dad6593cfb0ffff3bec2b45967c109f62adb979e927c6b1ebd69ae8c779"
+   "labels/harness_label.py": "908fc54a47c769ced99ea8f2c9ef4b32e93b5fbd7b1e52a6dddba973c1ca928f"
   }
  },
  "labellers": {

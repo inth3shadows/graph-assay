@@ -289,8 +289,10 @@ All of it is published whatever it shows, whether or not it is near the headline
      (a run ended by `kill -9` logs nothing, and leaves its lock to be deleted by hand). The spares' gateway
      gives up on a call after 10 minutes, which is a failed network. A question that can never be asked leaves its labeller without a verdict.
 
-   A row quotes a labeller without this machine's paths: its copy of the repository is written `<copy>` and a home directory `<home>`,
-   after the reply was read. `labels/export.ts` copies the questions, the frame and every row as they are: the scorer cannot see that a failed try before a valid
+   A row quotes a labeller without this machine's directories: its copy of the repository is written `<copy>`, the directory of the
+   copies `<copies>` and a home directory `<home>`, after the reply was read. A path inside the repository stays as it is. Where
+   it goes through a directory called `home`, `Users` or `root` below another, `labels/data-scan-test.ts` takes it for a home path, and the row
+   has to be ruled on by hand; no path of the pilot does. `labels/export.ts` copies the questions, the frame and every row as they are: the scorer cannot see that a failed try before a valid
    answer is gone, nor an earlier valid answer, so the limit of 3 tries holds only where every row is kept.
 4. After the v4 tables are published: the draw on the v4 held-out run, then the labels.
 5. The estimate, in SPEC §9, the tables and the write-up.
