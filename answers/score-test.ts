@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Snapshot } from '../lib/types.ts';
-import { answersDigest, captureAnswers, codegraphRow } from './capture.ts';
+import { answersDigest, captureAnswers, codegraphRow, repoInputs } from './capture.ts';
 import type { CapturedAnswers } from './capture.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { diagnosticLanguages, loadProject, scoreQuestion, scoreSample, summarize, summarizeAll } from './score.ts';
@@ -423,12 +423,28 @@ try {
   fs.appendFileSync(linked, '// edited\n');
   rejects(/source tree digest mismatch/);
   // a source linked out of the repository: the oracle never reads it (its document is left out, and its text reads as
-  // empty), so the pairs differ from the frozen sample and scoring refuses (#325). The capture's source digest still
-  // reads it through the link until answers/capture.ts is fixed (#325, second PR).
+  // empty), so the pairs differ from the frozen sample and scoring refuses (#325)
   const away = path.join(tmp, 'away.ts');
   fs.writeFileSync(away, sourceBytes); fs.rmSync(source); fs.symlinkSync(away, source);
   response();
   rejects(/oracle pairs differ from the frozen sample/);
+  // The capture's source digest reads no file outside the repository either (#325): not one reached through a link,
+  // one the index names (`go test`'s build cache) or one the snapshot names. Each digests as missing, so one that is
+  // there, edited or gone gives the same digest.
+  const scipOut = path.join(tmp, 'outside.scip.json');
+  const scipJson = JSON.parse(scipBytes.toString());
+  fs.writeFileSync(scipOut, JSON.stringify({ ...scipJson, documents: [...scipJson.documents, { ...scipJson.documents[0], relative_path: '../index-named.ts' }] }));
+  fs.writeFileSync(snapshotFile, JSON.stringify({ ...snap, nodes: [...snap.nodes, { ...file, id: 'file:../snapshot-named.ts', file: '../snapshot-named.ts' }] }));
+  const outside = [away, path.join(dir, 'index-named.ts'), path.join(dir, 'snapshot-named.ts')];
+  const sourceSha = () => repoInputs(tmp, snap.subject.name, 'fixture', scipOut).sourceSha256;
+  for (const f of outside.slice(1)) fs.rmSync(f, { force: true });
+  fs.rmSync(away);
+  const missing = sourceSha();
+  for (const f of outside) fs.writeFileSync(f, sourceBytes);
+  assert.equal(sourceSha(), missing, 'an outside file that is there is not read');
+  for (const f of outside) fs.appendFileSync(f, '// edited\n');
+  assert.equal(sourceSha(), missing, 'an edited outside file is not read');
+  fs.writeFileSync(snapshotFile, snapshotBytes);
   fs.rmSync(source);
   fs.writeFileSync(source, sourceBytes);
   response();
