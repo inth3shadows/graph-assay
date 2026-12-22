@@ -42,7 +42,7 @@ many unjudged edges that run has and how their call names show in the source. No
   first ones are taken. The order does not depend on the subject, so subjects that need the same question tend to draw
   it together, and it is labelled once.
 - `frame.json` records every stratum's size and sample size, the repositories left out and why, the seed, and a sha256 of
-  everything the draw read: the tables, each `out.json`, each snapshot or codegraph database, and per repository the source
+  everything the draw read: the tables, each `out.json` and `out-missing.json`, each snapshot or codegraph database, and per repository the source
   files that decided a name, a form or a target. The sampler refuses a run whose per-site results do not give the counts in
   its `tables.json`, and writes nothing in the run.
 - The sampler reads the directory the tables read for each subject (`w-pub-<repo>` before `w-<repo>`), and quotes the one
@@ -50,6 +50,28 @@ many unjudged edges that run has and how their call names show in the source. No
   subjects from different directories, a source file that is not the one in a subject's own clone, tables or results of
   another SPEC major (rescore the run and cut its tables again), tables cut without the noise gate, and held-out tables
   that are not canonical (#339).
+- It also checks the digests a run records (SPEC §10, v9.2): each `out.json` and `out-missing.json` has to be the file the
+  tables were cut from, and the graph the draw reads has to be the one both were scored on. A digest that is missing is
+  refused like one that differs. codegraph's graph is read from its database by today's adapter, so a change to what the
+  adapter exports also refuses an intact run, until it is rescored.
+
+**A run from before SPEC v9.2 has no digests, so it is rescored first.** Its tools are not run again. Tried on the whole dev
+run of 2026-12-06 (SPEC v8.2): only the verdicts SPEC v9.0 changed moved, and the draw gave the same questions.
+
+1. Copy its `work/`, `scip/` and `noise.json` to a new directory. The old run stays as it is.
+2. For every `work/w-<repo>` and `work/w-<repo>-<tool>` there, score the stored graph with the current oracle, twice: as below
+   into `out.json`, and with `ORACLE_MODE=missing` into `out-missing.json`. Set `ORACLE_LANG` to `python` or `go` for those
+   languages, `ORACLE_SNAPSHOT` to the directory's `snapshot.json` where it has one, `ORACLE_EXCLUDE` to the repository's
+   excluded paths in the corpus file, joined by commas, and `ORACLE_SUBJECT_FAILED` to the old result's `subjectFailed` where
+   it has one.
+
+   `ORACLE_ALLSITES=1 node oracle/oracle.ts <dir>/repo <new>/scip/<repo>-<...>.scip <dir>/out.json`
+3. Cut one table of every canonical subject. T1 files of another SPEC major are refused, so `--t1` is left out:
+
+   `ORACLE_WORK=<new>/work node bench/tables.ts --canonical --corpus <corpus file> --split <split> --noise <new>/noise.json --t3 <old>/t3 --json <new>/tables.json`
+4. For the held-out draw, compare that table with the published ones of the same SPEC major: the rows, `averagedRepos`,
+   `diagnostic`, `noiseGate` and the averages. A difference in a score or in the repositories stops the draw. Interval
+   ends can differ where the published table shows fewer tools, since the resampling runs over the tools of one table.
 
 Seed and sizes are fixed here. A sample is not redrawn or enlarged after a label exists. If the script has to change after
 a draw on a run that counts, the old sample is kept and the reason is published.

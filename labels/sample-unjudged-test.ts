@@ -1,13 +1,18 @@
 // Hermetic checks for the unjudged-edge sampler (labels/sample-unjudged.ts, #258) on a made-up run:
 // what it draws from, how many, the questions it builds, and what it refuses.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { loadSnapshot } from '../lib/snapshot.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
+import * as codegraph from '../lib/subjects/codegraph.ts';
+import { runDir } from '../lib/subjects/names.ts';
+import { graphSha256 } from '../oracle/graph-digest.ts';
 import { question } from './questions.ts';
 import { MAX_CANDIDATES, UNNAMED, allocate, drawSample, formOf, overloadEnd, shownName } from './sample-unjudged.ts';
 
@@ -69,6 +74,19 @@ const node = (file: string, name: string, kind: string, start: number, end: numb
 const NODES = [node('m.py', 'm.py', 'file', 1, 48), node('m.py', 'D', 'class', 1, 2), node('m.py', '__init__', 'method', 2, 2, 'D::__init__'),
   node('m.py', 'run', 'function', 3, 3), node('m.py', 'go', 'function', 4, 48), node('other.py', 'run', 'function', 1, 1), node('other.py', 'run', 'import', 9, 9, 'run2')];
 const RUN = 'm.py:run:3'; const OTHER = 'other.py:run:1';
+/** What scoring the run as it is now, and cutting its tables, would record (SPEC §10): the graph in both results, both results in each row. */
+function record(dir: string, tables: any) {
+  for (const [subject, { rows }] of Object.entries<any>(tables.subjects)) for (const row of rows) {
+    const w = runDir(path.join(dir, 'work'), row.repo, subject).dir; if (!w) continue;
+    const file = path.join(w, 'snapshot.json'); const copy = fs.mkdtempSync(path.join(tmp, 'db-'));
+    if (!fs.existsSync(file)) fs.cpSync(path.join(w, 'repo', '.codegraph'), path.join(copy, '.codegraph'), { recursive: true });
+    const graph = graphSha256(fs.existsSync(file) ? loadSnapshot(file) : codegraph.snapshot(copy));
+    const sha = ['out.json', 'out-missing.json'].map((f) => { editJson(path.join(w, f), (o) => { o.graphSha256 = graph; }); return createHash('sha256').update(fs.readFileSync(path.join(w, f))).digest('hex'); });
+    row.inputs = { forward: sha[0], missing: sha[1] };
+  }
+}
+const rescored = (dir: string) => { editJson(path.join(dir, 'tables.json'), (t) => record(dir, t)); return dir; };
+function editJson(file: string, change: (o: any) => void) { const o = JSON.parse(fs.readFileSync(file, 'utf8')); change(o); fs.writeFileSync(file, JSON.stringify(o)); }
 function makeRun(name: string, sites: Record<string, Record<string, Site[]>>, change: (tables: any) => void = () => {}, { src: SOURCES = SRC as Record<string, string[]>, nodes = NODES } = {}) {
   const dir = path.join(tmp, name); const tables: any = { spec: SPEC_VERSION, corpus: 'c.txt', noiseGate: { python: {}, javascript: {} }, averagedRepos: ['lib', 'app', 'jsapp'], diagnostic: { javascript: {} }, subjects: {} };
   for (const [subject, repos] of Object.entries(sites)) {
@@ -88,7 +106,7 @@ function makeRun(name: string, sites: Record<string, Record<string, Site[]>>, ch
       tables.subjects[subject].rows.push({ repo, language: repo === 'jsapp' ? 'javascript' : 'python', siteLines: subject !== 'gamma', spec: [SPEC_VERSION, SPEC_VERSION], failed: null, fwd: { strict: [ok, list.length - un], unaligned: un } });
     }
   }
-  change(tables);
+  record(dir, tables); change(tables);
   fs.writeFileSync(path.join(dir, 'tables.json'), JSON.stringify(tables));
   return dir;
 }
@@ -260,10 +278,10 @@ test('frame: every input the sample depends on is hashed', () => {
   const dir = makeRun('hashed', BASE); const before = drawSample(dir).frame.inputs;
   const changed = (rels: string[], edit: (s: string) => string) => {
     const files = rels.map((rel) => path.join(dir, rel)); const old = files.map((f) => fs.readFileSync(f, 'utf8')); files.forEach((f, i) => fs.writeFileSync(f, edit(old[i])));
-    const now = drawSample(dir).frame.inputs; files.forEach((f, i) => fs.writeFileSync(f, old[i]));
+    const now = drawSample(rescored(dir)).frame.inputs; files.forEach((f, i) => fs.writeFileSync(f, old[i])); rescored(dir);
     return Object.keys(now).filter((k) => now[k] !== before[k]);
   };
-  assert.deepEqual(changed(['work/w-app-alpha/snapshot.json'], (s) => s.replace('"import"', '"function"')), ['work/w-app-alpha/snapshot.json']);
+  assert.deepEqual(changed(['work/w-app-alpha/snapshot.json'], (s) => s.replace('"import"', '"function"')), ['tables.json', ...['out.json', 'out-missing.json', 'snapshot.json'].map((f) => `work/w-app-alpha/${f}`)]);
   assert.deepEqual(changed(['w-app', 'w-app-alpha', 'w-app-beta'].map((w) => `work/${w}/repo/m.py`), (s) => `${s}\n`), ['work/w-app/repo']);
   // read only to list candidates: no edge of `app` in this run links or names a site there
   const lone = makeRun('lone', { alpha: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, RUN]] } }); const was = drawSample(lone).frame.inputs['work/w-app/repo'];
@@ -280,7 +298,7 @@ test('draw: reads a codegraph database without writing in the run', () => {
     CREATE TABLE edges (kind, source, target, line, col, provenance, metadata); CREATE TABLE unresolved_refs (from_node_id, file_path, line, col, reference_name, reference_kind);
     INSERT INTO nodes VALUES (1, 'function', 'run', 'run', 'm.py', 'python', 3, 3);`);
   db.close();
-  assert.deepEqual(fs.readdirSync(store), ['codegraph.db']);
+  assert.deepEqual(fs.readdirSync(store), ['codegraph.db']); rescored(dir);
   fs.chmodSync(store, 0o500);
   try {
     const { items, frame } = drawSample(dir);
@@ -302,7 +320,7 @@ test('export.ts freezes a drawn sample', () => {
 test('refuses a run whose outputs are not the ones its tables show', () => {
   assert.throws(() => drawSample(makeRun('moved', BASE, (t) => { t.subjects.alpha.rows[0].fwd.unaligned++; })), /not the run the tables show/);
   assert.throws(() => drawSample(makeRun('strict', BASE, (t) => { t.subjects.alpha.rows[0].fwd.strict[0]--; })), /not the run the tables show/);
-  const few = makeRun('few', BASE); const f = path.join(few, 'work', 'w-app-alpha', 'out.json'); const o = JSON.parse(fs.readFileSync(f, 'utf8')); o.sites.pop(); fs.writeFileSync(f, JSON.stringify(o));
+  const few = makeRun('few', BASE); const f = path.join(few, 'work', 'w-app-alpha', 'out.json'); const o = JSON.parse(fs.readFileSync(f, 'utf8')); o.sites.pop(); fs.writeFileSync(f, JSON.stringify(o)); rescored(few);
   assert.throws(() => drawSample(few), /lists 40 of its 41 unaligned edges/);
   assert.throws(() => drawSample(makeRun('gone', { alpha: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, 'm.py:run:99']] } })), /snapshot does not hold/);
   assert.throws(() => drawSample(base, { n: Number.NaN }), /whole numbers/);
@@ -341,14 +359,13 @@ const ONE = { alpha: { app: [['m.py:6', 'run', OK, RUN], ['m.py:7', 'run', UN, R
 const inWork = (dir: string, ...rest: string[]) => path.join(dir, 'work', ...rest);
 /** Copy the run's directories for `app` to the published names, the subject's only when `base` is false. */
 const publish = (dir: string, { base: withBase = true } = {}) => { for (const s of [...(withBase ? [''] : []), '-alpha']) fs.cpSync(inWork(dir, `w-app${s}`), inWork(dir, `w-pub-app${s}`), { recursive: true }); };
-const editJson = (file: string, change: (o: any) => void) => { const o = JSON.parse(fs.readFileSync(file, 'utf8')); change(o); fs.writeFileSync(file, JSON.stringify(o)); };
 
 test('run: the published directory the tables read, not another with the same counts', () => {
   const dir = makeRun('pub', ONE); publish(dir);
-  editJson(inWork(dir, 'w-pub-app-alpha', 'out.json'), (o) => { o.sites[1].target = OTHER; });
+  editJson(inWork(dir, 'w-pub-app-alpha', 'out.json'), (o) => { o.sites[1].target = OTHER; }); rescored(dir);
   const { items: [i], frame } = drawSample(dir);
   assert.equal(i.meta.edges[0].target, 'other.py:1'); assert.equal(i.repo, 'w-pub-app/repo');
-  assert.deepEqual(Object.keys(frame.inputs).sort(), ['tables.json', 'work/w-pub-app-alpha/out.json', 'work/w-pub-app-alpha/snapshot.json', 'work/w-pub-app/repo']);
+  assert.deepEqual(Object.keys(frame.inputs).sort(), ['tables.json', 'work/w-pub-app-alpha/out-missing.json', 'work/w-pub-app-alpha/out.json', 'work/w-pub-app-alpha/snapshot.json', 'work/w-pub-app/repo']);
 });
 
 test('run: only published directories', () => {
@@ -405,5 +422,41 @@ test('run: a language every subject failed on needs no noise gate, since nothing
 test('run: held-out tables have to be canonical', () => {
   assert.throws(() => drawSample(makeRun('held', ONE, (t) => { t.split = 'heldout'; t.canonical = false; })), /held-out tables that are not canonical/);
   assert.doesNotThrow(() => drawSample(makeRun('held-ok', ONE, (t) => { t.split = 'heldout'; t.canonical = true; })));
+});
+
+/** Change one of alpha's results and cut the tables again, without scoring it again. */
+const recut = (dir: string, f: 'out.json' | 'out-missing.json', change: (o: any) => void) => {
+  const file = inWork(dir, 'w-app-alpha', f); editJson(file, change);
+  editJson(path.join(dir, 'tables.json'), (t) => { t.subjects.alpha.rows[0].inputs[f === 'out.json' ? 'forward' : 'missing'] = createHash('sha256').update(fs.readFileSync(file)).digest('hex'); });
+  return dir;
+};
+test('run: a result file rewritten after the tables were cut is refused, whatever its counts', () => {
+  for (const [f, edit] of [['out.json', (o) => { o.sites[1].target = OTHER; }], ['out-missing.json', (o) => { o.total = 1; }]] as [string, (o: any) => void][]) {
+    const dir = makeRun(`rewritten-${f}`, ONE); assert.doesNotThrow(() => drawSample(dir));
+    editJson(inWork(dir, 'w-app-alpha', f), edit);
+    assert.throws(() => drawSample(dir), new RegExp(`w-app-alpha/${f} is not the file the tables were cut from`));
+  }
+});
+
+test('run: a graph that is not the one scored is refused', () => {
+  // one more function of the called name: the labellers would be shown another list, and no count tells
+  const dir = makeRun('regraphed', ONE);
+  editJson(inWork(dir, 'w-app-alpha', 'snapshot.json'), (s) => { s.nodes.push(node('m.py', 'run', 'method', 9, 9, 'D::run')); });
+  assert.throws(() => drawSample(dir), /w-app-alpha\/out\.json was not scored on the graph beside it/);
+  for (const f of ['out.json', 'out-missing.json'] as const) {
+    assert.throws(() => drawSample(recut(makeRun(`other-graph-${f}`, ONE), f, (o) => { o.graphSha256 = 'a'.repeat(64); })), new RegExp(`w-app-alpha/${f} was not scored on the graph beside it`));
+  }
+  // the snapshot's own record of its adapter is not the graph
+  const same = makeRun('same-graph', ONE); editJson(inWork(same, 'w-app-alpha', 'snapshot.json'), (s) => { s.subject.adapterSha256 = 'f'.repeat(64); });
+  assert.doesNotThrow(() => drawSample(same));
+});
+
+test('run: a digest that was never recorded is refused, and the message says to rescore', () => {
+  for (const [name, change] of [['none', (r) => { delete r.inputs; }], ['forward', (r) => { delete r.inputs.forward; }], ['missing', (r) => { r.inputs.missing = null; }]] as [string, (r: any) => void][]) {
+    assert.throws(() => drawSample(makeRun(`no-input-${name}`, ONE, (t) => change(t.subjects.alpha.rows[0]))), /app: the tables do not record .*rescore the run/);
+  }
+  for (const f of ['out.json', 'out-missing.json'] as const) {
+    assert.throws(() => drawSample(recut(makeRun(`no-graph-${f}`, ONE), f, (o) => { delete o.graphSha256; })), new RegExp(`w-app-alpha/${f} does not record .*rescore the run`));
+  }
 });
 console.log(`${n} unjudged-sample checks passed`);

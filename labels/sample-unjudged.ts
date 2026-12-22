@@ -21,6 +21,7 @@ import { SPEC_VERSION, sameMajor } from '../lib/spec.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import { runDir as tabledRun, workSuffix } from '../lib/subjects/names.ts';
 import type { Snapshot, SnapshotNode } from '../lib/types.ts';
+import { graphSha256 } from '../oracle/graph-digest.ts';
 
 /** Candidates per question: letters A..U, so that V is free for "no such call" (UNJUDGED.md §4). */
 export const MAX_CANDIDATES = 21;
@@ -127,11 +128,12 @@ function codegraphSnapshot(dir: string, hash: (file: string) => void): Snapshot 
     return codegraph.snapshot(tmp);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
+const RESCORE = 'rescore the run, then cut its tables again (labels/UNJUDGED.md §3)';
 const splitAt = (s: string) => { const i = s.lastIndexOf(':'); return [s.slice(0, i), Number(s.slice(i + 1))] as const; };
 
 /** Draw the sample from a finished run. Reads tables.json for which repositories the headline averages, and each
  * subject's out.json and snapshot from the directory the tables read; throws when out.json does not give the counts
- * the tables show, or when anything says the run is not the one behind them (UNJUDGED.md §3). */
+ * the tables show, or when a digest or anything else says the run is not the one behind them (UNJUDGED.md §3). */
 export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min = DRAW.min } = {}) {
   if (!Number.isInteger(n) || n < 1 || !Number.isInteger(min) || min < 1) throw new Error(`--n and --min must be whole numbers of at least 1, got ${n} and ${min}`);
   const work = path.join(runDir, 'work');
@@ -170,7 +172,14 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
       const { dir: found, halfFinished } = tabledRun(work, repo, subject);
       if (!found) throw new Error(halfFinished ? `${repo}: ${subject}'s run is half-finished: ${path.basename(halfFinished)}` : `${repo}: no run of ${subject} in ${work}`);
       const rel = path.join('work', path.basename(found));
-      const out = read(path.join(rel, 'out.json'));
+      const results = [['out.json', row.inputs?.forward], ['out-missing.json', row.inputs?.missing]].map(([f, tabled]) => {
+        const file = path.join(rel, f); const json = read(file);
+        if (!tabled) throw new Error(`${repo}: the tables do not record which ${f} of ${subject} they were cut from: ${RESCORE}`);
+        if (inputs[file] !== tabled) throw new Error(`${file} is not the file the tables were cut from: ${RESCORE}`);
+        if (!json.graphSha256) throw new Error(`${file} does not record the graph it was scored on: ${RESCORE}`);
+        return { file, json };
+      });
+      const out = results[0].json;
       const f = forward(out);
       if (f.strict.join() !== row.fwd.strict.join() || f.unaligned !== row.fwd.unaligned) throw new Error(`${rel}/out.json gives ${f.strict} strict and ${f.unaligned} unaligned, the tables ${row.fwd.strict} and ${row.fwd.unaligned}: not the run the tables show`);
       const unjudged = (out.sites ?? []).filter((s) => forwardClass(s.key) === 'unaligned');
@@ -178,6 +187,8 @@ export function drawSample(runDir: string, { seed = DRAW.seed, n = DRAW.n, min =
       const dir = path.join(runDir, rel); const snapFile = path.join(dir, 'snapshot.json');
       let snap: Snapshot;
       if (fs.existsSync(snapFile)) { hash(snapFile); snap = loadSnapshot(snapFile); } else snap = codegraphSnapshot(dir, hash);
+      const graph = graphSha256(snap);
+      for (const { file, json } of results) if (json.graphSha256 !== graph) throw new Error(`${file} was not scored on the graph beside it: ${RESCORE}`);
       return [{ subject, dir, f, sites: out.sites, unjudged, nodes: snap.nodes.filter((x) => x.kind !== 'file') }];
     });
     if (!runs.length) continue;
