@@ -461,13 +461,14 @@ folders, is indexed through an extra project that extends that config and lists 
   repositories. A canonical table with an oracle failure is invalid, as for any run not made, unless a registered
   reserve took the row's place (next rule).
 - **A registered reserve replaces a row whose oracle failed** (v9.3), only for a corpus file that registers reserves: an
-  ordered list for each language, marked apart from the rows of both splits.
-  - The oracle is tried on every row before any subject starts. Each row on which it fails, in the corpus file's order, is
-    replaced by the next unused reserve of its language on which the oracle finishes. The replaced row is then no part of
-    the run, and the reserve is scored like any other row.
+  ordered list for each language, marked apart from the rows of both splits. It applies to held-out rows only; a dev row is
+  never replaced.
+  - In a held-out run, the oracle is tried on every row before any subject starts. Each row on which it fails, in the corpus
+    file's order, is replaced by the next unused reserve of its language on which the oracle finishes. The replaced row is
+    then no part of the run, and the reserve is scored like any other row.
   - If a language runs out of reserves, the run stops before any subject starts and nothing from it is published.
-  - Once a subject starts, the rows are settled for that corpus version, and every later run uses them. Nothing else brings
-    in a reserve: a subject failure keeps its row and is scored by the first rule.
+  - Once a subject starts on a held-out row, the held-out rows are settled for that corpus version, and every later run uses
+    them. Nothing else brings in a reserve: a subject failure keeps its row and is scored by the first rule.
   - Every table names each replaced row and each reserve that failed, with the reason, and the reserve that took each
     row's place.
 - **Not run is not the same as failed.** A missing run that was never attempted makes a canonical
@@ -634,30 +635,34 @@ folders, is indexed through an extra project that extends that config and lists 
     the number of reserves, the screens with their results, and the checks made in drawn order with their pass rules. The
     screens must remove every repository of an earlier corpus;
   - how they are measured: each subject's version, configuration and adapter, the version and image of the oracle, the time
-    and memory limits of both, the setup of a repository, the path patterns and the spec version;
+    and memory limits of both, the setup of a repository, the path patterns, the labelled sample and protocol behind the
+    noise gate, and the major version of the spec;
   - how trouble is handled: what is an oracle failure and what is not, how many attempts there are, and how a run that
     stopped goes on, with any results it already had.
 - **When a drawn corpus is blind** (v9.3). It is blind for the subjects as its preregistration fixes them. A subject in
   another version, configuration or adapter is not blind, and a table that shows it must say so; the other subjects are not
-  affected. Any other departure after the random value exists ends blindness for the whole corpus, with one exception: a
-  change to how the oracle runs (its version, image, limits or the setup of a repository) before any subject has started.
-  The checks then start again from the first candidate, in the same order, or, if the corpus is registered, its rows stay.
-- **Nothing happens unseen** (v9.3). A departure, a stopped run and every replaced row are recorded in `corpus/ERRATA.md`
-  before the corpus is used further. The entry says what happened and why, never a result that is still private. A new draw
+  affected. Any other departure between the random value and the publication of the held-out results ends blindness for the
+  whole corpus, with one exception: a change to how the oracle runs (its version, image, limits or the setup of a
+  repository) before any subject has started on a held-out row. The checks then start again from the first candidate, in the
+  same order, or, if the corpus is registered, its rows stay.
+- **Nothing happens unseen** (v9.3). A departure, a held-out run that stopped or was set aside, and every replaced row are
+  recorded in `corpus/ERRATA.md` before the next run or table of the corpus. The entry says what happened and why, never a result that is still private. A new draw
   makes a new corpus version, whose preregistration and tables name the earlier draws. Corpora v1 to v4 were chosen by hand
   and have no preregistration of this kind.
 - **Oracle-only check** (v9.3). The oracle may be run on a held-out candidate with no subject. Candidates are checked in
   drawn order, in each language. The first that pass every check are registered as rows, and the next as reserves. Every
   attempt is committed with its outcome.
 - **Published repositories as development evidence** (v9.3). A held-out repository is closed until the results of every
-  subject in a held-out run of it are published, and while any later result on it is private. While it is closed, no
-  subject may index it outside a held-out run; a candidate, reserve or replaced row without published results is closed too.
+  subject in a held-out run of it are published, and while the results of any later held-out run of it are private. While it
+  is closed, a subject may index it only in a held-out run, or for the answer track's questions on that run (§3). A
+  candidate, reserve or replaced row without published results is closed too.
   Once it is open, rules, fixtures and samples may be tuned on it. A rule settled on it is still re-validated on dev, and
   its row in the corpus file does not change.
 - **A held-out row that is used is marked** (v9.3), whether it was open or not. `corpus/ERRATA.md` and `corpus/errata.json`
   record it before the next table that shows the row, and say for whom it is no longer blind: the scorer, when a rule or a
   sample was settled on it; a subject, when a fixture or a report from it reached that subject's maintainers. The notice of
-  its results is not such a report.
+  its results is not such a report. While naming the subject would give away a private result, the entry says only that the
+  row was used.
 
 ## 10. Run identity
 
@@ -680,7 +685,7 @@ Results without a field have unknown provenance (`null`), never a value filled i
 **Canonical tables** come only from the pinned reproduction image. Any other run is a development
 run and must say so. A canonical run indexes every canonical subject (codegraph, code-graph-rag,
 codebase-memory-mcp, code-review-graph) on every repository of its split, and a held-out run is always
-canonical. Where the corpus registers reserves, those repositories are the split's rows after §8's replacements: a
+canonical. Where the corpus registers reserves, a held-out run's repositories are its rows after §8's replacements: a
 replaced row and an unused reserve are not among them. Indexing a held-out repository as development evidence (§9) is a
 development run, not a held-out run. A canonical table shows all of them, or any of them cut from such a run (each tool's table can be
 published on its own date), every one of them with results of the table's spec major (§12); a run of fewer subjects gives development tables. Every table names the spec
