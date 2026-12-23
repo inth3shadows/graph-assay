@@ -13,7 +13,7 @@
 //   records   call sites (out.json), recall records and function pairs (out-missing.json), as multisets of whole
 //             records; what is left is joined by identity: site, name and target; site, name and symbol; caller and
 //             callee by their full symbols (SPEC v9.6), or by short names where a side records no more: then two
-//             same-named pairs that move in opposite ways cancel.
+//             same-named pairs that move in opposite ways cancel, and the first line says so.
 //   numbers   every other field of both files and of tables.json, whatever it is called, but for the lists below.
 //   rates     per tool and repository from the result files, both sides by THIS checkout's lib/scores.ts. A change in
 //             how verdicts are counted moves neither records nor these rates: only the tables show it.
@@ -230,7 +230,7 @@ export function compare(beforeDir: string, afterDir: string) {
   if (problems.length) throw new Refused([...new Set(problems)]);
   const unfinished = [...b.half.values()]; if (unfinished.length) inputs.notVerified.push(`anything about ${unfinished.join(', ')}: half-finished on both sides, so left out`);
 
-  const moves: Move[] = []; const rates: any[] = []; const unreadable: string[] = []; const numbers: any[] = []; const pairsNotCompared: string[] = []; let sharedNames = 0;
+  const moves: Move[] = []; const rates: any[] = []; const unreadable: string[] = []; const numbers: any[] = []; const pairsNotCompared: string[] = []; const pairsByShortName: string[] = [];
   for (const k of ids) {
     const [x, y] = [b.results.get(k), a.results.get(k)]; const { repo, subject } = x;
     const add = (track: Move['track'], found: [any, any][], id: (r) => string, verdict: (r) => string, answer: (r) => any, site: (r) => string | null, called: (r) => string) => {
@@ -243,12 +243,14 @@ export function compare(beforeDir: string, afterDir: string) {
     add('call site', movedRecords(x.out.sites, y.out.sites, call, callVerdict), call, callVerdict, (r) => r.scip, (r) => r.site, (r) => r.name);
     add('recall', movedRecords(x.miss.sites, y.miss.sites, recall, recallVerdict), recall, recallVerdict, (r) => r.target, (r) => r.site, (r) => r.name);
     const [lists, sets] = ['list', 'sets'].map((k) => [x, y].map((r) => r.miss.pairs?.[k]));
-    if (lists.every(Array.isArray)) add('pair', movedRecords(lists[0], lists[1], symbols, (r) => r.state), symbols, (r) => r.state, () => null, () => null, symbols);
+    const listed = lists.every(Array.isArray); const movedPairs = listed ? movedRecords(lists[0], lists[1], symbols, (r) => r.state) : [];
+    if (movedPairs.length) add('pair', movedPairs, symbols, (r) => r.state, () => null, () => null, symbols);
     else if (sets.every(Boolean)) {
+      // no list on a side, or equal lists: then the sets differ only when a short name itself changed
       const [p, q] = sets.map(pairStates);
       add('pair', movedRecords(p, q, (r) => r.pair, (r) => r.state), (r) => r.pair, (r) => r.state, () => null, () => null, (r) => r.pair);
-      sharedNames += [...tally(sets[0].oracle ?? []).values()].filter((n) => n > 1).reduce((s, n) => s + n, 0);
-    } else { pairsNotCompared.push(`${subject} on ${repo}`); inputs.notVerified.push(`pairs of ${subject} on ${repo}: their names are not recorded on both sides`); }
+      if (!listed) pairsByShortName.push(`${subject} on ${repo}`);
+    } else if (!listed) { pairsNotCompared.push(`${subject} on ${repo}`); inputs.notVerified.push(`pairs of ${subject} on ${repo}: their names are not recorded on both sides`); }
     for (const [metric, track, of] of RATES) {
       try {
         const [before, after] = [of(x), of(y)];
@@ -259,6 +261,7 @@ export function compare(beforeDir: string, afterDir: string) {
       for (const { path: at, ...m } of movedNumbers(p, q, (at) => [...PROVENANCE, ...DERIVED].includes(at.join('.')))) numbers.push({ file, field: at.join('.'), subject, repo, ...m });
     }
   }
+  if (pairsByShortName.length) inputs.notVerified.push(`pairs of ${pairsByShortName.join(', ')} by their full symbols: not recorded on both sides (SPEC v9.6)`);
   const size = (r) => (r.points === null ? Number.POSITIVE_INFINITY : Math.abs(r.points));
   rates.sort((p, q) => size(q) - size(p) || `${p.subject}${p.repo}${p.metric}`.localeCompare(`${q.subject}${q.repo}${q.metric}`));
 
@@ -283,7 +286,7 @@ export function compare(beforeDir: string, afterDir: string) {
       moved: [...fields.values()], intervals: intervals(b.tables, a.tables) };
   }
   return { schema: 'graph-assay/rescored@1', before: { dir: b.dir, spec: b.spec }, after: { dir: a.dir, spec: a.spec }, sameMajor: [b, a].some((s) => s.spec === 'none recorded') ? null : sameMajor(b.spec, a.spec), results: ids.length,
-    notVerified: inputs.notVerified, notes: inputs.notes, scorerFiles: inputs.scorerFiles, scorerFilesOneSide: inputs.scorerFilesOneSide, scoresCompared: inputs.noScores?.length === 0, noScores: inputs.noScores, pairsNotCompared, rates, unreadable, groups: sorted, moved: moves.length, sharedNames,
+    notVerified: inputs.notVerified, notes: inputs.notes, scorerFiles: inputs.scorerFiles, scorerFilesOneSide: inputs.scorerFilesOneSide, scoresCompared: inputs.noScores?.length === 0, noScores: inputs.noScores, pairsNotCompared, rates, unreadable, groups: sorted, moved: moves.length, pairsByShortName,
     numbers, tables, leftOut: { provenance: PROVENANCE, derived: DERIVED, tables: TABLE_PROVENANCE } };
 }
 
@@ -294,8 +297,9 @@ export function verdictLine(r) {
   const values = r.tables ? r.tables.moved.reduce((s, f) => s + f.values.length, 0) : 0;
   const counts = [plural(by('call site'), 'call-site record'), plural(by('recall'), 'recall record'), plural(by('pair'), 'pair'), plural(r.numbers.length, 'other number'), ...(r.tables ? [plural(values, 'table value')] : [])];
   const found = r.moved || r.numbers.length || values ? `${counts.slice(0, -1).join(', ')} and ${counts.at(-1)} moved, over ${plural(r.results, 'result')}.`
-    : r.scoresCompared && !r.unreadable.length && !r.pairsNotCompared.length ? 'No difference.' : 'No record and no recorded number moved.';
-  const pairsLeft = r.pairsNotCompared.length ? ` The pairs of ${r.pairsNotCompared.join(', ')} were not compared.` : '';
+    : r.scoresCompared && !r.unreadable.length && !r.pairsNotCompared.length && !r.pairsByShortName.length ? 'No difference.' : 'No record and no recorded number moved.';
+  const pairsLeft = (r.pairsNotCompared.length ? ` The pairs of ${r.pairsNotCompared.join(', ')} were not compared.` : '')
+    + (r.pairsByShortName.length ? ` The pairs of ${plural(r.pairsByShortName.length, 'result')} were compared by short name, since one side or both record no full symbols: opposite moves of two pairs of one name would not show.` : '');
   if (r.scoresCompared) return `${found}${pairsLeft}`;
   return `${found}${pairsLeft} **Scores were not compared${r.noScores ? ` for ${r.noScores.join(', ')}:** the tables of one side or both have no row for them` : ':** there is no tables.json on both sides'}, and a rule that only changes how verdicts are counted would not show here.`;
 }
@@ -333,7 +337,7 @@ export function markdown(r) {
     L.push('', 'Difference between two tools, 95% interval in points:', ...(shown.length ? shown.map((i) => `- ${i.metric}, ${i.tools}: ${i.notComparable ? `not comparable, ${i.notComparable}` : `${interval(i.before)} -> ${interval(i.after)}; zero is ${i.zeroInside.map((z) => (z ? 'inside' : 'outside')).join(' before and ')} after`}`) : [t.intervals.length ? '- no interval moved' : '- none recorded']));
     if (t.moved.length) L.push('', 'Every table field with a value that moved, with one example (--json has every value):', ...t.moved.map((f) => `- ${code(f.field)}: ${f.values.length} (${code(f.values[0].at)} ${change(f.values[0])})`));
   }
-  L.push('', '## Records that moved', '', `Groups of the rates that moved most come first. --json lists each group's records by the sha256 of their identity, so its first 20 are a sample nobody chose.${r.sharedNames ? ` Pairs are joined by short name; ${r.sharedNames} compiler pairs before share theirs with another, and opposite moves of such pairs cancel.` : ''}`, '');
+  L.push('', '## Records that moved', '', `Groups of the rates that moved most come first. --json lists each group's records by the sha256 of their identity, so its first 20 are a sample nobody chose.`, '');
   for (const g of r.groups.slice(0, GROUPS_SHOWN)) {
     const what = g.change === 'verdict' ? `${code(g.from)} -> ${code(g.to)}` : `${code(g.from)} kept, ${g.change === 'answer' ? (g.track === 'recall' ? 'another edge charged' : 'another compiler answer') : 'other details'}`;
     L.push(`- **${g.count}** ${g.track === 'pair' ? 'pairs' : `${g.track} records`}, ${g.subject} on ${g.repo}: ${what}`);

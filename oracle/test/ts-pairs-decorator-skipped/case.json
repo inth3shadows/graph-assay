@@ -1,0 +1,17 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "patch": [
+  { "op": "add", "from": { "name": "main.ts", "kind": "file" }, "to": { "name": "deco" }, "line": 7 }
+ ],
+ "expect": [
+  { "at": "main.ts:3", "name": "deco", "absent": true },
+  { "at": "main.ts:7", "name": "deco", "key": "decorator|found" }
+ ],
+ "pairs": {
+  "subject": ["file:main.ts -> deco"],
+  "decorators": ["file:main.ts -> deco"],
+  "oracle": ["!file:main.ts -> deco"]
+ },
+ "pairCounts": { "skipped": 0, "decorators": { "total": 2, "found": 1 } }
+}
