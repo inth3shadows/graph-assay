@@ -10,8 +10,8 @@
 // with --recorded it counts the questions answered otherwise than in those captures (PREREGISTRATION.md, 2026-12-22, #334).
 // It refuses a run with only some of the held-out rows, or with other tool builds than the canonical held-out run's.
 // Every subject must be the build the run measured, isolated by `unshare` (SPEC §11). A subject that did not index every sampled
-// repository is not asked; stage.json names it and the repositories. What this machine may have caused (a killed or timed-out
-// index, a missing snapshot the run itself had) fails the stage instead. Exit 0 with a subject not indexed, 1 when the stage
+// repository is not asked; stage.json names it and the repositories. That is a result of the subject only when the run recorded the
+// same failure: any other failed index may be this machine's, and fails the stage. Exit 0 with a subject not indexed, 1 when the stage
 // failed (stage.json says why), 2 when it refused to start (nothing is written).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -64,16 +64,16 @@ export function sampleDifference(drawn: Record<string, unknown>, frozen: Record<
 
 type Answer = { id: string; dirn: string; error: string | null; targetNode: Def | null; items: { label?: string; node: Def | null }[] };
 type Def = { file: string; name: string; start: number; end: number };
+const question = (a: Answer) => `${a.id} ${a.dirn}`;
 /** The questions two captures of one subject answer differently, by the rule of PREREGISTRATION.md (2026-12-22, #334). Both must
  * come from capture.ts with the same row mapping. */
 export function differentAnswers(now: Answer[], recorded: Answer[]): string[] {
-  const key = (a: Answer) => `${a.id} ${a.dirn}`;
   const def = (n: Def | null) => n && JSON.stringify([n.file, n.name, n.start, n.end]);
   const row = (i: Answer['items'][number]) => def(i.node) ?? `label ${(i.label ?? '').replace(/\brepo__[0-9a-f]{8}\b\.?/g, '')}`;
   const answer = (a: Answer) => [a.error === null, def(a.targetNode), [...new Set(a.items.map(row))].sort()];
-  const old = new Map(recorded.map((a) => [key(a), a]));
-  if (old.size !== recorded.length || now.length !== old.size || now.some((a) => !old.has(key(a)))) throw new Error('the two captures do not hold the same questions');
-  return now.filter((a) => !isDeepStrictEqual(answer(a), answer(old.get(key(a))))).map(key);
+  const old = new Map(recorded.map((a) => [question(a), a]));
+  if (old.size !== recorded.length || now.length !== old.size || now.some((a) => !old.has(question(a)))) throw new Error('the two captures do not hold the same questions');
+  return now.filter((a) => !isDeepStrictEqual(answer(a), answer(old.get(question(a))))).map(question);
 }
 
 /** The directories of the Go modules go would build, as tools/repro.ts picks them: none under vendor/, testdata/, node_modules/ or
@@ -132,9 +132,10 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     if (versions.cgrGoFrontendEnv) other.push(`cgrGoFrontendEnv ${versions.cgrGoFrontendEnv}, not unset`);
     if (other.length) throw new Error(`other builds than the canonical held-out run's (${other.join('; ')}): no held-out question is asked (answers/PREREGISTRATION.md, Deviations)`);
     // Read before anything is asked: a bad file found afterwards would cost the whole collection.
+    const questions = (json(frozenFile).items as { id: string }[]).flatMap((q) => [`${q.id} callers`, `${q.id} callees`]).sort();
     if (recorded) for (const s of subjects) {
       const file = path.join(recorded, `${s}.json`); const c = json(file);
-      if (c.tool !== s || c.capture?.sampleSha256 !== sha256(frozenFile) || !Array.isArray(c.results)) throw new Error(`${file} is not ${s}'s capture of the committed sample`);
+      if (c.tool !== s || c.capture?.sampleSha256 !== sha256(frozenFile) || !isDeepStrictEqual((c.results as Answer[] | undefined)?.map(question).sort(), questions)) throw new Error(`${file} is not ${s}'s capture of the whole committed sample`);
       before.set(s, c.results);
     }
   }
@@ -225,8 +226,9 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     const asked = new Set((json(sample).items as { repo: string }[]).map((q) => q.repo));
     const sampled = rows.filter((r) => asked.has(r.name));
 
-    // Why a subject's index of one repository is unusable. `tool`: a result of the subject (SPEC §8). `stage`: this machine or this
-    // stage may be the cause, so it is no result of the subject.
+    // Why a subject's index of one repository is unusable, or null. `tool`: a result of the subject (SPEC §8), only when the run
+    // recorded the same subject failing on the same repository, with the same build, and nothing was killed here. Any other failure
+    // may be this machine's (a full disk, a missing program), so it is the stage's.
     const index = (s: string, r: Row): null | { by: 'tool' | 'stage'; error: string } => {
       const label = `index-${s}-${r.name}`;
       // One process per repository, so one that dies takes no other repository with it.
@@ -234,14 +236,12 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
       const dir = at('scratch', s, r.name);
       let made: { ok: boolean; status: number | null; version: string | null };
       try { made = json(path.join(dir, 'index.json')); } catch { return { by: 'stage', error: error ?? `${label}: no index.json` }; }
-      if (killed) return { by: 'stage', error };
-      if (made.status === null) return { by: 'stage', error: `${label}: the tool was killed or timed out` };
-      if (made.ok !== true) return { by: 'tool', error: `${label}: exit ${made.status}` };
-      // An invalid snapshot is the subject's failure when the run had the same one; else a full disk, say, is as likely.
-      if (error || !fs.existsSync(path.join(dir, 'snapshot.json'))) return { by: failedInRun(r, s) ? 'tool' : 'stage', error: error ?? `${label}: no snapshot.json` };
-      const { key } = BUILDS[s];
-      if (made.version === null || made.version !== versions[key]) return { by: 'stage', error: `${label}: indexed by build ${made.version ?? '(unknown)'}, and the run used ${versions[key] ?? '(none)'}` };
-      return null;
+      const build = versions[BUILDS[s].key];
+      if (made.version === null || made.version !== build) return { by: 'stage', error: `${label}: build ${made.version ?? '(unknown)'}, and the run used ${build ?? '(none)'}${error ? `; ${error}` : ''}` };
+      if (made.ok === true && !error && fs.existsSync(path.join(dir, 'snapshot.json'))) return null;
+      const why = error ?? `${label}: ${made.status === null ? 'the tool was killed or timed out' : made.ok !== true ? `the index failed, exit ${made.status}` : 'no snapshot.json'}`;
+      if (killed || made.status === null) return { by: 'stage', error: why };
+      return failedInRun(r, s) ? { by: 'tool', error: why } : { by: 'stage', error: `${why}; the run has no such failure` };
     };
     const collect = (s: string): SubjectResult => {
       const notIndexed: string[] = [];

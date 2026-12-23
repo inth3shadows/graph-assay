@@ -44,7 +44,8 @@ function makeRun(split: 'dev' | 'heldout', names = pinned.filter((r) => r.split 
 }
 const GO = { CGQA_CGR_GO: '/go', CGQA_CGR_GOMODCACHE: '/cache' };
 const result = (repo: string, name = 'f') => ({ id: 'q001', repo, dirn: 'callers', error: null, targetNode: null, items: [{ label: name, node: { id: '1', name, file: 'a.ts', start: 1, end: 2 } }] });
-type Stub = { index?: (subject: string, repo: string) => object | null; snapshot?: (subject: string, repo: string) => boolean; go?: string; fail?: (s: Step) => number | null | undefined; drawn?: object; answer?: string };
+const FROZEN_QUESTIONS = (json(FROZEN).items as { id: string; repo: string }[]).flatMap((q) => ['callers', 'callees'].map((dirn) => ({ ...result(q.repo), id: q.id, dirn })));
+type Stub = { index?: (subject: string, repo: string) => object | null; snapshot?: (subject: string, repo: string) => boolean; go?: string; fail?: (s: Step) => number | null | undefined; drawn?: object; answer?: string; asked?: number };
 /** Runs the stage and returns its record and the steps it ran. */
 function go(run: string, subjects = ALL, stub: Stub = {}, base: NodeJS.ProcessEnv = GO, opts: Parameters<typeof stage>[4] = {}) {
   const steps: Step[] = [];
@@ -62,9 +63,9 @@ function go(run: string, subjects = ALL, stub: Stub = {}, base: NodeJS.ProcessEn
       if (!left) continue;
       const i = { ok: true, status: 0, version: BUILDS[a[0]].version, ...left };
       write(path.join(a[2], a[0], repo, 'index.json'), i);
-      if (i.ok && (stub.snapshot?.(a[0], repo) ?? true)) write(path.join(a[2], a[0], repo, 'snapshot.json'), {});
+      if (stub.snapshot?.(a[0], repo) ?? i.ok) write(path.join(a[2], a[0], repo, 'snapshot.json'), {});
     }
-    if (name === 'capture.ts') write(a[5], { results: [result('falcon', stub.answer)] });
+    if (name === 'capture.ts') write(a[5], { results: [result('falcon', stub.answer), ...FROZEN_QUESTIONS.slice(1, stub.asked)] });
     if (name === 'score.ts') { write(a[6], {}); write(s.stdout, '# scores\n'); }
     return { status: status === undefined ? 0 : status };
   };
@@ -135,6 +136,7 @@ try {
     const text = fs.readFileSync(path.join(run, 'corpus-v4.txt'), 'utf8');
     write(path.join(run, 'corpus-v4.txt'), text.replace(/[0-9a-f]{40}/, '0'.repeat(40)));
     assert.throws(() => go(run), /not rows of corpus\/v4\.txt: click/);
+    write(path.join(run, 'corpus-v4.txt'), '# none\n'); assert.throws(() => go(run), /not rows of corpus\/v4\.txt: \(empty\)/);
     write(path.join(run, 'corpus-v4.txt'), text); write(path.join(run, 'tables.json'), { split: 'heldout', spec: SPEC_VERSION });
     assert.throws(() => go(run), /tables\.json is for split heldout/);
     write(path.join(run, 'tables.json'), { split: 'dev', spec: 'SPEC v8.2' });
@@ -148,7 +150,7 @@ try {
     }
   });
   check('steps get no switch that changes the questions, a tool, its isolation or the oracle', () => {
-    const drop = ['ASK_ONCE', 'ORACLE_DISABLE', 'ORACLE_SNAPSHOT', 'ORACLE_NPM_TREE', 'CGQA_SUBJECT', 'CGQA_BUILD', 'CGQA_TEST_MODE', 'CODEGRAPH_KERNEL_DEBUG', 'CBM_WORKERS', 'CRG_SERIAL_PARSE', 'GRAPH_ASSAY_SANDBOX_RO'];
+    const drop = ['ASK_ONCE', 'CGR_X', 'ORACLE_DISABLE', 'ORACLE_SNAPSHOT', 'ORACLE_NPM_TREE', 'CGQA_SUBJECT', 'CGQA_BUILD', 'CGQA_TEST_MODE', 'CODEGRAPH_KERNEL_DEBUG', 'CBM_WORKERS', 'CRG_SERIAL_PARSE', 'GRAPH_ASSAY_SANDBOX_RO'];
     const keep = ['PATH', 'HOME', 'ORACLE_TOOLS', 'CODEGRAPH_BUILD', 'CODEGRAPH_NO_TELEMETRY', 'CGQA_SUBJECTS', 'CGQA_CGR_GO', 'CGQA_CGR_GOMODCACHE'];
     const env = stepEnv({ ...Object.fromEntries([...drop, ...keep].map((k) => [k, 'x'])), CODEGRAPH_KERNEL: '1', GRAPH_ASSAY_ISOLATION: 'none' });
     assert.deepEqual(env, { ...Object.fromEntries(keep.map((k) => [k, 'x'])), CODEGRAPH_KERNEL: '0', GRAPH_ASSAY_ISOLATION: 'unshare' });
@@ -183,7 +185,8 @@ try {
     assert.equal(labels.some((l) => l.startsWith('index-')), false);
     assert.match(go(makeRun('dev'), ALL, {}, {}).record.error, /Go modules for mux: CGQA_CGR_GO and CGQA_CGR_GOMODCACHE are not both set/);
     assert.equal(go(makeRun('dev', undefined, { ...VERSIONS, cgrGo: null, cgrGoFrontendEnv: 'treesitter' }), ALL, {}, { CGQA_CGR_GO_FRONTEND: 'treesitter' }).record.status, 'complete');
-    assert.equal(go(makeRun('dev'), ['codegraph'], {}, {}).labels.includes('gomod-mux'), false);
+    assert.equal(go(makeRun('dev'), ['codegraph'], {}, { CGQA_CGR_GO_FRONTEND: 'treesitter' }).labels.includes('go-version'), false);
+    assert.equal(go(makeRun('dev'), ['codegraph'], {}, {}).record.status, 'complete');
   });
   check("a nested module fails the stage unless the run's own download failed there too", () => {
     const nested = (known: object[]) => {
@@ -201,6 +204,8 @@ try {
     write(path.join(repo, 'docs', 'go.sum'), 'sum');
     assert.deepEqual(goModules(repo, to), ['.', 'docs']);
     assert.ok(fs.existsSync(path.join(to, 'vendor/x/go.mod')) && fs.existsSync(path.join(to, 'docs/go.sum')));
+    fs.mkdirSync(path.join(repo, 'go.work')); write(path.join(repo, '.git', 'go.mod'), 'module m\n');
+    assert.deepEqual(goModules(repo, to), ['.', 'docs'], 'a directory named go.work, and .git'); fs.rmdirSync(path.join(repo, 'go.work'));
     write(path.join(repo, 'go.work'), 'go 1.27\n');
     assert.equal(goModules(repo, to).length, 6);
   });
@@ -217,22 +222,30 @@ try {
     assert.match(none.record.error, /^click: no snapshot/); assert.equal(none.labels.includes('sample'), false);
   });
 
-  check('a subject that did not index a sampled repository is not asked, and the others are', () => {
-    const { record, labels } = go(makeRun('dev', ['click', 'ky']), ['codegraph', 'code-review-graph'], { index: (s, repo) => (s === 'codegraph' && repo === 'ky' ? { ok: false, status: 1 } : {}) });
-    assert.equal(record.status, 'complete');
+  check('a subject that did not index a sampled repository, here or in the run, is not asked, and the others are', () => {
+    const run = makeRun('dev', ['click', 'ky']); write(path.join(run, 'work', 'w-ky', 'out-missing.json'), { subjectFailed: 'index exited 1' });
+    const { record, labels } = go(run, ['codegraph', 'code-review-graph'], { index: (s, repo) => (s === 'codegraph' && repo === 'ky' ? { ok: false, status: 1 } : {}) });
+    assert.equal(record.status, 'complete', record.error);
     assert.deepEqual(record.subjects.codegraph, { status: 'not-indexed', notIndexed: ['ky'] });
     assert.equal(record.subjects['code-review-graph'].status, 'scored');
     assert.equal(labels.includes('capture-codegraph') || labels.includes('score-codegraph'), false);
   });
+  check('only sampled repositories are indexed', () => {
+    const { labels } = go(makeRun('dev', ['click', 'ky']), ['codegraph'], { drawn: { oracle: DESCRIPTION, items: [{ repo: 'ky' }] } });
+    assert.deepEqual(labels.filter((l) => l.startsWith('index-')), ['index-codegraph-ky']);
+  });
   check('what this machine may have caused fails the stage and does not read as not indexed', () => {
     const faults: [string, Stub, RegExp][] = [
       ['tool killed or timed out', { index: (_, repo) => (repo === 'ky' ? { ok: false, status: null } : {}) }, /index-codegraph-ky: the tool was killed or timed out/],
+      ['a failed index the run did not have, such as a full disk', { index: (_, repo) => (repo === 'ky' ? { ok: false, status: 1 } : {}) }, /index-codegraph-ky: the index failed, exit 1; the run has no such failure/],
+      ['a failed index that left a snapshot', { index: (_, repo) => (repo === 'ky' ? { ok: false, status: 1 } : {}), snapshot: () => true }, /index-codegraph-ky: the index failed, exit 1/],
+      ['a failed index with exit 0', { index: (_, repo) => (repo === 'ky' ? { ok: false, status: 0 } : {}) }, /index-codegraph-ky: the index failed, exit 0/],
       ['no index.json', { index: (_, repo) => (repo === 'ky' ? null : {}) }, /index-codegraph-ky: no index\.json/],
       ['step killed after index.json', { snapshot: (_, repo) => repo !== 'ky', fail: (s) => (s.label === 'index-codegraph-ky' ? null : undefined) }, /index-codegraph-ky: exit null/],
       ['no snapshot, and the run had one', { snapshot: (_, repo) => repo !== 'ky' }, /index-codegraph-ky: no snapshot\.json/],
       ['step failed after the snapshot', { fail: (s) => (s.label === 'index-codegraph-ky' ? 1 : undefined) }, /index-codegraph-ky: exit 1/],
-      ['another build', { index: (_, repo) => (repo === 'ky' ? { version: 'other' } : {}) }, /index-codegraph-ky: indexed by build other, and the run used 1dd70eb/],
-      ['an unknown build', { index: (_, repo) => (repo === 'ky' ? { version: null } : {}) }, /index-codegraph-ky: indexed by build \(unknown\)/],
+      ['another build', { index: (_, repo) => (repo === 'ky' ? { version: 'other' } : {}) }, /index-codegraph-ky: build other, and the run used 1dd70eb/],
+      ['an unknown build', { index: (_, repo) => (repo === 'ky' ? { version: null } : {}) }, /index-codegraph-ky: build \(unknown\)/],
     ];
     for (const [name, stub, why] of faults) {
       const only = { ...stub, ...(stub.index ? { index: (s: string, repo: string) => (s === 'codegraph' ? stub.index(s, repo) : {}) } : {}), ...(stub.snapshot ? { snapshot: (s: string, repo: string) => s !== 'codegraph' || stub.snapshot(s, repo) } : {}) };
@@ -240,6 +253,15 @@ try {
       assert.deepEqual([record.status, record.subjects.codegraph.status, record.subjects['code-review-graph'].status], ['failed', 'failed', 'scored'], name);
       assert.match(record.error, why, name); assert.equal(labels.includes('capture-codegraph'), false, name);
     }
+  });
+  check('a run that recorded the failure still does not blame the subject for a kill, a missing program or another build', () => {
+    for (const [left, killed] of [[{ ok: false, status: null }, false], [{ ok: false, status: 127, version: null }, false], [{ ok: false, status: 1, version: 'other' }, false], [{ ok: false, status: 1 }, true]] as const) {
+      const run = makeRun('dev', ['ky']); write(path.join(run, 'work', 'w-ky', 'out-missing.json'), { subjectFailed: true });
+      const { record } = go(run, ['codegraph'], { index: () => left, fail: (s) => (killed && s.label === 'index-codegraph-ky' ? null : undefined) });
+      assert.deepEqual([record.status, record.subjects.codegraph.status], ['failed', 'failed'], JSON.stringify(left));
+    }
+    const unknown = go(makeRun('dev', ['ky'], { ...VERSIONS, codegraph: null }), ['codegraph'], { index: () => ({ version: null }) });
+    assert.match(unknown.record.error, /build \(unknown\), and the run used \(none\)/);
   });
   check("an invalid snapshot is the subject's failure when it failed there in the run too", () => {
     const run = makeRun('dev', ['click', 'ky']); write(path.join(run, 'work', 'w-ky', 'out-missing.json'), { subjectFailed: true });
@@ -286,19 +308,19 @@ try {
     refused(makeRun('heldout', heldoutNames, { ...VERSIONS, cgrGoFrontendEnv: 'gotypes' }), /cgrGoFrontendEnv gotypes, not unset/, { ...GO, CGQA_CGR_GO_FRONTEND: 'gotypes' } as typeof GO);
   });
   check('--recorded counts the answers that differ, on a held-out run only', () => {
-    const recorded = path.join(tmp, 'recorded'); const capture = { tool: 'codegraph', capture: { sampleSha256: createHash('sha256').update(fs.readFileSync(FROZEN)).digest('hex') }, results: [result('falcon')] };
+    const recorded = path.join(tmp, 'recorded'); const capture = { tool: 'codegraph', capture: { sampleSha256: createHash('sha256').update(fs.readFileSync(FROZEN)).digest('hex') }, results: [result('falcon'), ...FROZEN_QUESTIONS.slice(1)] };
     write(path.join(recorded, 'codegraph.json'), capture);
     const differ = (answer: string) => go(makeRun('heldout'), ['codegraph'], { drawn, answer }, GO, { recorded }).record.subjects.codegraph;
-    assert.deepEqual([differ('f').differ, differ('f').questions], [[], 1]);
+    assert.deepEqual([differ('f').differ, differ('f').questions], [[], FROZEN_QUESTIONS.length]);
     assert.deepEqual(differ('g').differ, ['q001 callers']);
     assert.throws(() => go(makeRun('dev'), ['codegraph'], {}, GO, { recorded }), /held-out run only/);
     const refused = (subjects: string[], why: RegExp) => { const run = makeRun('heldout'); assert.throws(() => go(run, subjects, { drawn }, GO, { recorded }), why); assert.equal(fs.existsSync(path.join(run, 'answers')), false); };
     refused(ALL, /ENOENT/);
-    for (const bad of [{ ...capture, tool: 'code-graph-rag' }, { ...capture, capture: { sampleSha256: 'x' } }, { ...capture, results: undefined }]) { write(path.join(recorded, 'codegraph.json'), bad); refused(['codegraph'], /not codegraph's capture of the committed sample/); }
-    write(path.join(recorded, 'codegraph.json'), { ...capture, results: [] });
+    for (const bad of [{ ...capture, tool: 'code-graph-rag' }, { ...capture, capture: { sampleSha256: 'x' } }, { ...capture, results: undefined }, { ...capture, results: capture.results.slice(1) }, { ...capture, results: [...capture.results, capture.results[0]] }]) { write(path.join(recorded, 'codegraph.json'), bad); refused(['codegraph'], /not codegraph's capture of the whole committed sample/); }
+    write(path.join(recorded, 'codegraph.json'), capture);
     write(path.join(recorded, 'code-review-graph.json'), { ...capture, tool: 'code-review-graph' });
-    const { record } = go(makeRun('heldout'), ['codegraph', 'code-review-graph'], { drawn }, GO, { recorded });
-    assert.deepEqual([record.status, record.subjects.codegraph.status, record.subjects['code-review-graph'].status], ['failed', 'failed', 'captured']);
+    const { record } = go(makeRun('heldout'), ['codegraph', 'code-review-graph'], { drawn, asked: 5 }, GO, { recorded });
+    assert.deepEqual([record.status, record.subjects.codegraph.status, record.subjects['code-review-graph'].status], ['failed', 'failed', 'failed']);
     assert.match(record.error, /same questions/); assert.ok(record.subjects.codegraph.answers);
   });
   check('two answers differ by error, target or returned rows, and by nothing else', () => {

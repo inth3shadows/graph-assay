@@ -25,9 +25,9 @@ complete, and a dev run's tables of this SPEC major. It writes only under `<run>
 
 - `stage.json`: the status of the stage and of each subject, with the sha256 of the sample, the captures and the scores.
 - `captures/` and `scores/`: what steps 3 and 4 write. `dumps/`, `drawn-sample.json`, `logs/` and `scratch/` are what they were made from.
-- A subject that failed to index a sampled repository is `not-indexed`: it is not asked and has no score (SPEC §3). What
-  the machine may have caused fails the stage instead: an index that was killed or timed out, or one that left no snapshot
-  where the run itself had one.
+- A subject that failed to index a sampled repository is `not-indexed`: it is not asked and has no score (SPEC §3). It is the
+  subject's failure only when the run recorded the same one, for the same tool and repository. Any other failed index may be
+  the machine's (killed, timed out, a full disk, a missing program), so the subject is `failed` and so is the stage.
 - Every tool must be the build the run used, with the same Go and type-checker setting for code-graph-rag. Switches in the
   environment that change the questions, a tool or the oracle do not reach the steps.
 - Go modules missing from `CGQA_CGR_GOMODCACHE` stop the stage before any index: code-graph-rag would otherwise index without
