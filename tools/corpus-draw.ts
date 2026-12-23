@@ -16,8 +16,9 @@
 //
 // Hashes: sha256 of "graph-assay/side@1\n<value>\n<owner id>" (first hex digit below 8: held-out) and of
 // "graph-assay/order@1\n<value>\n<repository id>" (ascending). The label keeps the two apart.
-// The beacon is drand's quicknet chain. Its value is the sha256 of the round's signature, which is checked here, and two
-// relays must agree. The signature itself is not checked against the chain's public key: Node has no BLS12-381.
+// The beacon is drand's quicknet chain. Its value is the sha256 of the round's signature, which is checked here. Every relay
+// is asked: at least two must give that value, and none a different valid one. A relay that is down or answers with nothing
+// is named and left out. The signature itself is not checked against the chain's public key: Node has no BLS12-381.
 // Exit 0 when done, 1 when something is missing, refused or too early, 2 on a usage error.
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -32,7 +33,7 @@ export const DRAW = 'corpus/draw/draw.json';
 const SCHEMA = 'graph-assay/corpus-draw@1';
 /** drand quicknet: https://api.drand.sh/<hash>/info. `genesis` in seconds; round 1 is at genesis. */
 export const CHAIN = { hash: '52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971', genesis: 1692803367, period: 3 };
-const RELAYS = ['https://api.drand.sh', 'https://drand.cloudflare.com'];
+const RELAYS = ['https://api.drand.sh', 'https://api2.drand.sh', 'https://api3.drand.sh', 'https://drand.cloudflare.com'];
 const WAIT_MS = 24 * 3600 * 1000;
 
 const LANGUAGES = { go: 'Go', python: 'Python' } as const;
@@ -230,13 +231,30 @@ function checkValue(v: Value): void {
   checkBeacon(v, firstRound(merged));
 }
 
-/** The value for a round, once every relay gave the same valid one. */
-export async function agreedBeacon(round: number, relays: (() => Promise<Beacon>)[]): Promise<Beacon> {
-  if (relays.length < 2) throw new Error('two relays must agree on a value');
-  const values = (await Promise.all(relays.map((r) => r()))).map((v) => checkBeacon(v, round));
-  if (values.some((v) => v.signature !== values[0].signature)) throw new Error(`round ${round}: the relays disagree`);
-  return values[0];
+export interface Relay { name: string; get: () => Promise<Beacon> }
+/** The value for a round once at least two relays gave it, and who gave it. A relay without a valid answer only counts as
+ * missing; two valid answers that differ are refused, however many agree. */
+export async function agreedBeacon(round: number, relays: Relay[]): Promise<{ value: Beacon; from: string[]; failed: string[] }> {
+  const asked = await Promise.all(relays.map(async ({ name, get }) => {
+    try { return { name, value: checkBeacon(await get(), round) }; } catch (e) { return { name, error: (e as Error).message }; }
+  }));
+  const given = asked.flatMap((a) => (a.value ? [{ name: a.name, value: a.value }] : []));
+  const failed = asked.flatMap((a) => (a.value ? [] : [`${a.name}: ${a.error}`]));
+  if (given.some((g) => g.value.signature !== given[0].value.signature)) throw new Error(`round ${round}: the relays disagree (${given.map((g) => `${g.name} ${g.value.signature.slice(0, 12)}`).join(', ')})`);
+  if (given.length < 2) throw new Error(`round ${round}: two relays must agree on a value, and ${given.length} of ${relays.length} gave one. Try again later: the value stays the same.${failed.map((f) => `\n  ${f}`).join('')}`);
+  return { value: given[0].value, from: given.map((g) => g.name), failed };
 }
+/** The relays, asked for one round of the chain. */
+export const relaysFor = (round: number, ask: typeof fetch = fetch): Relay[] => RELAYS.map((name) => ({
+  name,
+  get: async () => {
+    const res = await ask(`${name}/${CHAIN.hash}/public/${round}`, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.text();
+    if (!body) throw new Error('an empty answer');
+    return JSON.parse(body) as Beacon;
+  },
+}));
 
 /** The environment without what ties git to one repository. A hook sets GIT_DIR, and it beats `-C` (oracle/run.sh does the
  * same). Settings given through the environment (GIT_CONFIG_COUNT and the like) are the caller's own, and stay. */
@@ -339,14 +357,11 @@ async function sides(root: string): Promise<void> {
   checkListed(text, merged);
   const round = firstRound(Date.parse(merged));
   if (Date.now() < roundTime(round)) throw new Error(`too early: round ${round} is published at ${new Date(roundTime(round)).toISOString()}`);
-  const value = await agreedBeacon(round, RELAYS.map((r) => async () => {
-    const res = await fetch(`${r}/${CHAIN.hash}/public/${round}`, { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`${r}: HTTP ${res.status} for round ${round}`);
-    return await res.json() as Beacon;
-  }));
+  const { value, from, failed } = await agreedBeacon(round, relaysFor(round));
   const draw: Draw = { schema: SCHEMA, chain: CHAIN.hash, list: sha256(text), sides: { commit, merged, ...value }, heldout: null };
   writeNew(root, DRAW, `${JSON.stringify(draw, null, 1)}\n`);
-  console.log(`${DRAW}: round ${round}, for ${LIST} as merged in ${commit.slice(0, 12)} at ${merged}`);
+  console.log(`${DRAW}: round ${round}, for ${LIST} as merged in ${commit.slice(0, 12)} at ${merged}; the value is from ${from.join(', ')}`);
+  for (const f of failed) console.error(`no value from ${f}`);
 }
 
 function printOrder(root: string, only: Side | undefined): void {

@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, gitEnv, loadDraw, order, parseList, queryFor, roundTime,
+  CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, gitEnv, loadDraw, order, parseList, queryFor, relaysFor, roundTime,
   sha256, sideOf, sixMonthsBefore, type Beacon, type Candidate, type Page, type Node,
 } from './corpus-draw.ts';
 
@@ -199,12 +199,32 @@ await check('the round is the first one at least 24 hours after the merge', () =
   // Exactly on a round's time: that round, not the one after.
   assert.equal(firstRound(roundTime(5000) - 86_400_000), 5000);
 });
-await check('the relays must agree on the value, and each must be valid', async () => {
-  const from = (...v: Beacon[]) => agreedBeacon(1000, v.map((b) => async () => b));
-  assert.deepEqual(await from(R1000, R1000), R1000);
-  await assert.rejects(from(R1000, signed(1000, 'other')), /disagree/);
-  await assert.rejects(from(R1000, { ...R1000, randomness: V1 }), /signature/);
-  await assert.rejects(agreedBeacon(1000, [async () => R1000]), /two relays/);
+const answers = (...v: (Beacon | Error)[]) => v.map((b, i) => ({ name: `relay${i}`, get: async () => { if (b instanceof Error) throw b; return b; } }));
+await check('two relays that agree give the value, and one that is down is named', async () => {
+  assert.deepEqual(await agreedBeacon(1000, answers(R1000, R1000)), { value: R1000, from: ['relay0', 'relay1'], failed: [] });
+  assert.deepEqual(await agreedBeacon(1000, answers(new Error('timed out'), R1000, R1000)), { value: R1000, from: ['relay1', 'relay2'], failed: ['relay0: timed out'] });
+});
+await check('one valid answer is not enough, whatever is wrong with the others', async () => {
+  await assert.rejects(agreedBeacon(1000, answers(R1000)), /two relays .* 1 of 1 gave one/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, new Error('timed out'))), /1 of 2 gave one[^]*relay1: timed out/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, { ...R1000, randomness: V1 })), /1 of 2 gave one[^]*relay1: .*signature/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, signed(1001, 'next'))), /1 of 2 gave one[^]*relay1: .*round 1001/);
+});
+await check('two valid answers that differ are refused, also when most relays agree', async () => {
+  await assert.rejects(agreedBeacon(1000, answers(R1000, signed(1000, 'other'))), /disagree/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, R1000, R1000, signed(1000, 'other'))), /disagree/);
+});
+await check('each relay is asked for the round of our chain, and an empty 200 is no answer', async () => {
+  const asked: string[] = [];
+  const ask = (async (url: string) => {
+    asked.push(url);
+    return url.startsWith('https://api.') ? new Response('') : url.includes('cloudflare') ? new Response('busy', { status: 502 }) : Response.json(R1000);
+  }) as unknown as typeof fetch;
+  const got = await agreedBeacon(1000, relaysFor(1000, ask));
+  assert.deepEqual(got.from, ['https://api2.drand.sh', 'https://api3.drand.sh']);
+  assert.deepEqual(got.failed, ['https://api.drand.sh: an empty answer', 'https://drand.cloudflare.com: HTTP 502']);
+  assert.equal(new Set(asked).size, 4);
+  assert.ok(asked.every((u) => u.endsWith(`/${CHAIN.hash}/public/1000`)), asked.join(' '));
 });
 await check('a beacon value is taken only when it is the hash of its signature', () => {
   assert.equal(checkBeacon(R1000, 1000).randomness, R1000.randomness);
