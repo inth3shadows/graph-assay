@@ -183,9 +183,9 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 - **The fixture `issue-3686` expects a call in a Python default on the file, not on the function** (#322). Python runs a default in
   the scope around the `def`, and the upstream report (colbymchenry/codegraph#3686) asks for that. The default now calls a function
-  nothing else calls, so no other call can satisfy it. The call in `Annotated[...]` stays in the source and is no longer expected: whether and when it
-  runs depends on the Python version. With the builds measured in 2026-12, codegraph stays BROKEN, code-graph-rag goes from BROKEN to
-  FIXED, and codebase-memory-mcp and code-review-graph go from FIXED to BROKEN. The published replay tables keep the old verdicts.
+  nothing else calls, so no other call can satisfy it. The call in `Annotated[...]` is still expected on the function. With the
+  versions measured in 2026-12, codegraph and code-graph-rag stay BROKEN, and codebase-memory-mcp and code-review-graph go from FIXED
+  to BROKEN. The published replay tables keep the old verdicts.
 - `graph-assay check` stops before its first step when `node_modules` is missing, a link, or not what `package-lock.json` names, and
   says what to run. A missing or old install used to show only in the last step, and a linked one as a test that did not find `tsc`.
 - `graph-assay sync-fleet` gives one reason when its out-of-memory watch stops by itself: docker's own message where there is one. The
