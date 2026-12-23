@@ -222,7 +222,7 @@ export const firstRound = (merged: number) => Math.ceil((merged + WAIT_MS - CHAI
 
 export function checkBeacon(b: Beacon, round: number): Beacon {
   if (b?.round !== round) throw new Error(`the beacon value is for round ${b?.round}, not round ${round}`);
-  if (!/^[0-9a-f]{96}$/.test(b.signature ?? '') || sha256(Buffer.from(b.signature, 'hex')) !== b.randomness) throw new Error(`round ${round}: the value is not the hash of its signature`);
+  if (typeof b.signature !== 'string' || !/^[0-9a-f]{96}$/.test(b.signature) || sha256(Buffer.from(b.signature, 'hex')) !== b.randomness) throw new Error(`round ${round}: the value is not the hash of its signature`);
   return { round, randomness: b.randomness, signature: b.signature };
 }
 function checkValue(v: Value): void {
@@ -231,24 +231,27 @@ function checkValue(v: Value): void {
   checkBeacon(v, firstRound(merged));
 }
 
+/** A relay's own words can end up in an error: short, and nothing a terminal would act on. */
+const plain = (s: string) => s.slice(0, 200).replace(/[^\x20-\x7e]/g, '?');
 export interface Relay { name: string; get: () => Promise<Beacon> }
 /** The value for a round once at least two relays gave it, and who gave it. A relay without a valid answer only counts as
  * missing; two valid answers that differ are refused, however many agree. */
 export async function agreedBeacon(round: number, relays: Relay[]): Promise<{ value: Beacon; from: string[]; failed: string[] }> {
   const asked = await Promise.all(relays.map(async ({ name, get }) => {
-    try { return { name, value: checkBeacon(await get(), round) }; } catch (e) { return { name, error: (e as Error).message }; }
+    try { return { name, value: checkBeacon(await get(), round) }; } catch (e) { return { name, error: plain((e as Error).message) }; }
   }));
   const given = asked.flatMap((a) => (a.value ? [{ name: a.name, value: a.value }] : []));
   const failed = asked.flatMap((a) => (a.value ? [] : [`${a.name}: ${a.error}`]));
-  if (given.some((g) => g.value.signature !== given[0].value.signature)) throw new Error(`round ${round}: the relays disagree (${given.map((g) => `${g.name} ${g.value.signature.slice(0, 12)}`).join(', ')})`);
-  if (given.length < 2) throw new Error(`round ${round}: two relays must agree on a value, and ${given.length} of ${relays.length} gave one. Try again later: the value stays the same.${failed.map((f) => `\n  ${f}`).join('')}`);
+  const missing = failed.map((f) => `\n  ${f}`).join('');
+  if (given.some((g) => g.value.signature !== given[0].value.signature)) throw new Error(`round ${round}: the relays disagree (${given.map((g) => `${g.name} ${g.value.signature.slice(0, 12)}`).join(', ')})${missing}`);
+  if (given.length < 2) throw new Error(`round ${round}: two relays must agree on a value, and ${given.length} of ${relays.length} gave one. Try again later: the value stays the same.${missing}`);
   return { value: given[0].value, from: given.map((g) => g.name), failed };
 }
 /** The relays, asked for one round of the chain. */
 export const relaysFor = (round: number, ask: typeof fetch = fetch): Relay[] => RELAYS.map((name) => ({
   name,
   get: async () => {
-    const res = await ask(`${name}/${CHAIN.hash}/public/${round}`, { signal: AbortSignal.timeout(30_000) });
+    const res = await ask(`${name}/${CHAIN.hash}/public/${round}`, { signal: AbortSignal.timeout(30_000), redirect: 'error' }); // a redirect could make one source count twice
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = await res.text();
     if (!body) throw new Error('an empty answer');
