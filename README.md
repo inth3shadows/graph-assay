@@ -108,9 +108,11 @@ the version `setup` installs.
 
   The folders are [cgr-candidates](fixtures/cgr-candidates/README.md) (code-graph-rag),
   [cbm-candidates](fixtures/cbm-candidates/README.md) (codebase-memory-mcp) and
-  [crg-candidates](fixtures/crg-candidates/README.md) (code-review-graph). code-graph-rag also needs the sandbox image that
-  `setup` builds where the system refuses `unshare`, as Ubuntu 24.04 does. In that sandbox, a Python tool's virtual
-  environment must be made from `/usr/bin/python3.12`.
+  [crg-candidates](fixtures/crg-candidates/README.md) (code-review-graph).
+
+  Where the system refuses `unshare` (Ubuntu 24.04 does), code-graph-rag also needs the Docker sandbox image that `setup`
+  builds on Linux. In that sandbox, a Python tool's virtual environment must be made from `/usr/bin/python3.12`. If your build
+  runs from a source checkout, also set `GRAPH_ASSAY_SANDBOX_RO=<checkout>`.
 - **You maintain a tool and want to catch known bugs before a merge.** The [GitHub Action](action.yml) replays the fixtures on
   a pull request's build and on its merge base. It needs no token and posts no comment. It supports codegraph, code-graph-rag
   and codebase-memory-mcp, not yet code-review-graph. The [Usage Guide](USAGE.md) has a workflow for codegraph under "Gate
@@ -213,4 +215,5 @@ later runs are sent to them a shorter time before they are published.
 CGQA_CGR_GO -> lib/subjects/code-graph-rag.ts
 CGQA_CGR_GOMODCACHE -> lib/subjects/code-graph-rag.ts
 CGQA_SUBJECT -> oracle/run.sh
+GRAPH_ASSAY_SANDBOX_RO -> lib/sandbox.ts
 -->
