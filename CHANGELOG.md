@@ -21,6 +21,10 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **Three labellers qualified for the unjudged-edge question** (`labels/unjudged/results.json`, #258). opus, sol and astra answered
+  the 123 known-answer cases and passed the bar: 118, 119 and 119 of the 120 scored cases right. Every wrong answer picked a listed
+  definition where none is right, and all three got the same case wrong (`labels/UNJUDGED.md` §4). Every answer is in the
+  repository. No unjudged edge's label is published yet, and no score changes.
 - **A reproduction over corpus v4 also asks the answer track's questions** (`tools/repro.ts`, #334). `--corpus v4` runs
   `answers/stage.ts` once its call-site run is saved as complete, and the manifest's `answers` records how that ended. A failed
   answer stage makes the command exit 1, and the call-site status and tables stay as they are. A held-out run of one repository

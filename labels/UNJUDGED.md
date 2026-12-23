@@ -183,12 +183,25 @@ failed try, and so is one whose row does not say which model served it. For the 
 one that answered would not show. A case is struck only for a documented conflict between its answer and the rules, for every
 labeller at once, and the list is published.
 
+**The result** (2026-12-22, `labels/unjudged/results.json`, every answer in `labels/unjudged/answers/cases/`). All three passed, so no spare
+was asked. No case was struck, and every question had a valid answer on its first try.
+
+| Labeller | A listed definition is right | None is | Verdict |
+|---|---|---|---|
+| opus | 60 of 60 | 58 of 60 | PASS |
+| sol | 60 of 60 | 59 of 60 | PASS |
+| astra | 60 of 60 | 59 of 60 | PASS |
+
+Every wrong answer picked a listed definition where none is right, which makes a tool look better than it is. One case was answered
+wrongly by all three, with the same definition: a function handed on without being called (`passed-along`). Two labellers who agree can
+therefore be wrong together, and neither their agreement nor the tie-breaker shows it.
+
 Two labellers of different families that pass, and a third that passes as the tie-breaker, are needed; otherwise nothing more is
 asked. The first two are asked every question of the draw, also the few with no edge that is read: their answers decide nothing, but
 a file that has to hold every question shows when one is missing. The third is asked where the first two differ, also where one of them has no answer, but not on a question with no edge that is
 read. **The pilot** on the dev draw
 then has to leave every tool its own estimate by §5's rule. Its language cells are reported and decide nothing, since each rests on one or
-two repositories, and its labels enter no published estimate. `labels/unjudged/results.json` will record all of it, failures included. A pilot
+two repositories, and its labels enter no published estimate. `labels/unjudged/results.json` records all of it, failures included; the pilot is not in it yet (§8). A pilot
 on a draw with another seed or size than §3's, or for a tool with no repository in it, does not pass.
 
 ## 5. The estimate
@@ -267,8 +280,8 @@ All of it is published whatever it shows, whether or not it is near the headline
 2. The question's changes and their tests (done), tried on the dev run only: its questions were built and read, none was asked.
    `labels/protocol.ts` counts a pinned `.jsonl` file holding such a question as a problem and will not pin one, so no answer to it
    exists under the first protocol, which does not pin its wording.
-3. A protocol of its own (`labels/protocol-unjudged.json`, done), then the qualification of each labeller and a pilot on the dev run.
-   Nobody has been asked. The protocol pins the question over every branch of its wording, the known-answer cases with their answers,
+3. A protocol of its own (`labels/protocol-unjudged.json`, done), then the qualification of each labeller (done, §4) and a pilot on the dev run.
+   The pilot's results hold new figures for each tool, so they are added only when the notice period for them is over. The protocol pins the question over every branch of its wording, the known-answer cases with their answers,
    the pilot's questions with the repositories they are about, the bar, the scorer's code, how a reply is read and what counts as a try, the spares' settings
    (`labels/harness_label.py`), the models, and the order of the spares.
    Its sha256 is in every answer row and in the results, and it holds no answer, so asking does not change it.
