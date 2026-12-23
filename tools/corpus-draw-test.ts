@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, gitEnv, loadDraw, order, parseList, queryFor, roundTime,
+  CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, gitEnv, loadDraw, order, parseList, queryFor, relaysFor, roundTime,
   sha256, sideOf, sixMonthsBefore, type Beacon, type Candidate, type Page, type Node,
 } from './corpus-draw.ts';
 
@@ -199,12 +199,45 @@ await check('the round is the first one at least 24 hours after the merge', () =
   // Exactly on a round's time: that round, not the one after.
   assert.equal(firstRound(roundTime(5000) - 86_400_000), 5000);
 });
-await check('the relays must agree on the value, and each must be valid', async () => {
-  const from = (...v: Beacon[]) => agreedBeacon(1000, v.map((b) => async () => b));
-  assert.deepEqual(await from(R1000, R1000), R1000);
-  await assert.rejects(from(R1000, signed(1000, 'other')), /disagree/);
-  await assert.rejects(from(R1000, { ...R1000, randomness: V1 }), /signature/);
-  await assert.rejects(agreedBeacon(1000, [async () => R1000]), /two relays/);
+const answers = (...v: (Beacon | Error)[]) => v.map((b, i) => ({ name: `relay${i}`, get: async () => { if (b instanceof Error) throw b; return b; } }));
+await check('two relays that agree give the value, and one that is down is named', async () => {
+  assert.deepEqual(await agreedBeacon(1000, answers(R1000, R1000)), { value: R1000, from: ['relay0', 'relay1'], failed: [] });
+  assert.deepEqual(await agreedBeacon(1000, answers(new Error('timed out'), R1000, R1000)), { value: R1000, from: ['relay1', 'relay2'], failed: ['relay0: timed out'] });
+});
+await check('one valid answer is not enough, whatever is wrong with the others', async () => {
+  await assert.rejects(agreedBeacon(1000, answers(R1000)), /two relays .* 1 of 1 gave one/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, new Error('timed out'))), /1 of 2 gave one[^]*relay1: timed out/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, { ...R1000, randomness: V1 })), /1 of 2 gave one[^]*relay1: .*signature/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, signed(1001, 'next'))), /1 of 2 gave one[^]*relay1: .*round 1001/);
+});
+await check('two valid answers that differ are refused, also when most relays agree', async () => {
+  await assert.rejects(agreedBeacon(1000, answers(R1000, signed(1000, 'other'))), /disagree/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, R1000, R1000, signed(1000, 'other'))), /disagree/);
+  await assert.rejects(agreedBeacon(1000, answers(R1000, new Error('timed out'), signed(1000, 'other'))), /disagree[^]*relay1: timed out/);
+});
+await check('what a relay sends beyond the value goes nowhere: not into the value, not raw into a message', async () => {
+  const extra = { ...R1000, commit: sha(1), merged: 'never' } as Beacon;
+  assert.deepEqual((await agreedBeacon(1000, answers(extra, extra))).value, R1000);
+  const listed = { round: 1000, signature: [R1000.signature], randomness: sha256(Buffer.from([0])) } as unknown as Beacon; // an array reads as its text
+  assert.deepEqual((await agreedBeacon(1000, answers(listed, R1000, R1000))).from, ['relay1', 'relay2']);
+  const loud = `\u001b[2J\u009b\n${'x'.repeat(5000)}`;
+  const { failed } = await agreedBeacon(1000, answers(R1000, R1000, new Error(loud), { ...R1000, round: loud as unknown as number }));
+  assert.equal(failed.length, 2);
+  for (const f of failed) assert.match(f, /^[\x20-\x7e]{10,220}$/);
+});
+await check('each relay is asked for the round of our chain, and an empty 200 is no answer', async () => {
+  const asked: string[] = [];
+  const ask = (async (url: string, init: { redirect: string; signal: unknown }) => {
+    asked.push(url);
+    assert.equal(init.redirect, 'error');
+    assert.ok(init.signal instanceof AbortSignal, 'a relay that hangs is given up');
+    return url.startsWith('https://api.') ? new Response('') : url.includes('cloudflare') ? new Response('busy', { status: 502 }) : Response.json(R1000);
+  }) as unknown as typeof fetch;
+  const got = await agreedBeacon(1000, relaysFor(1000, ask));
+  assert.deepEqual(got.from, ['https://api2.drand.sh', 'https://api3.drand.sh']);
+  assert.deepEqual(got.failed, ['https://api.drand.sh: an empty answer', 'https://drand.cloudflare.com: HTTP 502']);
+  assert.equal(new Set(asked).size, 4);
+  assert.ok(asked.every((u) => u.endsWith(`/${CHAIN.hash}/public/1000`)), asked.join(' '));
 });
 await check('a beacon value is taken only when it is the hash of its signature', () => {
   assert.equal(checkBeacon(R1000, 1000).randomness, R1000.randomness);
@@ -299,6 +332,28 @@ try {
     git(dir, hours(5), 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
     git(dir, hours(5), 'push', '-q', 'origin', 'HEAD:main');
     assert.match(sides(dir), early(hours(5)));
+  });
+  await check('sides writes the value two relays agree on, says who gave it and names the others; a failure writes nothing', () => {
+    const when = '2026-12-22T01:00:00Z', round = firstRound(Date.parse(when)); // a day later is past, so the beacon is read
+    const { dir } = repo('drawn', when);
+    const good = signed(round, 'good');
+    const file = path.join(dir, DRAW);
+    const drawn = (...bodies: string[]) => {
+      const stub = `const b = ${JSON.stringify(bodies)}; let i = 0; globalThis.fetch = async () => new Response(b[i++]);`;
+      return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(stub)}`, script, 'sides', '--root', dir], { encoding: 'utf8' });
+    };
+    const body = JSON.stringify({ ...good, commit: 'not ours', merged: 'not ours' });
+    const none = drawn(body, '', '', '');
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /1 of 4 gave one/);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(LIST)]);
+    const r = drawn('', body, body, 'busy');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /the value is from https:\/\/api2\.drand\.sh, https:\/\/api3\.drand\.sh\n/);
+    assert.match(r.stderr, /no value from https:\/\/api\.drand\.sh: an empty answer\nno value from https:\/\/drand\.cloudflare\.com: /);
+    const { sides: got } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual({ ...got, merged: Date.parse(got.merged) }, { commit: git(dir, when, 'rev-parse', 'HEAD'), merged: Date.parse(when), ...good });
+    assert.equal(run(dir).status, 0);
   });
   await check('the list may change on main once: any later touch is refused, not a new draw', () => {
     const a = repo('note', hours(1)).dir;
