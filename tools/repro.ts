@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { CORPUS, readRepos, fetchRepos } from '../differential/builds.ts';
 import { readPins } from '../lib/pins.ts';
 import { config } from '../lib/config.ts';
-import { LANG, candidates, checkRow, download, excludeEnv, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
+import { LANG, MODULES, candidates, checkRow, download, excludeEnv, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -297,9 +297,10 @@ main: try {
           const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
           const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
           const go = () => { run('go', ['mod', 'download', 'all'], label, opts); };
+          const timed = () => { run('timeout', ['-k', '30', String(MODULES), 'go', 'mod', 'download', 'all'], label, opts); };
           let failed: Error | null = null;
           // A drawn candidate is measured as it comes, so a module nobody can have is recorded there; a registered row's is not expected.
-          if (fromDraw) failed = download(check, label, go);
+          if (fromDraw) failed = download(check, label, process.env.CGQA_CGR_GOMODCACHE, timed);
           else if (m === '.' || work) go();
           else try { go(); } catch (e) { failed = e as Error; }
           if (!failed) continue;

@@ -25,6 +25,8 @@
 #                      and the TypeScript the oracle loads come from its npm-<hash> tree for this checkout's lock
 #                      (lib/npm-tree.ts, tools/setup-oracle-tools.sh), resolved once and exported as ORACLE_NPM_TREE
 #   ORACLE_GOMODCACHE  Go modules scip-go reads offline (default: lib/config.ts goModCache)
+#   CGQA_GO_MODULES    with CGQA_SUBJECT=none on a Go repository (#108): `fetch` only downloads its modules and toolchain, and exits 3
+#                      when one does not come; `cached` reads that cache and asks nobody. Unset: one download, then the index
 #   ORACLE_INDEX_MEMORY  each SCIP indexer's memory limit (systemd user scope; default 16g)
 #   ORACLE_JVM_BUILD_TOOL  scip-java's --build-tool (maven, gradle, ...; default: its own pick, maven when both)
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
@@ -41,6 +43,7 @@ name=$1 src=$(cd "$2" && pwd) lang=$3; shift 3
 qa=$(cd "$(dirname "$0")/.." && pwd)
 cfg() { node "$qa/lib/config.ts" "$1"; }
 subject=${CGQA_SUBJECT:-codegraph}
+modules=; [ "$subject" != none ] || modules=${CGQA_GO_MODULES:-}
 if [ "$subject" = none ]; then build=; w=$(cfg work)/w-$name-reference
 elif [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w-$name
 else build=${CGQA_BUILD:-$(node "$qa/lib/subjects/index.ts" "$subject" default-build)}; w=$(cfg work)/w-$name-$subject; fi
@@ -229,6 +232,7 @@ key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracl
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
+  [ "$modules" != fetch ] || exit 0
 elif [ "$lang" = ts ]; then
   # A project with no tsconfig / jsconfig (e.g. express) gets the tsconfig.json scip-typescript's
   # --infer-tsconfig would write, except that oracle/ts-infer.ts always allows JS: the inferred one is `{}` as
@@ -281,26 +285,19 @@ elif [ "$lang" = go ]; then
   if [ -n "$linked" ] || [ -n "$outside" ]; then
     if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names a directory outside the repository, or has a line not read plainly ($outside)"; fi
     echo "$name: $why; modules not downloaded, the host's toolchain"
-    echo 'not asked for' > "$w/modules-missing"
+    : > "$w/modules-not-asked-for"
     goroot=$(GOWORK=$gowork GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || reference_failed "go env GOROOT (is go on PATH?)"
   else
-    # tools/reference.ts reads these two: a run stopped by its time limit in here, and one that went on without a module
-    : > "$w/modules-asking"
+    [ "$modules" != cached ] || export GOPROXY=off
     goroot=$(GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
-      || { rm -f "$w/modules-asking"; echo incomplete > "$w/modules-missing"; reference_failed "go env GOROOT (is go on PATH? the toolchain go.mod asks for?)" "$w/gomod.log"; }
-    if [ ! -f vendor/modules.txt ]; then
-      # the reference alone, before any tool, asks three times (#108)
-      tries=1; if [ "$subject" = none ]; then tries=3; fi
-      until GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; do
-        tries=$((tries - 1))
-        if [ "$tries" -eq 0 ]; then
-          echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"; echo incomplete > "$w/modules-missing"; break
-        fi
-        sleep "${CGQA_MODULE_WAIT:-5}"
-      done
+      || reference_failed "go env GOROOT (is go on PATH? the toolchain go.mod asks for?)" "$w/gomod.log"
+    if [ ! -f vendor/modules.txt ] && [ "$modules" != cached ]; then
+      GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1 \
+        || { [ "$modules" != fetch ] || reference_failed "go mod download" "$w/gomod.log"
+             echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"; }
     fi
-    rm -f "$w/modules-asking"
   fi
+  [ "$modules" != fetch ] || exit 0
   while IFS= read -r -d '' f; do git checkout -q -- "$f"; done < <(git diff --name-only -z -- "${gofiles[@]}")
   while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(git ls-files -o -z -- "${gofiles[@]}")
   "${sandboxed[@]}" --ro "$goroot" --ro "$gomod" \

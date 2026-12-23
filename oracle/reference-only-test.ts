@@ -60,18 +60,18 @@ if(how==='fail'){console.error('cannot index');process.exit(1);}if(how==='ok')fs
   check('an oracle that cannot read the index exits 3', () => {
     const r = run('ok', 'none', { SCIP_BIN: put('bad-scip', '#!/bin/sh\necho not json\n', 0o755) }); assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stdout, /t: the oracle FAILED/);
   });
-  check('a Go run says when modules did not come or were not asked for, asks three times, and leaves no mark of a download it finished', () => {
+  check('a Go repository\'s modules are fetched by themselves, and the reference then reads the cache and asks nobody', () => {
     const go = path.join(tmp, 'gosrc'); fs.mkdirSync(go); fs.writeFileSync(path.join(go, 'go.mod'), 'module example.com/x\n\ngo 1.20\n'); fs.writeFileSync(path.join(go, 'a.go'), 'package x\n');
     const g = (...a: string[]) => assert.equal(spawnSync('git', ['-C', go, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a]).status, 0); g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'x');
-    put('bin/go', `#!/bin/sh\ncase "$1" in env) [ "$GOFAKE" = noroot ] && exit 1; echo ${tmp};; mod) echo x >> ${path.join(tmp, 'asked')}; [ "$GOFAKE" = ok ];; esac\n`, 0o755);
+    put('bin/go', `#!/bin/sh\necho "$1 $GOPROXY" >> ${path.join(tmp, 'asked')}\ncase "$1" in env) [ "$GOFAKE" = noroot ] && exit 1; echo ${tmp};; mod) [ "$GOFAKE" = ok ];; esac\n`, 0o755);
     put('tools/scip-go', '#!/bin/sh\n[ "$1" = --version ] && { echo 0; exit 0; }\nexit 1\n', 0o755);
-    for (const [fake, missing, asked] of [['ok', undefined, 1], ['nodownload', 'incomplete\n', 3], ['noroot', 'incomplete\n', 0], ['outside', 'not asked for\n', 0]] as const) {
+    // what go was asked, with the proxy it was given; status 3 of a fetch is its own, of the others scip-go's
+    for (const [fake, modules, status, calls, says] of [['ok', 'fetch', 0, 'env p\nmod p\n', ''], ['nodownload', 'fetch', 3, 'env p\nmod p\n', 'go mod download FAILED'], ['noroot', 'fetch', 3, 'env p\n', 'go env GOROOT'], ['ok', 'cached', 3, 'env off\n', 'scip-go FAILED'], ['nodownload', '', 3, 'env p\nmod p\n', 'scip-go FAILED'], ['outside', 'fetch', 0, 'env p\n', 'modules not downloaded']] as const) {
       put('asked'); if (fake === 'outside') { fs.writeFileSync(path.join(go, 'go.mod'), 'module example.com/x\n\ngo 1.20\n\nreplace example.com/y => "../x y"\n'); g('commit', '-qam', 'y'); }
-      const r = spawnSync('bash', [path.join(here, 'run.sh'), 'g', go, 'go'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, GOFAKE: fake, CGQA_MODULE_WAIT: '0', CGQA_SUBJECT: 'none',
+      const r = spawnSync('bash', [path.join(here, 'run.sh'), 'g', go, 'go'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, GOFAKE: fake, GOPROXY: 'p', CGQA_GO_MODULES: modules, CGQA_SUBJECT: 'none',
         ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_GOMODCACHE: path.join(tmp, 'gomod'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' } });
-      assert.equal(r.status, 3, `${fake}: ${r.stdout}${r.stderr}`);
-      const mark = (f: string) => { const p = path.join(tmp, 'work', 'w-g-reference', f); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : undefined; };
-      assert.equal(mark('modules-missing'), missing, fake); assert.equal(mark('modules-asking'), undefined, fake); assert.equal(fs.readFileSync(path.join(tmp, 'asked'), 'utf8').length, asked * 2, fake);
+      const what = `${fake} ${modules}: ${r.stdout}${r.stderr}`; assert.equal(r.status, status, what); assert(r.stdout.includes(says), what); assert.equal(fs.readFileSync(path.join(tmp, 'asked'), 'utf8'), calls, what);
+      assert.equal(fs.existsSync(path.join(tmp, 'work', 'w-g-reference', 'modules-not-asked-for')), fake === 'outside', what);
     }
   });
   check('what is no fault of the repository does not exit 3: a language nobody knows, a source that is no repository', () => {

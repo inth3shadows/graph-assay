@@ -354,12 +354,12 @@ try{
  shim('go',`const fs=require('node:fs');if(process.env.CGQA_TEST_GOLOG)fs.appendFileSync(process.env.CGQA_TEST_GOLOG,JSON.stringify({argv:process.argv.slice(2),mod:fs.existsSync('go.mod')?fs.readFileSync('go.mod','utf8'):null,sum:fs.existsSync('go.sum'),parentMod:fs.existsSync('../go.mod'),cache:process.env.GOMODCACHE,work:process.env.GOWORK,flags:process.env.GOFLAGS})+'\\n');if(fs.existsSync('go.mod')){const m=fs.readFileSync('go.mod','utf8');if(m.includes('FAIL')||(process.env.CGQA_TEST_GONET==='down'&&process.argv.includes('download')))process.exit(1);for(const x of m.matchAll(/=>\\s*(\\.\\S*)/g))if(!fs.existsSync(require('node:path').join(x[1],'go.mod')))process.exit(1);}`);
  // bash (oracle/run.sh): CGQA_TEST_BUILDLOG records the CGQA_BUILD each run.sh call sees (#162).
  shim('bash',`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);if(args[0]!=='oracle/run.sh')process.exit(9);
+ // the fetch of a repository's Go modules, before the reference; 'nomodules': one never comes, and the reference finds 150 calls without it
+ const given=JSON.parse(process.env.CGQA_TEST_REFERENCE||'{}')[args[1]];if(process.env.CGQA_GO_MODULES==='fetch')process.exit(given==='nomodules'?3:0);
  const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':subject==='none'?'-reference':'-'+subject));
  // CGQA_TEST_RUNLOG: each run.sh call, in order. CGQA_TEST_REFERENCE (JSON: repo -> what the reference does): 'fail' exits 3, 'hang' never ends, 'hang-once' only the first time, 'disk' exits 1, a number is how many calls outside tests it finds (#108).
  if(process.env.CGQA_TEST_RUNLOG)fs.appendFileSync(process.env.CGQA_TEST_RUNLOG,JSON.stringify({repo:args[1],subject,lang:args[3],exclude:process.env.ORACLE_EXCLUDE})+'\\n');
- let how=subject==='none'?JSON.parse(process.env.CGQA_TEST_REFERENCE||'{}')[args[1]]:undefined;const again=fs.existsSync(work);fs.mkdirSync(work,{recursive:true});
- // 'nomodules': 150 calls, found without the Go modules it asked for
- if(how==='nomodules'){fs.writeFileSync(path.join(work,'modules-missing'),'incomplete\\n');how=150;}
+ let how=subject==='none'?given:undefined;if(how==='nomodules')how=150;const again=fs.existsSync(work);fs.mkdirSync(work,{recursive:true});
  if(how==='fail'){console.log(args[1]+': scip-go FAILED');console.log('  no packages');process.exit(3);}if(how==='disk'){console.error('No space left on device');process.exit(1);}
  if(how==='stubborn'){process.on('SIGTERM',()=>{});require('node:child_process').spawnSync('/bin/sh',['-c','trap "kill -9 0" TERM; while :; do sleep 0.1; done']);process.exit(9);}
  if(how==='hang'||(how==='hang-once'&&!again)){Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,60000);process.exit(9);}
@@ -811,7 +811,7 @@ try{
   const run1=(name,how,extra={})=>drawRun(name,['--passes','1'],{CGQA_FETCH_WAIT_MS:'1',CGQA_CGR_GO_FRONTEND:'',CGQA_CGR_GOMODCACHE:path.join(tmp,'gocache-draw'),CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/x\n// FAIL\n'}),CGQA_TEST_REFERENCE:JSON.stringify({...plenty(),[go[0]]:how}),...extra});
   for(const how of [150,'nomodules']){const x=run1(`draw-mods-${how}`,how);assert.equal(x.r.status,0,x.r.stdout+x.r.stderr);assert.equal(x.m.status,'complete');
    assert.deepEqual(x.m.goModuleDownloadFailures.map(f=>[f.repo,f.module]),[[go[0],'.']]);assert.match(x.r.stderr,/root module download failed/);assert.equal(tools(x.runs).filter(t=>t.repo===go[0]).length,4);
-   assert.equal(x.ref.rows.find(r=>r.name===go[0]).attempts[0].modules,how===150?undefined:'incomplete');}
+   assert.equal(x.ref.rows.find(r=>r.name===go[0]).modules,how===150?undefined:'incomplete');}
   const down=run1('draw-mods-down',150,{CGQA_TEST_GONET:'down'});assert.equal(down.r.status,1);assert.equal(down.m.status,'failed');assert.match(down.m.error,/^gomod-.*a Go module of our own cannot be downloaded either/);assert.deepEqual(tools(down.runs),[]);
  });
  check('#108: a side with too few candidates that pass ends without tables, and says so',()=>{

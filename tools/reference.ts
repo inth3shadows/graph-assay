@@ -3,8 +3,9 @@
 // (SPEC §9, "Oracle-only check"). Nothing here starts a measured tool.
 //
 // What went wrong is never guessed from a message. Anything but a finish is tried once more from the start, and then counts
-// against the repository only if the reference finishes on a repository of our own in the same language. A Go module that did not
-// come is nobody's to have only if a module of our own does come. Otherwise the run stops, and no outcome is kept.
+// against the repository only if the reference finishes on a repository of our own in the same language. Go modules are fetched
+// before that, under a time limit of their own; one that does not come in three tries is nobody's to have only if a module of our
+// own does come, into the same cache. Otherwise the run stops, and no outcome is kept.
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -22,8 +23,8 @@ const FAILED = 3; const TIMED_OUT = 124; const KILLED = 137;
 /** Below this much free disk a failure would say nothing about the repository. */
 const MIN_FREE = 2 * 1024 ** 3;
 const FETCHES = 3;
-/** Seconds one download of our own may take. */
-const DOWNLOAD = 120;
+/** Seconds one try at a repository's Go modules may take, and one download of our own. What a try fetched stays for the next. */
+export const MODULES = 600; const DOWNLOAD = 120;
 /** Linux refuses one environment variable over 128 KiB; a longer list goes to oracle.ts in a file. */
 const MAX_VARIABLE = 100_000;
 const CGROUP = '/sys/fs/cgroup';
@@ -31,11 +32,10 @@ const CGROUP = '/sys/fs/cgroup';
 const GONE = /repository (?:'[^']*' )?not found|repository unavailable|access to this repository has been disabled|could not read Username|not our ref/i;
 
 export interface Row { name: string; url: string; sha: string; language: string; license: string; split: string; category: string; setup: string; exclude: string[]; id?: number; rank?: number }
-/** `modules`: the reference went without some Go modules, since they did not come or oracle/run.sh does not ask for them in such a
- * repository; or the time ran out while they were being downloaded. */
-export interface Attempt { outcome: 'finished' | 'failed' | 'timeout'; seconds: number; load: number; modules?: 'incomplete' | 'not asked for' | 'downloading' }
-/** One row's outcome; `stopped` is none: the run ended there, for `reason`, after the attempts named. `calls`: the call sites the reference knows, all and outside test code; null when not recorded per site. */
-export interface Outcome { name: string; sha: string; language: string; id?: number; rank?: number; outcome: 'passed' | 'failed' | 'stopped'; reason?: string; exclude: string[]; calls?: { all: number; nonTest: number } | null; attempts: Attempt[] }
+export interface Attempt { outcome: 'finished' | 'failed' | 'timeout'; seconds: number; load: number }
+/** One row's outcome; `stopped` is none: the run ended there, for `reason`, after the attempts named. `calls`: the call sites the reference knows, all and outside test code; null when not recorded per site.
+ * `modules`: the reference went without some Go modules, since they did not come, or oracle/run.sh does not ask for them in such a repository. */
+export interface Outcome { name: string; sha: string; language: string; id?: number; rank?: number; outcome: 'passed' | 'failed' | 'stopped'; reason?: string; exclude: string[]; calls?: { all: number; nonTest: number } | null; modules?: 'incomplete' | 'not asked for'; attempts: Attempt[] }
 export interface Passed { row: Row; dir: string }
 /** tools/repro.ts's step runner: gives the exit status, throws on one that is not allowed. */
 export type Step = (cmd: string, argv: string[], label: string, o: { extra: Record<string, string>; allowedExitCodes: number[]; cwd?: string }) => number;
@@ -85,10 +85,10 @@ function fetchCandidate(dest: string, row: Row): { dir: string } | { gone: strin
   }
 }
 
-/** Throws when a disk the reference writes to is nearly full. */
-function requireDisk(run: Run, name: string): void {
+/** Throws when a disk the run writes to is nearly full. */
+function requireDisk(run: Run, name: string, ...more: string[]): void {
   const free = run.free ?? ((d: string) => { const s = fs.statfsSync(d); return s.bavail * s.bsize; });
-  for (const dir of [run.out, os.tmpdir(), run.caches.scip, run.caches.modules]) {
+  for (const dir of [run.out, os.tmpdir(), run.caches.scip, run.caches.modules, ...more]) {
     fs.mkdirSync(dir, { recursive: true });
     if (free(dir) < MIN_FREE) throw new Error(`${name}: less than 2 GB free at ${dir}`);
   }
@@ -100,14 +100,9 @@ export function excludeEnv(out: string, row: Row): Record<string, string> {
   const file = path.join(out, 'exclude', `${row.name}.txt`); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, list);
   return { ORACLE_EXCLUDE: '', ORACLE_EXCLUDE_FILE: file };
 }
-const workDir = (run: Run, name: string) => path.join(run.out, 'work', `w-${name}-reference`);
-/** What oracle/run.sh says about the Go modules: `modules-asking` is there while it downloads, `modules-missing` when it went without. */
-function modules(run: Run, name: string): Attempt['modules'] {
-  if (fs.existsSync(path.join(workDir(run, name), 'modules-asking'))) return 'downloading';
-  return (read(path.join(workDir(run, name), 'modules-missing')) ?? undefined) as Attempt['modules'];
-}
-const reference = (run: Run, name: string, dir: string, lang: string, label: string, extra: Record<string, string>) =>
-  run.step('timeout', ['-k', '30', String(run.seconds), 'bash', 'oracle/run.sh', name, dir, lang], label, { extra: { CGQA_SUBJECT: 'none', ...extra }, allowedExitCodes: [0, FAILED, TIMED_OUT, KILLED] });
+/** One call of oracle/run.sh. It reads Go modules from the cache alone; with `CGQA_GO_MODULES=fetch` it only fetches them. */
+const reference = (run: Run, name: string, dir: string, lang: string, label: string, extra: Record<string, string>, seconds = run.seconds) =>
+  run.step('timeout', ['-k', '30', String(seconds), 'bash', 'oracle/run.sh', name, dir, lang], label, { extra: { CGQA_SUBJECT: 'none', CGQA_GO_MODULES: 'cached', ...extra }, allowedExitCodes: [0, FAILED, TIMED_OUT, KILLED] });
 
 /** One call between two functions, per language. The number keeps the index of an earlier one from being reused. */
 const CONTROL: Record<string, (n: number) => Record<string, string>> = {
@@ -116,28 +111,34 @@ const CONTROL: Record<string, (n: number) => Record<string, string>> = {
   go: (n) => ({ 'a.go': `package control\n\nfunc f(x int) int { return x }\n\nfunc g() int { return f(${n}) }\n`, 'go.mod': 'module example.com/control\n\ngo 1.20\n' }),
 };
 let controls = 0;
-/** Throws unless a Go module of our own can be downloaded, now and here. Nothing is cached and there is no go.sum, so the module
- * proxy and the checksum database are both asked. */
-function requireDownload(run: Pick<Run, 'out' | 'step'>, what: string): void {
+/** Throws unless a Go module of our own can be downloaded, now, into the disk and directory of `cache`. Its own cache in there is
+ * empty and it has no go.sum, so the module proxy and the checksum database are both asked. */
+function requireDownload(run: Run, what: string, cache: string): void {
+  requireDisk(run, what, cache);
   const label = `control-download-${++controls}`; const dir = path.join(run.out, 'control', label); fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'go.mod'), 'module example.com/control\n\ngo 1.20\n\nrequire github.com/pkg/errors v0.9.1\n');
-  const status = run.step('timeout', ['-k', '30', String(DOWNLOAD), 'go', 'mod', 'download', 'all'], label, { cwd: dir, allowedExitCodes: [0, 1, TIMED_OUT, KILLED],
-    extra: { GOMODCACHE: path.join(dir, 'modules'), GOPATH: path.join(dir, 'gopath'), GOFLAGS: '-mod=mod -modcacherw', GOWORK: 'off' } });
+  const own = path.join(cache, label); let status: number; fs.mkdirSync(own);
+  try {
+    status = run.step('timeout', ['-k', '30', String(DOWNLOAD), 'go', 'mod', 'download', 'all'], label, { cwd: dir, allowedExitCodes: [0, 1, TIMED_OUT, KILLED],
+      extra: { GOMODCACHE: own, GOPATH: path.join(dir, 'gopath'), GOFLAGS: '-mod=mod -modcacherw', GOWORK: 'off' } });
+  } finally { fs.rmSync(own, { recursive: true, force: true }); }
   if (status !== 0) throw new Error(`${what}: a Go module of our own cannot be downloaded either (logs/${label}.log), so this is no outcome`);
 }
-/** Tries a download three times. What the last one threw, when nobody can have those modules; throws when the network is at fault. */
-export function download(run: Pick<Run, 'out' | 'step'>, what: string, go: () => void): Error | null {
+/** Tries a download into `cache` three times. What the last one threw, when nobody can have those modules; throws when the network
+ * or the disk is at fault. */
+export function download(run: Run, what: string, cache: string, go: () => void): Error | null {
+  requireDisk(run, what, cache);
   for (let t = 1; ; t++) {
     try { go(); return null; } catch (e) {
       if (t < FETCHES) { pause(t * fetchWait()); continue; }
-      requireDownload(run, what); return e as Error;
+      requireDownload(run, what, cache); return e as Error;
     }
   }
 }
 /** Throws unless the reference works, now and here, on a repository of our own in that language. */
 function requireControl(run: Run, row: Row): void {
   requireDisk(run, row.name);
-  const lang = LANG[row.language]; if (lang === 'go') requireDownload(run, row.name);
+  const lang = LANG[row.language];
   const name = `control-${lang}-${++controls}`; const dir = path.join(run.out, 'control', name); fs.mkdirSync(dir, { recursive: true });
   // the user's own git settings may sign commits or run hooks
   const git = (...a: string[]) => execFileSync('git', [...SAFE_GIT, '-c', 'user.name=graph-assay', '-c', 'user.email=control@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...a], { cwd: dir, stdio: 'pipe' });
@@ -146,6 +147,17 @@ function requireControl(run: Run, row: Row): void {
   git('commit', '-q', '-m', 'control');
   const status = reference(run, name, dir, lang, `reference-${name}`, { ORACLE_EXCLUDE: '' });
   if (status !== 0 || countCalls(run.out, name)?.all === 0) throw new Error(`${row.name}: the reference fails on a repository of our own too (logs/reference-${name}.log), so its failure here is no outcome`);
+}
+
+/** Fetches the Go modules the reference reads, before its time starts. `incomplete` when nobody can have one of them. */
+function fetchModules(run: Run, row: Row, dir: string): Outcome['modules'] {
+  const label = `modules-${row.name}`;
+  const failed = download(run, label, run.caches.modules, () => {
+    const status = reference(run, row.name, dir, 'go', label, { ...excludeEnv(run.out, row), CGQA_GO_MODULES: 'fetch' }, MODULES);
+    if (status !== 0) throw new Error(`${label}: exit ${status}`);
+  });
+  if (failed) return 'incomplete';
+  return fs.existsSync(path.join(run.out, 'work', `w-${row.name}-reference`, 'modules-not-asked-for')) ? 'not asked for' : undefined;
 }
 
 /** Runs the reference on one checkout, adding to `attempts`; twice when it does not finish, each time from the start. Why it did not
@@ -162,11 +174,10 @@ function attempt(run: Run, row: Row, dir: string, attempts: Attempt[]): string |
     const took = Date.now() - start;
     // `timeout` gives 137 when it had to kill; so does a kill from outside, which says nothing about the repository
     if (status === KILLED && took < run.seconds * 1000) throw new Error(`${label}: killed after ${Math.round(took / 1000)} seconds`);
-    const outcome = status === 0 ? 'finished' : status === FAILED ? 'failed' : 'timeout'; const state = modules(run, row.name);
-    attempts.push({ outcome, seconds: Math.round(took / 1000), load, ...(state ? { modules: state } : {}) });
-    if (outcome === 'finished') { if (state === 'incomplete') requireDownload(run, row.name); return undefined; }
+    const outcome = status === 0 ? 'finished' : status === FAILED ? 'failed' : 'timeout';
+    attempts.push({ outcome, seconds: Math.round(took / 1000), load });
+    if (outcome === 'finished') return undefined;
   }
-  if (attempts.some((a) => a.modules === 'downloading')) throw new Error(`${row.name}: the time ran out while its Go modules were being downloaded, so this is no outcome`);
   requireControl(run, row);
   if (attempts[1].outcome === 'failed') return failure(log);
   return `the reference did not finish in ${run.seconds} seconds${attempts[0].outcome === 'timeout' ? ', twice' : ' at the second try; the first one failed'}`;
@@ -187,9 +198,12 @@ const identity = ({ name, sha, language, id, rank }: Row) => ({ name, sha, langu
 /** A registered row passes when the reference finishes on it. Null when it does not. */
 export function checkRow(run: Run, row: Row, dir: string): Passed | null {
   const attempts: Attempt[] = []; const base = { ...identity(row), exclude: row.exclude, attempts };
-  let reason: string | undefined;
-  try { reason = attempt(run, row, dir, attempts); } catch (e) { run.record({ ...base, outcome: 'stopped', reason: (e as Error).message }); throw e; }
-  const o: Outcome = { ...base, ...(reason ? { outcome: 'failed', reason } : { outcome: 'passed', calls: countCalls(run.out, row.name) }) };
+  let reason: string | undefined; let modules: Outcome['modules'];
+  try {
+    if (row.language === 'go') modules = fetchModules(run, row, dir);
+    reason = attempt(run, row, dir, attempts);
+  } catch (e) { run.record({ ...base, outcome: 'stopped', reason: (e as Error).message }); throw e; }
+  const o: Outcome = { ...base, ...(modules ? { modules } : {}), ...(reason ? { outcome: 'failed', reason } : { outcome: 'passed', calls: countCalls(run.out, row.name) }) };
   run.record(o); return o.outcome === 'passed' ? { row, dir } : null;
 }
 
