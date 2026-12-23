@@ -33,7 +33,7 @@ const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === 
 // SPEC §10 (v8.0): a canonical run indexes every canonical subject (names.ts); bench/tables.ts --canonical tables them.
 // A dev run of fewer subjects is a development run; the held-out split takes the canonical set only.
 const CANONICAL = CANONICAL_SUBJECTS;
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only`;
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
 const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--corpus': 'v1', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
@@ -141,7 +141,11 @@ for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema',
   walk(dir);
 }
 for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
-const save = () => fs.writeFileSync(path.join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+// Written beside and renamed, so a full disk never truncates the status already saved.
+const save = () => {
+  const file = path.join(out, 'manifest.json');
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`); fs.renameSync(`${file}.tmp`, file);
+};
 save();
 try {
   // Fail early with the exact Docker namespace requirement, before fetching the corpus.
@@ -275,4 +279,22 @@ try {
 } catch (error) {
   manifest.status = 'failed'; manifest.error = error.message; save();
   console.error(`repro: FAILED: ${error.message}`); process.exitCode = 1;
+}
+
+// The answer track (answers/stage.ts, #334), whose questions are drawn from corpus v4's rows. It runs after the block above, on a
+// run already saved as complete: whatever happens here, the call-site status and tables stay as they are.
+if (corpusName === 'v4' && manifest.status === 'complete') {
+  const record = path.join(out, 'answers', 'stage.json');
+  manifest.answers = { status: 'running' }; save();
+  try {
+    run('node', ['answers/stage.ts', out, ...subjects], 'answers');
+    manifest.answers = { status: 'complete', stage: { file: path.relative(out, record), sha256: hash(record) } };
+  } catch (e) {
+    let stage, why;
+    try { stage = { file: path.relative(out, record), sha256: hash(record) }; why = JSON.parse(fs.readFileSync(record, 'utf8')).error; } catch { /* refused before it wrote one, or killed */ }
+    why ??= fs.readFileSync(path.join(out, 'logs', 'answers.log'), 'utf8').trim().split('\n').pop();
+    manifest.answers = { status: 'failed', error: why ? `${why} (${e.message})` : e.message, ...(stage ? { stage } : {}) };
+    console.error(`repro: the call-site run is complete; its answer stage failed: ${manifest.answers.error}`); process.exitCode = 1;
+  }
+  save();
 }

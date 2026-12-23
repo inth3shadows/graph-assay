@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v9.4)
+# Code-graph accuracy: scoring semantics (SPEC v9.5)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.4`. Results
-produced under SPEC v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.5`. Results
+produced under SPEC v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -118,6 +118,10 @@ v9.4 (§9, #108): the tables also report each T2 headline rate on test code and 
 subjects the paired difference over the repositories where neither failed. The oracle records each function pair's part.
 Only recorded fields and reported columns are new: no verdict, count, score or interval changes, so this is a minor step
 (§12). A result recorded before v9.4 has no split on the function-pair track until it is scored again.
+
+v9.5 (§3, #334): the reproduction now runs the answer track on corpus v4, so §3 "Identity" no longer gives its absence as the
+reason answer results are development results. They still are: this version has no rule that makes one canonical. Only wording
+changes, so this is a minor step (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -298,8 +302,8 @@ is reported in its own tables and never combined with them.
   The sample takes the same number of functions from each stratum of language and caller count, where a stratum has
   that many. An average therefore describes the sample, not a typical function. It carries no interval and is never a rank.
 - **Identity.** An answer result must be tied by hash to the corpus file, the sample, the answers, and each repository's
-  snapshot, SCIP index and sources. One that is not must be refused. The reproduction does not run this track in this
-  version, so its results are development results (§10). Held-out answers are asked only of the canonical held-out
+  snapshot, SCIP index and sources. One that is not must be refused. This version has no rule that makes an
+  answer result canonical, so every one is a development result (§10), also one the reproduction made. Held-out answers are asked only of the canonical held-out
   run's pinned builds and scored against its SCIP indexes.
 
 ## 4. Equivalences (applied before comparison)

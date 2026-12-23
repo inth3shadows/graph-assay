@@ -359,6 +359,13 @@ try{
  if(script==='-e'&&process.env.CGQA_TEST_REAL_VERSIONS){const r=cp.spawnSync(process.execPath,a,{stdio:'inherit',env:process.env});process.exit(r.status??1);}
  if(script==='-e'){console.log(JSON.stringify({codegraph:'test',cgr:'test',cbm:'test',crg:'test',tools:{}}));process.exit(0);}
  if(script==='bench/tables.ts'){const r=cp.spawnSync(process.execPath,[path.resolve(script),...a.slice(1)],{stdio:'inherit',env:process.env});process.exit(r.status??1);}
+ // The answer stage (#334): CGQA_TEST_STAGELOG gets its arguments and the manifest as the stage finds it. CGQA_TEST_STAGE: 'real' runs the real one; 'failed' ends as a
+ // failed stage does; 'killed' dies midway; 'none' exits 0 and writes no stage.json; 'blocked' leaves the manifest unwritable, as a full disk does.
+ if(script==='answers/stage.ts'){const how=process.env.CGQA_TEST_STAGE??'complete';if(process.env.CGQA_TEST_STAGELOG)fs.appendFileSync(process.env.CGQA_TEST_STAGELOG,JSON.stringify({args:a.slice(1),manifest:JSON.parse(fs.readFileSync(path.join(a[1],'manifest.json'),'utf8'))})+'\\n');
+  if(how==='real'){const r=cp.spawnSync(process.execPath,[path.resolve(script),...a.slice(1)],{stdio:'inherit',env:process.env});process.exit(r.status??1);}
+  if(how==='none')process.exit(0);if(how==='blocked')fs.mkdirSync(path.join(a[1],'manifest.json.tmp'));
+  const f=path.join(a[1],'answers','stage.json');fs.mkdirSync(path.dirname(f));fs.writeFileSync(f,JSON.stringify(how==='failed'?{status:'failed',error:'index-codegraph-mux: no index.json'}:{status:how==='killed'?'running':'complete'}));
+  if(how==='killed')process.kill(process.pid,'SIGKILL');process.exit(how==='failed'?1:0);}
  const output=a[a.indexOf('--json')+1],subject=a.includes('--subject')?a[a.indexOf('--subject')+1]:'codegraph';let data;
  if(script==='fixtures/replay.mts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),results:[{name:'f',verdict:'FIXED'}],canaries:a.includes('--canary')?{f:{status:'PASS'}}:null};
  else if(script==='benchmarks/pycg.ts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),snippets:1,only:[],results:[{name:'x',hit:1}],categories:{x:{expected:1,hit:1,extra:0}}};
@@ -596,6 +603,35 @@ try{
   assert.deepEqual(Object.keys(m.adapters),['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']);assert.equal(m.canonical,true);
   assert.match(spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v3','--help'],{cwd:qa,encoding:'utf8'}).stdout,/heldout: urllib3\|falcon\|typer/);
   {const h=spawnSync(process.execPath,[path.join(qa,'tools/repro.ts'),'--corpus','v4','--help'],{cwd:qa,encoding:'utf8'}).stdout;assert.match(h,/restify/,'v4 lists restify');assert.doesNotMatch(h,/\bkoa\b/,'v4 lists koa');}
+ });
+ const stageRun=(name,argv,extra={})=>{const out=path.join(tmp,name),log=path.join(tmp,`${name}.jsonl`);
+  const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),...argv,'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_STAGELOG:log,...extra}});
+  return {r,out,m:read(path.join(out,'manifest.json')),seen:fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(l=>JSON.parse(l)):[]};};
+ const V4DEV=['--corpus','v4','--repo','mux'];
+ check('#334: a v4 run asks every subject it ran, after the call-site run is saved as complete',()=>{
+  for(const [name,argv,subjects] of [['ans-all',V4DEV,['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph']],['ans-two',[...V4DEV,'--subjects','codegraph,code-graph-rag'],['codegraph','code-graph-rag']]] as [string,string[],string[]][]){
+   const {r,out,m,seen}=stageRun(name,argv);assert.equal(r.status,0,r.stdout+r.stderr);
+   assert.equal(seen.length,1);assert.deepEqual(seen[0].args,[out,...subjects]);
+   assert.deepEqual([seen[0].manifest.status,seen[0].manifest.answers],['complete',{status:'running'}],'the manifest as the stage starts');
+   assert.equal(m.status,'complete');
+   assert.deepEqual(m.answers,{status:'complete',stage:{file:'answers/stage.json',sha256:createHash('sha256').update(fs.readFileSync(path.join(out,'answers','stage.json'))).digest('hex')}});}
+  // The manifest names the answer track's code and its rules, so the run says what asked (#345 review F1).
+  for(const f of ['answers/ask.ts','answers/stage.ts','answers/PREREGISTRATION.md'])assert.equal(read(path.join(tmp,'ans-all','manifest.json')).files[f],createHash('sha256').update(fs.readFileSync(path.join(qa,f))).digest('hex'),f);
+ });
+ check('#334: a failed, killed or refused answer stage is recorded with its reason and exits 1; the call-site run stays complete',()=>{
+  for(const [how,argv,why,file] of [['failed',V4DEV,/^index-codegraph-mux: no index\.json \(answers: exit 1, /,true],['killed',V4DEV,/signal SIGKILL/,true],['none',V4DEV,/stage\.json/,false],
+   ['real',['--corpus','v4','--split','heldout','--publish','--repo','falcon'],/a held-out run without .*: no held-out question is asked/,false]] as [string,string[],RegExp,boolean][]){
+   const {r,out,m}=stageRun(`ans-${how}`,argv,{CGQA_TEST_STAGE:how});
+   assert.equal(r.status,1,how);assert.equal(m.status,'complete',how);assert.equal(m.error,undefined,how);assert.equal(m.answers.status,'failed',how);assert.match(m.answers.error,why,how);
+   assert.equal(Boolean(m.answers.stage),file,how);assert.match(r.stderr,/the call-site run is complete; its answer stage failed/,how);assert(fs.existsSync(path.join(out,'tables.md')),how);}
+ });
+ check('#334: a manifest that cannot be written after the answer stage keeps the call-site status, and never says the stage is complete',()=>{
+  const {r,m}=stageRun('ans-blocked',V4DEV,{CGQA_TEST_STAGE:'blocked'});
+  assert.notEqual(r.status,0);assert.equal(m.status,'complete');assert.deepEqual(m.answers,{status:'running'});
+ });
+ check('#334: only a complete v4 run is asked; v1, v3 and a failed run have no answers entry',()=>{
+  for(const [name,argv,extra,status] of [['ans-v1',['--repo','mux'],{},'complete'],['ans-v3',['--corpus','v3','--repo','mux'],{},'complete'],['ans-bad',V4DEV,{CGQA_T3_REPRO_STATUS:'2'},'failed']] as [string,string[],object,string][]){
+   const {m,seen}=stageRun(name,argv,extra);assert.equal(m.status,status,name);assert.equal(seen.length,0,name);assert.equal('answers' in m,false,name);}
  });
  check('#58: every npm repo is set up before any repo is indexed; a failed npm ci indexes nothing',()=>{
   const out=path.join(tmp,'npm-fails');const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--out',out],{cwd:context,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_NPM_FAIL:'1'}});
