@@ -193,8 +193,10 @@ was asked. No case was struck, and every question had a valid answer on its firs
 | astra | 60 of 60 | 59 of 60 | PASS |
 
 Every wrong answer picked a listed definition where none is right, which makes a tool look better than it is. One case was answered
-wrongly by all three, with the same definition: a function handed on without being called (`passed-along`). Two labellers who agree can
-therefore be wrong together, and neither their agreement nor the tie-breaker shows it.
+wrongly by all three, with the same definition: `sorted(words, key=by_length)`, asked about `by_length`. `sorted` does call that function
+while the line runs, but the question's rule is that passing a function along is no call (`passed-along`). The answer rests on that rule
+and on a second reading, since a run cannot confirm it (`exceptions.json`). So all three can break a rule of the question in the same
+way, and then neither their agreement nor the tie-breaker shows it.
 
 Two labellers of different families that pass, and a third that passes as the tie-breaker, are needed; otherwise nothing more is
 asked. The first two are asked every question of the draw, also the few with no edge that is read: their answers decide nothing, but
