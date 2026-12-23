@@ -25,6 +25,10 @@ All notable changes to this project are recorded here. The format follows
   the 123 known-answer cases and passed the bar: 118, 119 and 119 of the 120 scored cases right. Every wrong answer picked a listed
   definition where none is right. All three got the same case wrong, a function passed to `sorted`, which the question's rules do
   not count as a call (`labels/UNJUDGED.md` §4). Every answer is in the repository. No unjudged edge's label is published yet, and no score changes.
+- **The size of the next corpus comes from a rule fixed before its trial** (#108). `node tools/corpus-size.ts <tables.json>`
+  reads the trial's tables and prints how many Python and Go repositories are needed to put a 95% interval of 5 points either
+  side on the gap between codegraph and code-graph-rag, or that the corpus should not be built. It gives neither when the
+  trial is incomplete, mixes SPEC majors or shows too little of one language. No score changes.
 - **A reproduction over corpus v4 also asks the answer track's questions** (`tools/repro.ts`, #334). `--corpus v4` runs
   `answers/stage.ts` once its call-site run is saved as complete, and the manifest's `answers` records how that ended. A failed
   answer stage makes the command exit 1, and the call-site status and tables stay as they are. A held-out run of one repository
