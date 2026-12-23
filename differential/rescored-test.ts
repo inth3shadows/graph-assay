@@ -260,6 +260,9 @@ check('two same-named pairs that move in opposite directions are both listed, by
   assert.deepEqual(shape(r).sort(), ['1 pair matched -> missed verdict', '1 pair missed -> matched verdict']); assert.equal(r.sharedNames, 0);
   assert.deepEqual(r.groups.flatMap((g) => g.records.map((m) => m.name)).sort(), ['s a.py/a(). -> s a.py/f().', 's b.py/a(). -> s b.py/f().']);
   assert.notEqual(verdictLine(r), 'No difference.'); assert.deepEqual(r.numbers, []); assert.doesNotMatch(markdown(r), /short name/);
+  // printed without the scheme, package and version that every symbol of a repository shares; --json keeps them
+  const scip = (st) => listed([['file:a.py', 'scip-python python r 1.0 `a`/f().', st]]); const m = diff(scip('missed'), scip('matched'));
+  assert.match(markdown(m), /`file:a\.py -> a\/f\(\)\.`/); assert.doesNotMatch(markdown(m), /scip-python/); assert.equal(m.groups[0].records[0].name, 'file:a.py -> scip-python python r 1.0 `a`/f().');
 });
 check('a side without the list: both are compared by short names, and the report says so', () => {
   const noList = (rows) => (s) => { listed(rows)(s); delete r0(s).miss.pairs.list; };

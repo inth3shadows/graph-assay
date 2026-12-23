@@ -141,6 +141,9 @@ function pairListProblems(p) {
   if (of('skipped').length !== p.skipped || of(found).length !== p.decorators.found) out.push(`pairs.list: ${of('skipped').length} skipped and ${of(found).length} found decorator pairs, counted ${p.skipped} and ${p.decorators.found}`);
   if (new Set(p.list.map((x) => `${x.caller}\0${x.callee}`)).size !== p.list.length) out.push('pairs.list: a pair twice');
   if (p.list.some((x) => Object.keys(x).join() !== 'caller,callee,state' || !x.caller || !x.callee)) out.push('pairs.list: a pair without its symbols or state');
+  // a full SCIP symbol has spaces between its scheme, package and descriptors; a short name has none
+  if (p.list.some((x) => !(x.caller.startsWith('file:') || x.caller.includes(' ')) || !x.callee.includes(' '))) out.push('pairs.list: a short name in place of a symbol');
+  const keys = p.list.map((x) => `${x.caller}\0${x.callee}`); if (keys.some((k, i) => i && keys[i - 1] >= k)) out.push('pairs.list: not in the order of its symbols');
   return out;
 }
 

@@ -303,8 +303,8 @@ export function verdictLine(r) {
 const cell = (s) => code(s).replace(/\|/g, '\\|');
 const rate = (x: number[] | null) => (pct(x) === null ? 'no rate' : `${pct(x).toFixed(1)}% (${x[0]}/${x[1]})`);
 const points = (x: number | null) => (x === null ? '-' : `${x > 0 ? '+' : ''}${x.toFixed(2)}`);
-/** A pair as printed: of each SCIP symbol only the descriptors, without scheme, package and version. */
-const pairName = (s: string) => s.split(' -> ').map((x) => (x.startsWith('scip-') ? x.split(' ').slice(4).join(' ') : x)).join(' -> ');
+/** A pair as printed: of each SCIP symbol only the descriptors, without scheme, package, version and quoting. */
+const pairName = (s: string) => s.split(' -> ').map((x) => (x.startsWith('scip-') ? x.split(' ').slice(4).join(' ') : x)).join(' -> ').replaceAll('`', '');
 const interval = (ci: number[]) => `[${ci.map((v) => points(100 * v)).join(', ')}]`;
 const clip = (x) => { const t = stable(x) ?? 'null'; return code(t.length > 120 ? `${t.slice(0, 120)}...` : t); };
 const change = (m) => `${m.only === 'after' ? 'absent' : clip(m.before)} -> ${m.only === 'before' ? 'absent' : clip(m.after)}`;
