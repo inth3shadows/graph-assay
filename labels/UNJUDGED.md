@@ -194,8 +194,9 @@ was asked. No case was struck, and every question had a valid answer on its firs
 
 Every wrong answer picked a listed definition where none is right, which makes a tool look better than it is. One case was answered
 wrongly by all three, with the same definition: `sorted(words, key=by_length)`, asked about `by_length`. `sorted` does call that function
-while the line runs, but the question's rule is that passing a function along is no call (`passed-along`). The answer rests on that rule
-and on a second reading, since a run cannot confirm it (`exceptions.json`). So all three can break a rule of the question in the same
+while the line runs. But the question says that a call made inside another function that the statement runs does not count, and that
+passing a function along without calling it is no call (`passed-along`). The answer rests on those rules and on a second reading, since a
+run cannot confirm it (`exceptions.json`). So all three can break a rule of the question in the same
 way, and then neither their agreement nor the tie-breaker shows it.
 
 Two labellers of different families that pass, and a third that passes as the tie-breaker, are needed; otherwise nothing more is
