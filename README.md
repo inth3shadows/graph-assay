@@ -21,69 +21,104 @@ alphabetical order. **This is not a ranking.**
 | [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) 0.12.1 | n/a | n/a | 84.6 [77.2–92.2] | 71.6 [62.7–79.8] |
 | [codegraph](https://github.com/colbymchenry/codegraph) v1.6.7 | 97.0 [94.6–99.2] | 87.5 [85.0–90.4] | 96.7 [94.4–98.8] | 91.2 [87.2–95.2] |
 
-**Precision** is how many of the calls a tool links are right. **Recall** is how many of the compiler's calls it finds. A
-**call site** is one call at one line. A **pair** is one caller and one callee, however many calls link them.
-codebase-memory-mcp records no call-site lines, so only pairs apply to it.
+**Precision** is how many of the calls a tool states as fact are right. Calls a tool marks as guesses are left out and earn
+no recall. **Recall** is how many of the compiler's calls it finds. A **call site** is one call at one line. A **pair** is one
+caller and one callee, however many calls link them. codebase-memory-mcp records no call-site lines, so only pairs apply to
+it. **Held-out** repositories are kept out of the work on graph-assay's own rules; **development** repositories are the ones
+the rules are written on.
+
+<details>
+<summary><b>Python and Go separately</b> (three repositories each, so the intervals are wide)</summary>
+
+| Language | Tool | Call-site precision | Call-site recall | Pair precision | Pair recall |
+|---|---|---|---|---|---|
+| Python | code-graph-rag | 94.9 [92.2–96.2] | 73.7 [59.0–81.5] | 84.9 [78.9–89.3] | 72.0 [53.8–81.6] |
+| Python | code-review-graph | 98.0 [95.1–99.7] | 72.7 [64.6–84.8] | 96.9 [93.0–99.6] | 73.1 [65.1–83.9] |
+| Python | codebase-memory-mcp | n/a | n/a | 93.4 [85.0–97.8] | 69.9 [60.9–83.2] |
+| Python | codegraph | 94.8 [92.1–98.3] | 85.3 [84.0–87.3] | 94.8 [92.0–98.6] | 86.7 [84.6–88.4] |
+| Go | code-graph-rag | 98.5 [96.4–99.8] | 96.6 [94.6–98.7] | 98.3 [96.3–99.6] | 96.9 [95.0–98.8] |
+| Go | code-review-graph | 59.6 [39.7–75.1] | 13.6 [6.5–26.1] | 60.6 [41.6–78.8] | 14.4 [7.0–26.7] |
+| Go | codebase-memory-mcp | n/a | n/a | 75.9 [73.5–77.6] | 73.3 [56.5–83.3] |
+| Go | codegraph | 99.2 [98.2–99.8] | 89.6 [85.2–93.7] | 98.6 [97.0–99.8] | 95.6 [91.9–98.9] |
+
+</details>
 
 Before you quote a number:
 
-- **The intervals are wide.** Between codegraph and code-graph-rag, only the difference in pair precision has an interval
-  that excludes zero.
-- **An average can hide a split.** code-review-graph's call-site precision is 98.0 on Python and 59.6 on Go.
 - **Conflict of interest.** graph-assay's maintainer also contributes to codegraph (17 merged pull requests as of 2026-12-21).
-- **The held-out repositories were not fully unseen.** They were read in a search for codegraph bugs earlier on the day of the
-  run. The measured builds were already released, so these scores are not affected ([errata](corpus/ERRATA.md)).
+- **The averages hide differences.** The order of the tools changes with the language and the column. Between codegraph and
+  code-graph-rag, only the difference in average pair precision has an interval that excludes zero.
+- **These scores cover the graph a tool stores, not the answer an agent gets.** A tool's own command can return less than its
+  graph holds. The [answer track](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers)
+  measures that (development results).
+- **The run was not fully blind.** The held-out repositories were read in a search for codegraph bugs earlier on the day of the
+  run. The measured builds were already released, so they could not be tuned to it. The scoring rules could: SPEC v9.0 came
+  after that reading. It was checked on development repositories, and it lowered code-graph-rag's call-site precision from
+  98.8 to 96.7. It changed no other score in the first table ([errata](corpus/ERRATA.md)).
 - **The compiler reference is not perfect.** On a sample from the development repositories, labelled blind by AI models, it
-  was right on 94.5% of Python calls and 96.2% of Go calls.
+  was right on 94.5% of Python calls and 96.2% of Go calls. code-graph-rag uses the same Go type checker as the reference, so
+  the two are not independent on Go.
+- **Only Python and Go count.** There are no held-out scores for TypeScript, Java or Kotlin on this corpus. Three JavaScript
+  repositories were measured but not averaged, because the check on the reference does not cover them well enough
+  ([SPEC §9](SPEC.md)).
 - **Most of the scored calls are in tests,** about 79%.
-- **These are the measured versions,** not always the latest. Three JavaScript repositories were also measured but are left out
-  of the averages, because the check on the compiler reference does not cover them well enough ([SPEC §9](SPEC.md)).
+- **These are the measured versions,** not always the latest.
 
 [RESULTS.md](RESULTS.md) lists every release and says which numbers are current.
 
 ## What a wrong edge looks like
 
 ```ts
+// writer.ts
+export class StoreWriter { close(): void {} }
+
 // use.ts
-const writer = DatabaseConnection.initialize('x');   // returns a DatabaseConnection
-writer.close();                                      // calls DatabaseConnection.close
+export function run() {
+  const writer = DatabaseConnection.initialize('x');   // returns a DatabaseConnection
+  writer.close();                                      // calls DatabaseConnection.close
+}
 ```
 
-An older codegraph build linked that call to `StoreWriter.close`, a method of an unrelated class. An agent that asks what
-`run` calls is then sent to the wrong file, with nothing to show that the answer is wrong. graph-assay keeps the case as a
-[fixture](fixtures/oracle-candidates/issue-2946) and replays it on any build:
+An older codegraph build linked `writer.close()` to `StoreWriter.close`, a method of an unrelated class. An agent that asks
+what `run` calls is then sent to the wrong file, with nothing to show that the answer is wrong. graph-assay keeps the case as
+a [fixture](fixtures/oracle-candidates/issue-2946) and replays it on any build:
 
 ```console
-$ node bin/graph-assay replay default issue-2580 issue-2946
-FIXED    #2580   issue-2580
+$ node bin/graph-assay replay <old build>/dist/bin/codegraph.js issue-2946
 BROKEN   #2946   issue-2946             run -calls-> writer.ts:StoreWriter::close
+BROKEN 1
 ```
 
-That output is from a codegraph development build, version 1.6.2. The bug was reported as
-[colbymchenry/codegraph#2946](https://github.com/colbymchenry/codegraph/issues/2946), and the fixture reads FIXED on v1.6.7.
+That build is codegraph at commit `f72c9d2e` (version 1.6.2). The bug was reported as
+[colbymchenry/codegraph#2946](https://github.com/colbymchenry/codegraph/issues/2946), and the fixture reads FIXED on v1.6.7,
+the version `setup` installs.
 
 ## Start here
 
-- **You maintain a code-graph tool.** Replay the known bugs on each pull request with the
-  [GitHub Action](action.yml). It compares the pull request's build with its merge base, needs no token and posts nothing.
-  It has fixture sets for codegraph, code-graph-rag and codebase-memory-mcp. The workflow to copy is in the
-  [Usage Guide](USAGE.md), under "Gate your own pull requests on the known bugs".
-- **You are choosing a tool.** Read the results for your language in the release notes, not only the averages above. Then run
-  the check on your own repository (step 4 below), because scores differ a lot between repositories.
+- **You came from a bug report on your tool.** Do steps 1 and 2 of the [quick start](#quick-start), then replay that bug on
+  your own build. For codegraph: `node bin/graph-assay replay <your build>/dist/bin/codegraph.js issue-2946`. The commands for
+  the other tools are in their fixture folders: [code-graph-rag](fixtures/cgr-candidates/README.md),
+  [codebase-memory-mcp](fixtures/cbm-candidates/README.md), [code-review-graph](fixtures/crg-candidates/README.md).
+- **You want to catch known bugs before a merge.** The [GitHub Action](action.yml) replays the fixtures on a pull request's
+  build and on its merge base. It needs no token and posts no comment. The [Usage Guide](USAGE.md) has a workflow for
+  codegraph under "Gate your own pull requests on the known bugs". Other tools need their own build steps, and code-graph-rag
+  also needs the sandbox image, because it refuses to run without isolation.
+- **You are choosing a tool.** Open "Python and Go separately" above, then run step 4 of the quick start on your own
+  repository. It lists where the tool and the compiler disagree. It does not print a score.
 - **You think a score or a rule is wrong.** [Open an issue](https://github.com/inth3shadows/graph-assay/issues) with the
   call site. The rules are versioned, and corrections are published.
 
 ## How it works
 
-Every check compares a tool's graph with something independent and reports where they disagree.
+Every check compares a tool's graph with a second source and reports where they disagree.
 
 | Check | Compares the graph with |
 |---|---|
-| **Compiler oracle** (`oracle/`) | A SCIP index of the same checkout, which resolves each call with a real type checker: `scip-typescript` (also JavaScript), `scip-python`, `scip-go`, `scip-java` (also Kotlin). It finds wrong and missing edges, call site by call site |
+| **Compiler oracle** (`oracle/`) | A SCIP index of the same checkout, which resolves each call with a real type checker: `scip-typescript` (also JavaScript), `scip-python`, `scip-go`, `scip-java` (also Kotlin). It finds wrong and missing edges at each call site and sorts them by cause |
 | **Fixtures** (`fixtures/`) | The wrong and right edges recorded for each confirmed bug. A person confirms the bug first; `tools/reduce.ts` can then shrink the TypeScript, Python or Go example |
 | **Metamorphic checks** (`metamorphic/`) | The same repository after a change that must not alter its graph, such as shifting every line down |
 | **Differentials** (`differential/`) | Another build, another execution mode, or a fresh index after an incremental update |
-| **Benchmarks** (`benchmarks/`, `bench/`) | Third-party call graphs: PyCG for Python, Jelly's for JavaScript (diagnostic only) |
+| **Benchmarks** (`benchmarks/`) | Third-party call graphs (PyCG for Python, Jelly's for JavaScript), and the definitions ctags finds in nine languages |
 
 Each tool plugs in through one adapter (`lib/subjects/`) that exports a graph snapshot. The scorers read only snapshots, so
 every tool is scored by the same code, and a new tool needs a new adapter, not new scorers
@@ -95,9 +130,10 @@ You need:
 
 - `git` 2.38 or newer
 - Node 22.18 to 24, but not 23.0–23.5
-- Python 3 for code-graph-rag and code-review-graph (3.12 on x86_64 gets the hash-locked install)
+- Linux on x86_64 with Python 3.12, to set up all four tools. Elsewhere `setup` stops at a tool it cannot install and names the
+  flag that skips it, such as `--no-cbm` or `--no-cgr`
 - Go, to check Go repositories
-- Docker, for Java and Kotlin, for the isolated sandbox on Ubuntu 24.04, and for the full reproduction
+- Docker, for Java and Kotlin, for the sandbox on Ubuntu 24.04, and for the full reproduction
 
 graph-assay runs other tools on code it did not write. Read [SECURITY.md](SECURITY.md) before you use it on a repository you do
 not trust.
@@ -110,8 +146,8 @@ not trust.
    node bin/graph-assay check
    ```
 
-2. Install the compiler indexers and the measured tools at their pinned versions. `--dry-run` prints the steps first, and
-   flags such as `--no-cgr` skip a part:
+2. Install the compiler indexers and the measured tools at their pinned versions. `--dry-run` only prints the
+   steps, and `--codegraph <commit>` builds another codegraph commit:
 
    ```sh
    node bin/graph-assay setup
@@ -123,15 +159,14 @@ not trust.
    node bin/graph-assay replay default
    ```
 
-4. Check codegraph on a repository you have checked out, then rank its bugs by how many points each one costs the score:
+4. Compare codegraph with the compiler on a repository you have checked out. The result is a list of disagreements by cause:
 
    ```sh
    node bin/graph-assay oracle <name> <path to repo> <ts|python|go|jvm>
-   node bin/graph-assay triage
    ```
 
-   Set `CGQA_SUBJECT=code-graph-rag` (or another tool's name) to measure a different tool. To explain one call site, run
-   `node bin/graph-assay site <name> <file:line>`.
+   To explain one call site, run `node bin/graph-assay site <name> <file:line>`. To measure another tool, set `CGQA_SUBJECT`
+   to its name, for example `CGQA_SUBJECT=code-graph-rag` (the prefix comes from the project's old name, codegraph-qa).
 
 `node bin/graph-assay help` lists every command, and `node bin/graph-assay config` prints every path it uses.
 
@@ -143,8 +178,8 @@ codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros. On
 against a wrong guess instead of reproducing a bug.
 
 **Neutrality.** No tool is scored against itself, every tool goes through the same adapter contract, and scoring rules are
-versioned. A tool's maintainers get its first scored results two weeks before they are published. Results of later runs are
-sent to them a shorter time ahead.
+versioned. Nothing about a tool is published until two weeks after its maintainers are sent its first results. Results of
+later runs are sent to them a shorter time before they are published.
 
 ## Documentation
 
@@ -156,6 +191,8 @@ sent to them a shorter time ahead.
 
 <!-- docvet:anchors
 --dry-run -> tools/setup.sh
+--codegraph -> tools/setup.sh
+--no-cbm -> tools/setup.sh
 --no-cgr -> tools/setup.sh
 CGQA_SUBJECT -> oracle/run.sh
 -->
