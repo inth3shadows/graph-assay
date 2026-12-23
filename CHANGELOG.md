@@ -21,6 +21,10 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **The size of the next corpus comes from a rule fixed before its trial** (#108). `node tools/corpus-size.ts <tables.json>`
+  reads the trial's tables and prints how many Python and Go repositories are needed to put a 95% interval of 5 points either
+  side on the gap between codegraph and code-graph-rag, or that the corpus should not be built. It gives neither when the
+  trial is incomplete, mixes SPEC majors or shows too little of one language. No score changes.
 - **A reproduction over corpus v4 also asks the answer track's questions** (`tools/repro.ts`, #334). `--corpus v4` runs
   `answers/stage.ts` once its call-site run is saved as complete, and the manifest's `answers` records how that ended. A failed
   answer stage makes the command exit 1, and the call-site status and tables stay as they are. A held-out run of one repository
