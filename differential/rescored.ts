@@ -33,8 +33,6 @@ export const TABLE_PROVENANCE = ['spec', 'specsRead', 'adapters', 'adapterSha256
 const EXAMPLES = 3; const RATES_SHOWN = 20; const GROUPS_SHOWN = 40;
 const NOT_SCORED = 'not scored';
 
-/** Is a file of a manifest code that a score can depend on? */
-const isScoring = (f: string) => /^(oracle|lib|bench)\//.test(f) && !f.endsWith('-test.ts');
 /** The two scorings cannot be compared; `reasons` holds every reason found. */
 export class Refused extends Error { reasons: string[]; constructor(reasons: string[]) { super(reasons.join('; ')); this.reasons = reasons; } }
 const sha256 = (x: string | Buffer) => createHash('sha256').update(x).digest('hex');
@@ -180,17 +178,16 @@ function checkInputs(b: Side, a: Side, repos: string[], problems: string[]) {
     }
     if (none) notVerified.push(`that the ${label} tables were cut from the results beside them: ${none} rows name no result digest`);
   }
-  // A manifest says which code scored only if it was written for this scoring: a rescored run can carry the first run's.
-  const scorer = ({ own, spec }: Side): Record<string, string> | null => (own && own.spec === spec ? own.scorers?.files ?? own.files ?? null : null);
-  const [p, q] = [scorer(b), scorer(a)];
-  const scorerFiles = p && q ? [...new Set([...Object.keys(p), ...Object.keys(q)])].filter((f) => p[f] !== q[f]).sort() : null;
-  if (!scorerFiles) notVerified.push('which scorer files differ: a side has no manifest of its own scoring');
+  // What the two manifests record, and nothing concluded from it: a rescored run can carry another scoring's manifest.
+  const [p, q] = [b, a].map(({ own }): Record<string, string> | null => own?.scorers?.files ?? own?.files ?? null);
+  const names = p && q ? [...new Set([...Object.keys(p), ...Object.keys(q)])].sort() : null;
+  const scorerFiles = names?.filter((f) => f in p && f in q && p[f] !== q[f]) ?? null; const scorerFilesOneSide = names?.filter((f) => !(f in p && f in q)) ?? null;
   const reference = [...new Set([...b.reference, ...a.reference])].sort();
   if (reference.length) notes.push(`left out, the compiler reference without a tool: ${reference.join(', ')}`);
   // Scores moved only by how verdicts are counted show in the tables alone, so each result needs its row on both sides.
   const rows = [b, a].map((s) => new Set(Object.entries<any>(s.tables?.subjects ?? {}).flatMap(([subject, v]) => (v.rows ?? []).map((row) => `${row.repo}\t${subject}`))));
   const noScores = b.tables && a.tables ? both.map(([x]) => x).filter((x) => !rows.every((s) => s.has(`${x.repo}\t${x.subject}`))).map((x) => `${x.subject} on ${x.repo}`) : null;
-  return { notVerified, notes, scorerFiles, noScores };
+  return { notVerified, notes, scorerFiles, scorerFilesOneSide, noScores };
 }
 
 const RATES = [['call-site precision', 'call site', (r: Result) => (r.out.siteLines === false ? null : forward(r.out).strict)], ['call-site recall', 'recall', (r: Result) => (r.out.siteLines === false ? null : missing(r.miss).strict)],
@@ -278,11 +275,8 @@ export function compare(beforeDir: string, afterDir: string) {
     tables = { spec: [b.tables.spec ?? null, a.tables.spec ?? null], sameRepos: stable(b.tables.averagedRepos ?? null) === stable(a.tables.averagedRepos ?? null), averages,
       moved: [...fields.values()], intervals: intervals(b.tables, a.tables) };
   }
-  // Two manifests that name the same scoring code are believed only when all was compared and nothing moved: one may be a copy.
-  const clean = !moves.length && !numbers.length && !tables?.moved.length && inputs.noScores?.length === 0 && !pairsNotCompared.length;
-  if (inputs.scorerFiles && !clean && !inputs.scorerFiles.some(isScoring)) { inputs.scorerFiles = null; inputs.notVerified.push('which scorer files differ: the manifests name none, yet something moved or was not compared, so one of them may be a copy'); }
   return { schema: 'graph-assay/rescored@1', before: { dir: b.dir, spec: b.spec }, after: { dir: a.dir, spec: a.spec }, sameMajor: [b, a].some((s) => s.spec === 'none recorded') ? null : sameMajor(b.spec, a.spec), results: ids.length,
-    notVerified: inputs.notVerified, notes: inputs.notes, scorerFiles: inputs.scorerFiles, scoresCompared: inputs.noScores?.length === 0, noScores: inputs.noScores, pairsNotCompared, rates, unreadable, groups: sorted, moved: moves.length, sharedNames,
+    notVerified: inputs.notVerified, notes: inputs.notes, scorerFiles: inputs.scorerFiles, scorerFilesOneSide: inputs.scorerFilesOneSide, scoresCompared: inputs.noScores?.length === 0, noScores: inputs.noScores, pairsNotCompared, rates, unreadable, groups: sorted, moved: moves.length, sharedNames,
     numbers, tables, leftOut: { provenance: PROVENANCE, derived: DERIVED, tables: TABLE_PROVENANCE } };
 }
 
@@ -314,8 +308,8 @@ export function markdown(r) {
   else if (!r.sameMajor) L.push('', 'The two spec versions are of different majors, so their scores are not comparable (SPEC §12): this describes a change of rules, not of the tools.');
   if (r.notVerified.length) L.push('', '**Not verified:**', ...r.notVerified.map((x) => `- ${x}`));
   if (r.notes.length) L.push('', 'Inputs:', ...r.notes.map((x) => `- ${x}`));
-  const scoring = r.scorerFiles?.filter(isScoring);
-  if (r.scorerFiles) L.push(`- scorer files that differ: ${scoring.length ? scoring.map(code).join(', ') : 'none under oracle/, lib/ and bench/'}${r.scorerFiles.length > scoring.length ? ` (${r.scorerFiles.length - scoring.length} others in --json)` : ''}`);
+  L.push(...(r.notes.length ? [] : ['', 'Inputs:']), r.scorerFiles ? `- scorer files that both manifests record with other contents: ${r.scorerFiles.map(code).join(', ') || 'no file'}; ${r.scorerFilesOneSide.length} more ${r.scorerFilesOneSide.length === 1 ? 'is' : 'are'} in one manifest only (--json); a manifest can be a copy from another scoring, so this proves nothing about the code that scored`
+    : '- scorer files: not recorded on one side or both, so which of them differ is not known');
   L.push('', '## Rates per tool and repository', '', "Largest change first; both sides counted by this checkout's `lib/scores.ts`, so a change in the counting itself does not show here.", '');
   if (r.rates.length) L.push('| tool | repository | rate | before | after | points |', '|---|---|---|---|---|---|', ...r.rates.slice(0, RATES_SHOWN).map((x) => `| ${x.subject} | ${x.repo} | ${x.metric} | ${rate(x.before)} | ${rate(x.after)} | ${points(x.points)} |`));
   else L.push('None moved.');
