@@ -190,8 +190,8 @@ not trust.
 
 ## Project status
 
-SPEC v9.6 is in force. Its changes since v9.0 move no published number. The fixture corpus holds 147 codegraph
-repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag.
+SPEC v9.6 is in force. Its changes since v9.0 move no published number. The fixture corpus holds 148 codegraph
+repros (145 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag.
 codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros. One codegraph fixture is a decoy: it guards
 against a wrong guess instead of reproducing a bug.
 
