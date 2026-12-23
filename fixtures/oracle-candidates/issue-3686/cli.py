@@ -1,10 +1,10 @@
 # cli.py
 from typing import Annotated
 
-from lib import Option
+from lib import Argument, Option
 
 
-def default_value(name: str = Option("x")):
+def default_value(name: str = Argument("x")):
     return name
 
 
