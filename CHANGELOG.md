@@ -25,6 +25,10 @@ All notable changes to this project are recorded here. The format follows
   reads the trial's tables and prints how many Python and Go repositories are needed to put a 95% interval of 5 points either
   side on the gap between codegraph and code-graph-rag, or that the corpus should not be built. It gives neither when the
   trial is incomplete, mixes SPEC majors or shows too little of one language. No score changes.
+- **The answer track runs as one step inside the reproduction image** (`answers/stage.ts`, #334). Over a finished corpus v4 run it
+  draws the sample, indexes, asks and scores each tool, and records what it did in `answers/stage.json`. A held-out run is asked
+  with the committed sample and not scored, and is refused with other tool builds or with a repository missing. A failed
+  index counts against a tool only when the run recorded the same failure; any other one fails the step. The reproduction does not call it yet, and no published score changes.
 - **Scores on test and non-test code, and differences where both tools ran** (SPEC v9.4, §9, #108). The tables show each
   headline precision and recall on test code and on the rest, per tool and per repository. A file is test code by its path
   (`lib/test-path.ts`). For each pair of tools they also show the difference over the repositories where neither failed,
