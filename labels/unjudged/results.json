@@ -1,0 +1,210 @@
+{
+ "schema": "graph-assay/unjudged-results@1",
+ "protocol": "89c747e4834830388a375b8bdb78a3ea017b0b06f87f7c2fd312ecdaaef3b4af",
+ "set": "db22aad0790dd82ed6f576088f0b9154d0617391056ac54eae9122d34fd87b43",
+ "struck": [],
+ "qualification": {
+  "opus": {
+   "file": "answers/cases/opus.jsonl",
+   "sha256": "6da3c78286b4c3e79f15f3693b7f4a5ad749e8de6c93be90e4760c047ecf4f76",
+   "verdict": "PASS",
+   "over": [],
+   "halves": {
+    "listed": {
+     "cases": 60,
+     "right": 60,
+     "wrong": 0,
+     "unusable": 0,
+     "wrongBy": {
+      "form": {
+       "named": 0,
+       "implicit": 0,
+       "off-line": 0
+      },
+      "language": {
+       "javascript": 0,
+       "python": 0,
+       "go": 0
+      },
+      "rule": {
+       "one-value-local": 0,
+       "inline-callback": 0,
+       "inherited-constructor": 0,
+       "class-for-constructor": 0
+      }
+     }
+    },
+    "none": {
+     "cases": 60,
+     "right": 58,
+     "wrong": 2,
+     "unusable": 0,
+     "wrongBy": {
+      "form": {
+       "implicit": 0,
+       "off-line": 1,
+       "named": 1
+      },
+      "language": {
+       "python": 1,
+       "javascript": 1,
+       "go": 0
+      },
+      "rule": {
+       "go-type": 0,
+       "passed-along": 1,
+       "several-values-parameter": 0
+      }
+     }
+    }
+   },
+   "misses": [
+    {
+     "id": "77d9e3ccc7f7ef2a",
+     "answer": "events.js:5"
+    },
+    {
+     "id": "c412b205785c44bc",
+     "answer": "keys.py:1"
+    }
+   ],
+   "notScored": {
+    "81709488a13028a8": "external",
+    "ed1f33ede92a437e": "external",
+    "f992f6fde065438f": "external"
+   }
+  },
+  "sol": {
+   "file": "answers/cases/sol.jsonl",
+   "sha256": "a1cd807c6c5ba82dd848b682bc0336ec1e9854b4c429989331de000766d5f684",
+   "verdict": "PASS",
+   "over": [],
+   "halves": {
+    "listed": {
+     "cases": 60,
+     "right": 60,
+     "wrong": 0,
+     "unusable": 0,
+     "wrongBy": {
+      "form": {
+       "named": 0,
+       "implicit": 0,
+       "off-line": 0
+      },
+      "language": {
+       "javascript": 0,
+       "python": 0,
+       "go": 0
+      },
+      "rule": {
+       "one-value-local": 0,
+       "inline-callback": 0,
+       "inherited-constructor": 0,
+       "class-for-constructor": 0
+      }
+     }
+    },
+    "none": {
+     "cases": 60,
+     "right": 59,
+     "wrong": 1,
+     "unusable": 0,
+     "wrongBy": {
+      "form": {
+       "implicit": 0,
+       "off-line": 0,
+       "named": 1
+      },
+      "language": {
+       "python": 1,
+       "javascript": 0,
+       "go": 0
+      },
+      "rule": {
+       "go-type": 0,
+       "passed-along": 1,
+       "several-values-parameter": 0
+      }
+     }
+    }
+   },
+   "misses": [
+    {
+     "id": "c412b205785c44bc",
+     "answer": "keys.py:1"
+    }
+   ],
+   "notScored": {
+    "81709488a13028a8": "external",
+    "ed1f33ede92a437e": "external",
+    "f992f6fde065438f": "external"
+   }
+  },
+  "astra": {
+   "file": "answers/cases/astra.jsonl",
+   "sha256": "8a2517d1bfb33321ec2c861f9266bfb75dacbd088e6095c752de40a1f1d31749",
+   "verdict": "PASS",
+   "over": [],
+   "halves": {
+    "listed": {
+     "cases": 60,
+     "right": 60,
+     "wrong": 0,
+     "unusable": 0,
+     "wrongBy": {
+      "form": {
+       "named": 0,
+       "implicit": 0,
+       "off-line": 0
+      },
+      "language": {
+       "javascript": 0,
+       "python": 0,
+       "go": 0
+      },
+      "rule": {
+       "one-value-local": 0,
+       "inline-callback": 0,
+       "inherited-constructor": 0,
+       "class-for-constructor": 0
+      }
+     }
+    },
+    "none": {
+     "cases": 60,
+     "right": 59,
+     "wrong": 1,
+     "unusable": 0,
+     "wrongBy": {
+      "form": {
+       "implicit": 0,
+       "off-line": 0,
+       "named": 1
+      },
+      "language": {
+       "python": 1,
+       "javascript": 0,
+       "go": 0
+      },
+      "rule": {
+       "go-type": 0,
+       "passed-along": 1,
+       "several-values-parameter": 0
+      }
+     }
+    }
+   },
+   "misses": [
+    {
+     "id": "c412b205785c44bc",
+     "answer": "keys.py:1"
+    }
+   ],
+   "notScored": {
+    "81709488a13028a8": "external",
+    "ed1f33ede92a437e": "external",
+    "f992f6fde065438f": "external"
+   }
+  }
+ }
+}
