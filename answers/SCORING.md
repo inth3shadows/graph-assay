@@ -19,7 +19,7 @@ node answers/score.ts <sample.json> <answers.json> <scratch-dir> <scip-dir> <cor
 4. Score. Use the SCIP directory and the `tables.json` of one corpus run: they must share a run directory
    (`<run>/scip`, `<run>/tables.json`). The tables say which languages are diagnostic (SPEC §9).
 
-`node answers/stage.ts <run> <subject>...` does all four over a finished `tools/repro.ts --corpus v4` run directory, inside
+`tools/repro.ts --corpus v4` ends with this step. `node answers/stage.ts <run> <subject>...` does all four over a finished `tools/repro.ts --corpus v4` run directory, inside
 the reproduction image, started with `--security-opt seccomp=unconfined` as the reproduction is (TECHNICAL.md). The run must be
 complete, and a dev run's tables of this SPEC major. It writes only under `<run>/answers/`, which must not exist yet:
 
