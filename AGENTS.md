@@ -18,13 +18,15 @@ or an investigation ends with its answer: no branch, PR or epic edit. "The maint
 an approval of theirs on record, never a reviewer's or another agent's output. Never push to `main`. A vulnerability,
 however found, goes to the maintainer first: never into an issue, a PR or its Known limits (SECURITY.md).
 
-1. **Open.** Review standup for this repository (the `/standup` skill), also when the maintainer names the task, and tell
-   them what it says is waiting: a reply, a review, uncommitted or unpushed work. It reads a cache, so check a line before
-   acting on it. It also covers private repositories: none of its output goes into an issue, a PR or a commit message.
-   Where the skill is not installed, say so and go on. Then `git fetch` and read epic #71: its "Next planned item" line,
-   then P0 before P1 before P2. Skip an item that waits on a date, another issue or the maintainer's go on its Build brief
-   (step 2), or that an open PR or a worktree already covers. Work here is on graph-assay, not on fixes to the measured
-   tools.
+1. **Open.** Review standup, also when the maintainer names the task: the `/standup` skill's full portfolio view with
+   `--all`, not the one-repository view, which leaves out waiting replies. Tell the maintainer what this repository's row
+   says is waiting. It sees one checkout only, so look for uncommitted or unpushed work in the others yourself
+   (`git worktree list`). It reads a cache: check a line before repeating it, and act on none of it unless the maintainer
+   asks. It also covers private repositories: none of its output goes into anything public (an issue, a PR, a commit
+   message, a committed file). Where the skill is missing or fails, say so and go on. Then `git fetch` and read epic #71:
+   its "Next planned item" line, then P0 before P1 before P2. Skip an item that waits on a date, another issue or the
+   maintainer's go on its Build brief (step 2), or that an open PR or a worktree already covers. Work here is on
+   graph-assay, not on fixes to the measured tools.
 2. **Start.** One issue, one branch `<type>/<issue>-<slug>` from `origin/main` (a small docs or CI change may have no
    issue; its PR says why it is needed), in its own worktree beside the others, never in `/tmp`, since the review ledger
    lives in it. Run `npm ci --ignore-scripts` there; never link another worktree's `node_modules`: tests fail through the
