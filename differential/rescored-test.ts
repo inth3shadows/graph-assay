@@ -167,7 +167,7 @@ check('tables without a row for a result: its scores were not compared, and the 
   assert.deepEqual(diff((s) => { s.tables.subjects.codegraph.rows = []; }).noScores, ['codegraph on r'], 'a row on one side only');
 });
 check('without tables on both sides, no clean result: a change in the counting alone would not show', () => {
-  const r = diff((s) => { s.manifest.files['lib/scores.ts'] = 's2'; s.tables = null; });
+  const r = diff((s) => { s.manifest.files['lib/scores.ts'] = 's2'; s.tables = null; }, listed(FULL));
   assert.equal(r.scoresCompared, false); assert.match(verdictLine(r), /Scores were not compared/); assert.match(verdictLine(diff((x) => { x.tables = null; r0(x).calls[0].key = 'external|calls'; })), /^1 call-site record, 0 recall records, 0 pairs and 0 other numbers moved, over 1 result\. /); assert.doesNotMatch(markdown(r), /No difference/);
   assert.match(markdown(r), /record with other contents: `lib\/scores\.ts`/); assert.match(markdown(r), /both sides counted by this checkout's `lib\/scores\.ts`/);
 });
@@ -276,6 +276,9 @@ check('a side without the list: pairs are compared by short names, and the first
       assert.match(verdictLine(r), /^No record and no recorded number moved\. The pairs of 1 result were compared by short name, .*opposite moves of two pairs of one name would not show\./);
       assert.match(r.notVerified.join(), /pairs of codegraph on r by their full symbols/); }
   }
+  // the warning stands beside a move that short names do show
+  const [x, y] = [base(), base()]; noList([FULL[0]])(x); noList([[...FULL[0].slice(0, 2), 'missed']])(y); const r = compare(write(x), write(y));
+  assert.equal(r.moved, 1); assert.match(verdictLine(r), / 1 pair, .* moved, over 1 result\. The pairs of 1 result were compared by short name/);
 });
 check('a set of short names that changes while the listed pairs do not is still shown', () => {
   const r = diff((s) => { for (const k of ['oracle', 'subject', 'matched']) r0(s).miss.pairs.sets[k] = ['a -> renamed']; }, listed([FULL[0]]));
