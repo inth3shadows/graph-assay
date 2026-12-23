@@ -1,14 +1,8 @@
 # cli.py
-from typing import Annotated
-
-from lib import Option
+from lib import Argument, Option
 
 
-def default_value(name: str = Option("x")):
-    return name
-
-
-def annotated(name: Annotated[str, Option()] = "y"):
+def default_value(name: str = Argument("x")):
     return name
 
 
