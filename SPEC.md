@@ -131,7 +131,7 @@ v10.0 (§2, §3, §5, #322): on the function-pair track, a call in a Python para
 keywords, belongs to the scope around the `def` or `class` statement, which is where Python runs it (`py-signature-scope`).
 Before, the caller was picked by line, so the call went to the function or class itself: a subject that named the right
 scope got a wrong pair and a missed one. No dev repository has such a call, so by the maintainer's ruling of 2026-12-23 the rule
-rests on small programs whose callers were recorded on Python 3.11 to 3.14 (`py-pairs-signature`), and a scoring of the dev
+rests on small programs whose callers were recorded on Python 3.11 to 3.14, the generic ones from 3.12 (`py-pairs-signature`), and a scoring of the dev
 split moves nothing. It can move published function-pair numbers of Python repositories, so it is a major step (§12). The
 call-site track is unchanged. The answer track keeps the earlier rule until the next corpus (§3), because the code that drew
 corpus v4's sample is frozen. Annotations are left as they were: whether and when they run depends on the Python version.
@@ -228,7 +228,8 @@ TECHNICAL.md and are not part of this specification.
   site there `C` is the innermost definition around the `def` or `class` statement (`py-signature-scope`, §5; the function-pair
   track only). All code in a default belongs to it, the body of a lambda too: a lambda, a generator expression and the
   scope of a generic class's type parameters are no definitions, so their code belongs to the nearest one around them. A
-  signature the oracle cannot read keeps the function as the caller, and the run counts it (`unreadSignatures`). Known limit:
+  signature the oracle cannot read, or may have misread (an f-string that reuses its own quotes, a string continued over a
+  CRLF line end), keeps the function as the caller, and the run counts it (`unreadSignatures`). Known limit:
   in TypeScript and JavaScript a class's `extends` expression and computed member names also run around the class, and are
   credited to it (#366). For module-level code, and for code inside an anonymous function with no named
   definition around it, `C` is the file itself, including a top-level variable whose initializer
@@ -287,7 +288,7 @@ is reported in its own tables and never combined with them.
   A default row limit, or a default that leaves out test code, is part of the answer and is never corrected for.
 - **Unit.** A question's oracle answer is the set of definitions on the other end of `F`'s oracle function pairs. On corpus
   v4 those pairs are made without `py-signature-scope` (§2, v10.0), by the frozen code that drew the sample, and every
-  result says so (`callerRule`); the next corpus takes the rule. The
+  result scored from v10.0 on says so (`callerRule`); the next corpus takes the rule. The
   subject's answer is the set of definitions its rows map to, by the function-pair mapping. Several rows for one
   definition are one unit.
 - **Verdicts.** A returned definition in the oracle answer is correct. Any other is wrong when the oracle answers for

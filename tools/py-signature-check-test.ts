@@ -25,18 +25,31 @@ check('the comparison sees a value outside its span, an annotation inside one an
   assert.match(says({ ...d, body: d.around[0][0] }), /the body is in a span/);
 });
 
-const spans = (text: string, isClass = false) => { const lines = blankPython(text); const m = /^(?:def|class) (\w+)/.exec(text)!; return signatureSpans((l) => lines[l - 1] ?? '', lines.length, 1, m[0].length, isClass); };
+const spans = (text: string, isClass = false) => { const b = blankPython(text); const m = /^(?:def|class) (\w+)/.exec(text)!; return signatureSpans(b, b.lines.length, 1, m[0].length, isClass); };
 check('two callers on one line: the default is in a span, the body is not', () => {
   const s = spans('def f(x=g()): return h()')!;
   assert.deepEqual(s, [[[1, 8], [1, 11]]]); assert.ok(inSpans(s, [1, 8])); assert.ok(!inSpans(s, [1, 21])); assert.ok(!inSpans(s, [1, 11])); assert.ok(!inSpans(s, [1, 7]));
 });
 check('a class without parentheses has no bases, and is not unread', () => { assert.deepEqual(spans('class X: pass', true), []); assert.deepEqual(spans('class X[T]: pass', true), []); });
 check('unread: nested same quotes in an f-string hide a bracket', () => assert.equal(spans('def f(a=f"{d["("]}", b=g()): return b'), null));
-check('unread: no parenthesis after a function\'s name, or none that closes', () => { assert.equal(spans('def f: pass'), null); assert.equal(spans('def f(x=g('), null); assert.equal(spans('class X(g(', true), null); });
-check('a string continued over a CRLF line end ends early: unread or short, never past the signature', () => {
-  const text = 'def f(msg="a\\\r\nb)", v=g()):\r\n    return h()\r\n'; const lines = blankPython(text);
-  const s = signatureSpans((l) => lines[l - 1] ?? '', lines.length, 1, 5, false);
-  assert.ok(s === null || !inSpans(s, [3, 11]));
+const unread = (name: string, text: string, isClass = false) => check(`unread: ${name}`, () => assert.equal(spans(text, isClass), null));
+unread('a quote reused in an f-string field exposes a closing bracket', 'def f(a=f"{d[")"]}", b=g()): return b');
+unread('a quote reused in an f-string field exposes a comma', 'def f(a=f"{", ".join(g())}"): return a');
+unread('a quote reused after a string that holds a brace', 'def f(a=f"{\'}\' + d[")"]}", b=g()): return b');
+unread('a quote reused after an inner pair of braces', 'def f(a=f"{ {1: 2}[d[")"]] }", b=g()): return b');
+unread('the string\'s quote inside another string in a field', 'def f(a=f"{d[\'")\']}", b=g()): return b');
+unread('the prefix in other spellings', 'def f(a=Fr"{d[")"]}", b=g()): return b');
+unread('a class base with such an f-string', 'class C(g(rf"{d[")"]}"), h()): pass', true);
+unread('an f-string field over a line end', 'def f(a=f"{\n  d[1])}", b=g()): return b');
+unread('a string continued over a CRLF line end', 'def f(msg="a\\\r\nb)", v=g()):\r\n    return h()\r\n');
+check('unread: an earlier string that ended too early blanks the statement', () => {
+  const b = blankPython('x = f"{"""a"""}"\ndef f(a=g()): pass\n'); assert.equal(signatureSpans(b, b.lines.length, 2, 5, false), null);
+  // a class with no parenthesis after its name has no bases, so a blanked one would read as that
+  const c = blankPython('x = f"{"""a"""}"\nclass C(g()):\n    """doc"""\n'); assert.equal(signatureSpans(c, c.lines.length, 2, 7, true), null);
 });
-check('a quote left open ends with its line', () => assert.deepEqual(blankPython('x = "(\ny = (\n'), ['x =   ', 'y = (', '']));
+check('an f-string that closes its fields is read', () => {
+  for (const s of ['f"{x}"', 'f"{{"', 'f"{x:{w}}"', 'f"{ {1: 2}[1] }"', 'f"{\'{\'}"', 'Rf"{d[\'(\']}"', '"{"', 'f""']) assert.equal(spans(`def f(a=${s}, b=g()): pass`)?.length, 2, s);
+});
+check('unread: no parenthesis after a function\'s name, or none that closes', () => { assert.equal(spans('def f: pass'), null); assert.equal(spans('def f(x=g('), null); assert.equal(spans('class X(g(', true), null); });
+check('a quote left open ends with its line', () => assert.deepEqual(blankPython('x = "(\ny = (\n').lines, ['x =   ', 'y = (', '']));
 if (!process.exitCode) console.log(`py-signature: ${n}/${n} checks`);

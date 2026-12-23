@@ -18,7 +18,7 @@ export interface Definition { kind: 'def' | 'class'; name: string; at: Place; ar
 
 /** Where the scanner and Python's parser differ on one file; the counts say how much was compared. */
 export function compare(file: string, source: string, definitions: Definition[]) {
-  const text = source.replace(/^\ufeff/, ''); const raw = text.split('\n'); const lines = blankPython(text);
+  const text = source.replace(/^\ufeff/, ''); const raw = text.split('\n'); const blanked = blankPython(text);
   const differences: string[] = []; let spansSeen = 0; let annotations = 0;
   const before = ([l, c]: Place): Place => (c ? [l, c - 1] : [l, c]);
   for (const { kind, name, at: [line, col], around, annotations: notes, body } of definitions) {
@@ -28,7 +28,7 @@ export function compare(file: string, source: string, definitions: Definition[])
     if (!lead) { differences.push(`${where}: no statement at its place`); continue; }
     const head = lead[0].split('\n'); const nameLine = line + head.length - 1;
     const nameEnd = (head.length === 1 ? col : 0) + head.at(-1)!.length + name.length;
-    const spans = signatureSpans((l) => lines[l - 1] ?? '', lines.length, nameLine, nameEnd, kind === 'class');
+    const spans = signatureSpans(blanked, blanked.lines.length, nameLine, nameEnd, kind === 'class');
     if (!spans) { differences.push(`${where}: unread`); continue; }
     spansSeen += around.length; annotations += notes.length;
     for (const [from, to] of around) if (!spans.some((s) => inSpans([s], from) && inSpans([s], before(to)))) differences.push(`${where}: the value at ${from.join(':')} is in no span`);

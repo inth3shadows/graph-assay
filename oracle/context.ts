@@ -6,7 +6,7 @@ import { loadScip, repoPath } from '../lib/scip.ts';
 import { loadSnapshot, joinedEdges } from '../lib/snapshot.ts';
 import { SAFE_GIT } from '../lib/sandbox.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
-import { blankPython } from './py-signature.ts';
+import { blankPython, type Blanked } from './py-signature.ts';
 import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
@@ -279,12 +279,13 @@ export function createContext(opts: Options) {
   // (`@deprecated(\n  "m",\n)`): walking up, a line that closes more brackets than it opens belongs to
   // the decorator that opened them.
   // A Python file's lines with strings and comments blanked (py-signature.ts).
-  const pyBlanked = new Map<string, string[]>();
-  const pyLine = (file: string, l: number): string => {
-    let lines = pyBlanked.get(file);
-    if (!lines) pyBlanked.set(file, lines = blankPython(fileText(file)));
-    return lines[l - 1] ?? '';
+  const pyFiles = new Map<string, Blanked>();
+  const pyBlanked = (file: string): Blanked => {
+    let blanked = pyFiles.get(file);
+    if (!blanked) pyFiles.set(file, blanked = blankPython(fileText(file)));
+    return blanked;
   };
+  const pyLine = (file: string, l: number): string => pyBlanked(file).lines[l - 1] ?? '';
   const decoratorsAbove = (file: string, l: number): string[] => {
     const out: string[] = [];
     let open = 0;
@@ -601,7 +602,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, pyLine, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, pyBlanked, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }
 
