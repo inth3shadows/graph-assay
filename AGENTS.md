@@ -49,8 +49,14 @@ however found, goes to the maintainer first: never into an issue, a PR or its Kn
    for a rule already stated) says "Round 0: skipped" and why, and the maintainer's go covers that skip.
 3. **Build.** Write the test that fails first, and quote both runs. Update CHANGELOG.md `[Unreleased]` when behaviour,
    output or a scoring rule changes, and TECHNICAL.md when a file's job does.
-4. **If a published number could move,** it is a major SPEC step (§12), even when a rescore shows no difference. Score the
-   same recorded inputs before and after, and explain every difference. Settle a rule on the dev split, also one that a
+4. **If a published number could move,** it is a major SPEC step (§12), even when a rescore shows no difference. Before
+   the rescore, the Build brief names the changes the rule should make, and the tools and tracks that must not move. Score
+   the same recorded inputs with the commit just before the rule and with the rule, both on the same machine
+   (`labels/UNJUDGED.md` §3, steps 1 to 4, says how), cut each side's tables with the commit that scored it, for every tool
+   it has results of, and run `node bin/graph-assay rescored <before> <after>`. The PR gives its opening rates and what it
+   could not verify, and explains every group of changes that the brief did not name and every named one that did not
+   appear. Check each group against evidence that does not come from the scorer; where there is none, read its first 20
+   records in `--json` at their source. The report judges nothing: exit 0 is not approval. Settle a rule on the dev split, also one that a
    held-out result prompted, or on a held-out repository that SPEC §9 has opened as development evidence, and then
    re-validate it on dev. Whether or not a number moves, a departure from a preregistration is merged to `main` before
    the run it affects: under "Deviations" in `answers/PREREGISTRATION.md`, or in `corpus/ERRATA.md` for a corpus file.
