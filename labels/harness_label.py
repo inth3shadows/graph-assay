@@ -39,7 +39,7 @@ except roles.RoleError as e:
         raise
     # who served the turns that were not the labeller's: the row must not read as if it had answered
     turns = re.search(r"was served by (\[.*?\]) across", str(e)) if isinstance(e, roles.FallbackError) else None
-    others = sorted({str(s) for s in ast.literal_eval(turns[1]) if s != expect}) if turns else []
+    others = sorted({str(s or "").strip() or "an unnamed deployment" for s in ast.literal_eval(turns[1]) if s != expect}) if turns else []
     print(json.dumps({"text": f"no answer: {'served by ' + ', '.join(others) + ': ' if others else ''}{e}", "served_by": others, "forced": False, "tool_calls": 0, "tokens": None, "cost": None}))
     sys.exit(0)
 print(json.dumps({"text": reply.content, "served_by": reply.served_by_turns, "forced": reply.forced, "tool_calls": reply.tool_calls,

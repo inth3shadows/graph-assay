@@ -1038,6 +1038,94 @@ try {
     const cells = JSON.stringify({ subjects: Object.fromEntries(Object.entries<any>(json.subjects).map(([s, v]) => [s, v.agg])), perLanguage: json.perLanguage, paired });
     assert.equal(createHash('sha256').update(cells).digest('hex'), EXISTING_V85);
   });
+  // SPEC §9 (v9.4, #108). Per repo and subject: non-test and test call sites and pairs, `hit` of 10 found in each part.
+  const pairCounts = (oracle, matched, wrong) => ({ oracle, subject: matched + wrong, matched, subjectOnly: { oracleDisagrees: wrong, oracleSilent: 0 } });
+  const sliced = (work, { subjects, hits, failed = [], old = [], bare = [], noPairs = [], noTest = [] }: { subjects: string[]; hits: (s: string, i: number) => { nonTest: number; test: number }; failed?: string[]; old?: string[]; bare?: string[]; noPairs?: string[]; noTest?: string[] }) => {
+    fs.rmSync(work, { recursive: true, force: true });
+    repos.forEach((r, i) => subjects.forEach((s) => {
+      const dir = path.join(work, `w-pub-${r}${workSuffix(s)}`); const dead = failed.includes(`${r}/${s}`); const h = dead ? { nonTest: 0, test: 0 } : hits(s, i);
+      const part = (slice, file) => Array.from({ length: 10 }, (_, k) => ({ site: `${file}:${k + 1}`, name: 'f', key: k < h[slice] ? 'missing|found|py|method' : 'missing|no-ref|py|method' }));
+      const none = noTest.includes(r); const isBare = bare.includes(`${r}/${s}`);
+      const missSites = [...part('nonTest', 'pkg/a.py'), ...part('test', none ? 'pkg/b.py' : 'tests/test_a.py')];
+      const fwdSites = dead ? [] : (['nonTest', 'test'] as const).flatMap((slice) => Array.from({ length: h[slice] + 1 }, (_, k) => ({ site: `${slice === 'test' ? (none ? 'pkg/b.py' : 'tests/test_a.py') : 'pkg/a.py'}:${k + 1}`, name: 'f', key: k < h[slice] ? 'ok|calls' : 'wrong-target|calls' })));
+      const tally = (xs) => xs.reduce((t, x) => ({ ...t, [x.key]: (t[x.key] ?? 0) + 1 }), {});
+      const stub = dead ? { subjectFailed: 'timeout' } : {}; const lines = s !== 'codebase-memory-mcp'; const wrong = dead ? 0 : 1;
+      write(path.join(dir, 'out.json'), { buckets: tally(fwdSites), skipped: {}, ...(isBare ? {} : { sites: fwdSites }), siteLines: lines, spec: SPEC_VERSION, ...stub });
+      write(path.join(dir, 'out-missing.json'), { buckets: tally(missSites), sites: missSites, siteLines: lines, spec: SPEC_VERSION, ...stub, decorators: { total: 0, causes: {} },
+        ...(noPairs.includes(`${r}/${s}`) ? {} : { pairs: PAIRS({ ...pairCounts(20, h.nonTest + h.test, 2 * wrong), ...(old.includes(`${r}/${s}`) ? {} : { slices: { nonTest: pairCounts(10, h.nonTest, wrong), test: pairCounts(10, h.test, wrong) } }) }) }) });
+    }));
+  };
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, `${a} != ${b}`);
+  const TWO = ['codegraph', 'code-graph-rag'];
+  check('each track is scored on test and on non-test code, over the repos the headline uses (SPEC §9, v9.4, #108)', () => {
+    sliced(work, { subjects: TWO, hits: (s) => (s === 'codegraph' ? { nonTest: 9, test: 4 } : { nonTest: 6, test: 8 }) });
+    const { status, json, md, stderr } = tables(work); assert.equal(status, 0, stderr);
+    for (const track of ['callSite', 'functionPair']) {
+      const x = json.subjects.codegraph.slices[track];
+      close(x.nonTest.recall.macro, 0.9); close(x.test.recall.macro, 0.4); close(x.nonTest.precision.macro, 9 / 10); close(x.test.precision.macro, 4 / 5);
+      assert.equal(x.nonTest.recall.n, repos.length);
+    }
+    close(json.subjects.codegraph.agg['pair recall'].macro, 13 / 20);
+    assert.match(md, /## T2 on test and non-test code/);
+    assert.match(md, /\| codegraph \| 90\.0% \[90\.0-90\.0\] n=5 \| 80\.0% \[80\.0-80\.0\] n=5 \| 90\.0% \[90\.0-90\.0\] n=5 \| 40\.0% \[40\.0-40\.0\] n=5 \|/);
+    assert.match(md, new RegExp(`\\| codegraph \\| ${repos[0]} \\| 10 / 10 \\| 90\\.0% / 80\\.0% \\| 90\\.0% / 40\\.0% \\| 10 / 10 \\| 90\\.0% / 80\\.0% \\| 90\\.0% / 40\\.0% \\|`));
+    // the gap on non-test code has the other sign than the one on test code
+    const gap = (slice) => json.bothRan['pair recall'][slice][0]; close(gap('nonTest').diff, 0.3); close(gap('test').diff, -0.4); close(gap('all').diff, -0.05);
+  });
+  check('the difference where both ran leaves out a failed run, which the paired difference counts as recall 0 (SPEC §8, §9, v9.4, #108)', () => {
+    sliced(work, { subjects: TWO, hits: (s) => (s === 'codegraph' ? { nonTest: 8, test: 8 } : { nonTest: 6, test: 6 }), failed: [`${repos[0]}/codegraph`] });
+    const { json, md } = tables(work); const paired = json.pairedDifferences['pair recall'][0]; const ran = json.bothRan['pair recall'].all[0];
+    assert.equal(paired.n, repos.length); close(paired.diff, (0.2 * (repos.length - 1) - 0.6) / repos.length);
+    close(ran.diff, 0.2); assert.deepEqual(ran.repos, repos.slice(1)); assert.equal(ran.diffs.length, ran.n); ran.diffs.forEach((d) => close(d, 0.2));
+    assert.match(md, /\| codegraph − code-graph-rag \| 1 of 5, 0 of 5 \| .*\+20\.0 pts \(n=4: no interval, under 5 repositories\)/);
+  });
+  check('with no failed run the difference on all code is the paired one, interval included; one that reaches zero says so (SPEC §9, v9.4, #108)', () => {
+    sliced(work, { subjects: TWO, hits: (s, i) => (s === 'codegraph' ? { nonTest: 5 + (i % 3), test: 6 } : { nonTest: 6, test: 6 }) });
+    const { json, md } = tables(work);
+    for (const metric of ['precision strict', 'recall strict', 'pair precision', 'pair recall']) { const a = json.pairedDifferences[metric][0]; const b = json.bothRan[metric].all[0]; assert.deepEqual([b.diff, b.ci, b.repos], [a.diff, a.ci, a.repos], metric); }
+    const ci = json.bothRan['pair recall'].nonTest[0].ci; assert.ok(ci[0] <= 0 && ci[1] >= 0); assert.match(md, /n=5 \(reaches zero: does not show which is ahead\)/);
+  });
+  check('a track is split only when every averaged repo\'s result can be, and says which cannot; no site lines is n/a (SPEC §3, §9, v9.4, #108)', () => {
+    sliced(work, { subjects: ['codegraph', 'codebase-memory-mcp'], hits: () => ({ nonTest: 8, test: 6 }), old: [`${repos[1]}/codegraph`] });
+    const { json, md } = tables(work); const x = json.subjects;
+    assert.deepEqual(x.codegraph.slices.functionPair, { notRecorded: [{ repo: repos[1], reason: 'recorded before SPEC v9.4' }] });
+    close(x.codegraph.slices.callSite.nonTest.recall.macro, 0.8); close(x['codebase-memory-mcp'].slices.functionPair.test.recall.macro, 0.6);
+    assert.match(x['codebase-memory-mcp'].slices.callSite.notApplicable, /no site lines/); assert.equal(json.bothRan['pair recall'].nonTest[0].n, 0); assert.deepEqual(json.bothRan['pair recall'].nonTest[0].notRecorded, ['codegraph']);
+    assert.match(md, new RegExp(`\\| codegraph \\| not split: recorded before SPEC v9\\.4 \\(${repos[1]}\\) \\|`));
+    // the per-repo row says why too: a diagnostic repo is in no list above it
+    assert.match(md, new RegExp(`\\| codegraph \\| ${repos[1]} \\| 10 / 10 \\| .* \\| not split: recorded before SPEC v9\\.4 \\| - \\| - \\|`)); assert.match(md, /\| codebase-memory-mcp \| n\/a: records no site lines/);
+  });
+  check('each new interval is drawn from a stream of its own, so equal rates on all code and on both parts get different intervals (SPEC §9, v9.4, #108)', () => {
+    const at = [1, 3, 4, 8, 9];
+    sliced(work, { subjects: TWO, hits: (s, i) => { const h = s === 'codegraph' ? at[i] : at[(3 * i + 1) % 5]; return { nonTest: h, test: h }; } });
+    const { json } = tables(work);
+    const ends = (xs) => new Set(xs.map((x) => JSON.stringify(x))).size;
+    for (const [track, metric] of [['callSite', 'recall strict'], ['functionPair', 'pair recall']]) {
+      const v = json.subjects.codegraph; const x = v.slices[track]; const g = json.bothRan[metric];
+      close(x.nonTest.recall.macro, x.test.recall.macro); assert.equal(ends([v.agg[metric].macroCI, x.nonTest.recall.macroCI, x.test.recall.macroCI]), 3, metric);
+      close(g.nonTest[0].diff, g.all[0].diff); assert.equal(ends([g.all[0].ci, g.nonTest[0].ci, g.test[0].ci]), 3, metric);
+    }
+    // nor do two metrics share one: here both tracks have the same rates
+    const [cs, fp] = ['recall strict', 'pair recall'].map((m) => json.bothRan[m].nonTest[0]); assert.deepEqual(cs.diffs, fp.diffs); assert.notDeepEqual(cs.ci, fp.ci);
+  });
+  check('an interval that ends exactly at zero, at either end, reaches zero (SPEC §9, v9.4, #108)', () => {
+    for (const [one, end] of [[9, 0], [3, 1]]) {
+      sliced(work, { subjects: TWO, hits: (s, i) => ({ nonTest: s === 'codegraph' && i === 0 ? one : 6, test: 6 }) });
+      const { json, md } = tables(work); const d = json.bothRan['pair recall'].nonTest[0]; assert.equal(d.ci[end], 0); assert.ok(end ? d.ci[0] < 0 : d.ci[1] > 0);
+      const row = md.split('### Function-pair track, both ran')[1].split('\n').find((l) => l.startsWith('| codegraph − code-graph-rag |')); assert.match(row.split(' | ')[5], /reaches zero: does not show which is ahead/);
+    }
+  });
+  check('a repo the headline leaves out does not stop the split, and one with nothing in a part is listed (SPEC §9, v9.4, #108)', () => {
+    sliced(work, { subjects: TWO, hits: () => ({ nonTest: 8, test: 6 }), noPairs: [`${repos[1]}/codegraph`], noTest: [repos[2]], bare: [`${repos[3]}/codegraph`] });
+    const { json, md } = tables(work); const v = json.subjects.codegraph;
+    assert.equal(v.agg['pair recall'].n, repos.length - 1); assert.equal(v.slices.functionPair.nonTest.recall.n, repos.length - 1); close(v.slices.functionPair.nonTest.recall.macro, 0.8);
+    assert.deepEqual(json.subjects['code-graph-rag'].slices.callSite.test.recall.zeroDenominator, [repos[2]]);
+    assert.match(md, new RegExp(`Nothing to score in a part, so left out of its average: .*code-graph-rag recall strict, test: ${repos[2]}`));
+    // the call-site track says why too, per repo and in its averages
+    assert.match(md, new RegExp(`\\| codegraph \\| ${repos[3]} \\| not split: no per-site records \\| - \\| - \\|`)); assert.match(md, new RegExp(`\\| codegraph \\| not split: no per-site records \\(${repos[3]}\\) \\|`));
+    // the table shows the difference on each part
+    assert.match(md, /\| subjects \(A − B\) \| failed runs, A and B \| pair precision \| pair recall \| pair precision, non-test \| pair recall, non-test \| pair precision, test \| pair recall, test \|/);
+  });
   check('the paired differences move no existing number: every average and interval matches v8.3 byte for byte (SPEC §9, #223)', () => {
     fabricate(work, { sfxs: FOUR });
     repos.forEach((r, i) => { setRecall(r, '', 3 + i, 1); setRecall(r, '-code-graph-rag', 1, 1 + i); });

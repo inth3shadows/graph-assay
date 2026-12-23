@@ -222,6 +222,37 @@ try {
   check('one edge less is another graph', scored('edge', false, (s) => { s.edges.pop(); }) !== same);
 } finally { fs.rmSync(graphTmp, { recursive: true, force: true }); }
 
+// SPEC §9 (v9.4, #108): each function pair is counted as test or non-test code by its caller's file. py-pairs with its
+// callers moved under tests/: only the pairs of pkg/util.py's own callers are left in non-test code.
+const sliceTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-slices-'));
+try {
+  const from = path.join(here, 'test', 'py-pairs');
+  const pairsOf = (name: string, moved: string, edit: (scip: any) => void = () => {}) => {
+    const dir = path.join(sliceTmp, name); fs.cpSync(from, dir, { recursive: true });
+    if (moved !== 'main.py') { fs.mkdirSync(path.dirname(path.join(dir, moved)), { recursive: true }); fs.renameSync(path.join(dir, 'main.py'), path.join(dir, moved)); }
+    const snap = JSON.parse(fs.readFileSync(path.join(dir, 'snapshot.json'), 'utf8')); const scip = JSON.parse(fs.readFileSync(path.join(dir, 'index.scip.json'), 'utf8'));
+    for (const x of snap.nodes) if (x.file === 'main.py') x.file = moved;
+    for (const x of snap.files ?? []) if (x.path === 'main.py') x.path = moved;
+    for (const d of scip.documents) if (d.relative_path === 'main.py') d.relative_path = moved;
+    edit(scip);
+    fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify(snap)); fs.writeFileSync(path.join(dir, 'index.scip.json'), JSON.stringify(scip));
+    return (missing(createContext({ repo: dir, scipFile: path.join(dir, 'index.scip.json'), lang: 'python', missing: true, redact: false, allSites: true, show: 0,
+      disabled: new Set(), exclude: '', snapshot: path.join(dir, 'snapshot.json') })).extra as any).pairs;
+  };
+  const counts = (p: any) => [p.oracle, p.subject, p.matched, p.subjectOnly.oracleDisagrees, p.subjectOnly.oracleSilent];
+  const sums = (p: any) => counts(p).every((v, i) => v === counts(p.slices.test)[i] + counts(p.slices.nonTest)[i]);
+  const plain = pairsOf('plain', 'main.py'); const moved = pairsOf('moved', 'tests/main.py');
+  check('pair slices: with no test file every pair is non-test', sums(plain) && counts(plain.slices.test).every((v) => v === 0));
+  check('pair slices: moving the callers under tests/ changes no count', JSON.stringify(counts(moved)) === JSON.stringify(counts(plain)));
+  check('pair slices: the caller\'s file decides, the file-level caller\'s too', sums(moved) && moved.slices.nonTest.oracle === 2 && moved.slices.nonTest.matched === 2 && moved.slices.test.oracle === moved.oracle - 2);
+  // `twice` is also defined in pkg/util.py: a caller that spans several files is non-test if any of them is
+  const both = pairsOf('both', 'tests/main.py', (scip) => {
+    const def = scip.documents.find((d: any) => d.relative_path === 'tests/main.py').occurrences.find((o: any) => o.symbol.endsWith(' main/twice().'));
+    scip.documents.find((d: any) => d.relative_path === 'pkg/util.py').occurrences.push({ ...def, range: [16, 4, 7], enclosing_range: [16, 0, 17, 12] });
+  });
+  check('pair slices: a caller with a definition outside test code is non-test', sums(both) && both.slices.nonTest.oracle === 3);
+} finally { fs.rmSync(sliceTmp, { recursive: true, force: true }); }
+
 const red = run('ts-forward', [], true);
 const out = result(red.ctx, red.tally).out;
 check('redacted result carries counts, never code or paths', out.redacted === true && !('repo' in out) && !('samples' in out) && !('sites' in out) && !('graphSha256' in out));

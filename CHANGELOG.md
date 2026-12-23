@@ -25,6 +25,11 @@ All notable changes to this project are recorded here. The format follows
   draws the sample, indexes, asks and scores each tool, and records what it did in `answers/stage.json`. A held-out run is asked
   with the committed sample and not scored, and is refused with other tool builds or with a repository missing. A failed
   index counts against a tool only when the run recorded the same failure; any other one fails the step. The reproduction does not call it yet, and no published score changes.
+- **Scores on test and non-test code, and differences where both tools ran** (SPEC v9.4, §9, #108). The tables show each
+  headline precision and recall on test code and on the rest, per tool and per repository. A file is test code by its path
+  (`lib/test-path.ts`). For each pair of tools they also show the difference over the repositories where neither failed,
+  beside the one that counts a failed run as recall 0. Only columns are added, and no score changes. A run recorded before
+  v9.4 has to be scored again to split its function pairs; its call sites can be split as they are.
 - **Rules for a corpus drawn at random** (SPEC v9.3, §8 to §10, #108). Such a corpus has a preregistration that fixes every
   choice before the draw, and it is blind only for the tools as fixed there. Candidates are checked in drawn order, by
   the compiler reference and with no tool, and the first that pass are registered. A registered reserve replaces a row whose
@@ -40,7 +45,9 @@ All notable changes to this project are recorded here. The format follows
   labelling protocol keeps its hash. `labels/run.ts` now asks this question, but only what that file lists, only in
   bubblewrap, and the pilot only of labellers that passed. `labels/export.ts` keeps every try of such a sample. For every
   sample, `labels/run.ts` now refuses a `--limit` that is not a whole number instead of asking everything, and an empty or
-  rerouted reply from kimi-k3 or glm-5.3 is recorded as an unreadable reply. Nobody has been asked yet, and no score changes.
+  rerouted reply from kimi-k3 or glm-5.3 is recorded as an unreadable reply. The pilot is pinned from
+  the dev run rescored under SPEC v9.2, and its 270 questions are the same. In a row that answers one of these questions, the
+  labellers' copy and home directories are replaced by `<copy>` and `<home>`. Nobody has been asked yet, and no score changes.
 - **Results say which graph and which files they came from** (#339, SPEC v9.2). An oracle result records the sha256 of the
   graph it scored (`graphSha256`; a redacted result leaves it out), and each row of the tables' JSON the sha256 of its two
   result files (`inputs`). Two runs with equal counts and different edges can now be told apart. The sampler of unjudged
@@ -142,6 +149,11 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- `graph-assay check` stops before its first step when `node_modules` is missing, a link, or not what `package-lock.json` names, and
+  says what to run. A missing or old install used to show only in the last step, and a linked one as a test that did not find `tsc`.
+- `graph-assay sync-fleet` gives one reason when its out-of-memory watch stops by itself: docker's own message where there is one. The
+  message could arrive after the exit and was then joined to the fallback, `docker events exited 1cannot connect`. The race also
+  made `differential/sync-fleet-test.ts` fail in CI now and then (#329).
 - **The unjudged-edge sampler reads the run its tables show** (`labels/sample-unjudged.ts`, #339). It always read `w-<repo>`,
   while the tables prefer `w-pub-<repo>`, and it compared only counts, so it could draw from another run without a message. It
   now picks the directory as the tables do, and refuses a half-finished run, subjects from different directories, a source

@@ -56,6 +56,10 @@ if (cmd === 'check') {
   const files = (spawnSync('git', ['ls-files'], { cwd: qa, encoding: 'utf8' }).stdout ?? '').split('\n').filter(Boolean);
   // Outside a git checkout the file list is empty and every syntax check would be skipped silently.
   if (!files.length) { console.error('check needs a git checkout (git ls-files listed nothing)'); process.exit(2); }
+  // The type check comes last, so without this a missing install shows only after every other step.
+  let install = null;
+  try { install = (await import('../lib/typecheck.ts')).checkoutInstallProblem(qa); } catch { /* a typecheck.ts that does not load is reported at the end */ }
+  if (install) { console.error(`check: ${install}`); process.exit(2); }
   const listed = ['lib/expect.ts', 'oracle/test/run.ts', 'differential/test.ts', 'labels/test.ts', 'oracle/site-test.ts',
     'oracle/ts-cover-test.ts', 'lib/scores-test.ts', 'lib/spec-test.ts', 'lib/anti-gaming-test.ts', 'bench/robustness-test.ts',
     'bench/tables-test.ts', 'bench/triage-test.ts', 'tools/repro-test.ts'];

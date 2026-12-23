@@ -15,7 +15,7 @@
  },
  "pilot": {
   "items": "816105a28704d4e1eec197a144169a8f853c97ee9204a5f4479b367f75dfee7a",
-  "frame": "00d11abfe61bd3b423c2f9563cf64f63b0f6214628bd72d4cc146c5ad257c646",
+  "frame": "2049cc25aafa908063253709c975cf54ad5a9bcb56ad2282a6ac17fd3d0745b5",
   "questions": 270,
   "prompts": "0612ed3a2622fbd7ed8aa130adac218f516c83eeed421e8c3c19c89353c64284",
   "repos": {
@@ -64,7 +64,7 @@
   "isolation": "bubblewrap only, after a check that the sandbox hides the answer key, the draw, its run and the answers",
   "reading": "8bd966a0a48a250bfe07531d523306d8408bc895307a566af0d8062ede5aac03",
   "code": {
-   "labels/harness_label.py": "2df62d77757b3d01d2400954321e4d86e430ada7a4d1410addefcdb7fe9e616c"
+   "labels/harness_label.py": "908fc54a47c769ced99ea8f2c9ef4b32e93b5fbd7b1e52a6dddba973c1ca928f"
   }
  },
  "labellers": {
