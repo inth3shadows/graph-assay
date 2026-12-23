@@ -40,7 +40,7 @@ function write(side) {
     const at = path.join(dir, 'work', w); fs.mkdirSync(at, { recursive: true });
     const common = { spec: side.spec, repo: at, adapterSha256: 'ad', graphSha256: 'g1' };
     const files = { 'out.json': { buckets: count(r.calls), skipped: r.skipped, sites: r.calls, ...common, ...r.out }, 'out-missing.json': { buckets: count(r.recalls), sites: r.recalls, pairs: pairsOf(r.sets), ...common, ...r.miss } };
-    for (const [f, x] of Object.entries(files)) if (f !== r.without) { fs.writeFileSync(path.join(at, f), JSON.stringify(x)); digests[`${w}/${f}`] = sha(JSON.stringify(x)); }
+    for (const [f, x] of Object.entries(files)) if (f !== r.without && r.without !== 'both') { fs.writeFileSync(path.join(at, f), JSON.stringify(x)); digests[`${w}/${f}`] = sha(JSON.stringify(x)); }
   }
   if (side.manifest) fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(side.manifest));
   if (side.first) fs.writeFileSync(path.join(dir, 'run-manifest.json'), JSON.stringify(side.first));
@@ -123,7 +123,7 @@ check('a field on one side only is a change, with its side, value, tool and repo
   const r = diff((s) => { r0(s).skipped = { 'skip-property-read': 130 }; }, (s) => { r0(s).skipped = { guessed: 500 }; });
   assert.deepEqual(r.numbers, [{ file: 'out.json', field: 'skipped.guessed', subject: 'codegraph', repo: 'r', before: 500, after: null, only: 'before' },
     { file: 'out.json', field: 'skipped.skip-property-read', subject: 'codegraph', repo: 'r', before: null, after: 130, only: 'after' }]);
-  assert.match(verdictLine(r), /^0 call-site records, 0 recall records, 0 pairs, 2 other numbers/); assert.match(markdown(r), /skipped\.skip-property-read` in 1 result: codegraph on r absent -> `130`/);
+  assert.match(verdictLine(r), /^0 call-site records, 0 recall records, 0 pairs, 2 other numbers/); assert.match(markdown(r), /skipped\.skip-property-read` in 1 result: codegraph on r absent -> `130`/); assert.match(markdown(r), /codegraph on r `500` -> absent/);
 });
 check('a table field on one side only is a change, with the tool it belongs to', () => {
   const r = diff((s) => { delete s.tables.subjects['code-graph-rag']; }, (s) => { s.tables.subjects['code-graph-rag'] = { agg: {}, rows: [] }; });
@@ -137,6 +137,12 @@ check('only the listed fields are left out, and only where they stand', () => {
     ['spec', 'specsRead', 'adapters', 'adapterSha256', 'adapterHashes', 't1Adapters', 'inputs']], 'a field added to a list is no longer compared: say why in the change');
   // entries of a list that share a name are compared by position, none dropped
   assert.equal(movedNumbers([{ name: 'a', v: 1 }, { name: 'a', v: 1 }], [{ name: 'a', v: 2 }, { name: 'a', v: 1 }], left).length, 1);
+});
+check('a repository or tool named like a field that is left out keeps its table rows', () => {
+  for (const repo of ['spec', 'inputs']) assert.match(verdictLine(diff((s) => { s.tables.subjects.codegraph.rows[1].n = 2; }, (s) => { s.tables.subjects.codegraph.rows.push({ repo, n: 1 }); })), /1 table value moved/);
+});
+check('a verdict this checkout cannot read on either side: no clean first line', () => {
+  assert.equal(verdictLine(diff(() => {}, (s) => { r0(s).calls[0].key = 'retired-verdict|calls'; })), 'No record and no recorded number moved.');
 });
 check('a table average that moves alone is listed', () => {
   const r = diff((s) => { s.tables.subjects.codegraph.agg['precision strict'].macro = 0.9; });
@@ -205,9 +211,10 @@ check('refused: one side under two spec versions, no per-site records, records t
 });
 check('refused: tables that were not cut from the results beside them', () => {
   refused((s) => { s.tables.spec = 'SPEC v8.2'; }, /after: tables\.json was cut under SPEC v8\.2, its results were scored under SPEC v9\.2/);
-  refused((s) => { s.tables.subjects.codegraph.rows[0].inputs = { forward: sha(JSON.stringify('x')), missing: null }; }, /was not cut from w-r's results/);
-  { const [b, a] = [write(base()), write(base())]; const f = path.join(a, 'tables.json'); const t = JSON.parse(fs.readFileSync(f, 'utf8')); t.subjects.codegraph.rows[0].inputs.missing = 'old'; fs.writeFileSync(f, JSON.stringify(t));
-    assert.throws(() => compare(b, a), /was not cut from w-r's results/); }
+  for (const file of ['forward', 'missing']) {
+    const [b, a] = [write(base()), write(base())]; const f = path.join(a, 'tables.json'); const t = JSON.parse(fs.readFileSync(f, 'utf8')); t.subjects.codegraph.rows[0].inputs[file] = 'old'; fs.writeFileSync(f, JSON.stringify(t));
+    assert.throws(() => compare(b, a), /was not cut from w-r's results/);
+  }
   refused((s) => { s.tables.subjects.codegraph.rows[0].inputs = { forward: 'old', missing: 'old' }; }, /after: tables\.json was not cut from w-r's results/);
 });
 check('what could not be checked is named, not passed over', () => {
@@ -220,27 +227,38 @@ check('the origin compared is the first run that both sides come from, not the r
   refused((s) => { s.first = clone(s.manifest); s.first.corpus.sha256 = 'c2'; }, /a different corpus/);
   assert.equal(diff((s) => { s.first = clone(s.manifest); s.manifest = { spec: 'SPEC v9.2', files: {} }; }).notVerified.length, 0);
 });
+check('scorer files are read from both kinds of manifest: a reproduction\'s and a rescore\'s', () => {
+  assert.deepEqual(diff((s) => { s.manifest = { spec: 'SPEC v9.2', scorers: { files: { 'lib/scores.ts': 's2' } } }; }).scorerFiles, ['lib/scores.ts']);
+});
 check('a manifest that does not describe the scoring beside it says nothing about its scorer files', () => {
-  for (const change of [(s) => { s.manifest.spec = 'SPEC v9.1'; }, (s) => { r0(s).calls[0].key = 'external|calls|exact'; }]) {
+  const moves = (s) => { r0(s).calls[0].key = 'external|calls|exact'; };
+  const table = (s) => { s.tables.subjects.codegraph.agg['precision strict'].macro = 0.9; };
+  for (const change of [(s) => { s.manifest.spec = 'SPEC v9.1'; }, moves, table, (s) => { r0(s).skipped = { 'no-site-line': 3 }; }, (s) => { s.tables = null; },
+    (s) => { moves(s); s.manifest.at = 'another time'; }, (s) => { table(s); s.manifest.files['lib/scores-test.ts'] = 'only a test differs'; }]) {
     const r = diff(change); assert.equal(r.scorerFiles, null); assert.match(r.notVerified.join(), /which scorer files differ/); assert.doesNotMatch(markdown(r), /scorer files that differ: none/);
   }
 });
 check('index files: compared by their bytes, and several of them are named as such', () => {
   assert.deepEqual(diff((s) => { s.scip = { 'r-abc123-0000.scip': 'index' }; }).notVerified, []);
   assert.match(diff(() => {}, (s) => { s.scip['r-abc123-0000.scip'] = 'second'; }).notVerified.join(), /same compiler index: several index files for r/);
+  for (const [x, y] of [[base(), base()], [base(), base()].reverse()].map(([p, q], i) => { (i ? p : q).scip['r-abc123-0000.scip'] = 'second'; return [p, q]; })) assert.match(compare(write(x), write(y)).notVerified.join(), /several index files for r/);
 });
-check('pairs whose names one side did not record are named', () => {
+check('pairs whose names one side did not record are named, and leave no clean first line', () => {
+  { const r = diff((s) => { r0(s).miss = { pairs: { ...pairsOf(r0(s).sets), sets: undefined } }; }); assert.doesNotMatch(verdictLine(r), /No difference/); assert.match(verdictLine(r), /pairs of codegraph on r were not compared/); }
   assert.match(diff((s) => { r0(s).miss = { pairs: { ...pairsOf(r0(s).sets), sets: undefined } }; }).notVerified.join(), /pairs of codegraph on r: their names are not recorded on both sides/);
 });
 check("the compiler reference's own directories are no tool's results; one half-finished on both sides is left out by name", () => {
-  const extra = (s) => { s.results['w-r-reference'] = { ...clone(r0(s)), out: { subject: 'none', spec: 'SPEC v9.1' } }; s.results['w-q-reference'] = { ...clone(r0(s)), without: 'out.json' }; s.results['w-h'] = { ...clone(r0(s)), without: 'out-missing.json' }; };
+  const extra = (s) => { s.results['w-r-reference'] = { ...clone(r0(s)), out: { subject: 'none', spec: 'SPEC v9.1' } }; s.results['w-q-reference'] = { ...clone(r0(s)), without: 'both' }; s.results['w-p-reference'] = { ...clone(r0(s)), out: { subject: 'none' }, without: 'out-missing.json' }; s.results['w-h'] = { ...clone(r0(s)), without: 'out-missing.json' }; };
   const r = diff(() => {}, extra);
-  assert.equal(r.results, 1); assert.match(r.notes.join(), /w-q-reference, w-r-reference/); assert.match(r.notVerified.join(), /w-h.*half-finished on both sides/);
-  // a repository of that name is measured like any other
+  assert.equal(r.results, 1); assert.match(r.notes.join(), /w-p-reference, w-q-reference, w-r-reference/); assert.match(r.notVerified.join(), /w-h.*half-finished on both sides/);
+  // a repository of that name is measured like any other, and named when it is half-finished
+  assert.match(diff(() => {}, (s) => { s.results['w-x-reference'] = { ...clone(r0(s)), without: 'out.json' }; }).notVerified.join(), /w-x-reference: half-finished/);
   assert.equal(diff(() => {}, (s) => { s.results['w-x-reference'] = clone(r0(s)); }).results, 2);
 });
 check('scorings that record no spec version are not said to be of different majors', () => {
   const text = markdown(diff(() => {}, (s) => { s.spec = undefined; s.tables = null; })); assert.doesNotMatch(text, /different majors/); assert.match(text, /spec version is not recorded/);
+  const r = diff(() => {}, (s) => { s.spec = undefined; delete s.tables.spec; }); assert.match(r.notVerified.join(), /tables were cut under the spec version of the results/);
+  assert.equal(diff((s) => { s.spec = undefined; s.tables = null; }).sameMajor, null, 'one side only');
 });
 
 check('the report says when scores are not comparable, averages are over other repositories, or adapter code differs', () => {
