@@ -604,9 +604,11 @@ test('a results file: a name that JavaScript gives a meaning of its own is refus
   assert.match(pilot(d.items, d.frame, a.first, a.tie).problems.join('\n'), /^u:1: the frame has no sample of constructor on name$/m);
 });
 
-test('the committed results, once there are any, hold; the CLI says so when there are none', () => {
-  const file = path.join(DIR, 'results.json');
-  if (fs.existsSync(file)) assert.equal(problems(file), ''); else { const r = cli(); assert.equal(r.status, 2); assert.match(r.out, /no results yet/); }
+test('the committed results hold and name every labeller asked; the CLI says so when there are none', () => {
+  const file = path.join(DIR, 'results.json'); assert.equal(problems(file), '');
+  // An entry taken out leaves results that still hold, so who was asked is listed here.
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).qualification).sort(), ['astra', 'opus', 'sol']);
+  const none = cli(path.join(tmp, 'no-such-results.json')); assert.equal(none.status, 2); assert.match(none.out, /no results yet/);
   assert.equal(cli('--typo').status, 2);
 });
 console.log(`${n} unjudged-score checks passed`);

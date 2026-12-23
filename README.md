@@ -2,134 +2,218 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Node 22.18–24](https://img.shields.io/badge/node-22.18%E2%80%9324-339933.svg) [![ci](https://github.com/inth3shadows/graph-assay/actions/workflows/ci.yml/badge.svg)](https://github.com/inth3shadows/graph-assay/actions/workflows/ci.yml)
 
-Accuracy testing for the code graphs AI agents query. graph-assay finds wrong and missing edges in a
-code-graph tool by checking its graph against the compiler, helps turn each confirmed finding into a
-minimal repro for an upstream issue (a person confirms the finding, then `tools/reduce.ts` shrinks the
-candidate fixture for TypeScript, Python and Go), and scores tools on a published spec ([SPEC.md](SPEC.md)).
+**Accuracy testing for the code graphs AI agents query.** A code-graph tool (an MCP server or CLI that answers "who calls
+this?" or "what breaks if I change this?") is only as good as its edges. graph-assay checks those edges against the
+compiler, turns confirmed mistakes into small repros, and scores tools under a [published spec](SPEC.md).
 
-A code-graph tool (an MCP server or CLI that answers "who calls this?", "what breaks if I change
-this?") is only as good as its edges. A call linked to the wrong definition makes every answer
-built on it confidently wrong, and these defects rarely show up in the tool's own test suite.
+[Results](#results) · [Start here](#start-here) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Documentation](#documentation)
 
-**Status.** SPEC v9.5 is in force: all four tools below are canonical subjects, measured together in
-the reproduction, and all four have published results on corpus v4. The public repositories they are scored on come
-in two groups. **Dev** repositories are the ones graph-assay's own rules are written and tuned on, so scores on them can
-look better than they would on unseen code. **Held-out** repositories are kept out of that work and indexed only for published results until those are out (corpus v4's were also read in a bug search on the day of its run, see [corpus/ERRATA.md](corpus/ERRATA.md)), so
-they are the fairer test and the headline. Corpus v4 has nine held-out repositories; six count in the averages (three
-Python, three Go). The three JavaScript ones are shown but not averaged: the sample that checks the compiler
-oracle (labelled blind by AI models) has no labels for two large groups of their call sites, and [SPEC §9](SPEC.md) then leaves a language
-out by a fixed rule. The results:
-[codegraph](https://github.com/colbymchenry/codegraph) v1.6.7 and
-[code-graph-rag](https://github.com/vitali87/code-graph-rag) 0.7.180 in
-[results-2026-12-v4](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4), and
-[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) 0.12.1 and
-[code-review-graph](https://github.com/tirth8205/code-review-graph) 2.4.0 in
-[results-2026-12-v4-new-tools](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-new-tools). These are the pins here, not always
-each tool's latest release. [results-2026-12-v4-spec9](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-spec9)
-rescores both under SPEC v9.0, which counts a function used as a value as a wrong call, and
-[results-2026-12-v4-answers](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers) scores what each
-tool's own command answers for "who calls F?" and "what does F call?" (the answer track, development results). The earlier release, [results-2026-12](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12) (SPEC v7.0, two averaged
-held-out repositories), stays as published; corrections to the corpus are in [corpus/ERRATA.md](corpus/ERRATA.md). The compiler oracle covers
-TypeScript/JavaScript, Python, Go and the JVM (Java and Kotlin). The fixture corpus holds 147 codegraph
-repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag. One of them (`pr-3555-decoy`) is a decoy: the pull request it names is one whose
-guessed edge it guards, not a bug it reproduces (#186). The adapters for
-codebase-memory-mcp and code-review-graph replay the fixtures too
-(codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros). codebase-memory-mcp records no call-site
-lines, so it is scored on function pairs only (one caller and one callee, however many calls link them). Nothing about a tool is published until two
-weeks after its maintainers are sent its first results. Later results are sent to them a shorter time before they are published.
+## Results
 
-**Intent.** graph-assay is built for tool maintainers first. Run it on a pull request, replay the
-fixtures before a release, and file what it finds. The tables are the reporting layer, not the
-product. It stays neutral: no tool is scored against itself, every subject goes through the same
-adapter contract, and the scoring rules are versioned.
+Averages over six held-out repositories (three Python, three Go), in percent, with 95% intervals. Corpus v4, SPEC v9.0, from
+[results-2026-12-v4-spec9](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-spec9). Tools are in
+alphabetical order. **This is not a ranking.**
 
-## How It Works
+| Tool, measured version | Call-site precision | Call-site recall | Pair precision | Pair recall |
+|---|---|---|---|---|
+| [code-graph-rag](https://github.com/vitali87/code-graph-rag) 0.7.180 | 96.7 [94.7–98.5] | 85.1 [72.6–94.7] | 91.6 [85.4–97.2] | 84.5 [70.3–94.8] |
+| [code-review-graph](https://github.com/tirth8205/code-review-graph) 2.4.0 | 78.8 [60.8–94.7] | 43.1 [19.5–67.0] | 78.7 [60.8–94.3] | 43.8 [20.4–68.0] |
+| [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) 0.12.1 | n/a | n/a | 84.6 [77.2–92.2] | 71.6 [62.7–79.8] |
+| [codegraph](https://github.com/colbymchenry/codegraph) v1.6.7 | 97.0 [94.6–99.2] | 87.5 [85.0–90.4] | 96.7 [94.4–98.8] | 91.2 [87.2–95.2] |
 
-Every check compares a tool's graph with something independent and reports where they disagree:
+**Precision** is how many of the calls a tool states as fact are right, among those the compiler can judge. Calls a tool marks as guesses are left out and earn
+no recall. **Recall** is how many of the compiler's calls it finds. A **call site** is one call at one line. A **pair** is one
+caller and one callee, however many calls link them. codebase-memory-mcp records no call-site lines, so only pairs apply to
+it. **Held-out** repositories are kept out of the work on graph-assay's own rules until their results are published; **development** repositories are the ones
+the rules are written on.
 
-- **Compiler oracle** (`oracle/`): the tool's call edges against a SCIP index of the same checkout,
-  produced by the language's real type checker (scip-typescript, scip-python, scip-go, scip-java).
-  Each disagreement is joined at the exact call site and sorted by cause, for example "linked a
-  project method where the compiler resolves a library method". Missing-edge mode runs it the
-  other way: calls the compiler resolves that the tool never links.
-- **Fixtures** (`fixtures/`): minimal repros of confirmed bugs, each with an `expect.json` naming the
-  wrong edge and the right one. Replaying them against a build says which bugs it still has.
-- **Metamorphic checks** (`metamorphic/`): change a repo in a way that must not change its graph
-  (add decoy files nothing imports, shift every line down, index twice) and diff the graphs.
-- **Differentials** (`differential/`): the same source under each execution mode a tool documents
-  as equivalent (native vs WASM, worker counts, incremental sync), two builds of a tool on a pinned
-  corpus, the agent-facing answers (`callers`, `explore`) of two builds, and the tool's incremental
-  update after each step of an edit sequence against a fresh index of the same tree.
-- **Benchmarks and tables** (`benchmarks/`, `bench/`): the PyCG micro-benchmark (Python), a
-  diagnostic on Jelly's recorded JavaScript call graphs, a list of the definitions a tool lacks
-  that ctags finds (nine languages), plus tables that
-  score call sites and (caller, callee) pairs with confidence intervals and an oracle-noise
-  estimate from a blind-labelled sample (`labels/`).
-- **Triage** (`bench/triage.ts`): ranks a tool's bug shapes by how many headline points they
-  cost, and matches them to fixtures already filed.
+<details>
+<summary><b>Python and Go separately</b> (three repositories each, so the intervals are wide)</summary>
 
-Tools plug in through one adapter per subject (`lib/subjects/`). The adapter indexes a directory in
-a sandbox and exports a graph snapshot (`schema/snapshot.v1.json`). The scorers read only
-snapshots, so a new tool needs a new adapter, not new scorers.
+| Language | Tool | Call-site precision | Call-site recall | Pair precision | Pair recall |
+|---|---|---|---|---|---|
+| Python | code-graph-rag | 94.9 [92.2–96.2] | 73.7 [59.0–81.5] | 84.9 [78.9–89.3] | 72.0 [53.8–81.6] |
+| Python | code-review-graph | 98.0 [95.1–99.7] | 72.7 [64.6–84.8] | 96.9 [93.0–99.6] | 73.1 [65.1–83.9] |
+| Python | codebase-memory-mcp | n/a | n/a | 93.4 [85.0–97.8] | 69.9 [60.9–83.2] |
+| Python | codegraph | 94.8 [92.1–98.3] | 85.3 [84.0–87.3] | 94.8 [92.0–98.6] | 86.7 [84.6–88.4] |
+| Go | code-graph-rag | 98.5 [96.4–99.8] | 96.6 [94.6–98.7] | 98.3 [96.3–99.6] | 96.9 [95.0–98.8] |
+| Go | code-review-graph | 59.6 [39.7–75.1] | 13.6 [6.5–26.1] | 60.6 [41.6–78.8] | 14.4 [7.0–26.7] |
+| Go | codebase-memory-mcp | n/a | n/a | 75.9 [73.5–77.6] | 73.3 [56.5–83.3] |
+| Go | codegraph | 99.2 [98.2–99.8] | 89.6 [85.2–93.7] | 98.6 [97.0–99.8] | 95.6 [91.9–98.9] |
 
-## Prerequisites
+</details>
 
-- Node 22.18 to 24, not 23.0–23.5 (`lib/` is TypeScript run by Node's type stripping, unflagged from 22.18 and 23.6; the codegraph adapter uses `node:sqlite`; codegraph does not build on Node 25+) and `git` 2.38 or newer (an older one ignores a setting graph-assay relies on, see [SECURITY.md](SECURITY.md)).
-- Python 3 for code-graph-rag (3.12 on x86_64 gets the hash-locked install), Go on PATH for Go repos,
-  Docker for `scip-java`. `node bin/graph-assay setup` installs the rest.
-- Docker, for the pinned end-to-end reproduction (`Dockerfile`, `tools/repro.ts`).
+Before you quote a number:
 
-## Quick Start
+- **Conflict of interest.** graph-assay's maintainer also contributes to codegraph (17 merged pull requests as of 2026-12-21).
+- **The averages hide differences.** The order of the tools changes with the language and the column. Between codegraph and
+  code-graph-rag, only the difference in average pair precision has an interval that excludes zero.
+- **These scores cover the graph a tool stores, not the answer an agent gets.** A tool's own command can return less than its
+  graph holds. The [answer track](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers)
+  measures that (development results).
+- **The run was not fully blind.** The held-out repositories were read in a search for codegraph bugs earlier on the day of the
+  run. The measured builds were released before that reading, so it could not have changed them. graph-assay's
+  own rules were not blind: SPEC v9.0 came after that reading and was checked on development repositories. It lowered
+  code-graph-rag's call-site precision from 98.8 to 96.7 and changed no other score in the first table
+  ([errata](corpus/ERRATA.md)).
+- **The compiler reference is not perfect.** On a sample from the development repositories, labelled blind by AI models, it
+  was right on 94.5% of Python calls and 96.2% of Go calls. code-graph-rag uses the same Go type checker as the reference, so
+  the two are not independent on Go.
+- **Only Python and Go count.** There are no held-out scores for TypeScript, Java or Kotlin on this corpus. Three JavaScript
+  repositories were measured but not averaged, because the check on the reference does not cover them well enough
+  ([SPEC §9](SPEC.md)).
+- **Most of the scored calls are in tests,** about 79%.
+- **These are the measured versions,** not always the latest.
 
-Everything runs through `bin/graph-assay` (`bin/graph-assay help` lists the commands; `bin/cgqa` is a
-deprecated alias).
+[RESULTS.md](RESULTS.md) lists every release and says which numbers are current.
 
-1. Check graph-assay itself (what CI runs; no tool build needed): `npm ci --ignore-scripts` (the type checker, a dev dependency), then `node bin/graph-assay check`.
-2. Install the SCIP indexers and build both tools at their pinned versions, where graph-assay looks
-   for them: `node bin/graph-assay setup` (`--dry-run` shows the steps; `--codegraph <commit>` builds
-   another commit; `--no-cgr` and friends skip parts).
-3. Replay the fixtures: `node bin/graph-assay replay default`. Each fixture prints
-   BROKEN, FIXED, GUESSED or CHANGED next to its upstream issue number.
-4. Run the oracle on any repo you have checked out:
-   `node bin/graph-assay oracle <name> <path to repo> <ts|python|go|jvm>`. Add
-   `CGQA_SUBJECT=code-graph-rag` to measure the other tool (environment variables keep the prefix
-   from the project's old name, codegraph-qa).
-5. Rank what it found: `node bin/graph-assay triage`. To explain one call site, use
-   `node bin/graph-assay site <name> <file:line>`.
+## What a wrong edge looks like
 
-`node bin/graph-assay config` prints every resolved path. Each can be overridden by an environment
-variable or `~/.config/graph-assay/config.json`.
+```ts
+// writer.ts
+export class StoreWriter { close(): void {} }
 
-## Project Structure
+// use.ts
+export function run() {
+  const writer = DatabaseConnection.initialize('x');   // returns a DatabaseConnection
+  writer.close();                                      // calls DatabaseConnection.close
+}
+```
 
-| Path | Purpose |
+An older codegraph build linked `writer.close()` to `StoreWriter.close`, a method of an unrelated class. An agent that asks
+what `run` calls is then sent to the wrong file, with nothing to show that the answer is wrong. graph-assay keeps the case as
+a [fixture](fixtures/oracle-candidates/issue-2946) and replays it on any build:
+
+```console
+$ node bin/graph-assay replay <old build>/dist/bin/codegraph.js issue-2946
+BROKEN   #2946   issue-2946             run -calls-> writer.ts:StoreWriter::close
+BROKEN 1
+```
+
+That build is codegraph at commit `f72c9d2e` (version 1.6.2). The bug was reported as
+[colbymchenry/codegraph#2946](https://github.com/colbymchenry/codegraph/issues/2946), and the fixture reads FIXED on v1.6.7,
+the version `setup` installs.
+
+## Start here
+
+- **You maintain a tool and came from a bug report.** Clone graph-assay (step 1 of the [quick start](#quick-start)) and replay
+  the fixture your report names on your own build:
+
+  ```sh
+  # codegraph
+  node bin/graph-assay replay <your build>/dist/bin/codegraph.js issue-2946
+  # another tool: its name, its fixture folder, its executable
+  node bin/graph-assay replay --subject <tool> --root fixtures/<folder> <your executable> <fixture>
+  ```
+
+  The folders are [cgr-candidates](fixtures/cgr-candidates/README.md) (code-graph-rag),
+  [cbm-candidates](fixtures/cbm-candidates/README.md) (codebase-memory-mcp) and
+  [crg-candidates](fixtures/crg-candidates/README.md) (code-review-graph).
+
+  Where the system refuses `unshare` (Ubuntu 24.04 does), code-graph-rag also needs the Docker sandbox image that `setup`
+  builds on Linux. In that sandbox, a Python tool's virtual environment must be made from `/usr/bin/python3.12`. If your build
+  runs from a source checkout, also set `GRAPH_ASSAY_SANDBOX_RO=<checkout>`.
+- **You maintain a tool and want to catch known bugs before a merge.** The [GitHub Action](action.yml) replays the fixtures on
+  a pull request's build and on its merge base. It needs no token and posts no comment. It supports codegraph, code-graph-rag
+  and codebase-memory-mcp, not yet code-review-graph. The [Usage Guide](USAGE.md) has a workflow for codegraph under "Gate
+  your own pull requests on the known bugs". The other two need their own build steps, and code-graph-rag the sandbox image.
+- **You are choosing a tool.** Open "Python and Go separately" above, then run step 4 of the quick start on your own
+  repository. It shows where the tool and the compiler disagree. It does not print a score.
+- **You think a score or a rule is wrong.** [Open an issue](https://github.com/inth3shadows/graph-assay/issues) with the
+  call site. The rules are versioned, and corrections are published.
+
+## How it works
+
+Every check compares a tool's graph with a second source and reports where they disagree.
+
+| Check | Compares the graph with |
 |---|---|
-| `bin/graph-assay` | The command-line entry point |
-| `SPEC.md` | Scoring semantics: units, tracks, equivalences, verdicts, failure policy |
-| `lib/` | Shared code: paths (`config.ts`), the snapshot contract, one adapter per tool (`subjects/`), SCIP reading, fixture expectations, run manifests, adapter conformance |
-| `schema/` | JSON Schemas for snapshots and fixture expectations |
-| `oracle/` | The compiler oracle, per-language SCIP wrappers, and self-tests with a mutation pass (`oracle/test/`) |
-| `fixtures/` | Bug repros: `oracle-candidates/` (codegraph), `cgr-candidates/` (code-graph-rag), `cbm-candidates/` (codebase-memory-mcp), `crg-candidates/` (code-review-graph) |
-| `metamorphic/`, `differential/` | Graph-must-not-change checks, execution-mode and build-vs-build diffs |
-| `corpus/` | The preregistered public corpus: pinned commits, licenses, dev / held-out split |
-| `benchmarks/`, `bench/` | Third-party benchmark scorers, tables, robustness and triage |
-| `labels/` | Blind labelling of call sites for the oracle-noise estimate |
-| `conformance/` | Awkward-case sources for the adapter conformance check |
-| `docker/`, `Dockerfile`, `tools/` | Pinned reproduction, and build/setup scripts |
+| **Compiler oracle** (`oracle/`) | A SCIP index of the same checkout, which resolves each call with a real type checker: `scip-typescript` (also JavaScript), `scip-python`, `scip-go`, `scip-java` (also Kotlin). It finds wrong and missing edges at each call site and sorts them by cause |
+| **Fixtures** (`fixtures/`) | The wrong and right edges recorded for each confirmed bug. A person confirms the bug first; `tools/reduce.ts` can then shrink the TypeScript, Python or Go example |
+| **Metamorphic checks** (`metamorphic/`) | The same repository after a change that must not alter its graph, such as shifting every line down |
+| **Differentials** (`differential/`) | Another build, another execution mode, or a fresh index after an incremental update |
+| **Benchmarks** (`benchmarks/`) | The PyCG call graphs for Python. As diagnostics only: Jelly's call graphs for JavaScript, and the definitions ctags finds in nine languages |
 
-## Related Documentation
+Each tool plugs in through one adapter (`lib/subjects/`) that exports a graph snapshot. The scorers read only snapshots, so
+every tool is scored by the same code, and a new tool needs a new adapter, not new scorers
+([Adding a subject](TECHNICAL.md#adding-a-subject)).
+
+## Quick start
+
+You need:
+
+- `git` 2.38 or newer
+- Node 22.18 to 24, but not 23.0–23.5
+- Linux on x86_64 with Python 3.12, to set up all four tools. Elsewhere `setup` stops at a tool it cannot install and names the
+  flag that skips it, such as `--no-cbm` or `--no-cgr`
+- Go, to check Go repositories
+- Docker, for Java and Kotlin, for the sandbox on Ubuntu 24.04, and for the full reproduction
+
+graph-assay runs other tools on code it did not write. Read [SECURITY.md](SECURITY.md) before you use it on a repository you do
+not trust.
+
+1. Get graph-assay and check it. This needs no tool build and is what CI runs:
+
+   ```sh
+   git clone https://github.com/inth3shadows/graph-assay && cd graph-assay
+   npm ci --ignore-scripts
+   node bin/graph-assay check
+   ```
+
+2. Install the compiler indexers and the measured tools at their pinned versions. `--dry-run` only prints the
+   steps, and `--codegraph <commit>` builds another codegraph commit:
+
+   ```sh
+   node bin/graph-assay setup
+   ```
+
+3. Replay the codegraph fixtures. Each one reads BROKEN, FIXED, GUESSED or CHANGED:
+
+   ```sh
+   node bin/graph-assay replay default
+   ```
+
+4. Compare codegraph with the compiler on a repository you have checked out. It prints the wrong edges by cause and
+   names the file that lists the missed calls:
+
+   ```sh
+   node bin/graph-assay oracle <name> <path to repo> <ts|python|go|jvm>
+   ```
+
+   To explain one call site, run `node bin/graph-assay site <name> <file:line>`. To measure another tool, set `CGQA_SUBJECT`
+   to its name, for example `CGQA_SUBJECT=code-graph-rag` (the prefix comes from the project's old name, codegraph-qa).
+   On a Go repository, code-graph-rag's Go type checker is off by default, and nothing says so. It needs `CGQA_CGR_GO` (an
+   install of Go 1.27.2 or newer) and `CGQA_CGR_GOMODCACHE` (a module cache that already holds the checker's modules and the
+   repository's, because the run is offline). Without all of that, its result is not comparable with the table above.
+
+`node bin/graph-assay help` lists every command, and `node bin/graph-assay config` prints every path it uses.
+
+## Project status
+
+SPEC v9.5 is in force. Its changes since v9.0 move no published number. The fixture corpus holds 147 codegraph
+repros (144 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag.
+codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros. One codegraph fixture is a decoy: it guards
+against a wrong guess instead of reproducing a bug.
+
+**Neutrality.** No tool is scored against itself, every tool goes through the same adapter contract, and scoring rules are
+versioned. Nothing about a tool is published until two weeks after its maintainers are sent its first results. Results of
+later runs are sent to them a shorter time before they are published.
+
+## Documentation
 
 - [Usage Guide](USAGE.md): what each workflow is for and how to read the results
-- [Technical Reference](TECHNICAL.md): architecture, every file, configuration, reproduction, limits
+- [Technical Reference](TECHNICAL.md): architecture, every file, configuration, Docker reproduction, limits
 - [SPEC.md](SPEC.md): what is scored and how
-- [RESULTS.md](RESULTS.md): every published results release, which numbers are current, and how to cite them ([CITATION.cff](CITATION.cff))
-- [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md) (graph-assay indexes untrusted code; read before running it on a repo), [AGENTS.md](AGENTS.md) (for coding agents)
+- [RESULTS.md](RESULTS.md): every results release, and how to cite one ([CITATION.cff](CITATION.cff))
+- [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [AGENTS.md](AGENTS.md) (for coding agents)
 
 <!-- docvet:anchors
-CGQA_SUBJECT -> oracle/run.sh
 --dry-run -> tools/setup.sh
-cgr-candidates -> fixtures/replay.mts
-cbm-candidates -> fixtures/replay.mts
-crg-candidates -> fixtures/replay.mts
-node:sqlite -> lib/subjects/codegraph.ts
+--codegraph -> tools/setup.sh
+--no-cbm -> tools/setup.sh
+--no-cgr -> tools/setup.sh
+CGQA_CGR_GO -> lib/subjects/code-graph-rag.ts
+CGQA_CGR_GOMODCACHE -> lib/subjects/code-graph-rag.ts
+CGQA_SUBJECT -> oracle/run.sh
+GRAPH_ASSAY_SANDBOX_RO -> lib/sandbox.ts
 -->

@@ -1,10 +1,10 @@
 # graph-assay
 
-> Accuracy testing for the code graphs AI agents query: finds wrong and missing call edges in a code-graph tool by checking its graph against the compiler (SCIP indexes from tsc, pyright, go and javac), turns each finding into a minimal repro, and scores tools on a versioned spec. Measures codegraph and code-graph-rag; TypeScript/JavaScript, Python, Go and the JVM.
+> Accuracy testing for the code graphs AI agents query: finds wrong and missing call edges in a code-graph tool by checking its graph against the compiler (SCIP indexes from tsc, pyright, go and javac), turns each finding into a minimal repro, and scores tools on a versioned spec. Measures codegraph, code-graph-rag, codebase-memory-mcp and code-review-graph; TypeScript/JavaScript, Python, Go and the JVM.
 
 ## Docs
 
-- [README](README.md): what it is, status, intent, quick start
+- [README](README.md): what it is, current results and their limits, where to start, quick start
 - [Usage guide](USAGE.md): the workflows (replay known bugs, find new ones, review a change, reproduce tables)
 - [Technical reference](TECHNICAL.md): architecture, every file, configuration, adapter contract, limits
 - [SPEC](SPEC.md): scoring semantics (call-site and function-pair tracks, equivalences, verdicts, failure policy)

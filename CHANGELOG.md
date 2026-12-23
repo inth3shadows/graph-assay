@@ -30,6 +30,14 @@ All notable changes to this project are recorded here. The format follows
 - **A reproduction can take its repositories from the draw** (`--corpus draw --split discovery --passes N`, #108): the candidates in drawn
   order, until N Python and N Go repositories pass the reference check, with vendored and generated files left out by fixed patterns
   (`lib/vendored.ts`). No tool runs on the held-out side. No score of an existing corpus changes.
+- **Three labellers qualified for the unjudged-edge question** (`labels/unjudged/results.json`, #258). opus, sol and astra answered
+  the 123 known-answer cases and passed the bar: 118, 119 and 119 of the 120 scored cases right. Every wrong answer picked a listed
+  definition where none is right. All three got the same case wrong, a function passed to `sorted`, which the question's rules do
+  not count as a call (`labels/UNJUDGED.md` §4). Every answer is in the repository. No unjudged edge's label is published yet, and no score changes.
+- **The size of the next corpus comes from a rule fixed before its trial** (#108). `node tools/corpus-size.ts <tables.json>`
+  reads the trial's tables and prints how many Python and Go repositories are needed to put a 95% interval of 5 points either
+  side on the gap between codegraph and code-graph-rag, or that the corpus should not be built. It gives neither when the
+  trial is incomplete, mixes SPEC majors or shows too little of one language. No score changes.
 - **A reproduction over corpus v4 also asks the answer track's questions** (`tools/repro.ts`, #334). `--corpus v4` runs
   `answers/stage.ts` once its call-site run is saved as complete, and the manifest's `answers` records how that ended. A failed
   answer stage makes the command exit 1, and the call-site status and tables stay as they are. A held-out run of one repository
@@ -61,7 +69,7 @@ All notable changes to this project are recorded here. The format follows
   sample, `labels/run.ts` now refuses a `--limit` that is not a whole number instead of asking everything, and an empty or
   rerouted reply from kimi-k3 or glm-5.3 is recorded as an unreadable reply. The pilot is pinned from
   the dev run rescored under SPEC v9.2, and its 270 questions are the same. In a row that answers one of these questions, the
-  labellers' copy and home directories are replaced by `<copy>` and `<home>`. Nobody has been asked yet, and no score changes.
+  labellers' copy and home directories are replaced by `<copy>` and `<home>`. No score changes.
 - **Results say which graph and which files they came from** (#339, SPEC v9.2). An oracle result records the sha256 of the
   graph it scored (`graphSha256`; a redacted result leaves it out), and each row of the tables' JSON the sha256 of its two
   result files (`inputs`). Two runs with equal counts and different edges can now be told apart. The sampler of unjudged
@@ -76,11 +84,11 @@ All notable changes to this project are recorded here. The format follows
   the pilot's rule: a tool gets an estimate only while at most 20% of its sampled edges have no result. A results file whose
   answer files, hashes or verdicts do not match is refused, and a labeller or a pilot not yet asked to the end gets no verdict.
   The sampler (`labels/sample-unjudged.ts`) now marks edges to a
-  function without a name as never read, since no known-answer case covers them. Nobody has been asked yet, and no score changes.
+  function without a name as never read, since no known-answer case covers them. No score changes.
 - **Known-answer cases for the unjudged-edge question** (`labels/qualify-unjudged.ts`, #258): 123 small programs whose answer
   follows from the question's own rules, half of them with no right definition in the list. `--check` runs each one in a
-  sandbox and compares the answer with what the program called. They will qualify the labellers before any unjudged edge
-  is labelled. Nobody has been asked yet, and no score changes.
+  sandbox and compares the answer with what the program called. They qualify the labellers before any unjudged edge
+  is labelled. No score changes.
 - **Two Python fixtures for calls the compiler index cannot name** (#238): `m3-py-callback-parameter`, a call through a
   parameter that holds a function, and `m4-py-class-attribute-constructor`, a constructor call through a class attribute
   that holds a class. Both are reduced from click, where a run of its tests recorded the calls. The compiler index names
