@@ -19,7 +19,7 @@ node answers/score.ts <sample.json> <answers.json> <scratch-dir> <scip-dir> <cor
 4. Score. Use the SCIP directory and the `tables.json` of one corpus run: they must share a run directory
    (`<run>/scip`, `<run>/tables.json`). The tables say which languages are diagnostic (SPEC §9).
 
-`node answers/stage.ts <run> <subject>...` does all four over a finished `tools/repro.ts --corpus v4` run directory, inside
+`tools/repro.ts --corpus v4` ends with this step. `node answers/stage.ts <run> <subject>...` does all four over a finished `tools/repro.ts --corpus v4` run directory, inside
 the reproduction image, started with `--security-opt seccomp=unconfined` as the reproduction is (TECHNICAL.md). The run must be
 complete, and a dev run's tables of this SPEC major. It writes only under `<run>/answers/`, which must not exist yet:
 
@@ -36,13 +36,14 @@ complete, and a dev run's tables of this SPEC major. It writes only under `<run>
 - A held-out run is asked with the committed sample and never scored. The stage refuses one with a repository missing or with
   other builds than the canonical held-out run's, and stops when its own draw differs from that sample. `--recorded <dir>`, a directory of
   `<subject>.json` captures, counts the questions answered otherwise than there (the preregistration's entry of 2026-12-22, #334).
+  The reproduction does not pass it, and the stage does not run again over its `answers/`: compare those captures with `differentAnswers` (`answers/stage.ts`).
 
 The scorer prints one table (each cell is the mean over its questions, then the pooled rate) and writes the per-question
 rows, the counts and the hashes. The stored baseline covers the full sample even if `ASK_REPOS` limits which questions
 the collector asks.
 
-Every result is a development result, whichever split it comes from: the reproduction does not run this track, so none
-is canonical (SPEC §3, §10). The table's first line and the JSON's `split` name the split.
+Every result is a development result, whichever split it comes from, also when the reproduction made it: no rule of this SPEC
+version makes one canonical (SPEC §3, §10), and corpus v4 gets no canonical answer run (`PREREGISTRATION.md`, 2026-12-22, #334). The table's first line and the JSON's `split` name the split.
 
 ## How rows are read
 
