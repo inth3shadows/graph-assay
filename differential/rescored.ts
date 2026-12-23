@@ -37,6 +37,7 @@ const NOT_SCORED = 'not scored';
 export class Refused extends Error { reasons: string[]; constructor(reasons: string[]) { super(reasons.join('; ')); this.reasons = reasons; } }
 const sha256 = (x: string | Buffer) => createHash('sha256').update(x).digest('hex');
 const isObject = (x) => x !== null && typeof x === 'object';
+const code = (s) => `\`${String(s).replace(/[`\r\n]/g, ' ')}\``;
 const stable = (x) => JSON.stringify(x, (_, v) => (isObject(v) && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
 const tally = (xs: Iterable<string>) => { const m = new Map<string, number>(); for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1); return m; };
 const readJson = (f: string) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { throw new Refused([`${f}: ${e.message}`]); } };
@@ -179,9 +180,12 @@ function checkInputs(b: Side, a: Side, repos: string[], problems: string[]) {
     if (none) notVerified.push(`that the ${label} tables were cut from the results beside them: ${none} rows name no result digest`);
   }
   // What the two manifests record, and nothing concluded from it: a rescored run can carry another scoring's manifest.
-  const [p, q] = [b, a].map(({ own }): Record<string, string> | null => own?.scorers?.files ?? own?.files ?? null);
+  const [p, q] = [b, a].map(({ own }): Record<string, string> | null => { const f = own?.scorers?.files ?? own?.files; return isObject(f) && !Array.isArray(f) ? f : null; });
   const names = p && q ? [...new Set([...Object.keys(p), ...Object.keys(q)])].sort() : null;
-  const scorerFiles = names?.filter((f) => f in p && f in q && p[f] !== q[f]) ?? null; const scorerFilesOneSide = names?.filter((f) => !(f in p && f in q)) ?? null;
+  const inBoth = (f: string) => Object.hasOwn(p, f) && Object.hasOwn(q, f);
+  const scorerFiles = names?.filter((f) => inBoth(f) && p[f] !== q[f]) ?? null; const scorerFilesOneSide = names?.filter((f) => !inBoth(f)) ?? null;
+  if (names) notes.push(`scorer files that both manifests record with other contents: ${scorerFiles.map(code).join(', ') || 'no file'}; ${scorerFilesOneSide.length} more ${scorerFilesOneSide.length === 1 ? 'is' : 'are'} in one manifest only (--json); a manifest can be a copy from another scoring, so this proves nothing about the code that scored`);
+  else notVerified.push('which scorer files differ: not recorded on one side or both');
   const reference = [...new Set([...b.reference, ...a.reference])].sort();
   if (reference.length) notes.push(`left out, the compiler reference without a tool: ${reference.join(', ')}`);
   // Scores moved only by how verdicts are counted show in the tables alone, so each result needs its row on both sides.
@@ -293,7 +297,6 @@ export function verdictLine(r) {
   return `${found}${pairsLeft} **Scores were not compared${r.noScores ? ` for ${r.noScores.join(', ')}:** the tables of one side or both have no row for them` : ':** there is no tables.json on both sides'}, and a rule that only changes how verdicts are counted would not show here.`;
 }
 
-const code = (s) => `\`${String(s).replace(/[`\r\n]/g, ' ')}\``;
 const cell = (s) => code(s).replace(/\|/g, '\\|');
 const rate = (x: number[] | null) => (pct(x) === null ? 'no rate' : `${pct(x).toFixed(1)}% (${x[0]}/${x[1]})`);
 const points = (x: number | null) => (x === null ? '-' : `${x > 0 ? '+' : ''}${x.toFixed(2)}`);
@@ -308,8 +311,6 @@ export function markdown(r) {
   else if (!r.sameMajor) L.push('', 'The two spec versions are of different majors, so their scores are not comparable (SPEC §12): this describes a change of rules, not of the tools.');
   if (r.notVerified.length) L.push('', '**Not verified:**', ...r.notVerified.map((x) => `- ${x}`));
   if (r.notes.length) L.push('', 'Inputs:', ...r.notes.map((x) => `- ${x}`));
-  L.push(...(r.notes.length ? [] : ['', 'Inputs:']), r.scorerFiles ? `- scorer files that both manifests record with other contents: ${r.scorerFiles.map(code).join(', ') || 'no file'}; ${r.scorerFilesOneSide.length} more ${r.scorerFilesOneSide.length === 1 ? 'is' : 'are'} in one manifest only (--json); a manifest can be a copy from another scoring, so this proves nothing about the code that scored`
-    : '- scorer files: not recorded on one side or both, so which of them differ is not known');
   L.push('', '## Rates per tool and repository', '', "Largest change first; both sides counted by this checkout's `lib/scores.ts`, so a change in the counting itself does not show here.", '');
   if (r.rates.length) L.push('| tool | repository | rate | before | after | points |', '|---|---|---|---|---|---|', ...r.rates.slice(0, RATES_SHOWN).map((x) => `| ${x.subject} | ${x.repo} | ${x.metric} | ${rate(x.before)} | ${rate(x.after)} | ${points(x.points)} |`));
   else L.push('None moved.');

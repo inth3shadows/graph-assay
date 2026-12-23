@@ -236,9 +236,14 @@ check('scorer files: every one that both manifests record with other contents, w
   assert.match(line(r), /record with other contents: `labels\/score\.ts`; 1 more is in one manifest only/); assert.match(line(r), caveat);
   // the same sentence whether something moved, was not compared, or not
   for (const change of [() => {}, (s) => { r0(s).calls[0].key = 'external|calls|exact'; }, (s) => { s.tables = null; }, (s) => { s.manifest.spec = 'SPEC v9.1'; }]) {
-    const x = diff(change); assert.deepEqual(x.scorerFiles, []); assert.match(line(x), /record with other contents: no file; 0 more are in one manifest only/); assert.match(line(x), caveat);
+    const x = diff(change); assert.deepEqual(x.scorerFiles, []); assert.match(x.notes.join(), caveat, 'in --json too'); assert.match(line(x), /record with other contents: no file; 0 more are in one manifest only/); assert.match(line(x), caveat);
   }
-  for (const [b, a] of [[true, false], [false, true]]) { const [x, y] = [base(), base()]; if (!b) x.manifest = null; if (!a) y.manifest = null; const z = compare(write(x), write(y)); assert.equal(z.scorerFiles, null); assert.match(line(z), /scorer files: not recorded on one side or both/); }
+  // no manifest on either side, or one whose files are no list of files: not verified, never a crash
+  for (const bad of [null, { spec: 'SPEC v9.2' }, { files: 'abc' }, { files: 7 }, { scorers: { files: ['x'] } }]) for (const side of [0, 1]) {
+    const two = [base(), base()]; two[side].manifest = bad; const z = compare(write(two[0]), write(two[1]));
+    assert.equal(z.scorerFiles, null); assert.match(z.notVerified.join(), /which scorer files differ: not recorded on one side or both/); assert.equal(line(z), '- which scorer files differ: not recorded on one side or both');
+  }
+  assert.deepEqual(diff((s) => files(s, { constructor: 'x' })).scorerFilesOneSide, ['constructor', 'lib/scores.ts']);
 });
 check('index files: compared by their bytes, and several of them are named as such', () => {
   assert.deepEqual(diff((s) => { s.scip = { 'r-abc123-0000.scip': 'index' }; }).notVerified, []);
