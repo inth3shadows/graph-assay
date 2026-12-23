@@ -1109,8 +1109,10 @@ All notable changes to this project are recorded here. The format follows
   Python property reads are set aside on both tracks (`skip-property-read`): precision counted code-graph-rag's as matches and the pair
   track as disagreements. Dev: 27 edges in requests and 130 in click, code-graph-rag only; its pair precision goes 84.9% to 86.1%
   by this rule alone, its call-site precision is unchanged at one decimal. (Corrected 2026-12-23, #350: over the whole of v7.0
-  code-graph-rag's pair precision on dev went down, 84.8% to 81.5%, which this entry did not say: 82.2% to 64.1% on express and
-  95.6% to 93.5% on ky, 65.6% to 68.4% on click and 93.2% to 95.5% on requests. The published tables were cut after the change.)
+  code-graph-rag's average pair precision on dev went down, which this entry did not say: 84.8% to 81.5% over requests, click, mux and
+  express, when one recorded run is scored with the commit before v7.0 and with v7.0. Express went from 82.2% to 64.1%, click from
+  65.6% to 68.4%, requests from 93.2% to 95.5%; ky, which is in no average (§9), from 95.6% to 93.5%. The published v7.0 tables
+  come from another run and show 81.9% after the change, since mux differs there.)
   `ok-other-column` judges a Python constructor's other candidates against the class, as the first comparison does (#42; dev
   unchanged). PyCG resolves a name to its exact path only, so `m.f` is no longer credited to `m.C.f` (#5; both tools' hits unchanged).
   SCIP columns recorded in UTF-8 or UTF-32 (scip-go, scip-java) are converted to UTF-16 before a line is read, so a call after
