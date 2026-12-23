@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { CORPUS, readRepos, fetchRepos } from '../differential/builds.ts';
 import { readPins } from '../lib/pins.ts';
-import { LANG, candidates, checkRow, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
+import { config } from '../lib/config.ts';
+import { LANG, candidates, checkRow, excludeEnv, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -112,7 +113,7 @@ const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_C
   PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
 // Never inherit oracle switches that could change the scores or select a stale snapshot. CGQA_BUILD would make oracle/run.sh
 // index another build than the default one the versions step, T1 and T3 read, and one value for every non-codegraph subject (#162).
-for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD']) delete env[k];
+for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'ORACLE_EXCLUDE_FILE', 'CGQA_BUILD']) delete env[k];
 if (process.env.CGQA_BUILD) console.error(`repro: warning: CGQA_BUILD (${process.env.CGQA_BUILD}) is ignored: a reproduction run measures each subject's default build`);
 
 // With stdout set, the step's stdout goes to that file alone and its log holds stderr, so a warning cannot corrupt output that is parsed (#162).
@@ -126,14 +127,16 @@ function run(cmd, argv, label, { cwd = qa, extra = {}, allowedExitCodes = [0], s
     try { r = spawnSync(cmd, argv, { cwd, env: { ...env, ...extra }, stdio: ['ignore', ofd, fd] }); }
     finally { if (ofd !== fd) fs.closeSync(ofd); }
   } finally { fs.closeSync(fd); }
-  if (!allowedExitCodes.includes(r.status)) {
+  // `timeout -k` kills itself with the step it could not end: 137, as a shell gives it
+  const status = r.status ?? (r.signal === 'SIGKILL' ? 137 : null);
+  if (!allowedExitCodes.includes(status)) {
     // the stdout file's tail too when the step has one: whatever it printed there is not in the log (#165)
     for (const f of stdout ? [stdout, log] : [log]) console.error(fs.readFileSync(f, 'utf8').trim().split('\n').slice(-12).join('\n'));
     throw new Error(`${label}: ${r.error?.message ?? `exit ${r.status}, signal ${r.signal}`} (log: ${log}${stdout ? `, stdout: ${stdout}` : ''})`);
   }
   const last = fs.readFileSync(stdout ?? log, 'utf8').trim().split('\n').pop();
   if (last) console.log(last);
-  return r.status as number;
+  return status as number;
 }
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 // Every labelled item is from a dev repo, so a held-out table carries the dev sample's noise rates; it says so (#58).
@@ -169,7 +172,8 @@ save();
 const outcomes: Outcome[] = [];
 const REFERENCE = path.join(out, 'reference.json');
 const saveOutcomes = () => {
-  fs.writeFileSync(REFERENCE, `${JSON.stringify({ schema: 'graph-assay/reference@1', spec: SPEC_VERSION, corpus: manifest.corpus, split, rows: outcomes }, null, 1)}\n`);
+  // written beside and renamed, so a full disk never truncates the outcomes already saved
+  fs.writeFileSync(`${REFERENCE}.tmp`, `${JSON.stringify({ schema: 'graph-assay/reference@1', spec: SPEC_VERSION, corpus: manifest.corpus, split, rows: outcomes }, null, 1)}\n`); fs.renameSync(`${REFERENCE}.tmp`, REFERENCE);
   manifest.reference = { file: 'reference.json', sha256: hash(REFERENCE) }; save();
 };
 // SPEC §11 (#169): the tool config files oracle/run.sh removed from this repo's clone; the same for the reference and every subject.
@@ -224,7 +228,7 @@ main: try {
   }
   }
   // SPEC §8, §9 (#108): the reference on every row before any tool starts on one. `measured` is what is left for the tools.
-  const check: Run = { out, step: run, seconds, record };
+  const check: Run = { out, caches: { scip: env.ORACLE_SCIP_CACHE, modules: config.goModCache }, step: run, seconds, record };
   let measured: Passed[]; saveOutcomes();
   if (drawn) {
     // git asks nobody for a password, and says in English that a repository is gone
@@ -240,7 +244,7 @@ main: try {
       fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
       run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
     }
-    measured = repos.map((row, i) => ({ row, dir: dirs[i] })).filter(({ row, dir }) => checkRow(check, row, dir).outcome === 'passed');
+    measured = repos.map((row, i) => checkRow(check, row, dirs[i])).filter((x) => x !== null);
   }
   if (referenceOnly) {
     manifest.status = 'complete'; save();
@@ -256,7 +260,7 @@ main: try {
     if (split === 'heldout') throw new Error(`the reference failed on ${which}: a held-out table needs every row (SPEC §8), so no tool was started`);
     if (!measured.length) throw new Error(`the reference failed on ${which}: no row is left`);
   }
-  for (const { row: r, dir } of measured) {
+  for (const { row: r, dir, modules } of measured) {
     // code-graph-rag's Go type checker runs offline: fetch the modules into its cache first, from a copy of
     // every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod) so the indexed checkout
     // is not touched. The copy keeps the tree's paths,
@@ -292,11 +296,12 @@ main: try {
         for (const m of found.filter((m) => work || !skipped(m)).sort()) {
           const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
           const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
-          // A drawn candidate is measured as it comes: a module nobody can download leaves the tool what the reference had.
-          if ((m === '.' || work) && !fromDraw) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
+          // A drawn candidate is measured as it comes: where the reference went on without a module nobody can download, so
+          // does the tool. Where the reference had them all, this failure is the network's, and stops the run as for any row.
+          if ((m === '.' || work) && (!fromDraw || modules)) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
           try { run('go', ['mod', 'download', 'all'], label, opts); } catch (e) {
             (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
-            console.warn(`repro: ${label}: nested module download failed, going on (${(e as Error).message}); recorded in manifest.json`);
+            console.warn(`repro: ${label}: ${m === '.' ? 'root' : 'nested'} module download failed, going on (${(e as Error).message}); recorded in manifest.json`);
           }
         }
       } finally { fs.rmSync(mod, { recursive: true, force: true }); }
@@ -305,7 +310,7 @@ main: try {
   for (const { row: r, dir } of measured) {
     for (const subj of subjects) {
       run('bash', ['oracle/run.sh', r.name, dir, LANG[r.language]],
-        `oracle-${r.name}-${subj}`, { extra: { CGQA_SUBJECT: subj, ORACLE_EXCLUDE: r.exclude.join(',') } });
+        `oracle-${r.name}-${subj}`, { extra: { CGQA_SUBJECT: subj, ...excludeEnv(out, r) } });
       recordMasked(r.name, subj === 'codegraph' ? `w-${r.name}` : `w-${r.name}-${subj}`);
     }
   }

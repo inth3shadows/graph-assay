@@ -11,25 +11,41 @@ import { SOURCES } from '../oracle/sources.ts';
 const VENDORED = new Set(['vendor', 'vendored', '_vendor', 'third_party', 'third-party', 'thirdparty', 'node_modules', 'site-packages', 'Godeps']);
 /** The line Go defines for generated files (https://go.dev/s/generatedcode). */
 const GO_LINE = /^\/\/ Code generated .* DO NOT EDIT\.$/;
-/** Python has no such rule: `@generated`, or a comment that says both generated and not to be edited. */
-const PY_MARK = /(?:^|\s)@generated\b/; const GENERATED = /\bgenerated\b/i; const NO_EDIT = /\bdo not (?:edit|modify)\b/i;
+/** Python has no such rule: `@generated`, or a header that says both that the file was generated and that nobody should edit it.
+ * "The generated file" is not enough: a generator's own header says that. */
+const PY_MARK = /(?:^|\s)@generated\b/;
+const GENERATED = /auto(?:matically)?[-_ ]?generated\b|\bgenerated (?:by|from|with|using)\b|\b(?:is|was|been|code) generated\b|^[#\s"']*generated\b/im;
+const NO_EDIT = /\b(?:do not|don['’]?t) (?:manually |hand[- ]?)?(?:edit|modify|change)\b/i;
 const HEAD = 64 * 1024;
 
-/** Whether a source file's text says, above its first line of code, that it was generated. */
+/** Whether a source file's text says, above its first line of code, that it was generated. For Python that is its comments and
+ * its docstring. */
 export function isGenerated(text: string, language: 'python' | 'go'): boolean {
-  const comments: string[] = []; let block = false;
+  const body = text.replace(/^\uFEFF/, '');
+  return language === 'go' ? goGenerated(body) : pythonGenerated(body);
+}
+function goGenerated(text: string): boolean {
+  let block = false;
   for (const line of text.split(/\r?\n/)) {
-    const t = line.trim();
-    if (block) { block = !t.includes('*/'); continue; }
-    if (!t) continue;
-    if (language === 'go' && t.startsWith('/*')) { block = !t.includes('*/'); continue; }
-    if (!t.startsWith(language === 'go' ? '//' : '#')) break;
-    if (language === 'go' && GO_LINE.test(line)) return true;
-    comments.push(t);
+    let rest = line;
+    for (;;) {
+      if (block) { const end = rest.indexOf('*/'); if (end < 0) { rest = ''; break; } rest = rest.slice(end + 2); block = false; }
+      if (!rest.trim().startsWith('/*')) break;
+      rest = rest.slice(rest.indexOf('/*') + 2); block = true;
+    }
+    if (rest === line && GO_LINE.test(line)) return true;
+    if (rest.trim() && !rest.trim().startsWith('//')) return false;
   }
-  if (language === 'go') return false;
-  const said = comments.join('\n');
-  return PY_MARK.test(said) || (GENERATED.test(said) && NO_EDIT.test(said));
+  return false;
+}
+function pythonGenerated(text: string): boolean {
+  const said: string[] = []; let rest = text;
+  const comments = () => { for (let m; (m = /^\s*#([^\n]*)(?:\n|$)/.exec(rest)); rest = rest.slice(m[0].length)) said.push(`#${m[1]}`); };
+  comments();
+  const doc = /^\s*[rRuU]?("""|''')([\s\S]*?)(?:\1|$(?![\s\S]))/.exec(rest);
+  if (doc) { said.push(doc[2]); rest = rest.slice(doc[0].length); comments(); }
+  const header = said.join('\n');
+  return PY_MARK.test(header) || (GENERATED.test(header) && NO_EDIT.test(header));
 }
 
 /** The vendored directories and generated files among a checkout's tracked source files, as a corpus file's `exclude`

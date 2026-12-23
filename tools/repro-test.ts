@@ -357,8 +357,11 @@ try{
  const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':subject==='none'?'-reference':'-'+subject));
  // CGQA_TEST_RUNLOG: each run.sh call, in order. CGQA_TEST_REFERENCE (JSON: repo -> what the reference does): 'fail' exits 3, 'hang' never ends, 'hang-once' only the first time, 'disk' exits 1, a number is how many calls outside tests it finds (#108).
  if(process.env.CGQA_TEST_RUNLOG)fs.appendFileSync(process.env.CGQA_TEST_RUNLOG,JSON.stringify({repo:args[1],subject,lang:args[3],exclude:process.env.ORACLE_EXCLUDE})+'\\n');
- const how=subject==='none'?JSON.parse(process.env.CGQA_TEST_REFERENCE||'{}')[args[1]]:undefined;const again=fs.existsSync(work);fs.mkdirSync(work,{recursive:true});
+ let how=subject==='none'?JSON.parse(process.env.CGQA_TEST_REFERENCE||'{}')[args[1]]:undefined;const again=fs.existsSync(work);fs.mkdirSync(work,{recursive:true});
+ // 'nomodules': 150 calls, found without the Go modules it asked for
+ if(how==='nomodules'){fs.writeFileSync(path.join(work,'modules-missing'),'');how=150;}
  if(how==='fail'){console.log(args[1]+': scip-go FAILED');console.log('  no packages');process.exit(3);}if(how==='disk'){console.error('No space left on device');process.exit(1);}
+ if(how==='stubborn'){process.on('SIGTERM',()=>{});require('node:child_process').spawnSync('/bin/sh',['-c','trap "kill -9 0" TERM; while :; do sleep 0.1; done']);process.exit(9);}
  if(how==='hang'||(how==='hang-once'&&!again)){Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,60000);process.exit(9);}
  // CGQA_TEST_MASKED: the paths (|-separated) run.sh's masking step removed (#169); CGQA_TEST_MASKED_ONLY: only that subject removed them.
  const masked=(process.env.CGQA_TEST_MASKED&&(!process.env.CGQA_TEST_MASKED_ONLY||process.env.CGQA_TEST_MASKED_ONLY===subject))?process.env.CGQA_TEST_MASKED.split('|'):[];fs.writeFileSync(path.join(work,'masked.txt'),masked.map(f=>JSON.stringify(f)+'\\n').join(''));
@@ -696,8 +699,10 @@ try{
  const FOUR=['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph'];
  const refRun=(name,argv,extra={},root=context)=>{const out=path.join(tmp,name),log=path.join(tmp,`${name}.runs`);
   const r=spawnSync(process.execPath,[path.join(root,'tools/repro.ts'),...argv,'--out',out],{cwd:root,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_RUNLOG:log,...extra}});
-  return {r,out,m:fs.existsSync(path.join(out,'manifest.json'))?read(path.join(out,'manifest.json')):null,ref:fs.existsSync(path.join(out,'reference.json'))?read(path.join(out,'reference.json')):null,
-   runs:fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(l=>JSON.parse(l)):[]};};
+  const every=fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(l=>JSON.parse(l)):[];
+  // `controls`: the reference on repositories of our own, run before a failure is recorded
+  return {r,out,controls:every.filter(x=>x.repo.startsWith('control-')),m:fs.existsSync(path.join(out,'manifest.json'))?read(path.join(out,'manifest.json')):null,ref:fs.existsSync(path.join(out,'reference.json'))?read(path.join(out,'reference.json')):null,
+   runs:every.filter(x=>!x.repo.startsWith('control-'))};};
  const tools=(runs)=>runs.filter(x=>x.subject!=='none');
  check('#108: the reference runs on every row before any tool starts on one',()=>{
   const {r,m,ref,runs}=refRun('ref-first',[]);assert.equal(r.status,0,r.stdout+r.stderr);
@@ -740,7 +745,11 @@ try{
   const twice=refRun('ref-hang',['--repo','mux','--reference-only'],{...slow,CGQA_TEST_REFERENCE:JSON.stringify({mux:'hang'})});assert.equal(twice.r.status,0,twice.r.stderr);
   assert.deepEqual(twice.ref.rows[0].attempts.map(a=>a.outcome),['timeout','timeout']);assert.equal(twice.ref.rows[0].outcome,'failed');assert.match(twice.ref.rows[0].reason,/1 seconds, twice/);
   const disk=refRun('ref-disk',['--reference-only'],{CGQA_TEST_REFERENCE:JSON.stringify({click:'disk'})});assert.equal(disk.r.status,1);assert.equal(disk.m.status,'failed');assert.match(disk.m.error,/^reference-click: exit 1/);
-  assert.deepEqual(disk.ref.rows.map(x=>x.name),['requests'],'a row without an answer has no outcome');
+  assert.deepEqual(disk.ref.rows.map(x=>[x.name,x.outcome]),[['requests','passed'],['click','stopped']],'a row without an answer has no outcome');
+  // a fault of ours: the control repository fails too
+  const ours=refRun('ref-ours',['--reference-only'],{CGQA_TEST_REFERENCE:JSON.stringify({click:'fail','control-python-1':'fail'})});assert.equal(ours.r.status,1);assert.match(ours.m.error,/click: the reference fails on a repository of our own too/);assert.deepEqual(ours.controls.map(x=>x.repo),['control-python-1']);
+  // `timeout -k` kills itself with a step that ignores TERM: a time-out like any other
+  const stubborn=refRun('ref-stubborn',['--repo','mux','--reference-only'],{...slow,CGQA_TEST_REFERENCE:JSON.stringify({mux:'stubborn'})});assert.equal(stubborn.r.status,0,stubborn.r.stderr);assert.deepEqual(stubborn.ref.rows[0].attempts.map(a=>a.outcome),['timeout','timeout']);
  });
  // A made-up list and draw, so no real candidate is touched here.
  const drawn=path.join(tmp,'context-draw');fs.cpSync(context,drawn,{recursive:true});
@@ -760,7 +769,7 @@ try{
   assert.deepEqual(ref.rows.map(x=>[x.name,x.rank,x.outcome]),[[py[0],1,'failed'],[py[1],2,'failed'],[py[2],3,'passed'],[py[3],4,'passed'],[go[0],1,'passed'],[go[1],2,'passed']]);
   assert.match(ref.rows[1].reason,/99 calls/);const kept=[py[2],py[3],go[0],go[1]];
   assert.deepEqual(tools(runs).map(x=>x.repo+' '+x.subject),kept.flatMap(k=>FOUR.map(f=>k+' '+f)));
-  assert.equal(m.status,'complete');assert.equal(m.canonical,false,'canonical tables come from a registered corpus');assert.deepEqual(m.repos.map(x=>x.name),kept);assert.equal(m.passes,2);
+  assert.equal(m.status,'complete');assert.equal(m.canonical,false,'canonical tables come from a registered corpus');assert.deepEqual(m.repos.map(x=>x.name),kept);assert.equal(m.passes,2);assert.equal(m.limits.cgroup,cgroup,'limits read elsewhere than the container\'s say so');
   assert.deepEqual(m.corpus,{file:LIST,sha256:sha256(listText),draw:{file:DRAW,sha256:sha256(fs.readFileSync(path.join(drawn,DRAW)))}});
   const t=read(path.join(out,'tables.json'));assert.deepEqual(t.repos,kept);assert.equal(t.split,'discovery');assert.equal(t.corpus,'corpus-draw.txt');assert.deepEqual(t.missingRuns,[]);assert.deepEqual(Object.keys(t.subjects),FOUR);
   const c=cands.find(x=>x.name===py[2]);const row=readRepos(path.join(out,'corpus-draw.txt')).find(x=>x.name===py[2]);assert.equal(row.url,`https://github.com/${py[2].replace('__','/')}.git`);assert.equal(row.sha,c.commit);
@@ -778,7 +787,8 @@ try{
  });
  check('#108: a drawn candidate is checked under the limits its rule names, or not at all',()=>{
   const cg=(name,cpu,mem)=>{const d=path.join(tmp,name);write(path.join(d,'cpu.max'),cpu);write(path.join(d,'memory.max'),mem);return d;};
-  for(const d of [cg('cg-cpu','max 100000\n','6442450944\n'),cg('cg-mem','300000 100000\n','max\n'),path.join(tmp,'cg-absent')]){const x=drawRun('draw-limits',['--passes','1'],{CGQA_CGROUP:d});assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/--cpus 3 --memory 6g/);assert.equal(x.m,null);}
+  const swap=cg('cg-swap','300000 100000\n','6442450944\n');write(path.join(swap,'memory.swap.max'),'max\n');
+  for(const d of [swap,cg('cg-cpu','max 100000\n','6442450944\n'),cg('cg-mem','300000 100000\n','max\n'),path.join(tmp,'cg-absent')]){const x=drawRun('draw-limits',['--passes','1'],{CGQA_CGROUP:d});assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/--cpus 3 --memory 6g --memory-swap 6g/);assert.equal(x.m,null);}
   {const x=drawRun('draw-timeout',['--passes','1'],{ORACLE_REFERENCE_TIMEOUT_S:'5'});assert.match(x.r.stderr,/ORACLE_REFERENCE_TIMEOUT_S/);assert.equal(x.m,null);}
  });
  check('#108: a candidate that is gone fails; one the network could not reach stops the walk',()=>{
@@ -795,6 +805,13 @@ try{
   assert.equal(r.status,0,r.stdout+r.stderr);const g=ref.rows.filter(x=>x.language==='go');assert.deepEqual(g.map(x=>x.outcome),['failed','passed']);assert.match(g[0].reason,/cannot hold the path "a b\/vendor"/);
   assert.deepEqual(g[1].exclude,['a.pb.go','vendor']);assert.deepEqual([...new Set(runs.filter(x=>x.repo===go[1]).map(x=>x.exclude))],['a.pb.go,vendor'],'the tools are scored without them too');
   assert.deepEqual(readRepos(path.join(out,'corpus-draw.txt')).find(x=>x.name===go[1]).exclude,['a.pb.go','vendor']);
+ });
+ check('#108: a tool goes without its Go modules only where the reference did',()=>{
+  const go=discovery('go');
+  const run1=(name,how)=>drawRun(name,['--passes','1'],{CGQA_FETCH_WAIT_MS:'1',CGQA_CGR_GO_FRONTEND:'',CGQA_CGR_GOMODCACHE:path.join(tmp,'gocache-draw'),CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/x\n// FAIL\n'}),CGQA_TEST_REFERENCE:JSON.stringify({...plenty(),[go[0]]:how})});
+  const had=run1('draw-mods-had',150);assert.equal(had.r.status,1);assert.equal(had.m.status,'failed');assert.match(had.m.error,/^gomod-/);assert.deepEqual(tools(had.runs),[]);
+  const both=run1('draw-mods-none','nomodules');assert.equal(both.r.status,0,both.r.stdout+both.r.stderr);assert.equal(both.m.status,'complete');assert.deepEqual(both.m.goModuleDownloadFailures.map(x=>[x.repo,x.module]),[[go[0],'.']]);assert.match(both.r.stderr,/root module download failed/);
+  assert.deepEqual(both.ref.rows.find(x=>x.name===go[0]).attempts.map(a=>a.modules),['incomplete','incomplete','incomplete']);assert.equal(both.controls.length,3);
  });
  check('#108: a side with too few candidates that pass ends without tables, and says so',()=>{
   const py=discovery('python');const x=drawRun('draw-short',['--passes',String(py.length+1)],{CGQA_TEST_REFERENCE:JSON.stringify(plenty())});

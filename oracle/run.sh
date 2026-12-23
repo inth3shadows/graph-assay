@@ -284,10 +284,10 @@ elif [ "$lang" = go ]; then
     goroot=$(GOWORK=$gowork GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || reference_failed "go env GOROOT (is go on PATH?)"
   else
     goroot=$(GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
-      || reference_failed "go env GOROOT (is go on PATH? the toolchain go.mod asks for?)" "$w/gomod.log"
+      || { : > "$w/modules-missing"; reference_failed "go env GOROOT (is go on PATH? the toolchain go.mod asks for?)" "$w/gomod.log"; }
     if [ -f vendor/modules.txt ]; then :
     elif ! GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; then
-      echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"
+      echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"; : > "$w/modules-missing"
     fi
   fi
   while IFS= read -r -d '' f; do git checkout -q -- "$f"; done < <(git diff --name-only -z -- "${gofiles[@]}")
