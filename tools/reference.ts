@@ -117,7 +117,8 @@ function requireDownload(run: Run, what: string, cache: string): void {
   requireDisk(run, what, cache);
   const label = `control-download-${++controls}`; const dir = path.join(run.out, 'control', label); fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'go.mod'), 'module example.com/control\n\ngo 1.20\n\nrequire github.com/pkg/errors v0.9.1\n');
-  const own = path.join(cache, label); let status: number; fs.mkdirSync(own);
+  // a name of its own: a run that was killed here leaves its directory in a cache that outlives it
+  const own = fs.mkdtempSync(path.join(cache, `${label}-`)); let status: number;
   try {
     status = run.step('timeout', ['-k', '30', String(DOWNLOAD), 'go', 'mod', 'download', 'all'], label, { cwd: dir, allowedExitCodes: [0, 1, TIMED_OUT, KILLED],
       extra: { GOMODCACHE: own, GOPATH: path.join(dir, 'gopath'), GOFLAGS: '-mod=mod -modcacherw', GOWORK: 'off' } });

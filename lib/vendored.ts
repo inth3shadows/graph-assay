@@ -16,7 +16,7 @@ const GO_LINE = /^\/\/ Code generated .* DO NOT EDIT\.$/;
  * the opening line, since a generator's own docstring talks about its output. */
 const PY_MARK = /(?:^|\s)@generated\b/;
 const AUTO = String.raw`auto(?:matically)?[-_ ]?generated`;
-const CLAIM = new RegExp(String.raw`^[#\s"'*!]*(?:(?:this )?(?:file|code|module|class|client|package) (?:(?:is|was|has been) )?|(?!the |that |all |any )\w+ code )?(?:${AUTO}|generated)(?=$|[.,:;!]|\s+[-(]|\s+(?:by|from|with|using|on|at)\b|\s+protocol buffer code\b|\s+(?:file|code|content|data)(?=$|[.,:;!]|\s+[-(]|\s+(?:by|from|with|using|do not|don['’]?t)\b))`, 'i');
+const CLAIM = new RegExp(String.raw`^[#\s"'*!]*(?:(?:this )?(?:file|code|module|class|client|package) (?:(?:is|was|has been) )?|(?!the |that |all |any )\w+ code )?(?:${AUTO}|generated)(?=$|[.,:;!]|\s+[-(]|\s+(?:by|from|with|using|on|at)\b|\s+protocol buffer code\b|\s+(?:file|code|content|data)(?=[.!]?$|.*\b(?:do not|don['’]?t) (?:edit|modify|change)\b))`, 'i');
 const CLAIMED = new RegExp(String.raw`${AUTO}\b|\bgenerated (?:by|from|with|using)\b|\b(?:is|was|been|code) generated\b`, 'i');
 const NO_EDIT = /\b(?:do not|don['’]?t) (?:manually |hand[- ]?)?(?:edit|modify|change)\b|\bchanges (?:made )?(?:in|to) this file (?:will|may) be (?:lost|overwritten)\b/i;
 const HEAD = 64 * 1024;

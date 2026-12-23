@@ -91,6 +91,7 @@ try {
     const calls = (fails: number, status: number, free?: Run['free']) => { const x = script([], { download: status, free }); const cache = path.join(x.run.out, 'tool-cache'); let n = 0; const go = () => { if (n++ < fails) throw new Error('exit 1'); }; return { x, count: () => n, cache, get: () => download(x.run, 'gomod-x', cache, go) }; };
     const late = calls(2, 1); assert.equal(late.get(), null); assert.equal(late.count(), 3); assert.deepEqual(late.x.steps, []);
     const never = calls(9, 0); assert.equal(never.get()!.message, 'exit 1'); assert.equal(never.count(), 3); assert.equal(path.dirname(never.x.steps[0].extra.GOMODCACHE), never.cache);
+    const left = calls(9, 0); for (const k of [...Array(200).keys()]) fs.mkdirSync(path.join(left.cache, `control-download-${k}`), { recursive: true }); assert(left.get(), 'what a killed run left there does not matter');
     const down = calls(9, 1); assert.throws(down.get, /gomod-x: a Go module of our own cannot be downloaded either/);
     const full = calls(0, 0, (d) => (d.endsWith('tool-cache') ? 1e9 : 1e12)); assert.throws(full.get, /gomod-x: less than 2 GB free at .*tool-cache/); assert.equal(full.count(), 0);
     let asked = 0; const filled = calls(9, 0, (d) => (d.endsWith('tool-cache') && ++asked > 1 ? 1e9 : 1e12)); assert.throws(filled.get, /less than 2 GB free/); assert.equal(filled.count(), 3); assert.deepEqual(filled.x.steps, [], 'our own small module would have fitted');
