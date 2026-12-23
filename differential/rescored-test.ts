@@ -58,8 +58,13 @@ const refused = (change, re: RegExp, both?) => assert.throws(() => diff(change, 
 const r0 = (s) => s.results['w-r'];
 const shape = (r) => r.groups.map((g) => `${g.count} ${g.track} ${g.from} -> ${g.to} ${g.change}`);
 
+const FULL = [['s a.py/a().', 's a.py/f().', 'matched'], ['s b.py/a().', 's b.py/f().', 'missed']];
+const listed = (rows) => (s) => { const [states, sets] = [rows.map((x) => x[2]), { oracle: [], subject: [], matched: [], disagrees: [], silent: [], decorators: [] }];
+  for (const st of states) for (const k of { matched: ['oracle', 'subject', 'matched'], missed: ['oracle'], disagrees: ['subject', 'disagrees'], silent: ['subject', 'silent'] }[st]) sets[k].push('a -> f');
+  r0(s).sets = sets; r0(s).miss = { pairs: { ...pairsOf(sets), list: rows.map(([caller, callee, state]) => ({ caller, callee, state })) } }; };
+
 check('a scoring against itself: no difference, and nothing that was not verified', () => {
-  const r = diff(() => {});
+  const r = diff(() => {}, listed(FULL));
   assert.equal(verdictLine(r), 'No difference.'); assert.deepEqual([r.groups, r.numbers, r.rates, r.tables.moved, r.notVerified], [[], [], [], [], []]);
 });
 check('a call-site record that moves is listed with its keys, and moves its rate', () => {
@@ -133,7 +138,7 @@ check('only the listed fields are left out, and only where they stand', () => {
   const left = (at) => [...PROVENANCE, ...DERIVED].includes(at.join('.')); const all = Object.fromEntries([...PROVENANCE, ...DERIVED].filter((k) => !k.includes('.')).map((k) => [k, 1]));
   assert.deepEqual(movedNumbers(all, Object.fromEntries(Object.keys(all).map((k) => [k, 2])), left), []);
   assert.deepEqual(movedNumbers({ deep: { buckets: 1, sets: 1 } }, { deep: { buckets: 2, sets: 2 } }, left).map((m) => m.path.join('.')), ['deep.buckets', 'deep.sets']);
-  assert.deepEqual([PROVENANCE, DERIVED, TABLE_PROVENANCE], [['spec', 'repo', 'adapterSha256', 'graphSha256'], ['sites', 'pairs.sets', 'groups', 'samples', 'buckets'],
+  assert.deepEqual([PROVENANCE, DERIVED, TABLE_PROVENANCE], [['spec', 'repo', 'adapterSha256', 'graphSha256'], ['sites', 'pairs.sets', 'pairs.list', 'groups', 'samples', 'buckets'],
     ['spec', 'specsRead', 'adapters', 'adapterSha256', 'adapterHashes', 't1Adapters', 'inputs']], 'a field added to a list is no longer compared: say why in the change');
   // entries of a list that share a name are compared by position, none dropped
   assert.equal(movedNumbers([{ name: 'a', v: 1 }, { name: 'a', v: 1 }], [{ name: 'a', v: 2 }, { name: 'a', v: 1 }], left).length, 1);
@@ -142,10 +147,10 @@ check('a repository or tool named like a field that is left out keeps its table 
   for (const repo of ['spec', 'inputs']) assert.match(verdictLine(diff((s) => { s.tables.subjects.codegraph.rows[1].n = 2; }, (s) => { s.tables.subjects.codegraph.rows.push({ repo, n: 1 }); })), /1 table value moved/);
 });
 check('a verdict this checkout cannot read on either side: no clean first line', () => {
-  assert.equal(verdictLine(diff(() => {}, (s) => { r0(s).calls[0].key = 'retired-verdict|calls'; })), 'No record and no recorded number moved.');
+  assert.equal(verdictLine(diff(() => {}, (s) => { listed(FULL)(s); r0(s).calls[0].key = 'retired-verdict|calls'; })), 'No record and no recorded number moved.');
 });
 check('a table average that moves alone is listed', () => {
-  const r = diff((s) => { s.tables.subjects.codegraph.agg['precision strict'].macro = 0.9; });
+  const r = diff((s) => { s.tables.subjects.codegraph.agg['precision strict'].macro = 0.9; }, listed(FULL));
   assert.deepEqual([r.moved, r.numbers.length, r.rates.length], [0, 0, 0]); assert.equal(verdictLine(r), '0 call-site records, 0 recall records, 0 pairs, 0 other numbers and 1 table value moved, over 1 result.');
   assert.deepEqual(r.tables.averages, [{ subject: 'codegraph', metric: 'precision strict', before: 1, after: 0.9 }]); assert.match(markdown(r), /codegraph, average precision strict: 100\.0% -> 90\.0%/);
 });
@@ -162,7 +167,7 @@ check('tables without a row for a result: its scores were not compared, and the 
   assert.deepEqual(diff((s) => { s.tables.subjects.codegraph.rows = []; }).noScores, ['codegraph on r'], 'a row on one side only');
 });
 check('without tables on both sides, no clean result: a change in the counting alone would not show', () => {
-  const r = diff((s) => { s.manifest.files['lib/scores.ts'] = 's2'; s.tables = null; });
+  const r = diff((s) => { s.manifest.files['lib/scores.ts'] = 's2'; s.tables = null; }, listed(FULL));
   assert.equal(r.scoresCompared, false); assert.match(verdictLine(r), /Scores were not compared/); assert.match(verdictLine(diff((x) => { x.tables = null; r0(x).calls[0].key = 'external|calls'; })), /^1 call-site record, 0 recall records, 0 pairs and 0 other numbers moved, over 1 result\. /); assert.doesNotMatch(markdown(r), /No difference/);
   assert.match(markdown(r), /record with other contents: `lib\/scores\.ts`/); assert.match(markdown(r), /both sides counted by this checkout's `lib\/scores\.ts`/);
 });
@@ -225,7 +230,7 @@ check('what could not be checked is named, not passed over', () => {
 
 check('the origin compared is the first run that both sides come from, not the rescore that wrote manifest.json', () => {
   refused((s) => { s.first = clone(s.manifest); s.first.corpus.sha256 = 'c2'; }, /a different corpus/);
-  assert.equal(diff((s) => { s.first = clone(s.manifest); s.manifest = { spec: 'SPEC v9.2', files: {} }; }).notVerified.length, 0);
+  assert.equal(diff((s) => { s.first = clone(s.manifest); s.manifest = { spec: 'SPEC v9.2', files: {} }; }, listed(FULL)).notVerified.length, 0);
 });
 check('scorer files: every one that both manifests record with other contents, whatever its directory, and never a conclusion', () => {
   const line = (r) => markdown(r).split('\n').filter((l) => /scorer files/.test(l)).join('\n'); const files = (s, x) => { s.manifest.files = x; };
@@ -246,9 +251,38 @@ check('scorer files: every one that both manifests record with other contents, w
   assert.deepEqual(diff((s) => files(s, { constructor: 'x' })).scorerFilesOneSide, ['constructor', 'lib/scores.ts']);
 });
 check('index files: compared by their bytes, and several of them are named as such', () => {
-  assert.deepEqual(diff((s) => { s.scip = { 'r-abc123-0000.scip': 'index' }; }).notVerified, []);
+  assert.deepEqual(diff((s) => { s.scip = { 'r-abc123-0000.scip': 'index' }; }, listed(FULL)).notVerified, []);
   assert.match(diff(() => {}, (s) => { s.scip['r-abc123-0000.scip'] = 'second'; }).notVerified.join(), /same compiler index: several index files for r/);
   for (const [x, y] of [[base(), base()], [base(), base()].reverse()].map(([p, q], i) => { (i ? p : q).scip['r-abc123-0000.scip'] = 'second'; return [p, q]; })) assert.match(compare(write(x), write(y)).notVerified.join(), /several index files for r/);
+});
+const swapped = FULL.map(([c, d], i) => [c, d, FULL[1 - i][2]]);
+check('two same-named pairs that move in opposite directions are both listed, by their full symbols', () => {
+  const r = diff(listed(swapped), listed(FULL));
+  assert.deepEqual(shape(r).sort(), ['1 pair matched -> missed verdict', '1 pair missed -> matched verdict']); assert.deepEqual(r.pairsByShortName, []);
+  assert.deepEqual(r.groups.flatMap((g) => g.records.map((m) => m.name)).sort(), ['s a.py/a(). -> s a.py/f().', 's b.py/a(). -> s b.py/f().']);
+  assert.notEqual(verdictLine(r), 'No difference.'); assert.deepEqual(r.numbers, []); assert.doesNotMatch(markdown(r), /short name/);
+  // printed without the scheme, package and version that every symbol of a repository shares; --json keeps them
+  const scip = (st) => listed([['file:a.py', 'scip-python python r 1.0 `a`/f().', st]]); const m = diff(scip('missed'), scip('matched'));
+  assert.match(markdown(m), /`file:a\.py -> a\/f\(\)\.`/); assert.doesNotMatch(markdown(m), /scip-python/); assert.equal(m.groups[0].records[0].name, 'file:a.py -> scip-python python r 1.0 `a`/f().');
+});
+check('a side without the list: pairs are compared by short names, and the first line says what that hides', () => {
+  const noList = (rows) => (s) => { listed(rows)(s); delete r0(s).miss.pairs.list; };
+  const swap = (p, q) => [[[...FULL[0].slice(0, 2), p], [...FULL[1].slice(0, 2), q]], [[...FULL[0].slice(0, 2), q], [...FULL[1].slice(0, 2), p]]];
+  // two same-named pairs that swap states, whatever the states, and a pair that goes in one file while its namesake comes in another
+  for (const [p, q] of [swap('matched', 'missed'), swap('disagrees', 'silent'), swap('matched', 'disagrees'), [[FULL[0]], [[...FULL[1].slice(0, 2), 'matched']]]]) {
+    assert.ok(diff(listed(q), listed(p)).moved > 0, 'by full symbols it is seen');
+    for (const [b, a] of [[noList(p), listed(q)], [listed(p), noList(q)], [noList(p), noList(q)]]) { const [x, y] = [base(), base()]; b(x); a(y); const r = compare(write(x), write(y));
+      assert.deepEqual([r.moved, r.numbers, r.pairsByShortName], [0, [], ['codegraph on r']]);
+      assert.match(verdictLine(r), /^No record and no recorded number moved\. The pairs of 1 result were compared by short name, .*opposite moves of two pairs of one name would not show\./);
+      assert.match(r.notVerified.join(), /pairs of codegraph on r by their full symbols/); }
+  }
+  // the warning stands beside a move that short names do show
+  const [x, y] = [base(), base()]; noList([FULL[0]])(x); noList([[...FULL[0].slice(0, 2), 'missed']])(y); const r = compare(write(x), write(y));
+  assert.equal(r.moved, 1); assert.match(verdictLine(r), / 1 pair, .* moved, over 1 result\. The pairs of 1 result were compared by short name/);
+});
+check('a set of short names that changes while the listed pairs do not is still shown', () => {
+  const r = diff((s) => { for (const k of ['oracle', 'subject', 'matched']) r0(s).miss.pairs.sets[k] = ['a -> renamed']; }, listed([FULL[0]]));
+  assert.deepEqual(shape(r).sort(), ['1 pair matched -> not scored verdict', '1 pair not scored -> matched verdict']); assert.notEqual(verdictLine(r), 'No difference.');
 });
 check('pairs whose names one side did not record are named, and leave no clean first line', () => {
   { const r = diff((s) => { r0(s).miss = { pairs: { ...pairsOf(r0(s).sets), sets: undefined } }; }); assert.doesNotMatch(verdictLine(r), /No difference/); assert.match(verdictLine(r), /pairs of codegraph on r were not compared/);

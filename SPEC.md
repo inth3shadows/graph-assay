@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v9.5)
+# Code-graph accuracy: scoring semantics (SPEC v9.6)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-22. Results produced under it record `SPEC v9.5`. Results
-produced under SPEC v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-23. Results produced under it record `SPEC v9.6`. Results
+produced under SPEC v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -122,6 +122,10 @@ Only recorded fields and reported columns are new: no verdict, count, score or i
 v9.5 (§3, #334): the reproduction now runs the answer track on corpus v4, so §3 "Identity" no longer gives its absence as the
 reason answer results are development results. They still are: this version has no rule that makes one canonical. Only wording
 changes, so this is a minor step (§12).
+
+v9.6 (§10, #350): an oracle result also lists every function pair with both full symbols and the state it is counted in.
+Before, it held short names, which several pairs can share, so two scorings of one run could not be compared pair by pair.
+Only a recorded field is new: no verdict, count, score or interval changes, so this is a minor step (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -701,6 +705,11 @@ An oracle result also records the graph it scored, as `graphSha256` (v9.2): the 
 `subject`, so the subject's name, configuration and adapter hash, recorded above, are not part of it. A redacted result
 leaves it out. Each row of the tables' JSON records the sha256 of the two result files it was computed from (`inputs`:
 `forward` for `out.json`, `missing` for `out-missing.json`).
+
+An oracle result that records its per-site results also lists every function pair (§3) once, as `pairs.list` (v9.6): the
+caller, the callee and one state. A symbol is written in full, and a caller that is a file as `file:<path>`. The states are
+`matched`, `missed`, `disagrees`, `silent`, `skipped`, `decorator-only, found` and `decorator-only, not found`, and they must
+add up to the counts recorded beside them. A redacted result leaves the list out.
 
 Results without a field have unknown provenance (`null`), never a value filled in from today's code.
 
