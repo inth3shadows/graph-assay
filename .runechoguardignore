@@ -42,3 +42,5 @@ zzHit
 keep
 # A Node global (tools/corpus-draw.ts: the beacon request's time limit, #108).
 AbortSignal
+# tools/py-signature-odd.py: `def \` with its name on the next line
+continued

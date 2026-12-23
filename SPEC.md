@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v9.6)
+# Code-graph accuracy: scoring semantics (SPEC v10.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-23. Results produced under it record `SPEC v9.6`. Results
-produced under SPEC v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-23. Results produced under it record `SPEC v10.0`. Results
+produced under SPEC v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -127,6 +127,15 @@ v9.6 (§10, #350): an oracle result also lists every function pair with both ful
 Before, it held short names, which several pairs can share, so two scorings of one run could not be compared pair by pair.
 Only a recorded field is new: no verdict, count, score or interval changes, so this is a minor step (§12).
 
+v10.0 (§2, §3, §5, #322): on the function-pair track, a call in a Python parameter's default value, or in a class's bases or
+keywords, belongs to the scope around the `def` or `class` statement, which is where Python runs it (`py-signature-scope`).
+Before, the caller was picked by line, so the call went to the function or class itself: a subject that named the right
+scope got a wrong pair and a missed one. No dev repository has such a call, so by the maintainer's ruling of 2026-12-23 the rule
+rests on small programs whose callers were recorded on Python 3.11 to 3.14 (`py-pairs-signature`), and a scoring of the dev
+split moves nothing. It can move published function-pair numbers of Python repositories, so it is a major step (§12). The
+call-site track is unchanged. The answer track keeps the earlier rule until the next corpus (§3), because the code that drew
+corpus v4's sample is frozen. Annotations are left as they were: whether and when they run depends on the Python version.
+
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
 TECHNICAL.md and are not part of this specification.
@@ -214,8 +223,14 @@ TECHNICAL.md and are not part of this specification.
   carry `prepare`.
 - **Caller `C`**: the innermost oracle definition whose range contains `S`: a function, method,
   class, or a variable or property whose value is a function. Locals are never callers. A range
-  starts at the definition's own line, because decorators and default values above it run in the
-  enclosing scope. For module-level code, and for code inside an anonymous function with no named
+  starts at the definition's own line, because decorators above it run in the enclosing scope. In Python, a parameter's
+  default value and a class's bases and keywords stand inside that range and still run in the enclosing scope, so for a
+  site there `C` is the innermost definition around the `def` or `class` statement (`py-signature-scope`, §5; the function-pair
+  track only). All code in a default belongs to it, the body of a lambda too: a lambda, a generator expression and the
+  scope of a generic class's type parameters are no definitions, so their code belongs to the nearest one around them. A
+  signature the oracle cannot read keeps the function as the caller, and the run counts it (`unreadSignatures`). Known limit:
+  in TypeScript and JavaScript a class's `extends` expression and computed member names also run around the class, and are
+  credited to it (#366). For module-level code, and for code inside an anonymous function with no named
   definition around it, `C` is the file itself, including a top-level variable whose initializer
   makes the call. Where the oracle writes no range for a definition, a brace language's range is
   the body found by brace matching from the definition's name. Each run records how many ranges came
@@ -244,7 +259,8 @@ TECHNICAL.md and are not part of this specification.
 - Function-pair precision is the number of subject pairs that match an oracle pair, divided by that
   number plus the subject pairs the oracle answers for but does not have. The oracle answers for a
   pair when an oracle reference named like the callee lies inside `C` (anywhere in the file when
-  `C` is the file). Where it does not (dynamic
+  `C` is the file); a definition's own signature counts as inside it here, so a subject that names the function for a
+  call in its default is wrong, not unaligned. Where it does not (dynamic
   dispatch, an unresolved import, a local it never defines), the pair is unaligned, as a call-site
   edge with no oracle reference is (§5), and it is shown but never scored.
 - Function-pair recall is the number of oracle pairs that some non-guessed subject edge maps to
@@ -269,7 +285,9 @@ is reported in its own tables and never combined with them.
   command per subject and how an ambiguous name is settled are preregistered for each corpus
   (`answers/PREREGISTRATION.md`). Each CLI is asked with its defaults, except depth 1 where its default is transitive.
   A default row limit, or a default that leaves out test code, is part of the answer and is never corrected for.
-- **Unit.** A question's oracle answer is the set of definitions on the other end of `F`'s oracle function pairs. The
+- **Unit.** A question's oracle answer is the set of definitions on the other end of `F`'s oracle function pairs. On corpus
+  v4 those pairs are made without `py-signature-scope` (§2, v10.0), by the frozen code that drew the sample, and every
+  result says so (`callerRule`); the next corpus takes the rule. The
   subject's answer is the set of definitions its rows map to, by the function-pair mapping. Several rows for one
   definition are one unit.
 - **Verdicts.** A returned definition in the oracle answer is correct. Any other is wrong when the oracle answers for
@@ -388,6 +406,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `one-edge-per-unit` | missing | §6 assignment |
 | `nested-callable` | missing and function pairs | §1: a call to a function nested in another or bound to a local (scip-typescript and scip-go `local N`), or to an object literal's function property (`name0:`), is a unit and a pair target, as forward scores it. Every definition line of the symbol must define a callable of its name: a function, class or method declaration, or a variable, object literal property or class field (a quoted or private name too) initialised with a function, func literal or arrow (Go `:=`), or with one bound by `.bind(...)`. In TS/JS this is read from the file's syntax tree. A type annotation binds nothing, and a parameter is never a unit: a function-typed or defaulted parameter (`(fn: () => T, cb = () => 1) =>`), a `let f: () => T;` with no initializer, a local that binds another value (`const max = Math.max`), and a Go local bound to a func literal called on the spot (`h := func() T {...}()`, which binds its result) are no units. On the function-pair track the target's name is its source token, without quotes (`sha256`, not the symbol's `sha2560`; `q` for `'q': () => 1`) |
 | `matmul-not-decorator` | missing, Python | §4 decorator: `@` opens a decorator only at the start of a line; elsewhere (`w @ proj(x)`) it is matrix multiplication and the call after it is in the headline. An `@` inside a string, comment or docstring opens none |
+| `py-signature-scope` | function pairs, Python | §2 caller: a call in a parameter's default value, a class's base or a class keyword's value belongs to the innermost definition around the `def` or `class` statement, else the file. Found by line and column; annotations and type parameters are not covered. The range of the definition itself stays as it is, for a subject's nodes and for whether the oracle answers |
 | `local-module-alias-binding` | forward | `local-module-alias` needs the local's own binding to be the import: read from the file's syntax tree, the local is a variable (destructured or not) whose initializer is not a function and holds a `require(...)`, `module.require(...)` or dynamic `import(...)` call outside any nested function (`(await import('m')).f`, `__importDefault(require('m'))`, `c ? require('a') : g` are aliases). A local function, a parameter, and a variable bound to anything else are `local-shadow`, whatever the lines after it hold |
 | `ctor-init` | forward | §4 constructor: a Python `__init__` target is compared as its class |
 | `dts-sibling-impl` | both and function pairs, TS/JS | §4 declaration sibling: a reference into `X.d.ts` is read as one to the definition at the same path in the indexed sibling `X.js`, whose sites include the declaration's |

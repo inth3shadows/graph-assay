@@ -6,6 +6,7 @@ import { loadScip, repoPath } from '../lib/scip.ts';
 import { loadSnapshot, joinedEdges } from '../lib/snapshot.ts';
 import { SAFE_GIT } from '../lib/sandbox.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
+import { blankPython } from './py-signature.ts';
 import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
@@ -277,31 +278,11 @@ export function createContext(opts: Options) {
   // The decorators right above line `l`, each by its first line. A decorator may span lines
   // (`@deprecated(\n  "m",\n)`): walking up, a line that closes more brackets than it opens belongs to
   // the decorator that opened them.
-  // A Python file's lines with string literals and `#` comments blanked (line breaks kept), so a bracket in
-  // `"smile :)"`, `# see f)` or a triple-quoted message spanning lines is not counted.
+  // A Python file's lines with strings and comments blanked (py-signature.ts).
   const pyBlanked = new Map<string, string[]>();
   const pyLine = (file: string, l: number): string => {
     let lines = pyBlanked.get(file);
-    if (!lines) {
-      const t = fileText(file); let out = ''; let i = 0;
-      while (i < t.length) {
-        const c = t[i];
-        if (c === '#') { while (i < t.length && t[i] !== '\n') { out += ' '; i++; } continue; }
-        if (c === '"' || c === "'") {
-          const q = t.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
-          out += ' '.repeat(q.length); i += q.length;
-          while (i < t.length && !t.startsWith(q, i)) {
-            if (t[i] === '\\') { out += ' ' + (t[i + 1] === '\n' ? '\n' : ' '); i += 2; continue; }
-            if (q.length === 1 && t[i] === '\n') break;
-            out += t[i] === '\n' ? '\n' : ' '; i++;
-          }
-          if (t.startsWith(q, i)) { out += ' '.repeat(q.length); i += q.length; }
-          continue;
-        }
-        out += c; i++;
-      }
-      pyBlanked.set(file, lines = out.split('\n'));
-    }
+    if (!lines) pyBlanked.set(file, lines = blankPython(fileText(file)));
     return lines[l - 1] ?? '';
   };
   const decoratorsAbove = (file: string, l: number): string[] => {
@@ -620,7 +601,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, pyLine, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }
 

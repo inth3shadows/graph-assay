@@ -326,6 +326,8 @@ try {
   assert.equal(good.status, 0, good.stderr);
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(result.spec, SPEC_VERSION);
+  // SPEC §3 (v10.0): the frozen pair code has no `py-signature-scope`, and the result and its table say so.
+  assert.equal(result.callerRule, 'SPEC v9'); assert.match(good.stdout, /^SPEC v10\.\d+ \(callers by SPEC v9\), answer track, /);
   assert.equal(result.development, true);
   assert.equal(result.split, 'dev');
   assert.match(good.stdout, /answer track, `dev` split, development result \(not canonical, SPEC §10\), /);

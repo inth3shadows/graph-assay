@@ -127,6 +127,12 @@ no dev repository holds one.
     that it did not finish.
   - These steps run from the tree the reproduction's image was built from, not from the preregistration's commit. The six
     files frozen on 2026-12-06 are unchanged since the entries above.
+- **2026-12-23, the answer track keeps the caller rule it was drawn with (#322, SPEC v10.0).** SPEC v10.0 changes who the
+  caller of a call in a Python default value, class base or class keyword is, on the function-pair track. The sample's
+  eligibility and strata are defined above by the oracle callers on that track; they stay as `answers/pairs-full.ts` counts
+  them, which is the rule of SPEC v9. None of the frozen files and neither the sample nor its truth sets change. A result scored
+  from now on names SPEC v10.0 and, as `callerRule`, the rule its oracle pairs use. The next corpus takes the new rule on both
+  tracks. This entry merges before any run it affects.
 
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.

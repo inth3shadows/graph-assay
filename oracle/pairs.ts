@@ -7,6 +7,9 @@
 // calls belong to the function around it, on both sides. A range starts at the definition's own
 // line: decorators and the lines above run in the enclosing scope (scip-python's enclosing_range
 // includes a function's decorators). `callerRanges` records which source each range came from.
+// A Python default value, class base or class keyword runs in the scope around its own statement, so a site there passes
+// that definition by (`py-signature-scope`, py-signature.ts). The definition's range stays as it is, for a subject's nodes
+// and for the question whether the oracle answers for a pair.
 // A subject edge (any site line or none; guessed edges only for the guess-only count) is mapped by
 // its endpoints: the caller node to the container it holds (by name, span as §2), else to the
 // container around the node's start, else the file; the target node to the definition it holds
@@ -16,12 +19,13 @@
 import type { Context } from './context.ts';
 import { CTOR, defName, scipKind, unctor } from './symbols.ts';
 import { isTestFile } from '../lib/test-path.ts';
+import { inSpans, signatureSpans } from './py-signature.ts';
 
-/** A call-site reference the missing check considered (or skipped), as the pair track reads it. */
-export interface Unit { file: string; line: number; sym: string; decorator?: boolean }
+/** A call-site reference the missing check considered (or skipped), as the pair track reads it. `start` is its column. */
+export interface Unit { file: string; line: number; start: number; sym: string; decorator?: boolean }
 
 export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
-  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
+  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable, pyLine } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const name = (sym) => {
     // a nested callable's name is its source token (`sha256` for `sha2560:`), never the symbol's with digits cut
@@ -38,6 +42,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const { braceRange, lineStarts } = ctx.lex;
   const containers = new Map();
   const callerRanges = { enclosing: 0, braces: 0 };
+  let unreadSignatures = 0;
   for (const doc of index.documents) {
     const file = doc.relative_path;
     for (const o of doc.occurrences ?? []) {
@@ -61,13 +66,16 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
       }
       if (!range) continue;
       callerRanges[src]++;
-      (containers.get(file) ?? containers.set(file, []).get(file)).push({ sym: o.symbol, line: l0 + 1, s: l0 + 1, e: range[1] });
+      const around = on('py-signature-scope') && PY && (kind === 'method' || kind === 'type') ? signatureSpans((l) => pyLine(file, l), range[1], l0 + 1, b === undefined ? a : b, kind === 'type') : [];
+      if (!around) unreadSignatures++;
+      (containers.get(file) ?? containers.set(file, []).get(file)).push({ sym: o.symbol, line: l0 + 1, s: l0 + 1, e: range[1], around: around ?? [] });
     }
   }
   const fileId = (f) => `file:${f}`;
-  const callerAt = (file, line) => {
+  // `start` is a call site's column. A subject's node has none: its line alone places it.
+  const callerAt = (file, line, start = null) => {
     let best = null;
-    for (const c of containers.get(file) ?? []) if (c.s <= line && line <= c.e && (!best || c.e - c.s < best.e - best.s || (c.e - c.s === best.e - best.s && c.s > best.s))) best = c;
+    for (const c of containers.get(file) ?? []) if (c.s <= line && line <= c.e && !(start !== null && inSpans(c.around, [line, start])) && (!best || c.e - c.s < best.e - best.s || (c.e - c.s === best.e - best.s && c.s > best.s))) best = c;
     return best ? best.sym : fileId(file);
   };
   // SPEC §2 as on the call-site track, for callers and targets alike: a definition inside the node's
@@ -107,12 +115,12 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const oracle = new Map(); const decoratorOnly = new Map();
   let atFile = 0;
   for (const u of units) {
-    const c = callerAt(u.file, u.line);
+    const c = callerAt(u.file, u.line, u.start);
     if (!u.decorator && c.startsWith('file:')) atFile++;
     (u.decorator ? decoratorOnly : oracle).set(key(c, canon(u.sym)), [c, canon(u.sym)]);
   }
   for (const k of oracle.keys()) decoratorOnly.delete(k);
-  const skippedPairs = new Set(skippedUnits.map((u) => key(callerAt(u.file, u.line), canon(u.sym))));
+  const skippedPairs = new Set(skippedUnits.map((u) => key(callerAt(u.file, u.line, u.start), canon(u.sym))));
   const subject = new Map(); const guessed = new Set();
   const unmappedEdges = { caller: 0, target: 0 };
   // A subject pair the oracle lacks is judged only where the oracle answers for it: some oracle
@@ -170,7 +178,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     : skippedPairs.has(k) ? 'skipped' : voiced.has(k) ? 'disagrees' : 'silent');
   const list = () => [...new Map([...oracle, ...decoratorOnly, ...subject])].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, [caller, callee]]) => ({ caller, callee, state: state(k) }));
   const show = ([c, d]) => `${c.startsWith('file:') ? c : name(c)} -> ${name(d)}`;
-  return { oracle: oracle.size, subject: subject.size, matched: matched.length, guessOnly, subjectOnly, skipped: skippedSubject, decorators, unmappedEdges, skippedEdges, callerRanges, unitsAtFileLevel: atFile, slices,
+  return { oracle: oracle.size, subject: subject.size, matched: matched.length, guessOnly, subjectOnly, skipped: skippedSubject, decorators, unmappedEdges, skippedEdges, callerRanges, ...(PY ? { unreadSignatures } : {}), unitsAtFileLevel: atFile, slices,
     ...(ALLSITES ? { sets: { oracle: [...oracle.values()].map(show).sort(), subject: [...subject.values()].map(show).sort(), matched: matched.map((k) => show(subject.get(k))).sort(),
       disagrees: only.filter((k) => voiced.has(k)).map((k) => show(subject.get(k))).sort(), silent: only.filter((k) => !voiced.has(k)).map((k) => show(subject.get(k))).sort(),
       decorators: [...decoratorOnly.values()].map(show).sort() }, list: list() } : {}) };

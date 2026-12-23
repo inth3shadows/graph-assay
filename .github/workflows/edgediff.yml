@@ -82,6 +82,7 @@ on:
       - oracle/oracle.ts
       - oracle/package.json
       - oracle/pairs.ts
+      - oracle/py-signature.ts
       - oracle/report.ts
       - oracle/run-all.sh
       - oracle/run.sh

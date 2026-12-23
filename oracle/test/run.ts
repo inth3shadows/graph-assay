@@ -14,6 +14,10 @@
 //   "pairs" (missing mode, SPEC §3): { "<set>": ["caller -> callee", ...] } — each pair must be in that
 //   set of out-missing.json's pairs.sets (oracle, subject, matched, disagrees, silent, decorators); a
 //   leading "!" means it must not be. "pairCounts": a subset of the pairs counts (oracle, matched, ...).
+//   "recorded": { "file", "callees" }: the callers a real run of the case's program had, one `<file> <line> <qualified name>
+//   <callee>` a line (tools/py-signature-check.py run). The oracle's pairs whose callee is one of "callees" must be exactly
+//   those, once a frame that is no definition is read as the nearest named scope around it (SPEC §2). "not" names oracle
+//   pairs left out of the comparison: a caller known to be wrong (an unread signature).
 //   "dropLines": true runs the case on its snapshot with every edge's site line removed (a subject
 //   without site lines, scored on the function-pair track only).
 //   "inputs": "<case>" reuses that case's sources and frozen inputs (regen.ts skips such a case).
@@ -147,6 +151,16 @@ function pairListProblems(p) {
   return out;
 }
 
+// SPEC §2: the caller a recorded frame stands for. `<lambda>`, `<genexpr>` and `<generic parameters of X>` are no
+// definitions, so each stands for the nearest named scope around it, and the module for its file.
+function recordedPairs(file: string): string[] {
+  return fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => {
+    const m = /^(\S+) \d+ (.+) (\S+)$/.exec(l); if (!m) throw new Error(`${file}: not a recorded call: ${l}`);
+    const scopes = m[2].replace(/<generic parameters of [^>]*>/g, '<generic>').split('.').filter((s) => !s.startsWith('<'));
+    return `${scopes.at(-1) ?? `file:${m[1]}`} -> ${m[3]}`;
+  });
+}
+
 // Run one case on one snapshot; returns the list of failed expectations.
 function checkOne(name, snapshot, disable) {
   const { spec, repo, scip } = prepare(name);
@@ -171,6 +185,12 @@ function checkOne(name, snapshot, disable) {
       const neg = w.startsWith('!'); const p = neg ? w.slice(1) : w;
       if (have.has(p) === neg) fails.push(`pairs.${set}: ${neg ? 'unexpected' : 'missing'} ${p}`);
     }
+  }
+  if (spec.recorded) {
+    const want = new Set(recordedPairs(path.join(here, name, spec.recorded.file)));
+    const have = new Set<string>((result.pairs?.sets?.oracle ?? []).filter((p: string) => spec.recorded.callees.includes(p.split(' -> ')[1]) && !(spec.recorded.not ?? []).includes(p)));
+    for (const p of want) if (!have.has(p)) fails.push(`recorded: ${p} is not an oracle pair`);
+    for (const p of have) if (!want.has(p)) fails.push(`recorded: the oracle has ${p}, the run did not`);
   }
   for (const [k, v] of Object.entries(spec.pairCounts ?? {})) if (JSON.stringify(result.pairs?.[k]) !== JSON.stringify(v)) fails.push(`pairs.${k}: expected ${JSON.stringify(v)}, got ${JSON.stringify(result.pairs?.[k])}`);
   for (const x of spec.expect) {
@@ -201,7 +221,7 @@ try {
   for (const name of cases) {
     const fails = check(name);
     const sp = prepare(name).spec;
-    const n = sp.expect.length + Object.values(sp.pairs ?? {}).flat().length + Object.keys(sp.pairCounts ?? {}).length;
+    const n = sp.expect.length + Object.values(sp.pairs ?? {}).flat().length + Object.keys(sp.pairCounts ?? {}).length + (sp.recorded ? new Set(recordedPairs(path.join(here, name, sp.recorded.file))).size : 0);
     console.log(`${fails.length ? 'FAIL' : 'ok  '}  ${name.padEnd(12)} ${n - fails.length}/${n}`);
     for (const f of fails) console.log(`        ${f}`);
     failed += fails.length;

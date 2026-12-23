@@ -1,0 +1,17 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "expect": [],
+ "recorded": { "file": "recorded.txt", "callees": ["g", "h", "option"], "not": ["nested_quotes -> g"] },
+ "patch": [
+  { "op": "add", "from": { "name": "inline", "kind": "function" }, "to": { "name": "g", "file": "main.py" }, "line": 4 },
+  { "op": "add", "from": { "name": "main.py", "kind": "file" }, "to": { "name": "g", "file": "main.py" }, "line": 4 },
+  { "op": "add", "from": { "name": "Base", "kind": "class" }, "to": { "name": "g", "file": "main.py" }, "line": 13 }
+ ],
+ "pairs": {
+  "matched": ["file:main.py -> g", "inline -> h"],
+  "disagrees": ["inline -> g", "Base -> g"],
+  "oracle": ["nested_quotes -> g"]
+ },
+ "pairCounts": { "unreadSignatures": 1 }
+}
