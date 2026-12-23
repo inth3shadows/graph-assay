@@ -137,7 +137,7 @@ image=$(cat "$iid")
 # The build takes minutes: a run started meanwhile goes first. The container runs this build's image by its ID,
 # not the shared tag, which another build may have moved.
 b=$(others); [ -z "$b" ] || { echo "repro-remote: a run started on context $ctx during this build: $b" >&2; exit $KEPT; }
-d create --name "$name" --label "$LABEL=$sha$dirty" --cpus "$cpus" --memory "$memory" \
+d create --name "$name" --label "$LABEL=$sha$dirty" --cpus "$cpus" --memory "$memory" --memory-swap "$memory" \
   --security-opt seccomp=unconfined "$image" --out /tmp/results "$@" > /dev/null
 # From create to start, anything that stops this script removes the created container: left behind, it would
 # count as a run going and block every later one. Once it has started, it is a run to collect instead.

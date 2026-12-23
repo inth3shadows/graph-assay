@@ -115,7 +115,7 @@ try {
     assert.equal(r.status, 3, r.err);
     for (const f of ['tables.json', 'run.log', 'container.json']) assert.ok(fs.existsSync(path.join(out, f)), f);
     // The container runs the image this build made (its ID), not a tag another run's build can move.
-    assert.match(r.calls, /^create .* sha256:img\d+ --out \/tmp\/results --split dev$/m);
+    assert.match(r.calls, /^create .* sha256:img\d+ --out \/tmp\/results --split dev$/m); assert.match(r.calls, /^create .*--memory 6g --memory-swap 6g /m, 'no swap beside the limit (#108)');
     assert.ok(removed(r.calls), r.calls);
   });
 

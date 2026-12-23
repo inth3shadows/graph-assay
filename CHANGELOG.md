@@ -21,6 +21,15 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **A reproduction runs the compiler reference on every repository before any tool** (`tools/repro.ts`, `tools/reference.ts`, #108).
+  Each repository gets ten minutes, and a second try when the reference does not finish; `reference.json` holds every outcome. A failure
+  counts only when the reference then finishes on a small repository of our own; otherwise the machine or the network is at fault, and
+  the run stops. Go modules are downloaded before the ten minutes start, in up to three tries. Where the reference
+  fails on a dev repository, the run records it, measures the rest, writes development tables that name it, and ends as `incomplete`
+  with exit 1. A held-out run ends before any tool starts. Before, the first failure stopped either run. `--reference-only` runs no tool at all.
+- **A reproduction can take its repositories from the draw** (`--corpus draw --split discovery --passes N`, #108): the candidates in drawn
+  order, until N Python and N Go repositories pass the reference check, with vendored and generated files left out by fixed patterns
+  (`lib/vendored.ts`). No tool runs on the held-out side. No score of an existing corpus changes.
 - **Three labellers qualified for the unjudged-edge question** (`labels/unjudged/results.json`, #258). opus, sol and astra answered
   the 123 known-answer cases and passed the bar: 118, 119 and 119 of the 120 scored cases right. Every wrong answer picked a listed
   definition where none is right. All three got the same case wrong, a function passed to `sorted`, which the question's rules do

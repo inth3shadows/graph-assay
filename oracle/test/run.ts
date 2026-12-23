@@ -138,7 +138,7 @@ function checkOne(name, snapshot, disable) {
   const r = spawnSync(process.execPath, [oracle, repo, scip, out], {
     encoding: 'utf8', maxBuffer: 64 << 20,
     env: { ...process.env, NODE_NO_WARNINGS: '1', ORACLE_ALLSITES: '1', ORACLE_SHOW: '0', ORACLE_REDACT: '',
-      ORACLE_LANG: spec.lang === 'python' || spec.lang === 'go' ? spec.lang : '', ORACLE_MODE: spec.mode === 'missing' ? 'missing' : '', ORACLE_DISABLE: disable, ORACLE_SNAPSHOT: snapshot, ORACLE_EXCLUDE: (spec.exclude ?? []).join(',') },
+      ORACLE_LANG: spec.lang === 'python' || spec.lang === 'go' ? spec.lang : '', ORACLE_MODE: spec.mode === 'missing' ? 'missing' : '', ORACLE_DISABLE: disable, ORACLE_SNAPSHOT: snapshot, ORACLE_EXCLUDE_FILE: '', ORACLE_EXCLUDE: (spec.exclude ?? []).join(',') },
   });
   if (r.status !== 0) return [`oracle exited ${r.status}: ${r.stderr.trim().split('\n').slice(-2).join(' | ')}`];
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));

@@ -14,7 +14,9 @@
 # removed, and for JVM repos the build tool and Maven arguments oracle/scip-java.sh passes), so a re-run against a new codegraph build only re-indexes codegraph.
 #
 # Env:
-#   CGQA_SUBJECT       subject to test: codegraph (default) or any lib/subjects/names.ts name; work dir w-<name>[-<subject>]
+#   CGQA_SUBJECT       subject to test: codegraph (default) or any lib/subjects/names.ts name; work dir w-<name>[-<subject>].
+#                      `none` runs the reference alone (#108): no tool is looked up or run, and the oracle scores an empty
+#                      snapshot, so every call the reference knows is a miss; work dir w-<name>-reference
 #   CODEGRAPH_BUILD    codegraph.js to test   (default: lib/config.ts codegraphBuild)
 #   CGQA_BUILD         a non-codegraph subject's build (default: the subject's own)
 #   ORACLE_WORK        work dirs, w-<name>/   (default ${XDG_CACHE_HOME:-~/.cache}/graph-assay/oracle/work)
@@ -23,11 +25,15 @@
 #                      and the TypeScript the oracle loads come from its npm-<hash> tree for this checkout's lock
 #                      (lib/npm-tree.ts, tools/setup-oracle-tools.sh), resolved once and exported as ORACLE_NPM_TREE
 #   ORACLE_GOMODCACHE  Go modules scip-go reads offline (default: lib/config.ts goModCache)
+#   CGQA_GO_MODULES    with CGQA_SUBJECT=none on a Go repository (#108): `fetch` only downloads its modules and toolchain, and exits 3
+#                      when one does not come; `cached` reads that cache and asks nobody. Unset: one download, then the index
 #   ORACLE_INDEX_MEMORY  each SCIP indexer's memory limit (systemd user scope; default 16g)
 #   ORACLE_JVM_BUILD_TOOL  scip-java's --build-tool (maven, gradle, ...; default: its own pick, maven when both)
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
+# Exit: 0 done (a subject that failed is scored as misses, SPEC §8); 3 the reference failed on this repository (its indexer or
+# the oracle); 2 usage; anything else is no result about the repository.
 set -euo pipefail
 [ $# -ge 3 ] || { sed -n '2,3p' "$0"; exit 2; }
 # a git hook's variables (GIT_INDEX_FILE, GIT_DIR) name the hook's repository: the git here works on its own clone.
@@ -37,7 +43,9 @@ name=$1 src=$(cd "$2" && pwd) lang=$3; shift 3
 qa=$(cd "$(dirname "$0")/.." && pwd)
 cfg() { node "$qa/lib/config.ts" "$1"; }
 subject=${CGQA_SUBJECT:-codegraph}
-if [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w-$name
+modules=; [ "$subject" != none ] || modules=${CGQA_GO_MODULES:-}
+if [ "$subject" = none ]; then build=; w=$(cfg work)/w-$name-reference
+elif [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w-$name
 else build=${CGQA_BUILD:-$(node "$qa/lib/subjects/index.ts" "$subject" default-build)}; w=$(cfg work)/w-$name-$subject; fi
 tools=$(cfg tools)
 # absolute before the cd below: a relative ORACLE_TOOLS names the directory run.sh was started from
@@ -56,13 +64,15 @@ sandboxed=(node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY
 # the index file $2 (from indexer $1), moved into the cache only if it is a plain file: a link the indexer
 # (or a build it ran) left there would be followed on the host
 take_scip() {
-  { [ -f "$2" ] && [ ! -L "$2" ]; } || { echo "$name: $1 wrote no SCIP index (or not a plain file)"; exit 1; }
+  { [ -f "$2" ] && [ ! -L "$2" ]; } || reference_failed "$1 wrote no SCIP index (or not a plain file):"
   mv "$2" "$scip.tmp"; mv "$scip.tmp" "$scip"
 }
-[ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
+[ "$subject" = none ] || [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
 case $lang in ts|python|go|jvm) ;; *) echo "$name: language must be ts, python, go or jvm" >&2; exit 2;; esac
 case $lang in ts|python) [ -d "$npm_tools" ] || { echo "$name: no oracle tools for this checkout's docker/package-lock.json at $npm_tools: run tools/setup-oracle-tools.sh" >&2; exit 1; };; esac
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
+# the reference failed on this repository: say how, show the end of log $2, exit 3
+reference_failed() { echo "$name: $1 FAILED"; [ -z "${2:-}" ] || logtail "$2"; exit 3; }
 logtail() { if [ "${ORACLE_REDACT:-}" = 1 ]; then echo "  (log withheld: $1)"; else tail -5 "$1"; fi; }
 
 # a tool may have left a dir it made unreadable in its output dir: give the owner bits back first
@@ -89,19 +99,23 @@ timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M
 # so every SCIP call site is a miss with the oracle's own denominator, and both outputs record
 # `subjectFailed`. Only an oracle (SCIP) failure stops the run.
 failed=""
-CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
+if [ "$subject" != none ]; then
+  CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
+fi
 # The oracle exports codegraph's store itself; any other subject hands it a snapshot
 # (writeSnapshot refuses an invalid one).
-if [ -z "$failed" ] && [ "$subject" != codegraph ]; then
+if [ -z "$failed" ] && [ "$subject" != codegraph ] && [ "$subject" != none ]; then
   node "$qa/lib/subjects/index.ts" "$subject" snapshot . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || failed="snapshot failed"
 fi
 if [ -n "$failed" ]; then
   echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; logtail "$w/init.log"
+  export ORACLE_SUBJECT_FAILED=$failed
+fi
+if [ -n "$failed" ] || [ "$subject" = none ]; then
   node --input-type=module -e "import { writeSnapshot, SNAPSHOT_SCHEMA } from '$qa/lib/snapshot.ts';
     writeSnapshot(process.argv[1], { schema: SNAPSHOT_SCHEMA, subject: { name: process.argv[2] },
       capabilities: { siteLines: true, siteColumns: false, unresolved: true, provenance: true }, files: [], nodes: [], edges: [], unresolved: [] });" \
     "$w/snapshot.json" "$subject"
-  export ORACLE_SUBJECT_FAILED=$failed
 fi
 if [ -n "$failed" ] || [ "$subject" != codegraph ]; then export ORACLE_SNAPSHOT=$w/snapshot.json; fi
 
@@ -218,6 +232,7 @@ key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracl
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
+  [ "$modules" != fetch ] || exit 0
 elif [ "$lang" = ts ]; then
   # A project with no tsconfig / jsconfig (e.g. express) gets the tsconfig.json scip-typescript's
   # --infer-tsconfig would write, except that oracle/ts-infer.ts always allows JS: the inferred one is `{}` as
@@ -248,7 +263,7 @@ elif [ "$lang" = ts ]; then
   mkdir -p "$w/scip-out"
   "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} -- \
     "$node_bin" --max-old-space-size=6000 "$npm_tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
-    || { echo "$name: scip-typescript FAILED"; logtail "$w/scip.log"; exit 1; }
+    || reference_failed scip-typescript "$w/scip.log"
   take_scip scip-typescript "$w/scip-out/index.scip"
 elif [ "$lang" = go ]; then
   # The modules come first, on the host and with the network, into graph-assay's own module cache (no
@@ -270,33 +285,37 @@ elif [ "$lang" = go ]; then
   if [ -n "$linked" ] || [ -n "$outside" ]; then
     if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names a directory outside the repository, or has a line not read plainly ($outside)"; fi
     echo "$name: $why; modules not downloaded, the host's toolchain"
-    goroot=$(GOWORK=$gowork GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || { echo "$name: go env GOROOT FAILED (is go on PATH?)"; exit 1; }
+    : > "$w/modules-not-asked-for"
+    goroot=$(GOWORK=$gowork GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || reference_failed "go env GOROOT (is go on PATH?)"
   else
+    [ "$modules" != cached ] || export GOPROXY=off
     goroot=$(GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
-      || { echo "$name: go env GOROOT FAILED (is go on PATH? the toolchain go.mod asks for?)"; logtail "$w/gomod.log"; exit 1; }
-    if [ -f vendor/modules.txt ]; then :
-    elif ! GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; then
-      echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"
+      || reference_failed "go env GOROOT (is go on PATH? the toolchain go.mod asks for?)" "$w/gomod.log"
+    if [ ! -f vendor/modules.txt ] && [ "$modules" != cached ]; then
+      GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1 \
+        || { [ "$modules" != fetch ] || reference_failed "go mod download" "$w/gomod.log"
+             echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"; }
     fi
   fi
+  [ "$modules" != fetch ] || exit 0
   while IFS= read -r -d '' f; do git checkout -q -- "$f"; done < <(git diff --name-only -z -- "${gofiles[@]}")
   while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(git ls-files -o -z -- "${gofiles[@]}")
   "${sandboxed[@]}" --ro "$goroot" --ro "$gomod" \
     --env "PATH=$goroot/bin:$PATH" --env "GOMODCACHE=$gomod" \
     --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= --env "GOWORK=$gowork" -- \
     "$tools/scip-go" --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
-    || { echo "$name: scip-go FAILED"; logtail "$w/scip.log"; exit 1; }
+    || reference_failed scip-go "$w/scip.log"
   take_scip scip-go "$w/scip-out/index.scip"
 elif [ "$lang" = jvm ]; then
   # scip-java writes <repo>/index.scip; index a throwaway copy so the build's output stays out of $w/repo.
   # an index.scip the repo tracks would pass for one this build wrote
   rm -rf "$w/jvm-build"; cp -a "$w/repo" "$w/jvm-build"; rm -rf "$w/jvm-build/.codegraph" "$w/jvm-build/index.scip"
   bash "$qa/oracle/scip-java.sh" "$w/jvm-build" > "$w/scip.log" 2>&1 \
-    || { echo "$name: scip-java FAILED"; logtail "$w/scip.log"; exit 1; }
+    || reference_failed scip-java "$w/scip.log"
   take_scip scip-java "$w/jvm-build/index.scip"; rm -rf "$w/jvm-build"
 else
   bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" ${venv:+"$venv"} > "$w/scip.log" 2>&1 \
-    || { echo "$name: scip-python FAILED"; logtail "$w/scip.log"; rm -f "$scip.tmp"; exit 1; }
+    || { rm -f "$scip.tmp"; reference_failed scip-python "$w/scip.log"; }
   mv "$scip.tmp" "$scip"
 fi
 # how the indexer was isolated, on the terminal as well as in its log (SECURITY.md)
@@ -306,7 +325,7 @@ if [ -f "$w/scip.log" ] && l=$(grep -m1 '^\[graph-assay\] indexer isolation' "$w
 [ ${#inferred[@]} -eq 0 ] || rm -f "${inferred[@]}"
 
 case $lang in python|go|jvm) export ORACLE_LANG=$lang;; esac
-ORACLE_ALLSITES=1 ORACLE_SHOW=${ORACLE_SHOW:-3} node "$qa/oracle/oracle.ts" "$w/repo" "$scip" "$w/out.json"
+ORACLE_ALLSITES=1 ORACLE_SHOW=${ORACLE_SHOW:-3} node "$qa/oracle/oracle.ts" "$w/repo" "$scip" "$w/out.json" || reference_failed "the oracle"
 # The inverse check, quietly: its buckets go to out-missing.json (and into baselines).
-ORACLE_ALLSITES=1 ORACLE_MODE=missing ORACLE_SHOW=0 node "$qa/oracle/oracle.ts" "$w/repo" "$scip" "$w/out-missing.json" > "$w/missing.txt"
+ORACLE_ALLSITES=1 ORACLE_MODE=missing ORACLE_SHOW=0 node "$qa/oracle/oracle.ts" "$w/repo" "$scip" "$w/out-missing.json" > "$w/missing.txt" || reference_failed "the oracle's inverse check" "$w/missing.txt"
 echo "$name: full results in $w/out.json, missing-edge buckets in $w/out-missing.json"

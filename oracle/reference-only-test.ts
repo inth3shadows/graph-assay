@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// Hermetic check of oracle/run.sh with CGQA_SUBJECT=none (#108): the reference alone, scored against an empty snapshot, with
+// no measured tool looked up or run; and of its exit statuses, which tools/repro.ts tells a failed reference by.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { lockTree } from '../lib/npm-tree.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reference-')));
+let n = 0;
+const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    ${name}`); };
+try {
+  const put = (f: string, t = '', mode = 0o644) => { const p = path.join(tmp, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, { mode }); return p; };
+  const tree = `tools/${lockTree()}/node_modules`;
+  put(`${tree}/@sourcegraph/scip-python/package.json`, '{"version":"0.0.0"}');
+  // STANDIN: ok writes an index; fail exits 1; none writes nothing
+  put(`${tree}/.bin/scip-python`, `#!/usr/bin/env node
+const fs=require('node:fs');const how=fs.readFileSync(${JSON.stringify(path.join(tmp, 'how'))},'utf8');const a=process.argv;
+if(how==='fail'){console.error('cannot index');process.exit(1);}if(how==='ok')fs.writeFileSync(a[a.indexOf('--output')+1],'index');
+`, 0o755);
+  // one call of a.f, at line 4, in a file the reference indexed
+  const occ = (line: number, a: number, b: number, symbol: string, roles = 0) => ({ range: [line, a, b], symbol, symbol_roles: roles });
+  const F = 'scip-python python t 0 a/f().'; const G = 'scip-python python t 0 a/g().';
+  put('index.json', JSON.stringify({ documents: [{ relative_path: 'a.py', language: 'python', symbols: [{ symbol: F }, { symbol: G }],
+    occurrences: [{ ...occ(0, 4, 5, F, 1), enclosing_range: [0, 0, 1, 8] }, { ...occ(3, 4, 5, G, 1), enclosing_range: [3, 0, 4, 14] }, occ(4, 11, 12, F)] }] }));
+  const scip = put('scip', `#!/bin/sh\ncat ${path.join(tmp, 'index.json')}\n`, 0o755);
+  const src = path.join(tmp, 'src');
+  put('src/a.py', 'def f():\n    pass\n\ndef g():\n    return f()\n');
+  const git = (...a: string[]) => assert.equal(spawnSync('git', ['-C', src, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).status, 0, `git ${a.join(' ')}`);
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'x');
+  const run = (how: string, subject: string, extra: Record<string, string> = {}) => {
+    put('how', how); fs.rmSync(path.join(tmp, 'scip-cache'), { recursive: true, force: true });
+    return spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none',
+      CGQA_SUBJECT: subject, CODEGRAPH_BUILD: '/nonexistent/codegraph.js', CGQA_SUBJECTS: '/nonexistent', ORACLE_WORK: path.join(tmp, 'work'),
+      ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '', ORACLE_SHOW: '0', ...extra } });
+  };
+  const w = path.join(tmp, 'work', 'w-t-reference');
+
+  check('the reference runs with no tool installed, and every call it knows is in the denominator', () => {
+    const r = run('ok', 'none'); assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(fs.readdirSync(path.join(tmp, 'work')), ['w-t-reference'], 'its own work dir, never a tool\'s');
+    const missing = JSON.parse(fs.readFileSync(path.join(w, 'out-missing.json'), 'utf8'));
+    assert.equal(missing.total, 1, JSON.stringify(missing.buckets)); assert.equal(missing.sites.length, 1); assert.equal(missing.sites[0].site, 'a.py:5');
+    assert.equal(missing.subject, 'none');
+    assert.equal('subjectFailed' in missing, false, 'no tool ran, so none failed');
+    assert(!fs.existsSync(path.join(w, 'index.time')) && !fs.existsSync(path.join(w, 'init.log')), 'no tool was timed or logged');
+    assert(!fs.existsSync(path.join(w, 'repo', '.codegraph')));
+    assert(fs.existsSync(path.join(w, 'masked.txt')));
+  });
+  check('a tool without a build still stops the script, with another status than a failed reference', () => {
+    const r = run('ok', ''); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, /no build at/);
+  });
+  check('a reference that fails, or writes no index, exits 3 and says so', () => {
+    for (const how of ['fail', 'none']) { const r = run(how, 'none'); assert.equal(r.status, 3, `${how}: ${r.stdout}${r.stderr}`); assert.match(r.stdout, /t: scip-python FAILED/, how); }
+  });
+  check('an oracle that cannot read the index exits 3', () => {
+    const r = run('ok', 'none', { SCIP_BIN: put('bad-scip', '#!/bin/sh\necho not json\n', 0o755) }); assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stdout, /t: the oracle FAILED/);
+  });
+  check('a Go repository\'s modules are fetched by themselves, and the reference then reads the cache and asks nobody', () => {
+    const go = path.join(tmp, 'gosrc'); fs.mkdirSync(go); fs.writeFileSync(path.join(go, 'go.mod'), 'module example.com/x\n\ngo 1.20\n'); fs.writeFileSync(path.join(go, 'a.go'), 'package x\n');
+    const g = (...a: string[]) => assert.equal(spawnSync('git', ['-C', go, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a]).status, 0); g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'x');
+    put('bin/go', `#!/bin/sh\necho "$1 $GOPROXY" >> ${path.join(tmp, 'asked')}\ncase "$1" in env) [ "$GOFAKE" = noroot ] && exit 1; echo ${tmp};; mod) [ "$GOFAKE" = ok ];; esac\n`, 0o755);
+    put('tools/scip-go', '#!/bin/sh\n[ "$1" = --version ] && { echo 0; exit 0; }\nexit 1\n', 0o755);
+    // what go was asked, with the proxy it was given; status 3 of a fetch is its own, of the others scip-go's
+    for (const [fake, modules, status, calls, says] of [['ok', 'fetch', 0, 'env p\nmod p\n', ''], ['nodownload', 'fetch', 3, 'env p\nmod p\n', 'go mod download FAILED'], ['noroot', 'fetch', 3, 'env p\n', 'go env GOROOT'], ['ok', 'cached', 3, 'env off\n', 'scip-go FAILED'], ['nodownload', '', 3, 'env p\nmod p\n', 'scip-go FAILED'], ['outside', 'fetch', 0, 'env p\n', 'modules not downloaded']] as const) {
+      put('asked'); if (fake === 'outside') { fs.writeFileSync(path.join(go, 'go.mod'), 'module example.com/x\n\ngo 1.20\n\nreplace example.com/y => "../x y"\n'); g('commit', '-qam', 'y'); }
+      const r = spawnSync('bash', [path.join(here, 'run.sh'), 'g', go, 'go'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}`, GOFAKE: fake, GOPROXY: 'p', CGQA_GO_MODULES: modules, CGQA_SUBJECT: 'none',
+        ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache'), ORACLE_GOMODCACHE: path.join(tmp, 'gomod'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '' } });
+      const what = `${fake} ${modules}: ${r.stdout}${r.stderr}`; assert.equal(r.status, status, what); assert(r.stdout.includes(says), what); assert.equal(fs.readFileSync(path.join(tmp, 'asked'), 'utf8'), calls, what);
+      assert.equal(fs.existsSync(path.join(tmp, 'work', 'w-g-reference', 'modules-not-asked-for')), fake === 'outside', what);
+    }
+  });
+  check('what is no fault of the repository does not exit 3: a language nobody knows, a source that is no repository', () => {
+    put('how', 'ok'); const bare = path.join(tmp, 'not-a-repo'); fs.mkdirSync(bare);
+    const env = { ...process.env, CGQA_SUBJECT: 'none', ORACLE_WORK: path.join(tmp, 'work'), ORACLE_TOOLS: path.join(tmp, 'tools'), ORACLE_SCIP_CACHE: path.join(tmp, 'scip-cache') };
+    assert.equal(spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'cobol'], { env }).status, 2);
+    const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', bare, 'python'], { env, encoding: 'utf8' }); assert(![0, 3].includes(r.status!), `${r.status}: ${r.stderr}`);
+  });
+} finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+console.log(`${n}/${n} reference-only checks`);

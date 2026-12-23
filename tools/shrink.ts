@@ -270,7 +270,7 @@ export function oracleEnv(work: string, build: string) {
   // tools/repro.ts's switches, plus subject selection/failure and corpus exclusions: the caller
   // must not substitute a snapshot, suppress a rule, or exclude the candidate from this check.
   for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT',
-    'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED', 'ORACLE_EXCLUDE']) delete env[k];
+    'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED', 'ORACLE_EXCLUDE', 'ORACLE_EXCLUDE_FILE']) delete env[k];
   return { ...env, CODEGRAPH_BUILD: build, CODEGRAPH_KERNEL: '0', ORACLE_WORK: path.join(work, 'oracle'),
     ORACLE_SCIP_CACHE: path.join(work, 'scip'), ORACLE_GOMODCACHE: path.join(work, 'gomod'), ORACLE_SHOW: '0' };
 }

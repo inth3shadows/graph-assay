@@ -52,7 +52,8 @@ export function optionsFromEnv(argv: string[], env: typeof process.env): Options
     allSites: env.ORACLE_ALLSITES === '1' && !redact,
     show: redact ? 0 : Number(env.ORACLE_SHOW ?? 0),
     disabled: new Set((env.ORACLE_DISABLE ?? '').split(',').filter(Boolean)),
-    exclude: env.ORACLE_EXCLUDE ?? '',
+    // a list too long for one environment variable comes in a file (tools/reference.ts)
+    exclude: env.ORACLE_EXCLUDE || (env.ORACLE_EXCLUDE_FILE ? fs.readFileSync(env.ORACLE_EXCLUDE_FILE, 'utf8') : ''),
     snapshot: env.ORACLE_SNAPSHOT || undefined,
     subjectFailed: env.ORACLE_SUBJECT_FAILED || undefined,
   };
