@@ -52,7 +52,7 @@ Before you quote a number:
   graph holds. The [answer track](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers)
   measures that (development results).
 - **The run was not fully blind.** The held-out repositories were read in a search for codegraph bugs earlier on the day of the
-  run. The measured builds were already released, so their developers could not tune them to these repositories. graph-assay's
+  run. The measured builds were released before that reading, so it could not have changed them. graph-assay's
   own rules were not blind: SPEC v9.0 came after that reading and was checked on development repositories. It lowered
   code-graph-rag's call-site precision from 98.8 to 96.7 and changed no other score in the first table
   ([errata](corpus/ERRATA.md)).
@@ -109,7 +109,8 @@ the version `setup` installs.
   The folders are [cgr-candidates](fixtures/cgr-candidates/README.md) (code-graph-rag),
   [cbm-candidates](fixtures/cbm-candidates/README.md) (codebase-memory-mcp) and
   [crg-candidates](fixtures/crg-candidates/README.md) (code-review-graph). code-graph-rag also needs the sandbox image that
-  `setup` builds where the system refuses `unshare`, as Ubuntu 24.04 does.
+  `setup` builds where the system refuses `unshare`, as Ubuntu 24.04 does. In that sandbox, a Python tool's virtual
+  environment must be made from `/usr/bin/python3.12`.
 - **You maintain a tool and want to catch known bugs before a merge.** The [GitHub Action](action.yml) replays the fixtures on
   a pull request's build and on its merge base. It needs no token and posts no comment. It supports codegraph, code-graph-rag
   and codebase-memory-mcp, not yet code-review-graph. The [Usage Guide](USAGE.md) has a workflow for codegraph under "Gate
@@ -179,8 +180,9 @@ not trust.
 
    To explain one call site, run `node bin/graph-assay site <name> <file:line>`. To measure another tool, set `CGQA_SUBJECT`
    to its name, for example `CGQA_SUBJECT=code-graph-rag` (the prefix comes from the project's old name, codegraph-qa).
-   On a Go repository, code-graph-rag silently runs without its Go type checker unless you also set `CGQA_CGR_GO` (a Go
-   install) and `CGQA_CGR_GOMODCACHE` (a module cache). Without them its result is not comparable with the table above.
+   On a Go repository, code-graph-rag's Go type checker is off by default, and nothing says so. It needs `CGQA_CGR_GO` (an
+   install of Go 1.27.2 or newer) and `CGQA_CGR_GOMODCACHE` (a module cache that already holds the checker's modules and the
+   repository's, because the run is offline). Without all of that, its result is not comparable with the table above.
 
 `node bin/graph-assay help` lists every command, and `node bin/graph-assay config` prints every path it uses.
 
