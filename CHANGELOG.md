@@ -22,8 +22,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 - **A reproduction runs the compiler reference on every repository before any tool** (`tools/repro.ts`, `tools/reference.ts`, #108).
-  Each repository gets ten minutes, and one more try after a time-out; `reference.json` holds every outcome. A failure counts only when
-  the reference then finishes on a small repository of our own; otherwise the machine or the network is at fault, and the run stops. Where the reference
+  Each repository gets ten minutes, and a second try when the reference does not finish; `reference.json` holds every outcome. A failure
+  counts only when the reference then finishes on a small repository of our own; otherwise the machine or the network is at fault, and
+  the run stops. Where the reference
   fails on a dev repository, the run records it, measures the rest, writes development tables that name it, and ends as `incomplete`
   with exit 1. A held-out run ends before any tool starts. Before, the first failure stopped either run. `--reference-only` runs no tool at all.
 - **A reproduction can take its repositories from the draw** (`--corpus draw --split discovery --passes N`, #108): the candidates in drawn

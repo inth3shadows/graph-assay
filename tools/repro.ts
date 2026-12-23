@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { CORPUS, readRepos, fetchRepos } from '../differential/builds.ts';
 import { readPins } from '../lib/pins.ts';
 import { config } from '../lib/config.ts';
-import { LANG, candidates, checkRow, excludeEnv, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
+import { LANG, candidates, checkRow, download, excludeEnv, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -260,7 +260,7 @@ main: try {
     if (split === 'heldout') throw new Error(`the reference failed on ${which}: a held-out table needs every row (SPEC §8), so no tool was started`);
     if (!measured.length) throw new Error(`the reference failed on ${which}: no row is left`);
   }
-  for (const { row: r, dir, modules } of measured) {
+  for (const { row: r, dir } of measured) {
     // code-graph-rag's Go type checker runs offline: fetch the modules into its cache first, from a copy of
     // every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod) so the indexed checkout
     // is not touched. The copy keeps the tree's paths,
@@ -296,13 +296,15 @@ main: try {
         for (const m of found.filter((m) => work || !skipped(m)).sort()) {
           const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
           const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
-          // A drawn candidate is measured as it comes: where the reference went on without a module nobody can download, so
-          // does the tool. Where the reference had them all, this failure is the network's, and stops the run as for any row.
-          if ((m === '.' || work) && (!fromDraw || modules)) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
-          try { run('go', ['mod', 'download', 'all'], label, opts); } catch (e) {
-            (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
-            console.warn(`repro: ${label}: ${m === '.' ? 'root' : 'nested'} module download failed, going on (${(e as Error).message}); recorded in manifest.json`);
-          }
+          const go = () => { run('go', ['mod', 'download', 'all'], label, opts); };
+          let failed: Error | null = null;
+          // A drawn candidate is measured as it comes, so a module nobody can have is recorded there; a registered row's is not expected.
+          if (fromDraw) failed = download(check, label, go);
+          else if (m === '.' || work) go();
+          else try { go(); } catch (e) { failed = e as Error; }
+          if (!failed) continue;
+          (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
+          console.warn(`repro: ${label}: ${m === '.' ? 'root' : 'nested'} module download failed, going on (${failed.message}); recorded in manifest.json`);
         }
       } finally { fs.rmSync(mod, { recursive: true, force: true }); }
     }

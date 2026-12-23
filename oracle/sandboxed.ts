@@ -181,7 +181,5 @@ if (isMain(import.meta.url)) {
   if (how === 'none') console.error('[graph-assay] the indexer runs unisolated, with network access: neither bwrap nor unshare -rn works here (SECURITY.md)');
   const r = spawnSync(cmd[0], cmd.slice(1), { stdio: 'inherit', env: scoped ? { ...env, ...bus } : env });
   if (r.error) console.error(`sandboxed.ts: ${r.error.message}`);
-  // the exit status alone would read as the indexer's own failure (tools/reference.ts looks for this line)
-  if (r.signal === 'SIGKILL') console.error('[graph-assay] the indexer was killed (SIGKILL)');
   process.exit(r.status ?? 1);
 }

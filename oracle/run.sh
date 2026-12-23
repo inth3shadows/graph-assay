@@ -281,14 +281,25 @@ elif [ "$lang" = go ]; then
   if [ -n "$linked" ] || [ -n "$outside" ]; then
     if [ -n "$linked" ]; then why="a go file is a link (${linked##*$'\t'})"; else why="go.work or a replace names a directory outside the repository, or has a line not read plainly ($outside)"; fi
     echo "$name: $why; modules not downloaded, the host's toolchain"
+    echo 'not asked for' > "$w/modules-missing"
     goroot=$(GOWORK=$gowork GOTOOLCHAIN=local GOFLAGS='' go env GOROOT) || reference_failed "go env GOROOT (is go on PATH?)"
   else
+    # tools/reference.ts reads these two: a run stopped by its time limit in here, and one that went on without a module
+    : > "$w/modules-asking"
     goroot=$(GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go env GOROOT 2> "$w/gomod.log") \
-      || { : > "$w/modules-missing"; reference_failed "go env GOROOT (is go on PATH? the toolchain go.mod asks for?)" "$w/gomod.log"; }
-    if [ -f vendor/modules.txt ]; then :
-    elif ! GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; then
-      echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"; : > "$w/modules-missing"
+      || { rm -f "$w/modules-asking"; echo incomplete > "$w/modules-missing"; reference_failed "go env GOROOT (is go on PATH? the toolchain go.mod asks for?)" "$w/gomod.log"; }
+    if [ ! -f vendor/modules.txt ]; then
+      # the reference alone, before any tool, asks three times (#108)
+      tries=1; if [ "$subject" = none ]; then tries=3; fi
+      until GOWORK=$gowork GOMODCACHE=$gomod GOFLAGS='' go mod download >> "$w/gomod.log" 2>&1; do
+        tries=$((tries - 1))
+        if [ "$tries" -eq 0 ]; then
+          echo "$name: go mod download failed; scip-go loads what it can (see $w/gomod.log)"; echo incomplete > "$w/modules-missing"; break
+        fi
+        sleep "${CGQA_MODULE_WAIT:-5}"
+      done
     fi
+    rm -f "$w/modules-asking"
   fi
   while IFS= read -r -d '' f; do git checkout -q -- "$f"; done < <(git diff --name-only -z -- "${gofiles[@]}")
   while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(git ls-files -o -z -- "${gofiles[@]}")
