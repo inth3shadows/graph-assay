@@ -164,9 +164,14 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     return { oracle: count(oracle.keys()), subject: count(subject.keys()), matched: count(matched),
       subjectOnly: { oracleDisagrees: count(only.filter((k) => voiced.has(k))), oracleSilent: count(only.filter((k) => !voiced.has(k))) } }; };
   const slices = { nonTest: slice((k) => !testCaller(k)), test: slice(testCaller) };
+  // SPEC §10 (v9.6): every pair with both full symbols and the state it is counted in, so that two scorings can be compared
+  // pair by pair: `sets` holds short names, which several pairs can share. Never in a redacted result (allSites is off).
+  const state = (k) => (oracle.has(k) ? (subject.has(k) ? 'matched' : 'missed') : decoratorOnly.has(k) ? (subject.has(k) ? 'decorator-only, found' : 'decorator-only, not found')
+    : skippedPairs.has(k) ? 'skipped' : voiced.has(k) ? 'disagrees' : 'silent');
+  const list = () => [...new Map([...oracle, ...decoratorOnly, ...subject])].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, [caller, callee]]) => ({ caller, callee, state: state(k) }));
   const show = ([c, d]) => `${c.startsWith('file:') ? c : name(c)} -> ${name(d)}`;
   return { oracle: oracle.size, subject: subject.size, matched: matched.length, guessOnly, subjectOnly, skipped: skippedSubject, decorators, unmappedEdges, skippedEdges, callerRanges, unitsAtFileLevel: atFile, slices,
     ...(ALLSITES ? { sets: { oracle: [...oracle.values()].map(show).sort(), subject: [...subject.values()].map(show).sort(), matched: matched.map((k) => show(subject.get(k))).sort(),
       disagrees: only.filter((k) => voiced.has(k)).map((k) => show(subject.get(k))).sort(), silent: only.filter((k) => !voiced.has(k)).map((k) => show(subject.get(k))).sort(),
-      decorators: [...decoratorOnly.values()].map(show).sort() } } : {}) };
+      decorators: [...decoratorOnly.values()].map(show).sort() }, list: list() } : {}) };
 }

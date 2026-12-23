@@ -131,6 +131,19 @@ function check(name, disable = '') {
   return worst;
 }
 
+// The recorded list of pairs (SPEC §10, v9.6) must add up to every count and every set of short names beside it, in every case.
+function pairListProblems(p) {
+  if (!Array.isArray(p.list)) return ['pairs.list: not recorded'];
+  const of = (...states) => p.list.filter((x) => states.includes(x.state)); const [found, not] = ['decorator-only, found', 'decorator-only, not found'];
+  const parts = { oracle: of('matched', 'missed'), subject: of('matched', 'disagrees', 'silent', 'skipped', found), matched: of('matched'), disagrees: of('disagrees'), silent: of('silent'), decorators: of(found, not) };
+  const counts = { oracle: p.oracle, subject: p.subject, matched: p.matched, disagrees: p.subjectOnly.oracleDisagrees, silent: p.subjectOnly.oracleSilent, decorators: p.decorators.total };
+  const out = Object.keys(parts).filter((k) => parts[k].length !== counts[k] || p.sets[k].length !== counts[k]).map((k) => `pairs.list: ${parts[k].length} ${k}, counted ${counts[k]}`);
+  if (of('skipped').length !== p.skipped || of(found).length !== p.decorators.found) out.push(`pairs.list: ${of('skipped').length} skipped and ${of(found).length} found decorator pairs, counted ${p.skipped} and ${p.decorators.found}`);
+  if (new Set(p.list.map((x) => `${x.caller}\0${x.callee}`)).size !== p.list.length) out.push('pairs.list: a pair twice');
+  if (p.list.some((x) => Object.keys(x).join() !== 'caller,callee,state' || !x.caller || !x.callee)) out.push('pairs.list: a pair without its symbols or state');
+  return out;
+}
+
 // Run one case on one snapshot; returns the list of failed expectations.
 function checkOne(name, snapshot, disable) {
   const { spec, repo, scip } = prepare(name);
@@ -144,10 +157,11 @@ function checkOne(name, snapshot, disable) {
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));
   const sites = result.sites;
   if (dump) for (const s of sites) console.log(`  ${s.site.padEnd(22)} ${s.name.padEnd(16)} ${s.key}`);
-  if (dump && result.pairs) { const { sets, ...counts } = result.pairs; console.log(`  pairs ${JSON.stringify(counts)}`); for (const [k, v] of Object.entries<string[]>(sets ?? {})) console.log(`  pairs.${k}: ${v.join(' | ')}`); }
+  if (dump && result.pairs) { const { sets, list, ...counts } = result.pairs; console.log(`  pairs ${JSON.stringify(counts)}`); for (const [k, v] of Object.entries<string[]>(sets ?? {})) console.log(`  pairs.${k}: ${v.join(' | ')}`); }
   const fails = [];
   // `waterfall`: expected SPEC §7 file counts (a subset of out.json's waterfall)
   for (const [k, v] of Object.entries(spec.waterfall ?? {})) if (result.waterfall?.[k] !== v) fails.push(`waterfall.${k}: expected ${v}, got ${result.waterfall?.[k]}`);
+  if (result.pairs) fails.push(...pairListProblems(result.pairs));
   for (const [set, want] of Object.entries<string[]>(spec.pairs ?? {})) {
     const have = new Set(result.pairs?.sets?.[set] ?? []);
     for (const w of want) {
@@ -169,6 +183,16 @@ function checkOne(name, snapshot, disable) {
   return fails;
 }
 
+// SPEC §10: a redacted result carries counts only, so it has no list of pairs and no set of names, whatever else is asked for.
+function redactedPairs(name) {
+  const { spec, repo, scip, snapshots } = prepare(name); const out = path.join(work, `${name}.redacted.json`);
+  const r = spawnSync(process.execPath, [oracle, repo, scip, out], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', ORACLE_ALLSITES: '1', ORACLE_SHOW: '0',
+    ORACLE_REDACT: '1', ORACLE_LANG: spec.lang, ORACLE_MODE: 'missing', ORACLE_DISABLE: '', ORACLE_SNAPSHOT: snapshots[0].file, ORACLE_EXCLUDE_FILE: '', ORACLE_EXCLUDE: '' } });
+  if (r.status !== 0) return [`redacted: oracle exited ${r.status}`];
+  const { pairs } = JSON.parse(fs.readFileSync(out, 'utf8'));
+  return [...(pairs?.oracle > 0 ? [] : ['redacted: no pair counts']), ...['list', 'sets'].filter((k) => k in (pairs ?? {})).map((k) => `redacted: pairs.${k} is recorded`)];
+}
+
 let failed = 0;
 try {
   for (const name of cases) {
@@ -178,6 +202,10 @@ try {
     console.log(`${fails.length ? 'FAIL' : 'ok  '}  ${name.padEnd(12)} ${n - fails.length}/${n}`);
     for (const f of fails) console.log(`        ${f}`);
     failed += fails.length;
+  }
+  if (cases.includes('py-pairs')) {
+    const fails = redactedPairs('py-pairs'); failed += fails.length;
+    console.log(`${fails.length ? 'FAIL' : 'ok  '}  py-pairs, redacted`); for (const f of fails) console.log(`        ${f}`);
   }
   if (mutate && failed === 0) {
     // Rules live in the modules oracle.ts imports (it is only the command line): rules.ts follows them.

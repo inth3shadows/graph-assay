@@ -133,7 +133,7 @@ check('only the listed fields are left out, and only where they stand', () => {
   const left = (at) => [...PROVENANCE, ...DERIVED].includes(at.join('.')); const all = Object.fromEntries([...PROVENANCE, ...DERIVED].filter((k) => !k.includes('.')).map((k) => [k, 1]));
   assert.deepEqual(movedNumbers(all, Object.fromEntries(Object.keys(all).map((k) => [k, 2])), left), []);
   assert.deepEqual(movedNumbers({ deep: { buckets: 1, sets: 1 } }, { deep: { buckets: 2, sets: 2 } }, left).map((m) => m.path.join('.')), ['deep.buckets', 'deep.sets']);
-  assert.deepEqual([PROVENANCE, DERIVED, TABLE_PROVENANCE], [['spec', 'repo', 'adapterSha256', 'graphSha256'], ['sites', 'pairs.sets', 'groups', 'samples', 'buckets'],
+  assert.deepEqual([PROVENANCE, DERIVED, TABLE_PROVENANCE], [['spec', 'repo', 'adapterSha256', 'graphSha256'], ['sites', 'pairs.sets', 'pairs.list', 'groups', 'samples', 'buckets'],
     ['spec', 'specsRead', 'adapters', 'adapterSha256', 'adapterHashes', 't1Adapters', 'inputs']], 'a field added to a list is no longer compared: say why in the change');
   // entries of a list that share a name are compared by position, none dropped
   assert.equal(movedNumbers([{ name: 'a', v: 1 }, { name: 'a', v: 1 }], [{ name: 'a', v: 2 }, { name: 'a', v: 1 }], left).length, 1);
@@ -249,6 +249,22 @@ check('index files: compared by their bytes, and several of them are named as su
   assert.deepEqual(diff((s) => { s.scip = { 'r-abc123-0000.scip': 'index' }; }).notVerified, []);
   assert.match(diff(() => {}, (s) => { s.scip['r-abc123-0000.scip'] = 'second'; }).notVerified.join(), /same compiler index: several index files for r/);
   for (const [x, y] of [[base(), base()], [base(), base()].reverse()].map(([p, q], i) => { (i ? p : q).scip['r-abc123-0000.scip'] = 'second'; return [p, q]; })) assert.match(compare(write(x), write(y)).notVerified.join(), /several index files for r/);
+});
+const FULL = [['s a.py/a().', 's a.py/f().', 'matched'], ['s b.py/a().', 's b.py/f().', 'missed']];
+const listed = (rows) => (s) => { const [states, sets] = [rows.map((x) => x[2]), { oracle: [], subject: [], matched: [], disagrees: [], silent: [], decorators: [] }];
+  for (const st of states) for (const k of { matched: ['oracle', 'subject', 'matched'], missed: ['oracle'] }[st]) sets[k].push('a -> f');
+  r0(s).sets = sets; r0(s).miss = { pairs: { ...pairsOf(sets), list: rows.map(([caller, callee, state]) => ({ caller, callee, state })) } }; };
+const swapped = FULL.map(([c, d], i) => [c, d, FULL[1 - i][2]]);
+check('two same-named pairs that move in opposite directions are both listed, by their full symbols', () => {
+  const r = diff(listed(swapped), listed(FULL));
+  assert.deepEqual(shape(r).sort(), ['1 pair matched -> missed verdict', '1 pair missed -> matched verdict']); assert.equal(r.sharedNames, 0);
+  assert.deepEqual(r.groups.flatMap((g) => g.records.map((m) => m.name)).sort(), ['s a.py/a(). -> s a.py/f().', 's b.py/a(). -> s b.py/f().']);
+  assert.notEqual(verdictLine(r), 'No difference.'); assert.deepEqual(r.numbers, []); assert.doesNotMatch(markdown(r), /short name/);
+});
+check('a side without the list: both are compared by short names, and the report says so', () => {
+  const noList = (rows) => (s) => { listed(rows)(s); delete r0(s).miss.pairs.list; };
+  for (const [b, a] of [[noList(FULL), listed(swapped)], [listed(FULL), noList(swapped)]]) { const [x, y] = [base(), base()]; b(x); a(y); const r = compare(write(x), write(y));
+    assert.deepEqual([r.moved, r.sharedNames], [0, 2]); assert.deepEqual(r.numbers, [], 'the list is no other number'); assert.match(markdown(r), /joined by short name/); }
 });
 check('pairs whose names one side did not record are named, and leave no clean first line', () => {
   { const r = diff((s) => { r0(s).miss = { pairs: { ...pairsOf(r0(s).sets), sets: undefined } }; }); assert.doesNotMatch(verdictLine(r), /No difference/); assert.match(verdictLine(r), /pairs of codegraph on r were not compared/);

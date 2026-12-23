@@ -30,6 +30,10 @@ All notable changes to this project are recorded here. The format follows
 - **A reproduction can take its repositories from the draw** (`--corpus draw --split discovery --passes N`, #108): the candidates in drawn
   order, until N Python and N Go repositories pass the reference check, with vendored and generated files left out by fixed patterns
   (`lib/vendored.ts`). No tool runs on the held-out side. No score of an existing corpus changes.
+- **An oracle result lists every function pair with both full symbols and its state** (SPEC v9.6, `pairs.list` in `out-missing.json`,
+  #350). `graph-assay rescored` joins pairs by it, so two same-named pairs that move in opposite directions are both listed; with a
+  side scored before v9.6 it still joins by short names and says so. No existing field and no score changes. The dev run's result
+  files grow from 24.9 to 29.4 MB. A redacted result has no list.
 - **A report of everything a scoring change moves** (`graph-assay rescored <before> <after>`, #350). It compares two scorings of one
   recorded run: precision and recall per tool and repository, largest change first, then every call site, recall record and
   function pair that moved, and every other number in the results and the tables. It refuses two scorings of different graphs,

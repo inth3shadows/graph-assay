@@ -12,7 +12,8 @@
 // What is compared:
 //   records   call sites (out.json), recall records and function pairs (out-missing.json), as multisets of whole
 //             records; what is left is joined by identity: site, name and target; site, name and symbol; caller and
-//             callee by the short names results hold, so two same-named pairs that move in opposite ways cancel.
+//             callee by their full symbols (SPEC v9.6), or by short names where a side records no more: then two
+//             same-named pairs that move in opposite ways cancel.
 //   numbers   every other field of both files and of tables.json, whatever it is called, but for the lists below.
 //   rates     per tool and repository from the result files, both sides by THIS checkout's lib/scores.ts. A change in
 //             how verdicts are counted moves neither records nor these rates: only the tables show it.
@@ -27,7 +28,7 @@ import { SUBJECT_NAMES, baseWorkDir, runDir } from '../lib/subjects/names.ts';
 /** Fields of a result file that say where it came from, never compared as numbers; the report names them. */
 export const PROVENANCE = ['spec', 'repo', 'adapterSha256', 'graphSha256'];
 /** Fields built from the per-site records or pairs, which are compared themselves; `buckets` is checked against them. */
-export const DERIVED = ['sites', 'pairs.sets', 'groups', 'samples', 'buckets'];
+export const DERIVED = ['sites', 'pairs.sets', 'pairs.list', 'groups', 'samples', 'buckets'];
 /** The same for tables.json, at any depth: versions and digests of what the tables read. */
 export const TABLE_PROVENANCE = ['spec', 'specsRead', 'adapters', 'adapterSha256', 'adapterHashes', 't1Adapters', 'inputs'];
 const EXAMPLES = 3; const RATES_SHOWN = 20; const GROUPS_SHOWN = 40;
@@ -63,6 +64,7 @@ function movedRecords(before: any[], after: any[], id: (r) => string, verdict: (
   return out;
 }
 
+const symbols = (r) => `${r.caller} -> ${r.callee}`;
 const callVerdict = (r) => r.key.split('|')[0];
 const recallVerdict = (r) => r.key.split('|').slice(0, 2).join('|');
 
@@ -240,8 +242,9 @@ export function compare(beforeDir: string, afterDir: string) {
     const call = (r) => [r.site, r.name, r.target].join('\t'); const recall = (r) => [r.site, r.name, r.scip].join('\t');
     add('call site', movedRecords(x.out.sites, y.out.sites, call, callVerdict), call, callVerdict, (r) => r.scip, (r) => r.site, (r) => r.name);
     add('recall', movedRecords(x.miss.sites, y.miss.sites, recall, recallVerdict), recall, recallVerdict, (r) => r.target, (r) => r.site, (r) => r.name);
-    const sets = [x, y].map((r) => r.miss.pairs?.sets);
-    if (sets.every(Boolean)) {
+    const [lists, sets] = ['list', 'sets'].map((k) => [x, y].map((r) => r.miss.pairs?.[k]));
+    if (lists.every(Array.isArray)) add('pair', movedRecords(lists[0], lists[1], symbols, (r) => r.state), symbols, (r) => r.state, () => null, () => null, symbols);
+    else if (sets.every(Boolean)) {
       const [p, q] = sets.map(pairStates);
       add('pair', movedRecords(p, q, (r) => r.pair, (r) => r.state), (r) => r.pair, (r) => r.state, () => null, () => null, (r) => r.pair);
       sharedNames += [...tally(sets[0].oracle ?? []).values()].filter((n) => n > 1).reduce((s, n) => s + n, 0);
@@ -300,6 +303,8 @@ export function verdictLine(r) {
 const cell = (s) => code(s).replace(/\|/g, '\\|');
 const rate = (x: number[] | null) => (pct(x) === null ? 'no rate' : `${pct(x).toFixed(1)}% (${x[0]}/${x[1]})`);
 const points = (x: number | null) => (x === null ? '-' : `${x > 0 ? '+' : ''}${x.toFixed(2)}`);
+/** A pair as printed: of each SCIP symbol only the descriptors, without scheme, package and version. */
+const pairName = (s: string) => s.split(' -> ').map((x) => (x.startsWith('scip-') ? x.split(' ').slice(4).join(' ') : x)).join(' -> ');
 const interval = (ci: number[]) => `[${ci.map((v) => points(100 * v)).join(', ')}]`;
 const clip = (x) => { const t = stable(x) ?? 'null'; return code(t.length > 120 ? `${t.slice(0, 120)}...` : t); };
 const change = (m) => `${m.only === 'after' ? 'absent' : clip(m.before)} -> ${m.only === 'before' ? 'absent' : clip(m.after)}`;
@@ -334,7 +339,7 @@ export function markdown(r) {
     L.push(`- **${g.count}** ${g.track === 'pair' ? 'pairs' : `${g.track} records`}, ${g.subject} on ${g.repo}: ${what}`);
     const keys = Object.entries<number>(g.keys).sort((x, y) => y[1] - x[1]);
     if (keys.length) L.push(`  - keys: ${keys.slice(0, EXAMPLES).map(([k, n]) => `${n} ${code(k)}`).join(', ')}${keys.length > EXAMPLES ? `, and ${keys.length - EXAMPLES} more` : ''}`);
-    L.push(`  - e.g. ${g.records.slice(0, EXAMPLES).map((m) => code(m.site ? `${m.site} ${m.name}` : m.name)).join(', ')}`);
+    L.push(`  - e.g. ${g.records.slice(0, EXAMPLES).map((m) => code(m.site ? `${m.site} ${m.name}` : pairName(m.name))).join(', ')}`);
   }
   if (!r.groups.length) L.push('None.');
   L.push(...more(r.groups.length, GROUPS_SHOWN, 'groups'));
