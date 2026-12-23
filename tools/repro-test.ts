@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { PINS_FILE, readPins } from '../lib/pins.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
+import { CHAIN, DRAW, LIST, firstRound, formatList, order, sha256, sideOf } from './corpus-draw.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
 import { versionOf } from '../lib/subjects/version.ts';
@@ -341,16 +342,28 @@ try{
  shim('unshare','process.exit(0);');
  // CGQA_TEST_GOMODS (JSON path -> text): the files a shimmed `git init` leaves in the repo, so a Go repo has go.mod files (#149).
  // CGQA_TEST_GIT_FAIL: \`git -C <dir> rev-parse\` (the codegraph adapter's version read) fails with that text, exit 128 (#138).
- shim('git',`const fs=require('node:fs'),path=require('node:path');if(process.env.CGQA_TEST_GIT_FAIL&&process.argv.includes('rev-parse')){console.error(process.env.CGQA_TEST_GIT_FAIL);process.exit(128);}if(process.argv.includes('rev-parse'))console.log('a'.repeat(40));if(process.argv.includes('init')){fs.mkdirSync('.git',{recursive:true});
+ shim('git',`const fs=require('node:fs'),path=require('node:path');if(process.env.CGQA_TEST_GIT_FAIL&&process.argv.includes('rev-parse')){console.error(process.env.CGQA_TEST_GIT_FAIL);process.exit(128);}if(process.argv.includes('rev-parse'))console.log('a'.repeat(40));
+ // CGQA_TEST_GIT_FETCH (JSON: directory name -> what git says): that repository's fetch fails, each try logged to CGQA_TEST_GITLOG. CGQA_TEST_TRACKED (JSON: directory name -> path -> text): the files a checkout holds and ls-files lists (#108).
+ {const here=path.basename(process.cwd()),why=JSON.parse(process.env.CGQA_TEST_GIT_FETCH||'{}')[here],tracked=JSON.parse(process.env.CGQA_TEST_TRACKED||'{}')[here]??{};
+  if(process.argv.includes('fetch')&&why){fs.appendFileSync(process.env.CGQA_TEST_GITLOG,here+'\\n');console.error(why);process.exit(128);}
+  if(process.argv.includes('checkout'))for(const [p,c] of Object.entries(tracked)){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,c);}
+  if(process.argv.includes('ls-files'))process.stdout.write(Object.keys(tracked).map(f=>f+'\\0').join(''));}
+ if(process.argv.includes('init')){fs.mkdirSync('.git',{recursive:true});
  for(const [p,c] of Object.entries(JSON.parse(process.env.CGQA_TEST_GOMODS||'{}'))){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,c);}}`);
  // go: records each call (CGQA_TEST_GOLOG) with the cwd's go.mod and whether the parent directory holds one (a \`replace x => ../\` target), then succeeds.
  shim('go',`const fs=require('node:fs');if(process.env.CGQA_TEST_GOLOG)fs.appendFileSync(process.env.CGQA_TEST_GOLOG,JSON.stringify({argv:process.argv.slice(2),mod:fs.existsSync('go.mod')?fs.readFileSync('go.mod','utf8'):null,sum:fs.existsSync('go.sum'),parentMod:fs.existsSync('../go.mod'),cache:process.env.GOMODCACHE,work:process.env.GOWORK,flags:process.env.GOFLAGS})+'\\n');if(fs.existsSync('go.mod')){const m=fs.readFileSync('go.mod','utf8');if(m.includes('FAIL'))process.exit(1);for(const x of m.matchAll(/=>\\s*(\\.\\S*)/g))if(!fs.existsSync(require('node:path').join(x[1],'go.mod')))process.exit(1);}`);
  // bash (oracle/run.sh): CGQA_TEST_BUILDLOG records the CGQA_BUILD each run.sh call sees (#162).
  shim('bash',`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);if(args[0]!=='oracle/run.sh')process.exit(9);
- const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':'-'+subject));fs.mkdirSync(work,{recursive:true});
+ const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':subject==='none'?'-reference':'-'+subject));
+ // CGQA_TEST_RUNLOG: each run.sh call, in order. CGQA_TEST_REFERENCE (JSON: repo -> what the reference does): 'fail' exits 3, 'hang' never ends, 'hang-once' only the first time, 'disk' exits 1, a number is how many calls outside tests it finds (#108).
+ if(process.env.CGQA_TEST_RUNLOG)fs.appendFileSync(process.env.CGQA_TEST_RUNLOG,JSON.stringify({repo:args[1],subject,lang:args[3],exclude:process.env.ORACLE_EXCLUDE})+'\\n');
+ const how=subject==='none'?JSON.parse(process.env.CGQA_TEST_REFERENCE||'{}')[args[1]]:undefined;const again=fs.existsSync(work);fs.mkdirSync(work,{recursive:true});
+ if(how==='fail'){console.log(args[1]+': scip-go FAILED');console.log('  no packages');process.exit(3);}if(how==='disk'){console.error('No space left on device');process.exit(1);}
+ if(how==='hang'||(how==='hang-once'&&!again)){Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,60000);process.exit(9);}
  // CGQA_TEST_MASKED: the paths (|-separated) run.sh's masking step removed (#169); CGQA_TEST_MASKED_ONLY: only that subject removed them.
  const masked=(process.env.CGQA_TEST_MASKED&&(!process.env.CGQA_TEST_MASKED_ONLY||process.env.CGQA_TEST_MASKED_ONLY===subject))?process.env.CGQA_TEST_MASKED.split('|'):[];fs.writeFileSync(path.join(work,'masked.txt'),masked.map(f=>JSON.stringify(f)+'\\n').join(''));
- for(const [name,buckets]of[['out.json',{'ok|calls':1}],['out-missing.json',{'missing|found|go':1}]])fs.writeFileSync(path.join(work,name),JSON.stringify({total:1,buckets,groups:{},sites:[],adapterSha256:'a'.repeat(64),spec:process.env.CGQA_TEST_SPEC}));`);
+ for(const [name,buckets]of[['out.json',{'ok|calls':1}],['out-missing.json',{'missing|found|go':1}]]){const calls=typeof how==='number'&&name==='out-missing.json'?how:0;
+  fs.writeFileSync(path.join(work,name),JSON.stringify({total:1,buckets:calls?{'missing|found|go':calls+7}:typeof how==='number'?{}:buckets,groups:{},sites:Array.from({length:calls?calls+7:0},(_,i)=>({site:(i<calls?'a.go:':'a_test.go:')+(i+1),key:'missing|found|go'})),adapterSha256:'a'.repeat(64),spec:process.env.CGQA_TEST_SPEC}));}`);
  shim('node',`const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const a=process.argv.slice(2),script=a[0];
  // CGQA_TEST_VERSIONS_STDERR: the versions step writes this to stderr first, as Node's ExperimentalWarning does on a host (#162).
  if(script==='-e'&&process.env.CGQA_TEST_VERSIONS_STDERR)console.error(process.env.CGQA_TEST_VERSIONS_STDERR);
@@ -434,7 +447,7 @@ try{
   assert.match(r.stderr,/warning: CGQA_BUILD \(\S*some-other-build\) is ignored/);
   // run.sh indexes ${CGQA_BUILD:-default}; versions, T1 and T3 read the default build, so the run never hands run.sh another one.
   const seen=fs.readFileSync(buildLog,'utf8').trim().split('\n').map((l)=>JSON.parse(l));
-  assert.equal(seen.length,4,'one run.sh call per canonical subject');assert.deepEqual(seen.filter((x)=>x.build!==null),[],'run.sh is given no CGQA_BUILD');
+  assert.deepEqual(seen.map((x)=>x.subject),['none','codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph'],'one run.sh call for the reference (#108), then one per canonical subject');assert.deepEqual(seen.filter((x)=>x.build!==null),[],'run.sh is given no CGQA_BUILD');
   // #169: the manifest records, per repo, the tool config files run.sh removed from the clone (none here); every subject must
   // see the same tree, so subjects that removed different files fail the run.
   assert.deepEqual(m.masked,{mux:[]});
@@ -678,6 +691,114 @@ try{
  check('canonical index error exit2 retains failed manifest and logs, without success table',()=>{
   const out=path.join(tmp,'error');const r=run(context,out,{CGQA_T3_REPRO_STATUS:'2'});assert.equal(r.status,1,r.stdout+r.stderr);
   const m=read(path.join(out,'manifest.json'));assert.equal(m.status,'failed');assert.match(m.error,/t3-cg/);assert(fs.existsSync(path.join(out,'logs/t3-cg.log')));assert(!fs.existsSync(path.join(out,'tables.json')));
+ });
+ // --- the reference first (#108) ---
+ const FOUR=['codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph'];
+ const refRun=(name,argv,extra={},root=context)=>{const out=path.join(tmp,name),log=path.join(tmp,`${name}.runs`);
+  const r=spawnSync(process.execPath,[path.join(root,'tools/repro.ts'),...argv,'--out',out],{cwd:root,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_RUNLOG:log,...extra}});
+  return {r,out,m:fs.existsSync(path.join(out,'manifest.json'))?read(path.join(out,'manifest.json')):null,ref:fs.existsSync(path.join(out,'reference.json'))?read(path.join(out,'reference.json')):null,
+   runs:fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(l=>JSON.parse(l)):[]};};
+ const tools=(runs)=>runs.filter(x=>x.subject!=='none');
+ check('#108: the reference runs on every row before any tool starts on one',()=>{
+  const {r,m,ref,runs}=refRun('ref-first',[]);assert.equal(r.status,0,r.stdout+r.stderr);
+  const dev=readRepos(CORPUS,'dev').map(x=>x.name);
+  assert.deepEqual(runs.slice(0,dev.length).map(x=>[x.repo,x.subject]),dev.map(d=>[d,'none']));
+  assert.deepEqual(tools(runs).map(x=>x.repo+' '+x.subject),dev.flatMap(d=>FOUR.map(f=>d+' '+f)));assert.equal(runs.length,dev.length*5);
+  assert.deepEqual(ref.rows.map(x=>[x.name,x.outcome]),dev.map(d=>[d,'passed']));assert.equal(m.status,'complete');assert.equal(m.canonical,true);
+  assert.equal(m.reference.sha256,createHash('sha256').update(fs.readFileSync(path.join(tmp,'ref-first','reference.json'))).digest('hex'));
+ });
+ check('#108: --reference-only runs no tool, asks for no tool\'s version and makes no table; a held-out split needs no --publish for it',()=>{
+  // CGQA_TEST_VERSIONS_FAIL would stop the run at the tools' versions
+  const {r,out,m,ref,runs}=refRun('ref-only',['--split','heldout','--corpus','v4','--reference-only'],{CGQA_TEST_REFERENCE:JSON.stringify({falcon:'fail',echo:250})});
+  assert.equal(r.status,0,r.stdout+r.stderr);assert.equal(runs.length,9);assert.deepEqual(tools(runs),[]);
+  assert.equal(m.status,'complete');assert.equal(m.canonical,false);assert.deepEqual(m.adapters,{});assert.equal('answers' in m,false);assert.deepEqual(Object.keys(m.versions),['tools']);
+  for(const f of ['tables.md','tables.json','noise.json','pycg'])assert(!fs.existsSync(path.join(out,f)),f);assert.deepEqual(m.masked.echo,[]);
+  const row=(n)=>ref.rows.find(x=>x.name===n);assert.equal(row('falcon').outcome,'failed');assert.match(row('falcon').reason,/^falcon: scip-go FAILED/);assert.equal(row('falcon').attempts.length,1,'only a time-out is tried again');
+  assert.equal(row('echo').calls.nonTest,250);assert.equal(row('echo').calls.all,257);assert.equal(ref.rows.length,9);
+  for(const argv of [['--publish'],['--subjects','codegraph,code-graph-rag']]){const x=refRun('ref-only-bad',['--split','heldout','--reference-only',...argv]);assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/--reference-only (runs|takes)/,argv.join());assert.equal(x.m,null);}
+ });
+ check('#108: a dev row whose reference fails is recorded, the rest are measured, and the run says it is not complete',()=>{
+  const {r,out,m,ref,runs}=refRun('ref-dev-fails',[],{CGQA_TEST_REFERENCE:JSON.stringify({click:'fail'})});
+  assert.equal(r.status,1,r.stdout+r.stderr);assert.equal(m.status,'incomplete');assert.equal(m.canonical,false);assert.deepEqual(m.notRun.map(x=>x.repo),['click']);assert.match(m.notRun[0].reason,/scip-go FAILED/);
+  assert(!tools(runs).some(x=>x.repo==='click'));assert.equal(tools(runs).length,(readRepos(CORPUS,'dev').length-1)*4);
+  const t=read(path.join(out,'tables.json'));assert.equal(t.canonical,false);assert.deepEqual([...new Set(t.missingRuns.map(x=>x.split('/')[0].split(' ')[0]))].length>0,true);assert(t.missingRuns.every(x=>x.includes('click')));
+  assert.match(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/Not run \(left out of every subject's averages\):\*\* .*click/);assert.doesNotMatch(fs.readFileSync(path.join(out,'tables.md'),'utf8'),/Canonical: reproduced/);
+  assert.equal(ref.rows.length,readRepos(CORPUS,'dev').length);assert.match(r.stderr,/click/);
+  // nothing left to measure
+  const none=refRun('ref-none-left',['--repo','mux'],{CGQA_TEST_REFERENCE:JSON.stringify({mux:'fail'})});assert.equal(none.r.status,1);assert.equal(none.m.status,'failed');assert.match(none.m.error,/no row is left/);assert.deepEqual(tools(none.runs),[]);
+ });
+ check('#108: a held-out row whose reference fails stops the run before any tool starts',()=>{
+  const {r,m,ref,runs}=refRun('ref-held-fails',['--corpus','v4','--split','heldout','--publish'],{CGQA_TEST_REFERENCE:JSON.stringify({falcon:'fail'})});
+  assert.equal(r.status,1);assert.equal(m.status,'failed');assert.match(m.error,/falcon.*no tool was started/s);assert.deepEqual(tools(runs),[]);assert.equal(ref.rows.length,9,'every row is tried, so all failures are known at once');
+  assert.equal('answers' in m,false);
+ });
+ check('#108: a time-out is tried once more; anything that is no fault of the repository stops the run',()=>{
+  const slow={ORACLE_REFERENCE_TIMEOUT_S:'1'};
+  const once=refRun('ref-hang-once',['--repo','mux'],{...slow,CGQA_TEST_REFERENCE:JSON.stringify({mux:'hang-once'})});assert.equal(once.r.status,0,once.r.stdout+once.r.stderr);
+  assert.deepEqual(once.ref.rows[0].attempts.map(a=>a.outcome),['timeout','finished']);assert.equal(once.ref.rows[0].outcome,'passed');assert.equal(once.m.referenceTimeoutMs,1000);
+  for(const a of once.ref.rows[0].attempts){assert(a.seconds>=0);assert.equal(typeof a.load,'number');}
+  const twice=refRun('ref-hang',['--repo','mux','--reference-only'],{...slow,CGQA_TEST_REFERENCE:JSON.stringify({mux:'hang'})});assert.equal(twice.r.status,0,twice.r.stderr);
+  assert.deepEqual(twice.ref.rows[0].attempts.map(a=>a.outcome),['timeout','timeout']);assert.equal(twice.ref.rows[0].outcome,'failed');assert.match(twice.ref.rows[0].reason,/1 seconds, twice/);
+  const disk=refRun('ref-disk',['--reference-only'],{CGQA_TEST_REFERENCE:JSON.stringify({click:'disk'})});assert.equal(disk.r.status,1);assert.equal(disk.m.status,'failed');assert.match(disk.m.error,/^reference-click: exit 1/);
+  assert.deepEqual(disk.ref.rows.map(x=>x.name),['requests'],'a row without an answer has no outcome');
+ });
+ // A made-up list and draw, so no real candidate is touched here.
+ const drawn=path.join(tmp,'context-draw');fs.cpSync(context,drawn,{recursive:true});
+ const cands=Array.from({length:60},(_,i)=>({language:i%2?'go':'python',id:i+1,ownerId:i+901,name:`o${i+1}__r_${i+1}`,commit:(i+1).toString(16).padStart(40,'0'),license:'MIT',stars:300,kb:500})) as any[];
+ cands[0].commit='f'.repeat(64);
+ const listText=formatList('2026-01-01',cands);write(path.join(drawn,LIST),listText);
+ const merged='2026-01-02T00:00:00.000Z',signature='ab'.repeat(48),randomness=sha256(Buffer.from(signature,'hex'));
+ write(path.join(drawn,DRAW),JSON.stringify({schema:'graph-assay/corpus-draw@1',chain:CHAIN.hash,list:sha256(listText),sides:{commit:'c'.repeat(40),merged,round:firstRound(Date.parse(merged)),randomness,signature},heldout:null}));
+ const cgroup=path.join(tmp,'cgroup');write(path.join(cgroup,'cpu.max'),'300000 100000\n');write(path.join(cgroup,'memory.max'),'6442450944\n');
+ const discovery=(l)=>order(cands,'discovery',randomness,null).filter(x=>x.language===l).map(x=>x.name);
+ const drawRun=(name,argv,extra={})=>refRun(name,['--corpus','draw','--split','discovery',...argv],{CGQA_CGROUP:cgroup,...extra},drawn);
+ const plenty=(...except)=>Object.fromEntries(cands.map(c=>[c.name,150]).filter(([k])=>!except.includes(k)));
+ check('#108: --corpus draw walks the drawn order until N of each language pass, and the tools run on those alone',()=>{
+  const py=discovery('python'),go=discovery('go');assert(py.length>5&&go.length>5);
+  const {r,out,m,ref,runs}=drawRun('draw',['--passes','2'],{CGQA_TEST_REFERENCE:JSON.stringify({...plenty(),[py[0]]:'fail',[py[1]]:99,[go[1]]:100})});
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.deepEqual(ref.rows.map(x=>[x.name,x.rank,x.outcome]),[[py[0],1,'failed'],[py[1],2,'failed'],[py[2],3,'passed'],[py[3],4,'passed'],[go[0],1,'passed'],[go[1],2,'passed']]);
+  assert.match(ref.rows[1].reason,/99 calls/);const kept=[py[2],py[3],go[0],go[1]];
+  assert.deepEqual(tools(runs).map(x=>x.repo+' '+x.subject),kept.flatMap(k=>FOUR.map(f=>k+' '+f)));
+  assert.equal(m.status,'complete');assert.equal(m.canonical,false,'canonical tables come from a registered corpus');assert.deepEqual(m.repos.map(x=>x.name),kept);assert.equal(m.passes,2);
+  assert.deepEqual(m.corpus,{file:LIST,sha256:sha256(listText),draw:{file:DRAW,sha256:sha256(fs.readFileSync(path.join(drawn,DRAW)))}});
+  const t=read(path.join(out,'tables.json'));assert.deepEqual(t.repos,kept);assert.equal(t.split,'discovery');assert.equal(t.corpus,'corpus-draw.txt');assert.deepEqual(t.missingRuns,[]);assert.deepEqual(Object.keys(t.subjects),FOUR);
+  const c=cands.find(x=>x.name===py[2]);const row=readRepos(path.join(out,'corpus-draw.txt')).find(x=>x.name===py[2]);assert.equal(row.url,`https://github.com/${py[2].replace('__','/')}.git`);assert.equal(row.sha,c.commit);
+  assert.equal('answers' in m,false);
+ });
+ check('#108: no tool may start on the held-out side of the draw, and its order must exist',()=>{
+  const go=(argv)=>refRun('draw-held',['--corpus','draw','--split','heldout',...argv],{CGQA_CGROUP:cgroup},drawn);
+  for(const argv of [['--passes','2'],['--passes','2','--publish']]){const x=go(argv);assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/held-out side.*--reference-only/s,argv.join());assert.deepEqual(x.runs,[]);}
+  {const x=go(['--passes','2','--reference-only']);assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/held-out order is not drawn yet/);assert.deepEqual(x.runs,[]);}
+  for(const [argv,why] of [[['--split','discovery'],/--passes/],[['--split','discovery','--passes','0'],/--passes/],[['--split','discovery','--passes','2x'],/--passes/],[['--passes','2'],/Unknown split: dev/],[['--split','discovery','--passes','2','--repo','x'],/--repo/],[['--split','discovery','--passes','2','--subjects','codegraph,code-graph-rag'],/canonical subjects/]] as [string[],RegExp][]){
+   const x=refRun('draw-bad',['--corpus','draw',...argv],{CGQA_CGROUP:cgroup},drawn);assert.notEqual(x.r.status,0,argv.join(' '));assert.match(x.r.stderr,why,argv.join(' '));assert.equal(x.m,null,argv.join(' '));}
+  {const x=refRun('draw-passes-v1',['--passes','2']);assert.match(x.r.stderr,/--passes/);assert.equal(x.m,null);}
+  // without a draw nothing says which side a repository is on
+  {const x=refRun('draw-none',['--corpus','draw','--split','discovery','--passes','2'],{CGQA_CGROUP:cgroup},context);assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/not drawn yet|no candidate list/);assert.deepEqual(x.runs,[]);}
+ });
+ check('#108: a drawn candidate is checked under the limits its rule names, or not at all',()=>{
+  const cg=(name,cpu,mem)=>{const d=path.join(tmp,name);write(path.join(d,'cpu.max'),cpu);write(path.join(d,'memory.max'),mem);return d;};
+  for(const d of [cg('cg-cpu','max 100000\n','6442450944\n'),cg('cg-mem','300000 100000\n','max\n'),path.join(tmp,'cg-absent')]){const x=drawRun('draw-limits',['--passes','1'],{CGQA_CGROUP:d});assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/--cpus 3 --memory 6g/);assert.equal(x.m,null);}
+  {const x=drawRun('draw-timeout',['--passes','1'],{ORACLE_REFERENCE_TIMEOUT_S:'5'});assert.match(x.r.stderr,/ORACLE_REFERENCE_TIMEOUT_S/);assert.equal(x.m,null);}
+ });
+ check('#108: a candidate that is gone fails; one the network could not reach stops the walk',()=>{
+  const py=discovery('python');const log=path.join(tmp,'fetches');const wait={CGQA_TEST_GITLOG:log,CGQA_FETCH_WAIT_MS:'1'};
+  const gone=drawRun('draw-gone',['--passes','1','--reference-only'],{...wait,CGQA_TEST_REFERENCE:JSON.stringify(plenty()),CGQA_TEST_GIT_FETCH:JSON.stringify({[py[0]]:'remote: Repository not found.\nfatal: repository not found'})});
+  assert.equal(gone.r.status,0,gone.r.stdout+gone.r.stderr);assert.deepEqual(gone.ref.rows.map(x=>x.outcome),['failed','passed','passed']);assert.match(gone.ref.rows[0].reason,/cannot be fetched.*Repository not found/s);
+  assert.equal(fs.readFileSync(log,'utf8').trim().split('\n').length,3);assert(!gone.runs.some(x=>x.repo===py[0]));
+  const net=drawRun('draw-net',['--passes','1','--reference-only'],{...wait,CGQA_TEST_REFERENCE:JSON.stringify(plenty()),CGQA_TEST_GIT_FETCH:JSON.stringify({[py[0]]:'fatal: unable to access: Could not resolve host: github.com'})});
+  assert.equal(net.r.status,1);assert.equal(net.m.status,'failed');assert.match(net.m.error,/Could not resolve host/);assert.deepEqual(net.ref.rows,[]);assert.deepEqual(net.runs,[]);
+ });
+ check('#108: vendored and generated paths leave the count; one the corpus format cannot hold fails the candidate',()=>{
+  const go=discovery('go');const pb='// Code generated by x. DO NOT EDIT.\npackage a\n';
+  const {r,ref,runs,out}=drawRun('draw-exclude',['--passes','1'],{CGQA_TEST_REFERENCE:JSON.stringify(plenty()),CGQA_TEST_TRACKED:JSON.stringify({[go[0]]:{'a b/vendor/x.go':'package x\n'},[go[1]]:{'vendor/x.go':'package x\n','a.pb.go':pb,'a.go':'package a\n'}})});
+  assert.equal(r.status,0,r.stdout+r.stderr);const g=ref.rows.filter(x=>x.language==='go');assert.deepEqual(g.map(x=>x.outcome),['failed','passed']);assert.match(g[0].reason,/cannot hold the path "a b\/vendor"/);
+  assert.deepEqual(g[1].exclude,['a.pb.go','vendor']);assert.deepEqual([...new Set(runs.filter(x=>x.repo===go[1]).map(x=>x.exclude))],['a.pb.go,vendor'],'the tools are scored without them too');
+  assert.deepEqual(readRepos(path.join(out,'corpus-draw.txt')).find(x=>x.name===go[1]).exclude,['a.pb.go','vendor']);
+ });
+ check('#108: a side with too few candidates that pass ends without tables, and says so',()=>{
+  const py=discovery('python');const x=drawRun('draw-short',['--passes',String(py.length+1)],{CGQA_TEST_REFERENCE:JSON.stringify(plenty())});
+  assert.equal(x.r.status,1);assert.equal(x.m.status,'failed');assert.match(x.m.error,new RegExp(`only ${py.length} python`));assert.equal(x.ref.rows.length,py.length);assert.deepEqual(tools(x.runs),[]);
  });
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 console.log(`${n}/${n} reproduction checks`);

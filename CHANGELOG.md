@@ -21,6 +21,13 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **A reproduction runs the compiler reference on every repository before any tool** (`tools/repro.ts`, `tools/reference.ts`, #108).
+  Each repository gets ten minutes, and one more try after a time-out; `reference.json` holds every outcome. Where the reference
+  fails on a dev repository, the run records it, measures the rest, writes development tables that name it, and ends as `incomplete`
+  with exit 1. A held-out run ends before any tool starts. Before, the first failure stopped either run. `--reference-only` runs no tool at all.
+- **A reproduction can take its repositories from the draw** (`--corpus draw --split discovery --passes N`, #108): the candidates in drawn
+  order, until N Python and N Go repositories pass the reference check, with vendored and generated files left out by fixed patterns
+  (`lib/vendored.ts`). No tool runs on the held-out side. No score of an existing corpus changes.
 - **A reproduction over corpus v4 also asks the answer track's questions** (`tools/repro.ts`, #334). `--corpus v4` runs
   `answers/stage.ts` once its call-site run is saved as complete, and the manifest's `answers` records how that ended. A failed
   answer stage makes the command exit 1, and the call-site status and tables stay as they are. A held-out run of one repository

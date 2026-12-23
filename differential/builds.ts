@@ -42,7 +42,7 @@ export function fetchRepos(dest, repos) {
   fs.mkdirSync(dest, { recursive: true });
   return repos.map((r) => {
     const dir = path.join(dest, r.name);
-    if (!fs.existsSync(path.join(dir, '.git'))) { fs.mkdirSync(dir, { recursive: true }); git(['init', '-q'], dir); git(['remote', 'add', 'origin', r.url], dir); }
+    if (!fs.existsSync(path.join(dir, '.git'))) { fs.mkdirSync(dir, { recursive: true }); git(['init', '-q', ...(r.sha.length === 64 ? ['--object-format=sha256'] : [])], dir); git(['remote', 'add', 'origin', r.url], dir); }
     if (spawnSync('git', [...sandbox.SAFE_GIT, 'rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim() !== r.sha) {
       git(['fetch', '-q', '--depth', '1', 'origin', r.sha], dir);
       git(['checkout', '-q', '--detach', 'FETCH_HEAD'], dir);

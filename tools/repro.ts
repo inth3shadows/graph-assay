@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { CORPUS, readRepos, fetchRepos } from '../differential/builds.ts';
 import { readPins } from '../lib/pins.ts';
+import { LANG, candidates, checkRow, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -18,7 +19,8 @@ const args = process.argv.slice(2);
 // --corpus picks the preregistered file (default v1, the published 2026-12 run's corpus; that run, SPEC v7.0 over codegraph and
 // code-graph-rag, reproduces from the results-2026-12 tag, not from this SPEC v8 tree; v4 is the next held-out
 // set, #149; v3 stays runnable as registered, but its koa row is not blind for codegraph, corpus/ERRATA.md).
-const CORPORA = ['v1', 'v3', 'v4'];
+// `draw` is no file of rows: the candidates of one side of the draw, in drawn order (#108, tools/corpus-draw.ts).
+const CORPORA = ['v1', 'v3', 'v4', 'draw'];
 // Read before the option loop (the usage lists the chosen corpus's repos); given twice it is refused, not first- or last-wins,
 // so a wrapper that appends --corpus never silently runs the other corpus.
 const ci = args.indexOf('--corpus');
@@ -27,27 +29,38 @@ const corpusName = ci < 0 ? 'v1' : args[ci + 1];
 if (ci >= 0 && (!corpusName || corpusName.startsWith('--'))) throw new Error(`--corpus needs a value (${CORPORA.join(' or ')})`);
 if (!CORPORA.includes(corpusName)) throw new Error(`--corpus: unknown ${corpusName} (use ${CORPORA.join(' or ')})`);
 const CORPUS_FILE = corpusName === 'v1' ? CORPUS : path.join(path.dirname(CORPUS), `${corpusName}.txt`);
-const corpusRepos = readRepos(CORPUS_FILE);
+const fromDraw = corpusName === 'draw';
+const corpusRepos = fromDraw ? [] : readRepos(CORPUS_FILE);
 // --help says which split each repo is in (#58).
 const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === sp).map((r) => r.name))].join('|');
 // SPEC §10 (v8.0): a canonical run indexes every canonical subject (names.ts); bench/tables.ts --canonical tables them.
 // A dev run of fewer subjects is a development run; the held-out split takes the canonical set only.
 const CANONICAL = CANONICAL_SUBJECTS;
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)`;
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${SUBJECT_NAMES.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
 const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--corpus': 'v1', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
-let publish = false;
+let publish = false; let referenceOnly = false;
 while (args.length) {
   const k = args.shift();
   if (k === '--publish') { publish = true; continue; }
+  if (k === '--reference-only') { referenceOnly = true; continue; }
   const v = args.shift();
-  if (!['--split', '--repo', '--out', '--subjects', '--corpus'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
+  if (!['--split', '--repo', '--out', '--subjects', '--corpus', '--passes'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
   opts[k] = v;
 }
 const split = opts['--split'];
-if (!['dev', 'heldout'].includes(split)) throw new Error(`Unknown split: ${split} (use dev or heldout)`);
-if (split === 'heldout' && !publish) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
+const SPLITS = fromDraw ? ['discovery', 'heldout'] : ['dev', 'heldout'];
+if (!SPLITS.includes(split)) throw new Error(`Unknown split: ${split} (use ${SPLITS.join(' or ')})`);
+if (referenceOnly && publish) throw new Error('--reference-only runs no tool, so there is nothing to publish: leave out --publish');
+if (referenceOnly && opts['--subjects'] !== CANONICAL.join(',')) throw new Error('--reference-only takes no --subjects: it starts no tool');
+if (!fromDraw && opts['--passes']) throw new Error('--passes is for --corpus draw: a registered corpus names its rows');
+if (fromDraw) {
+  if (!/^[1-9]\d*$/.test(opts['--passes'] ?? '')) throw new Error('--corpus draw needs --passes N: how many candidates of each language must pass');
+  if (opts['--repo']) throw new Error('--corpus draw takes no --repo: nobody picks a candidate');
+  if (split === 'heldout' && !referenceOnly) throw new Error('no tool runs on the held-out side of the draw before a corpus registers its rows (SPEC §9): use --reference-only');
+}
+if (split === 'heldout' && !publish && !referenceOnly) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
 if (publish && split !== 'heldout') throw new Error('--publish applies only to --split heldout: a dev run is never a publication run.');
 // v3's held-out set is superseded: its koa row is not blind for codegraph (corpus/ERRATA.md). Dev runs on v3 stay possible.
 if (publish && corpusName === 'v3') throw new Error('--corpus v3 is not published: v4 supersedes its held-out set (corpus/ERRATA.md); use --corpus v4.');
@@ -61,9 +74,12 @@ if (lacking.length && split === 'dev') throw new Error(`--subjects must include 
 const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
 // Held-out repos are indexed only for published tables (SPEC §9), once: a held-out run indexes every canonical subject, so one
 // blind run measures them all (SPEC §10); a run of fewer publishes none.
-if (split === 'heldout' && !canonical) throw new Error(`--split heldout runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')} (the published SPEC v7.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag)`);
-const repos = corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
-if (!repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
+if ((split === 'heldout' || fromDraw) && !canonical) throw new Error(`--${fromDraw ? 'corpus draw' : 'split heldout'} runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')} (the published SPEC v7.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag)`);
+let repos = corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
+if (!fromDraw && !repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
+const seconds = timeLimit();
+const limits = fromDraw ? requireLimits(seconds) : null;
+const drawn = fromDraw ? candidates(qa, split as 'discovery' | 'heldout') : null;
 // An npm entry installs from its frozen lock (docker/<name>-package-lock.json); fail before fetching or indexing anything.
 const lockOf = (r) => path.join(qa, 'docker', `${r.name}-package-lock.json`);
 const noLock = repos.filter((r) => r.setup === 'npm' && !fs.existsSync(lockOf(r))).map((r) => r.name);
@@ -117,6 +133,7 @@ function run(cmd, argv, label, { cwd = qa, extra = {}, allowedExitCodes = [0], s
   }
   const last = fs.readFileSync(stdout ?? log, 'utf8').trim().split('\n').pop();
   if (last) console.log(last);
+  return r.status as number;
 }
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 // Every labelled item is from a dev repo, so a held-out table carries the dev sample's noise rates; it says so (#58).
@@ -124,9 +141,10 @@ const note = `Oracle noise is recomputed from the committed labels snapshot (lab
 // SPEC §10 run identity beyond the per-file hashes: corpus version, effective subject timeout,
 // expectation schema and labelling protocol (each oracle output records its position encodings).
 const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPEC_VERSION, snapshotSchema: 'graph-assay/snapshot@1', expectationSchema: 'graph-assay/expect@1',
-  corpus: { file: path.relative(qa, CORPUS_FILE), sha256: hash(CORPUS_FILE) }, split, publish, subjectTimeoutMs: 600_000,
+  corpus: drawn?.identity ?? { file: path.relative(qa, CORPUS_FILE), sha256: hash(CORPUS_FILE) }, split, publish, subjectTimeoutMs: 600_000,
+  referenceOnly, referenceTimeoutMs: seconds * 1000, ...(limits ? { passes: Number(opts['--passes']), limits } : {}),
   labellingProtocol: hash(path.join(qa, 'labels', 'protocol.json')),
-  adapters: Object.fromEntries(subjects.map((name) => [name, adapterHash(name)])), canonical,
+  adapters: Object.fromEntries((referenceOnly ? [] : subjects).map((name) => [name, adapterHash(name)])), canonical: canonical && !fromDraw && !referenceOnly,
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
   repos, pycg: readPins().PYCG_COMMIT, noise: note, files: {}, status: 'running' };
 // Include actual scorer/input bytes: Docker context intentionally excludes the host's .git.
@@ -140,19 +158,42 @@ for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema',
   };
   walk(dir);
 }
-for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
+for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'tools/reference.ts', 'tools/corpus-draw.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
 // Written beside and renamed, so a full disk never truncates the status already saved.
 const save = () => {
   const file = path.join(out, 'manifest.json');
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`); fs.renameSync(`${file}.tmp`, file);
 };
 save();
-try {
+// Every row's outcome, saved as it comes: a run that stops keeps the attempts it made (SPEC §9).
+const outcomes: Outcome[] = [];
+const REFERENCE = path.join(out, 'reference.json');
+const saveOutcomes = () => {
+  fs.writeFileSync(REFERENCE, `${JSON.stringify({ schema: 'graph-assay/reference@1', spec: SPEC_VERSION, corpus: manifest.corpus, split, rows: outcomes }, null, 1)}\n`);
+  manifest.reference = { file: 'reference.json', sha256: hash(REFERENCE) }; save();
+};
+// SPEC §11 (#169): the tool config files oracle/run.sh removed from this repo's clone; the same for the reference and every subject.
+const recordMasked = (repo: string, workDir: string) => {
+  const masked = fs.readFileSync(path.join(out, 'work', workDir, 'masked.txt'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const seen = (manifest.masked ??= {})[repo];
+  if (seen && JSON.stringify(seen) !== JSON.stringify(masked)) throw new Error(`${repo}: subjects masked different files`);
+  manifest.masked[repo] = masked; save();
+};
+const record = (o: Outcome) => {
+  outcomes.push(o); saveOutcomes();
+  if (o.calls !== undefined) recordMasked(o.name, `w-${o.name}-reference`);
+  if (o.outcome === 'failed') console.error(`repro: the reference check failed on ${o.name}: ${o.reason}`);
+};
+main: try {
   // Fail early with the exact Docker namespace requirement, before fetching the corpus.
   run('unshare', ['-rn', 'true'], 'namespace-check');
   // Each subject's version with the reason when there is none (#138): versionErrors is keyed like versions. Only stdout is
   // parsed (logs/versions.json): on a host, importing the adapters prints Node 22's SQLite ExperimentalWarning to stderr (#162).
   const versionsJson = path.join(out, 'logs', 'versions.json');
+  if (referenceOnly) {
+    run('node', ['-e', `console.log(JSON.stringify({tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions', { stdout: versionsJson });
+    manifest.versions = { tools: JSON.parse(fs.readFileSync(versionsJson, 'utf8')).tools };
+  } else {
   run('node', ['-e', `const {SUBJECTS}=await import('./lib/subjects/index.ts');const cgr=await import('./lib/subjects/code-graph-rag.ts');const go=cgr.goVersionInfo();let goSetupError=null;try{cgr.goSetup('/nonexistent')}catch(e){goSetupError=e.message};const vi=await Promise.all(${JSON.stringify(subjects.map((s) => [s === 'codegraph' ? s : TAG[s], s]))}.map(async([k,n])=>[k,await SUBJECTS[n].versionInfo(n==='codegraph'?(await import('./lib/config.ts')).config.codegraphBuild:undefined)]));console.log(JSON.stringify({...Object.fromEntries(vi.map(([k,i])=>[k,i.version])),versionErrors:Object.fromEntries(vi.filter(([,i])=>i.error).map(([k,i])=>[k,i.error])),cgrGo:go.version,cgrGoError:go.error,cgrGoSetupError:goSetupError,cgrGoFrontend:cgr.goFrontendSetting(),cgrGoFrontendEnv:process.env.CGQA_CGR_GO_FRONTEND??null,tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions', { stdout: versionsJson });
   {
     const { versionErrors = {}, cgrGoError, cgrGoSetupError, ...versions } = JSON.parse(fs.readFileSync(versionsJson, 'utf8'));
@@ -181,14 +222,41 @@ try {
       save();
     }
   }
-  console.log(`repro: fetch pinned ${split} corpus`);
-  const dirs = fetchRepos(path.join(out, 'repos'), repos);
-  // Every repo is set up before any is indexed, so a failed npm ci stops the run before it indexes anything (#58).
-  for (const [i, r] of repos.entries()) {
-    if (r.setup === 'npm') {
+  }
+  // SPEC §8, §9 (#108): the reference on every row before any tool starts on one. `measured` is what is left for the tools.
+  const check: Run = { out, step: run, seconds, record };
+  let measured: Passed[]; saveOutcomes();
+  if (drawn) {
+    // git asks nobody for a password, and says in English that a repository is gone
+    Object.assign(process.env, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
+    console.log(`repro: check drawn ${split} candidates until ${manifest.passes} of each language pass`);
+    measured = walk(check, drawn.rows, manifest.passes);
+    repos = measured.map((x) => x.row); manifest.repos = repos; save();
+  } else {
+    console.log(`repro: fetch pinned ${split} corpus`);
+    const dirs = fetchRepos(path.join(out, 'repos'), repos);
+    // Every repo is set up before any is indexed, so a failed npm ci stops the run before it indexes anything (#58).
+    for (const [i, r] of repos.entries()) if (r.setup === 'npm') {
       fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
       run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
     }
+    measured = repos.map((row, i) => ({ row, dir: dirs[i] })).filter(({ row, dir }) => checkRow(check, row, dir).outcome === 'passed');
+  }
+  if (referenceOnly) {
+    manifest.status = 'complete'; save();
+    console.log(`repro: complete — the reference alone on ${outcomes.length} ${split} repo(s), ${outcomes.filter((o) => o.outcome === 'passed').length} passed; no tool was started; ${REFERENCE}`);
+    break main;
+  }
+  // A registered row the reference failed on is not run (SPEC §8). A canonical table needs every row, so a held-out run ends here, with no
+  // row used up; a dev run goes on, and its tables are development tables that name the row.
+  const notRun = drawn ? [] : outcomes.filter((o) => o.outcome === 'failed').map((o) => ({ repo: o.name, reason: o.reason }));
+  if (notRun.length) {
+    manifest.notRun = notRun; manifest.canonical = false; save();
+    const which = notRun.map((x) => `${x.repo} (${x.reason})`).join('; ');
+    if (split === 'heldout') throw new Error(`the reference failed on ${which}: a held-out table needs every row (SPEC §8), so no tool was started`);
+    if (!measured.length) throw new Error(`the reference failed on ${which}: no row is left`);
+  }
+  for (const { row: r, dir } of measured) {
     // code-graph-rag's Go type checker runs offline: fetch the modules into its cache first, from a copy of
     // every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod) so the indexed checkout
     // is not touched. The copy keeps the tree's paths,
@@ -202,12 +270,12 @@ try {
         // is untrusted, SECURITY.md), so any module's local `replace` target is in the copy wherever it lives.
         const found: string[] = [];
         const walk = (rel: string) => {
-          for (const e of fs.readdirSync(path.join(dirs[i], rel), { withFileTypes: true })) {
+          for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
             const child = path.join(rel, e.name);
             if (e.isDirectory()) { if (e.name !== '.git') walk(child); continue; }
             if (!e.isFile() || (e.name !== 'go.mod' && e.name !== 'go.sum')) continue;
             fs.mkdirSync(path.join(mod, rel), { recursive: true });
-            fs.copyFileSync(path.join(dirs[i], child), path.join(mod, child));
+            fs.copyFileSync(path.join(dir, child), path.join(mod, child));
             if (e.name === 'go.mod') found.push(rel);
           }
         };
@@ -220,11 +288,12 @@ try {
         // With a root go.work (oracle/run.sh honours it, so any module may be indexed), go.work is not parsed here:
         // every module is downloaded, skipped directories included, and every failure stops the run. Each module
         // resolves on its own (GOWORK=off), as the root always did; no corpus Go row has a go.work (2026-12-04).
-        const work = (() => { try { return fs.lstatSync(path.join(dirs[i], 'go.work')).isFile(); } catch { return false; } })();
+        const work = (() => { try { return fs.lstatSync(path.join(dir, 'go.work')).isFile(); } catch { return false; } })();
         for (const m of found.filter((m) => work || !skipped(m)).sort()) {
           const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
           const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
-          if (m === '.' || work) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
+          // A drawn candidate is measured as it comes: a module nobody can download leaves the tool what the reference had.
+          if ((m === '.' || work) && !fromDraw) { run('go', ['mod', 'download', 'all'], label, opts); continue; }
           try { run('go', ['mod', 'download', 'all'], label, opts); } catch (e) {
             (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
             console.warn(`repro: ${label}: nested module download failed, going on (${(e as Error).message}); recorded in manifest.json`);
@@ -233,16 +302,11 @@ try {
       } finally { fs.rmSync(mod, { recursive: true, force: true }); }
     }
   }
-  for (const [i, r] of repos.entries()) {
+  for (const { row: r, dir } of measured) {
     for (const subj of subjects) {
-      run('bash', ['oracle/run.sh', r.name, dirs[i], { python: 'python', go: 'go', typescript: 'ts', javascript: 'ts' }[r.language]],
+      run('bash', ['oracle/run.sh', r.name, dir, LANG[r.language]],
         `oracle-${r.name}-${subj}`, { extra: { CGQA_SUBJECT: subj, ORACLE_EXCLUDE: r.exclude.join(',') } });
-      // SPEC §11 (#169): the tool config files oracle/run.sh removed from this repo's clone; the same for every subject.
-      const w = path.join(out, 'work', subj === 'codegraph' ? `w-${r.name}` : `w-${r.name}-${subj}`);
-      const masked = fs.readFileSync(path.join(w, 'masked.txt'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-      const seen = (manifest.masked ??= {})[r.name];
-      if (seen && JSON.stringify(seen) !== JSON.stringify(masked)) throw new Error(`${r.name}: subjects masked different files`);
-      manifest.masked[r.name] = masked; save();
+      recordMasked(r.name, subj === 'codegraph' ? `w-${r.name}` : `w-${r.name}-${subj}`);
     }
   }
   fetchRepos(out, [{ name: 'pycg', url: 'https://github.com/vitsalis/PyCG.git', sha: manifest.pycg }]);
@@ -267,13 +331,15 @@ try {
   const data = path.join(qa, 'labels', 'data');
   const samples = fs.readdirSync(data).sort().flatMap((d) => [path.join(data, d, 'items.jsonl'), path.join(data, d)]);
   run('node', ['labels/noise.ts', ...samples, '--protocol', path.join(qa, 'labels', 'protocol.json'), '--json', path.join(out, 'noise.json')], 'noise');
-  run('node', ['bench/tables.ts', ...(canonical ? ['--canonical'] : ['--strict', '--subjects', subjects.join(',')]), '--corpus', corpus, '--split', split, '--t1', path.join(out, 't1'), '--t3', path.join(out, 't3'), '--seed', '1',
+  run('node', ['bench/tables.ts', ...(manifest.canonical ? ['--canonical'] : [...(notRun.length ? [] : ['--strict']), '--subjects', subjects.join(',')]), '--corpus', corpus, '--split', split, '--t1', path.join(out, 't1'), '--t3', path.join(out, 't3'), '--seed', '1',
     '--noise', path.join(out, 'noise.json'), '--md', path.join(out, 'tables.md'), '--json', path.join(out, 'tables.json')], 'tables');
   const table = JSON.parse(fs.readFileSync(path.join(out, 'tables.json'), 'utf8'));
-  if (table.missingRuns.length) throw new Error(`Missing oracle runs: ${table.missingRuns.join(', ')}`);
+  const missing = table.missingRuns.filter((m: string) => !notRun.some((x) => m.split(/[ /]/).includes(x.repo)));
+  if (missing.length) throw new Error(`Missing oracle runs: ${missing.join(', ')}`);
   fs.appendFileSync(path.join(out, 'tables.md'), `\n${note}\n`);
-  manifest.status = 'complete'; save();
-  console.log(`repro: complete — ${repos.length} ${split} repo(s), ${subjects.join(' + ')}, T1 replay + PyCG + T3 robustness`);
+  manifest.status = notRun.length ? 'incomplete' : 'complete'; save();
+  if (notRun.length) { console.error(`repro: INCOMPLETE: not run: ${notRun.map((x) => `${x.repo} (${x.reason})`).join('; ')}`); process.exitCode = 1; }
+  console.log(`repro: ${manifest.status} — ${measured.length} ${split} repo(s), ${subjects.join(' + ')}, T1 replay + PyCG + T3 robustness`);
   console.log(`repro: ${note}`);
   console.log(`repro: tables written to ${out}/tables.md and ${out}/tables.json`);
 } catch (error) {
@@ -283,7 +349,7 @@ try {
 
 // The answer track (answers/stage.ts, #334), whose questions are drawn from corpus v4's rows. It runs after the block above, on a
 // run already saved as complete: whatever happens here, the call-site status and tables stay as they are.
-if (corpusName === 'v4' && manifest.status === 'complete') {
+if (corpusName === 'v4' && !referenceOnly && manifest.status === 'complete') {
   const record = path.join(out, 'answers', 'stage.json');
   manifest.answers = { status: 'running' }; save();
   try {
