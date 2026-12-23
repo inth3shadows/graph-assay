@@ -25,6 +25,7 @@ All notable changes to this project are recorded here. The format follows
   `answers/stage.ts` once its call-site run is saved as complete, and the manifest's `answers` records how that ended. A failed
   answer stage makes the command exit 1, and the call-site status and tables stay as they are. A held-out run of one repository
   (`--repo`), or with other tool builds than the canonical held-out run's, ends this way: it asks no held-out question. Runs over other corpora are unchanged.
+  Answer results stay development results; SPEC v9.5 (§3) says so without the old reason, that the reproduction does not run the track.
 - **The answer track runs as one step inside the reproduction image** (`answers/stage.ts`, #334). Over a finished corpus v4 run it
   draws the sample, indexes, asks and scores each tool, and records what it did in `answers/stage.json`. A held-out run is asked
   with the committed sample and not scored, and is refused with other tool builds or with a repository missing. A failed
