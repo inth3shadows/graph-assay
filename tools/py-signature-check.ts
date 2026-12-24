@@ -11,14 +11,14 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blankPython, inSpans, signatureSpans, type Span } from '../oracle/py-signature.ts';
+import { inSpans, pythonCode, signatureSpans, type Span } from '../oracle/py-signature.ts';
 
 type Place = [line: number, col: number];
 export interface Definition { kind: 'def' | 'class'; name: string; at: Place; around: Span[]; annotations: Span[]; body: Place }
 
 /** Where the scanner and Python's parser differ on one file; the counts say how much was compared. */
 export function compare(file: string, source: string, definitions: Definition[]) {
-  const text = source.replace(/^\ufeff/, ''); const raw = text.split('\n'); const blanked = blankPython(text);
+  const text = source.replace(/^\ufeff/, ''); const raw = text.split('\n'); const lines = pythonCode(text);
   const differences: string[] = []; let spansSeen = 0; let annotations = 0;
   const before = ([l, c]: Place): Place => (c ? [l, c - 1] : [l, c]);
   for (const { kind, name, at: [line, col], around, annotations: notes, body } of definitions) {
@@ -28,7 +28,7 @@ export function compare(file: string, source: string, definitions: Definition[])
     if (!lead) { differences.push(`${where}: no statement at its place`); continue; }
     const head = lead[0].split('\n'); const nameLine = line + head.length - 1;
     const nameEnd = (head.length === 1 ? col : 0) + head.at(-1)!.length + name.length;
-    const spans = signatureSpans(blanked, blanked.lines.length, nameLine, nameEnd, kind === 'class');
+    const spans = signatureSpans(lines, lines.length, nameLine, nameEnd, kind === 'class');
     if (!spans) { differences.push(`${where}: unread`); continue; }
     spansSeen += around.length; annotations += notes.length;
     for (const [from, to] of around) if (!spans.some((s) => inSpans([s], from) && inSpans([s], before(to)))) differences.push(`${where}: the value at ${from.join(':')} is in no span`);

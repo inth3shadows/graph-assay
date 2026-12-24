@@ -2,7 +2,7 @@
  "lang": "python",
  "mode": "missing",
  "expect": [],
- "recorded": { "file": "recorded.txt", "callees": ["g", "h", "option"], "not": ["nested_quotes -> g"] },
+ "recorded": { "file": "recorded.txt", "callees": ["g", "h", "option"], "not": ["unclosed -> g"] },
  "patch": [
   { "op": "add", "from": { "name": "inline", "kind": "function" }, "to": { "name": "g", "file": "main.py" }, "line": 4 },
   { "op": "add", "from": { "name": "main.py", "kind": "file" }, "to": { "name": "g", "file": "main.py" }, "line": 4 },
@@ -11,7 +11,7 @@
  "pairs": {
   "matched": ["file:main.py -> g", "inline -> h"],
   "disagrees": ["inline -> g", "Base -> g"],
-  "oracle": ["nested_quotes -> g"]
+  "oracle": ["unclosed -> g"]
  },
  "pairCounts": { "unreadSignatures": 1 }
 }

@@ -17,7 +17,7 @@
 //   "recorded": { "file", "callees" }: the callers a real run of the case's program had, one `<file> <line> <qualified name>
 //   <callee>` a line (tools/py-signature-check.py run). The oracle's pairs whose callee is one of "callees" must be exactly
 //   those, once a frame that is no definition is read as the nearest named scope around it (SPEC §2). "not" names oracle
-//   pairs left out of the comparison: a caller known to be wrong (an unread signature).
+//   pairs left out of the comparison: files that no Python runs (an unread signature).
 //   "dropLines": true runs the case on its snapshot with every edge's site line removed (a subject
 //   without site lines, scored on the function-pair track only).
 //   "inputs": "<case>" reuses that case's sources and frozen inputs (regen.ts skips such a case).

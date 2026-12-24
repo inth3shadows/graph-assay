@@ -6,68 +6,75 @@
 /** A place in a file: 1-based line, 0-based column. */
 type Place = [line: number, col: number];
 export type Span = [from: Place, to: Place];
-/** A file's lines with strings and comments blanked, and the places (`line:col`) after a string that may have ended too early. */
-export interface Blanked { lines: string[]; doubts: Set<string> }
 
-/** A Python file's lines with string literals and `#` comments blanked (line breaks kept), so a bracket in `"smile :)"`,
- * `# see f)` or a triple-quoted message spanning lines is not counted. Two forms end a string too early here, and what follows
- * is then read as code: an f-string field that reuses the string's own quotes (Python 3.12), and a string continued over a
- * CRLF line end. A place after such a string is a doubt. */
-export function blankPython(t: string): Blanked {
-  let out = ''; let i = 0; const doubtful: number[] = [];
+/** A Python file's lines with string literals and comments blanked, for `signatureSpans`. Strings end where Python 3.12 and
+ * later end them; code for an earlier Python reads the same. (`pyLine` in context.ts, which other rules read, ends an f-string at
+ * the first quote like its own, also inside a field, and a string at a CRLF line end that continues it.) */
+export function pythonCode(t: string): string[] {
+  let out = ''; let i = 0;
   while (i < t.length) {
-    const c = t[i];
-    if (c === '#') { while (i < t.length && t[i] !== '\n') { out += ' '; i++; } continue; }
-    if (c === '"' || c === "'") {
-      const q = t.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
-      const format = /[ft]r?$/i.test(t.slice(Math.max(0, i - 2), i)); const from = i + q.length;
-      out += ' '.repeat(q.length); i += q.length;
-      while (i < t.length && !t.startsWith(q, i)) {
-        if (t[i] === '\\') { out += ' ' + (t[i + 1] === '\n' ? '\n' : ' '); i += 2; continue; }
-        if (q.length === 1 && t[i] === '\n') break;
-        out += t[i] === '\n' ? '\n' : ' '; i++;
-      }
-      if (!t.startsWith(q, i) || (format && openField(t.slice(from, i)))) doubtful.push(i);
-      if (t.startsWith(q, i)) { out += ' '.repeat(q.length); i += q.length; }
-      continue;
-    }
-    out += c; i++;
+    const quote = t[i] === '"' || t[i] === "'";
+    if (!quote && t[i] !== '#') { out += t[i++]; continue; }
+    const end = quote ? stringEnd(t, i) : lineEnd(t, i);
+    out += t.slice(i, end).replace(/[^\n]/g, ' '); i = end;
   }
-  const lines = out.split('\n'); const doubts = new Set<string>();
-  let l = 0; let start = 0;
-  for (const at of doubtful) { while (l + 1 < lines.length && start + lines[l].length < at) start += lines[l++].length + 1; doubts.add(`${l + 1}:${at - start}`); }
-  return { lines, doubts };
+  return out.split('\n');
 }
 
-/** Whether the text of an f-string stops inside a replacement field. A quote in a field opens a string of its own. */
-function openField(s: string): boolean {
-  let depth = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (!depth && (c === '{' || c === '}') && s[i + 1] === c) i++;
-    else if (c === '{') depth++;
-    else if (c === '}') depth--;
-    else if (depth && (c === '"' || c === "'")) { const end = s.indexOf(c, i + 1); if (end < 0) return true; i = end; }
+const lineEnd = (t: string, i: number) => { const e = t.indexOf('\n', i); return e < 0 ? t.length : e; };
+
+/** The index after the string literal whose opening quote is at `i`; the end of the text when nothing closes it. */
+function stringEnd(t: string, i: number): number {
+  const quote = t.startsWith(t[i].repeat(3), i) ? t[i].repeat(3) : t[i];
+  const fields = /(?<![a-z])(?:[ft]r?|r[ft])$/i.test(t.slice(Math.max(0, i - 3), i)); // f"", rt""; not the keyword in `if""`
+  return literalEnd(t, i + quote.length, { quote, fields }, false);
+}
+
+interface Literal { quote: string; fields: boolean }
+
+/** The end of a string's literal text from `i`: after its closing quote, or at the `}` that ends a format spec (`spec`). */
+function literalEnd(t: string, i: number, s: Literal, spec: boolean): number {
+  while (i < t.length) {
+    const c = t[i];
+    if (spec && c === '}') return i;
+    if (t.startsWith(s.quote, i)) return i + s.quote.length;
+    if (c === '\n' && s.quote.length === 1) return t.length; // no Python: nothing after it can be read
+    if (s.fields && c === '{') i = !spec && t[i + 1] === '{' ? i + 2 : fieldEnd(t, i + 1, s);
+    else if (c !== '\\') i++;
+    else if (s.fields && /[{}]/.test(t[i + 1] ?? '')) i++; // a backslash does not escape a brace; \N{NAME} ends like a field
+    else i += t.startsWith('\r\n', i + 1) ? 3 : 2;
   }
-  return depth > 0;
+  return t.length;
+}
+
+/** The index after the `}` of the replacement field whose code starts at `i`. */
+function fieldEnd(t: string, i: number, s: Literal): number {
+  for (let depth = 0; i < t.length;) {
+    const c = t[i];
+    if (c === '"' || c === "'") { i = stringEnd(t, i); continue; }
+    if (c === '#') { i = lineEnd(t, i); continue; }
+    if (!depth && c === ':') { i = literalEnd(t, i + 1, s, true); continue; }
+    i++;
+    if ('([{'.includes(c)) depth++;
+    else if (c === '}' && !depth) return i;
+    else if (')]}'.includes(c)) depth--;
+  }
+  return t.length;
 }
 
 const WORD = /[\p{L}\p{M}\p{N}_]+/uy;
 
-/** The spans of the statement whose name ends at `col` on `line`, in a file as `blankPython` gives it; `last` is the last line
- * to read. Null when the statement cannot be read: its name is blanked, there is no `(` after a function's name or no `)` that
- * closes it, or a string on the way there is a doubt. */
-export function signatureSpans({ lines, doubts }: Blanked, last: number, line: number, col: number, isClass: boolean): Span[] | null {
+/** The spans of the statement whose name ends at `col` on `line`, in lines as `pythonCode` gives them; `last` is the last line
+ * to read. Null when the statement cannot be read: no `(` after a function's name, or no `)` that closes it. */
+export function signatureSpans(lines: string[], last: number, line: number, col: number, isClass: boolean): Span[] | null {
   const spans: Span[] = [];
   let depth = 0; let open = false; let typeParams = 0; let lambdas = 0;
   let from: Place | null = null;
   const close = (to: Place) => { if (from) spans.push([from, to]); from = null; };
-  if (!/\S/.test(lines[line - 1]?.[col - 1] ?? '')) return null;
   for (let l = line; l <= last; l++) {
     const t = lines[l - 1] ?? '';
-    for (let i = l === line ? col : 0; i <= t.length; i++) {
-      if (doubts.has(`${l}:${i}`)) return null;
-      const c = t[i] ?? ' ';
+    for (let i = l === line ? col : 0; i < t.length; i++) {
+      const c = t[i];
       if (!open) {
         if (c === '[') typeParams++; else if (c === ']') typeParams--;
         else if (typeParams) continue;

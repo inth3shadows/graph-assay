@@ -127,14 +127,15 @@ v9.6 (§10, #350): an oracle result also lists every function pair with both ful
 Before, it held short names, which several pairs can share, so two scorings of one run could not be compared pair by pair.
 Only a recorded field is new: no verdict, count, score or interval changes, so this is a minor step (§12).
 
-v10.0 (§2, §3, §5, #322): on the function-pair track, a call in a Python parameter's default value, or in a class's bases or
-keywords, belongs to the scope around the `def` or `class` statement, which is where Python runs it (`py-signature-scope`).
-Before, the caller was picked by line, so the call went to the function or class itself: a subject that named the right
-scope got a wrong pair and a missed one. No dev repository has such a call, so by the maintainer's ruling of 2026-12-23 the rule
-rests on small programs whose callers were recorded on Python 3.11 to 3.14, the generic ones from 3.12 (`py-pairs-signature`), and a scoring of the dev
-split moves nothing. It can move published function-pair numbers of Python repositories, so it is a major step (§12). The
-call-site track is unchanged. The answer track keeps the earlier rule until the next corpus (§3), because the code that drew
-corpus v4's sample is frozen. Annotations are left as they were: whether and when they run depends on the Python version.
+v10.0 (§2, §3, §5, #322): on the function-pair track, a call in a Python parameter's default value, or in a class's bases
+or keywords, belongs to the scope around the `def` or `class` statement, which is where Python runs it
+(`py-signature-scope`). Before, the caller was picked by line, so the call went to the function or class itself: a
+subject that named the right scope got a wrong pair and a missed one. No dev repository has such a call, so by the
+maintainer's ruling of 2026-12-23 the rule rests on small programs whose callers were recorded on Python 3.11 to 3.14,
+those with newer syntax from 3.12 on (`py-pairs-signature`), and a scoring of the dev split moves nothing. It can move
+published function-pair numbers of Python repositories, so it is a major step (§12). The call-site track is unchanged.
+The answer track keeps the earlier rule until the next corpus (§3), because the code that drew corpus v4's sample is
+frozen. Annotations are left as they were: whether and when they run depends on the Python version.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -228,8 +229,8 @@ TECHNICAL.md and are not part of this specification.
   site there `C` is the innermost definition around the `def` or `class` statement (`py-signature-scope`, §5; the function-pair
   track only). All code in a default belongs to it, the body of a lambda too: a lambda, a generator expression and the
   scope of a generic class's type parameters are no definitions, so their code belongs to the nearest one around them. A
-  signature the oracle cannot read, or may have misread (an f-string that reuses its own quotes, a string continued over a
-  CRLF line end), keeps the function as the caller, and the run counts it (`unreadSignatures`). Known limit:
+  signature with no readable end, in a file Python itself could not read, keeps the function as the caller, and the run
+  counts it (`unreadSignatures`). Known limit:
   in TypeScript and JavaScript a class's `extends` expression and computed member names also run around the class, and are
   credited to it (#366). For module-level code, and for code inside an anonymous function with no named
   definition around it, `C` is the file itself, including a top-level variable whose initializer

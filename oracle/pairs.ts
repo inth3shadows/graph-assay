@@ -19,13 +19,13 @@
 import type { Context } from './context.ts';
 import { CTOR, defName, scipKind, unctor } from './symbols.ts';
 import { isTestFile } from '../lib/test-path.ts';
-import { inSpans, signatureSpans } from './py-signature.ts';
+import { inSpans, pythonCode, signatureSpans } from './py-signature.ts';
 
 /** A call-site reference the missing check considered (or skipped), as the pair track reads it. `start` is its column. */
 export interface Unit { file: string; line: number; start: number; sym: string; decorator?: boolean }
 
 export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
-  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable, pyBlanked } = ctx;
+  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const name = (sym) => {
     // a nested callable's name is its source token (`sha256` for `sha2560:`), never the symbol's with digits cut
@@ -43,6 +43,8 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const containers = new Map();
   const callerRanges = { enclosing: 0, braces: 0 };
   let unreadSignatures = 0;
+  const pyFiles = new Map<string, string[]>();
+  const pyCode = (file: string) => { let lines = pyFiles.get(file); if (!lines) pyFiles.set(file, lines = pythonCode(fileText(file))); return lines; };
   for (const doc of index.documents) {
     const file = doc.relative_path;
     for (const o of doc.occurrences ?? []) {
@@ -66,7 +68,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
       }
       if (!range) continue;
       callerRanges[src]++;
-      const around = on('py-signature-scope') && PY && (kind === 'method' || kind === 'type') ? signatureSpans(pyBlanked(file), range[1], l0 + 1, b === undefined ? a : b, kind === 'type') : [];
+      const around = on('py-signature-scope') && PY && (kind === 'method' || kind === 'type') ? signatureSpans(pyCode(file), range[1], l0 + 1, b === undefined ? a : b, kind === 'type') : [];
       if (!around) unreadSignatures++;
       (containers.get(file) ?? containers.set(file, []).get(file)).push({ sym: o.symbol, line: l0 + 1, s: l0 + 1, e: range[1], around: around ?? [] });
     }

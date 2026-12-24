@@ -17,3 +17,4 @@ main.py 22 outer g
 generic.py 4 <module> g
 generic.py 4 first h
 generic.py 5 <generic parameters of Second> g
+reused.py 3 <module> g
