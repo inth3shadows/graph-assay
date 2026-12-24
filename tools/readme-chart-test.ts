@@ -29,7 +29,8 @@ check('what the chart cannot read is an error, never a gap', () => {
   assert.throws(() => readScope(table(A).replace('in percent', '')), /which repositories/);
 });
 check('a table with a gap is an error, though each of its rows reads', () => {
-  assert.throws(() => readTable(table(A, '', B)), /blank line inside/);
+  assert.throws(() => readTable(table(A, '', B)), /blank line inside/); assert.throws(() => readTable(table(A, '', ` ${B}`)), /blank line inside/);
+  assert.equal(readTable(table(A, B, '', '| Language | Tool |', '|---|:-:|', '| Go | x |')).length, 2); // a second table is no gap
   assert.throws(() => readTable(table(A, B).replace('|---|---|---|---|---|\n', '')), /no separator line/);
   assert.throws(() => readTable(table(A, B.replace('n/a', '30.0 [29.0–31.0]'))), /n\/a in one call-site column/);
 });
@@ -40,9 +41,10 @@ check('the note comes from the sentence above the table and is plain text that f
   assert.equal(readScope(`${other}\n\n${table(A)}\n\n${other}\n`), scope); // the same words before the section and after the table
   assert.equal(readScope(table(A).replace('# x\n', '# x\nAverages over repositories are unweighted.\n\n')), scope);
   assert.throws(() => readScope(`${table(A).replace('in percent', '')}\n\n${other}\n`), /which repositories/);
-  assert.throws(() => readScope(table(A).replace('two held-out', 'two [held-out](#x)')), /markup/);
-  assert.throws(() => readScope(table(A).replace('two held-out', '**two** held-out')), /markup/);
-  assert.throws(() => readScope(table(A).replace('two held-out', `two ${'very '.repeat(8)}held-out`)), /too long/);
+  assert.throws(() => readScope(table(A).replace('# x\n', '# x\nOnce: ')), /which repositories/); // it opens its paragraph
+  for (const c of '*_`<>[]&\\') assert.throws(() => readScope(table(A).replace('two held-out', `two ${c}held-out`)), /markup/, c);
+  const long = (n: number) => table(A).replace('two held-out', `two ${'x'.repeat(n - scope.length - 1)} held-out`);
+  assert.equal(readScope(long(90)).length, 90); assert.throws(() => readScope(long(91)), /too long/);
 });
 check('every value is drawn at its place, and both themes differ in colour only', () => {
   const svg = draw(readTable(table(A, B)), 'light', readScope(table(A))); const dark = draw(readTable(table(A, B)), 'dark', readScope(table(A)));

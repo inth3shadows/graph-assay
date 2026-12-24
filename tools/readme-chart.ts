@@ -13,7 +13,7 @@ import { isMain } from '../lib/main.ts';
 export interface Cell { value: string; low: number; high: number }
 export interface Row { tool: string; cells: (Cell | null)[] }
 /** The longest scope that fits on the note's line. */
-const SCOPE_MAX = 80;
+const SCOPE_MAX = 90;
 export const HEAD = ['Call-site precision', 'Call-site recall', 'Pair precision', 'Pair recall'];
 
 /** The README's lines, and the one that holds the header `| Tool, measured version | <HEAD> |`. */
@@ -24,15 +24,18 @@ function findTable(readme: string): { lines: string[]; at: number } {
   return { lines, at };
 }
 
+const SEPARATOR = /^\|(\s*:?-+:?\s*\|)+\s*$/;
+
 /** The rows of the results table. */
 export function readTable(readme: string): Row[] {
   const { lines, at } = findTable(readme);
-  if (!/^\|(\s*:?-+:?\s*\|)+\s*$/.test(lines[at + 1] ?? '')) throw new Error('the results table has no separator line under its header');
+  if (!SEPARATOR.test(lines[at + 1] ?? '')) throw new Error('the results table has no separator line under its header');
   const rows: Row[] = [];
   for (const [i, line] of lines.entries()) {
     if (i < at + 2) continue;
     if (!line.trim()) {
-      if (lines.slice(i).find((l) => l.trim())?.startsWith('|')) throw new Error('a blank line inside the results table: the rows after it would be left out');
+      const [next, under] = lines.slice(i).filter((l) => l.trim());
+      if (next?.trim().startsWith('|') && !SEPARATOR.test(under ?? '')) throw new Error('a blank line inside the results table: the rows after it would be left out');
       break;
     }
     if (!line.startsWith('|')) throw new Error(`not a table row, and no blank line ends the results table: ${line}`);
@@ -60,7 +63,7 @@ export function readScope(readme: string): string {
   const section = above.slice(above.findLastIndex((l) => /^#+ /.test(l)) + 1).join('\n');
   const m = section.split(/\n\s*\n/).map((p) => /^Averages over (.+?), in percent, with 95% intervals\. (Corpus v\d+, SPEC v\d+\.\d+), from/.exec(p.trim().replace(/\s+/g, ' '))).find((x) => x);
   if (!m) throw new Error('README.md does not say which repositories, corpus and SPEC the results cover in the form this chart reads');
-  if (/[*_`<>[\]]/.test(m[1])) throw new Error(`the sentence above the results table has markup, which the chart would draw as it is: ${m[1]}`);
+  if (/[*_`<>[\]&\\]/.test(m[1])) throw new Error(`the sentence above the results table has markup, which the chart would draw as it is: ${m[1]}`);
   const scope = `${m[1][0].toUpperCase()}${m[1].slice(1)}. ${m[2]}.`;
   if (scope.length > SCOPE_MAX) throw new Error(`the sentence above the results table is too long for the chart: ${scope.length} characters, at most ${SCOPE_MAX}`);
   return scope;
