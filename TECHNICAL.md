@@ -320,7 +320,7 @@ A unit is a (caller, callee) pair, counted once however many calls carry it.
   `enclosing_range`, starting at the definition's own line, because decorators run in the enclosing
   scope (scip-python's range includes them). A call in a Python default value, class base or class keyword
   goes to the scope around the statement (SPEC v10.0 `py-signature-scope`); `unreadSignatures` counts the
-  signatures with no readable end (broken code), which keep the function as the caller. Where the indexer writes no range, in brace languages
+  signatures with no readable end (only in code Python cannot parse), which keep the function as the caller. Where the indexer writes no range, in brace languages
   only, the body is found by brace matching from the definition's name: a Go/Java method followed by
   `(` or `[`, or a TS/JS variable or property assigned a `function` or `=>` with a block body.
   `callerRanges` records how many ranges came from each source. Measured on the recorded indexes:

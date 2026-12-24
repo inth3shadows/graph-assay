@@ -13,8 +13,8 @@ const source = fs.readFileSync(here('py-signature-odd.py'), 'utf8');
 const { definitions } = JSON.parse(fs.readFileSync(here('py-signature-odd.json'), 'utf8')) as { definitions: Definition[] };
 
 check('the recorded answers are for the source as it is', () => {
-  const names = [...source.matchAll(/(?:^|\n)\s*(?:async )?(?:def|class)[\s\\]+([\p{L}\p{N}_]+)/gu)].map((m) => m[1]).sort();
-  assert.deepEqual(definitions.map((d) => d.name).sort(), names); assert.equal(names.length, 31);
+  const names = [...source.matchAll(/(?:^|\n)\s*(?:async )?(?:def|class)[\s\\]+([\p{XID_Continue}]+)/gu)].map((m) => m[1]).sort();
+  assert.deepEqual(definitions.map((d) => d.name).sort(), names); assert.equal(names.length, 34);
 });
 check('every odd signature is read as Python reads it', () => assert.deepEqual(compare('odd.py', source, definitions).differences, []));
 check('the comparison sees a value outside its span, an annotation inside one and a missing span', () => {
@@ -35,6 +35,12 @@ check('unread: no parenthesis after a function\'s name, or none that closes', ()
 check('a string continued over a CRLF line end is one string', () => {
   assert.deepEqual(spans('def f(msg="a\\\r\nb)", v=g()):\r\n    return h()\r\n'), [[[1, 10], [2, 3]], [[2, 7], [2, 10]]]);
   assert.deepEqual(spans('def f(msg="""a\\\r\n)""", v=g()):\r\n    return h()\r\n'), [[[1, 10], [2, 4]], [[2, 8], [2, 11]]]);
+});
+check('a line end after a format spec, in a one-line string (Python 3.12 only), ends the spec', () => assert.equal(spans('def f(a=f"{\n  x:.2f\n}", b=g()): return h()')?.length, 2));
+check('strings nested deeper than Python allows leave the rest unread, and are no crash', () => {
+  const nested = (n: number) => `def f(a=${'f"{'.repeat(n)}1${'}"'.repeat(n)}, b=g()): pass`;
+  const specs = (n: number) => `def f(a=f"${'{x:'.repeat(n)}${'}'.repeat(n)}", b=g()): pass`;
+  assert.equal(spans(nested(149))?.length, 2); for (const n of [2_000, 100_000]) { assert.equal(spans(nested(n)), null); assert.equal(spans(specs(n)), null); }
 });
 check('a string that nothing closes leaves the rest unread', () => {
   assert.equal(spans('def f(a="x, b=g()):\n    return "y"\n'), null); assert.equal(spans('def f(a=f"{d[", b=g()):\n    return 1\n'), null);

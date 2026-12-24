@@ -229,8 +229,8 @@ TECHNICAL.md and are not part of this specification.
   site there `C` is the innermost definition around the `def` or `class` statement (`py-signature-scope`, §5; the function-pair
   track only). All code in a default belongs to it, the body of a lambda too: a lambda, a generator expression and the
   scope of a generic class's type parameters are no definitions, so their code belongs to the nearest one around them. A
-  signature with no readable end, in a file Python itself could not read, keeps the function as the caller, and the run
-  counts it (`unreadSignatures`). Known limit:
+  signature with no readable end keeps the function as the caller, and the run counts it (`unreadSignatures`); only code
+  Python cannot parse has one. Known limit: other broken code can be read wrongly and is not counted. Known limit:
   in TypeScript and JavaScript a class's `extends` expression and computed member names also run around the class, and are
   credited to it (#366). For module-level code, and for code inside an anonymous function with no named
   definition around it, `C` is the file itself, including a top-level variable whose initializer

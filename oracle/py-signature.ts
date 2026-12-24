@@ -24,22 +24,27 @@ export function pythonCode(t: string): string[] {
 const lineEnd = (t: string, i: number) => { const e = t.indexOf('\n', i); return e < 0 ? t.length : e; };
 
 /** The index after the string literal whose opening quote is at `i`; the end of the text when nothing closes it. */
-function stringEnd(t: string, i: number): number {
+function stringEnd(t: string, i: number, depth = 0): number {
   const quote = t.startsWith(t[i].repeat(3), i) ? t[i].repeat(3) : t[i];
   const fields = /(?<![a-z])(?:[ft]r?|r[ft])$/i.test(t.slice(Math.max(0, i - 3), i)); // f"", rt""; not the keyword in `if""`
-  return literalEnd(t, i + quote.length, { quote, fields }, false);
+  return literalEnd(t, i + quote.length, { quote, fields, depth }, false);
 }
 
-interface Literal { quote: string; fields: boolean }
+interface Literal { quote: string; fields: boolean; depth: number }
+/** Fields inside fields; Python refuses more than 150 f-strings in one another. */
+const DEEPEST = 200;
 
-/** The end of a string's literal text from `i`: after its closing quote, or at the `}` that ends a format spec (`spec`). */
+/** The end of a string's literal text from `i`: after its closing quote, or where a format spec (`spec`) ends: at its `}`, or in
+ * a one-line string at a line end (Python 3.12 only). In a spec `{{` opens a field, until a field in that spec has closed. */
 function literalEnd(t: string, i: number, s: Literal, spec: boolean): number {
+  let escapes = !spec;
   while (i < t.length) {
     const c = t[i];
     if (spec && c === '}') return i;
     if (t.startsWith(s.quote, i)) return i + s.quote.length;
-    if (c === '\n' && s.quote.length === 1) return t.length; // no Python: nothing after it can be read
-    if (s.fields && c === '{') i = !spec && t[i + 1] === '{' ? i + 2 : fieldEnd(t, i + 1, s);
+    if (c === '\n' && s.quote.length === 1) return spec ? i : t.length; // outside a spec no Python: nothing after it can be read
+    if (s.fields && c === '{' && escapes && t[i + 1] === '{') i += 2;
+    else if (s.fields && c === '{') { i = s.depth < DEEPEST ? fieldEnd(t, i + 1, { ...s, depth: s.depth + 1 }) : t.length; escapes = true; }
     else if (c !== '\\') i++;
     else if (s.fields && /[{}]/.test(t[i + 1] ?? '')) i++; // a backslash does not escape a brace; \N{NAME} ends like a field
     else i += t.startsWith('\r\n', i + 1) ? 3 : 2;
@@ -51,7 +56,7 @@ function literalEnd(t: string, i: number, s: Literal, spec: boolean): number {
 function fieldEnd(t: string, i: number, s: Literal): number {
   for (let depth = 0; i < t.length;) {
     const c = t[i];
-    if (c === '"' || c === "'") { i = stringEnd(t, i); continue; }
+    if (c === '"' || c === "'") { i = stringEnd(t, i, s.depth); continue; }
     if (c === '#') { i = lineEnd(t, i); continue; }
     if (!depth && c === ':') { i = literalEnd(t, i + 1, s, true); continue; }
     i++;
@@ -62,10 +67,11 @@ function fieldEnd(t: string, i: number, s: Literal): number {
   return t.length;
 }
 
-const WORD = /[\p{L}\p{M}\p{N}_]+/uy;
+const WORD = /\p{XID_Continue}+/uy;
 
 /** The spans of the statement whose name ends at `col` on `line`, in lines as `pythonCode` gives them; `last` is the last line
- * to read. Null when the statement cannot be read: no `(` after a function's name, or no `)` that closes it. */
+ * to read. Null when the statement cannot be read: no `(` after a function's name, or no `)` that closes it.
+ * Only code that Python cannot parse gives null; other broken code can give wrong spans. */
 export function signatureSpans(lines: string[], last: number, line: number, col: number, isClass: boolean): Span[] | null {
   const spans: Span[] = [];
   let depth = 0; let open = false; let typeParams = 0; let lambdas = 0;
