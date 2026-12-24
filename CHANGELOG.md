@@ -72,8 +72,7 @@ All notable changes to this project are recorded here. The format follows
   second, later random value. Nothing is measured yet, and no score changes.
 - **The candidate list for the next held-out corpus** (`corpus/draw/candidates.tsv`, #108): the 7,261 Python and 3,065 Go
   repositories on GitHub that met the rules on 2026-12-22, and the nine search results rejected for their size. The commit that
-  puts it on `main` fixes the random value that splits it, so the file must not change after that. Nothing is drawn or
-  measured yet, and no score changes.
+  puts it on `main` fixes the random value that splits it, so the file must not change after that. No score changes.
 - **A protocol for the unjudged-edge question, and the gate that enforces it** (`labels/protocol-unjudged.ts`, #258). It pins the
   question, the known-answer cases, the pilot's questions, the pass bar and the scorer in a file of its own; the published
   labelling protocol keeps its hash. `labels/run.ts` now asks this question, but only what that file lists, only in

@@ -782,8 +782,10 @@ try{
   for(const [argv,why] of [[['--split','discovery'],/--passes/],[['--split','discovery','--passes','0'],/--passes/],[['--split','discovery','--passes','2x'],/--passes/],[['--passes','2'],/Unknown split: dev/],[['--split','discovery','--passes','2','--repo','x'],/--repo/],[['--split','discovery','--passes','2','--subjects','codegraph,code-graph-rag'],/canonical subjects/]] as [string[],RegExp][]){
    const x=refRun('draw-bad',['--corpus','draw',...argv],{CGQA_CGROUP:cgroup},drawn);assert.notEqual(x.r.status,0,argv.join(' '));assert.match(x.r.stderr,why,argv.join(' '));assert.equal(x.m,null,argv.join(' '));}
   {const x=refRun('draw-passes-v1',['--passes','2']);assert.match(x.r.stderr,/--passes/);assert.equal(x.m,null);}
-  // without a draw nothing says which side a repository is on
-  {const x=refRun('draw-none',['--corpus','draw','--split','discovery','--passes','2'],{CGQA_CGROUP:cgroup},context);assert.notEqual(x.r.status,0);assert.match(x.r.stderr,/not drawn yet|no candidate list/);assert.deepEqual(x.runs,[]);}
+  // without a draw nothing says which side a repository is on (the repository has both files: a copy without them)
+  const undrawn=path.join(tmp,'context-undrawn');fs.cpSync(context,undrawn,{recursive:true});
+  for(const [file,why] of [[DRAW,/not drawn yet/],[LIST,/no candidate list/]] as const){fs.rmSync(path.join(undrawn,file));
+   const x=refRun('draw-none',['--corpus','draw','--split','discovery','--passes','2'],{CGQA_CGROUP:cgroup},undrawn);assert.notEqual(x.r.status,0);assert.match(x.r.stderr,why);assert.deepEqual(x.runs,[]);}
  });
  check('#108: a drawn candidate is checked under the limits its rule names, or not at all',()=>{
   const cg=(name,cpu,mem)=>{const d=path.join(tmp,name);write(path.join(d,'cpu.max'),cpu);write(path.join(d,'memory.max'),mem);return d;};
