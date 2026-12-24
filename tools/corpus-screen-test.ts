@@ -42,6 +42,9 @@ await check('owner/name counts where the bare name does not: in code', () => {
 await check('a dot, an underscore or an escape next to a name does not hide it', () => {
   for (const t of ['spf13/cast.ToString', '_spf13/cast_', '__spf13/cast__', 'https:\\/\\/github.com\\/spf13\\/cast', 'https%3A%2F%2Fgithub.com%2Fspf13%2Fcast', 'a:\\nspf13/cast\\tb', 'github.com/spf13/cast.wiki.git', 'spf13\\u002fcast']) assert.equal(by('spf13__cast', t, false), 'owner/name', t);
   for (const t of ['_cast_', '__cast__', 'a\\ncast', '\u001b[32mcast\u001b[0m', '\\x1b[1mcast', 'x%20cast', 'the_ _cast']) assert.equal(by('spf13__cast', t), 'name', t);
+  for (const t of ['see my\\_repo', 'my\\\\_repo', '**my\\_repo**', 'my%5Frepo', 'my\\u005frepo', 'my\\x5frepo', 'my&#95;repo']) assert.equal(by('own__my_repo', t), 'name', t);
+  for (const t of ['github.com/own/go\\.uuid', '/own\\/go\\.uuid/', 'own\\x2fgo.uuid', 'own&#x2F;go.uuid', 'own&#47;go.uuid', 'own%252Fgo.uuid', 'x%5Cown/go.uuid']) assert.equal(by('own__go.uuid', t, false), 'owner/name', t);
+  for (const t of ['\u001b[Kcast', '^[[32mcast^[[0m', '\\033[1mcast', '\\u001b[1mcast', '[32mcast[0m', '\\u{1b}[32mcast', '\u001b[2Kcast', '^[[Kcast', '\\033[Kcast', '\\u{1b}[Kcast', '\u001b[?25hcast', `cast${'-'.repeat(400)}`, `${'_'.repeat(400)}cast`]) assert.equal(by('spf13__cast', t), 'name', t);
   for (const t of ['https://api.deps.dev/v3', 'deps.dev.', 'deps.dev.js', '_deps.dev_']) assert.equal(by('google__deps.dev', t), 'name', t);
   for (const t of ['deps', 'dev', 'deps.devx', 'mydeps.dev', 'deps dev']) assert.equal(by('google__deps.dev', t), null, t);
   assert.equal(by('rr-__docstring_parser', 'https://github.com/rr-/docstring_parser', false), 'owner/name');
@@ -101,7 +104,11 @@ await check('a list that ends early, or an error in place of a page, stops the f
   let lists = 0;
   const shifted: Api = async (args) => (kind(args) === 'comments' && ++lists === 1 ? `[1,10,"${T}","c"]\n` : api()(args));
   assert.equal((await fetchTexts('o/r', shifted, 0)).comments.length, 2);
-  await assert.rejects(fetchTexts('o/r', async () => { throw new Error('502'); }, 0), /502/);
+  // what `gh` says is what the reader needs, and a refused call is made three times, not nine
+  let refused = 0;
+  const failed = Object.assign(new Error(`Command failed: gh api ${'x'.repeat(900)}\nHTTP 403: API rate limit exceeded`), { stderr: 'HTTP 403: API rate limit exceeded\n' });
+  await assert.rejects(fetchTexts('o/r', async (args) => { if (kind(args) === 'issues') refused++; throw failed; }, 0), /o\/r issues: HTTP 403: API rate limit exceeded/);
+  assert.equal(refused, 3);
 });
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corpus-screen-'));
@@ -134,6 +141,11 @@ try {
   await check('the code is read at the given commits, whole, and each file once', () => {
     assert.equal(headAt(tool, UNTIL), v2);
     assert.throws(() => headAt(tool, '2026-01-01T00:00:00Z'), /no commit before/);
+    const odd = path.join(tmp, 'odd'); fs.cpSync(tool, odd, { recursive: true });
+    const raw = spawnSync('git', ['-C', odd, 'cat-file', 'commit', v2], { encoding: 'utf8', env }).stdout.replace(/^(committer .*>) .*$/m, '$1 never').replace('second', 'undated');
+    const made = spawnSync('git', ['-C', odd, 'hash-object', '-t', 'commit', '-w', '--literally', '--stdin'], { input: raw, encoding: 'utf8', env }).stdout.trim();
+    fs.writeFileSync(path.join(odd, '.git/refs/tags/odd'), `${made}\n`);
+    assert.ok([...messagesOf(odd, Date.parse(UNTIL))].some((m) => m.text === 'undated\n'), 'a commit without a readable date is read');
     const messages = new Map([...messagesOf(tool, Date.parse(UNTIL))].map((m) => [m.commit, m.text]));
     assert.deepEqual([messages.get(v2), messages.get(pending), messages.size], ['second\n', 'pending\n', 5]);
     const files = [...codeOf(tool, [v1, v2])];
@@ -180,7 +192,7 @@ try {
     assert.throws(() => screen(dir, t, rows), /codegraph\.git is not as it was fetched/);
   });
   await check('the result names every dropped repository, where it was found, and how the kept ones differ', () => {
-    const hits = screen(src, s, rows), text = formatScreen(s, rows, hits), lines = text.trimEnd().split('\n');
+    const hits = screen(src, s, rows), text = formatScreen(s, [...rows].reverse(), hits), lines = text.trimEnd().split('\n');
     assert.deepEqual(summary(rows, hits), [
       'go kept 3 (33.3%), median 1600 stars and 500 KB', 'go dropped 6 (66.7%), median 700 stars and 500 KB: corpus 1, maintainer 0, owner/name 2, name 3',
       'python kept 2 (22.2%), median 1600 stars and 500 KB', 'python dropped 7 (77.8%), median 700 stars and 500 KB: corpus 0, maintainer 1, owner/name 3, name 3',

@@ -17,8 +17,8 @@
 // The code is read at two commits: the version that will be measured (pins.env and docker/crg-requirements.lock) and the default
 // branch at --until. Commits are those of every branch and tag, by their committer date. An issue, a pull request or a comment
 // counts when it was opened by --until, with the text it has at the fetch: GitHub does not list older texts, so fetch soon after
-// --until. Not read: the summary text of a pull request review, discussions, commits that only a pull request holds, and a
-// repository's former names.
+// --until. Not read: the summary text of a pull request review, discussions, commits that only a pull request holds,
+// binary files, and a repository's former names.
 //
 // The held-out side is screened once, before the second random value, and the result is committed: `run` refuses when it is there
 // or was on main. <dir> is not committed; the result names what was in it by commit, count and sha256.
@@ -60,10 +60,23 @@ export const RULES = ['corpus', 'maintainer', 'owner/name', 'name'] as const;
 export type Rule = typeof RULES[number];
 export interface Hit { rule: Rule; where: string }
 
-/** A piece of text as it is, and without the punctuation or emphasis around it. A longer one is no name (GitHub allows 100). */
-const forms = (s: string) => new Set(s.length > 300 ? [] : [s, s.replace(/^[.-]+|[.-]+$/g, ''), s.replace(/^[._-]+|[._-]+$/g, '')]);
-/** Escapes written out in code, JSON, addresses and terminal logs, undone as far as they hide where a word starts or ends. */
-const unescape = (s: string) => s.replace(/(?:\x1b|\\x1b|\\u001b|\\033|\\e)\[[0-9;]*m/g, ' ').replace(/\\{1,8}\/|\\{1,8}u002f|%(?:25)*2f/g, '/').replace(/\\{1,8}u[0-9a-f]{4}|\\{1,8}x[0-9a-f]{2}|%[0-9a-f]{2}|\\{1,8}[a-z]/g, ' ');
+/** Without these characters at either end. A loop, since a pattern takes very long on a long run of them. */
+function trim(s: string, chars: string): string {
+  let i = 0, j = s.length;
+  while (i < j && chars.includes(s[i])) i++;
+  while (j > i && chars.includes(s[j - 1])) j--;
+  return s.slice(i, j);
+}
+/** A piece of text as it is, and without the punctuation or emphasis around it. */
+const forms = (s: string) => new Set([s, trim(s, '.-'), trim(s, '._-')]);
+/** Undoes what addresses, code, JSON, Markdown and terminal logs do to a name: colour codes, characters written as numbers, and
+ * backslashes. One before a letter or digit ends a word, and takes the letter along where the two stand for a line break or the like; one before
+ * a sign goes ("my\_repo"). A colour code can lose its first character when it is pasted. */
+const unescape = (s: string) => s
+  .replace(/(?:\x1b|\^\[|\\{1,8}(?:x1b|u001b|u\{1b\}|033|e))\[[0-9;?]*[a-z]|\[\d[\d;]*m/g, ' ')
+  .replace(/(?:%(?:25)*|\\{1,8}(?:x|u00)|&#x0*)([0-9a-f]{2});?/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)).toLowerCase())
+  .replace(/&#0*(\d{2,3});/g, (_, n) => String.fromCharCode(Number(n)).toLowerCase())
+  .replace(/\\{1,8}(?:u[0-9a-f]{4}|[abefnrtv]|[0-7]{1,3}|(?=[a-z\d]))/g, ' ').replace(/\\/g, '');
 
 /** Collects why each candidate is dropped: the strongest rule, and the first place that shows it. */
 export class Matcher {
@@ -99,7 +112,7 @@ export class Matcher {
   text(text: string, where: string, names: boolean): void {
     const low = text.toLowerCase();
     this.read(low, where, names);
-    if (/[\\%\x1b]/.test(low)) this.read(unescape(low), where, names);
+    if (/[\\%\x1b]|&#|\^\[|\[\d[\d;]*m/.test(low)) this.read(unescape(low), where, names);
   }
   private read(text: string, where: string, names: boolean): void {
     // one class and no nesting: a line of code can be megabytes without a space
@@ -273,16 +286,20 @@ const execAsync = promisify(execFile);
 const gh: Api = async (args) => (await execAsync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 2 ** 29 })).stdout;
 const TRIES = 3;
 /** Tries again, since GitHub refuses a busy caller for a while. What came with an error is thrown away. */
-async function again<T>(what: string, wait: number, go: () => Promise<T>): Promise<T> {
+async function again<T>(what: string, wait: number, go: () => Promise<T>, worth: (e: unknown) => boolean = () => true): Promise<T> {
   for (let t = 1; ; t++) {
     try { return await go(); } catch (e) {
-      if (t === TRIES) throw new Error(`${what}: ${(e as Error).message.slice(0, 400)}`);
-      console.error(`${what}, try ${t}: ${(e as Error).message.slice(0, 200)}`);
+      if (!worth(e)) throw e;
+      // the message of a failed command starts with the command, which can fill it
+      const why = ((e as { stderr?: string }).stderr?.trim() || (e as Error).message).slice(0, 400);
+      if (t === TRIES) throw new Error(`${what}: ${why}`);
+      console.error(`${what}, try ${t}: ${why}`);
       await new Promise((r) => setTimeout(r, t * wait));
     }
   }
 }
 const WAIT = 5000;
+class ShortList extends Error {}
 const NUMBER = '(.issue_url // .pull_request_url | split("/") | last | tonumber)';
 const LISTS: Record<Text, { url: string; jq: string }> = {
   items: { url: 'issues?state=all&per_page=100', jq: '[.number, 0, .created_at, (.title + "\\n" + (.body // ""))]' },
@@ -303,7 +320,7 @@ function parseCounts(text: string): [number: number, comments: number, reviews: 
 /** A tool's issues, pull requests and comments. A list can end early without an error, so each is held against GitHub's own count.
  * That count is GraphQL's: the `comments` number in the list of issues includes hidden comments, which no list gives. A list that is
  * short is read again: a comment deleted between two pages moves another one out of it. */
-export const fetchTexts = (repo: string, api: Api, wait = WAIT) => again('lists', wait, () => listTexts(repo, api, wait));
+export const fetchTexts = (repo: string, api: Api, wait = WAIT) => again(repo, wait, () => listTexts(repo, api, wait), (e) => e instanceof ShortList);
 async function listTexts(repo: string, api: Api, wait: number): Promise<Record<Text, Entry[]>> {
   const [owner, name] = repo.split('/');
   // counted first, so what is written meanwhile makes a list longer and never shorter
@@ -315,10 +332,10 @@ async function listTexts(repo: string, api: Api, wait: number): Promise<Record<T
   const per = (list: Entry[]) => { const m = new Map<number, Set<number>>(); for (const [n, id] of list) m.set(n, (m.get(n) ?? new Set()).add(id)); return m; };
   const got = { comments: per(comments), reviews: per(reviews) };
   for (const [n, c, r] of told) {
-    if (!numbers.has(n)) throw new Error(`${repo}#${n} is missing from the list of issues`);
+    if (!numbers.has(n)) throw new ShortList(`${repo}#${n} is missing from the list of issues`);
     for (const [what, there] of [['comments', c], ['reviews', r]] as const) {
       const here = got[what].get(n)?.size ?? 0;
-      if (here < there) throw new Error(`${repo}#${n}: ${here} ${what} came, and GitHub counts ${there}`);
+      if (here < there) throw new ShortList(`${repo}#${n}: ${here} ${what} came, and GitHub counts ${there}`);
     }
   }
   return { items, comments, reviews };
