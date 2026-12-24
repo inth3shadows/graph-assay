@@ -230,7 +230,8 @@ TECHNICAL.md and are not part of this specification.
   track only). All code in a default belongs to it, the body of a lambda too: a lambda, a generator expression and the
   scope of a generic class's type parameters are no definitions, so their code belongs to the nearest one around them. A
   signature with no readable end keeps the function as the caller, and the run counts it (`unreadSignatures`); only code
-  Python cannot parse has one. Known limit: other broken code can be read wrongly and is not counted. Known limit:
+  that Python 3.12 and later cannot parse has one. Known limit: other such code, broken or valid only on Python 3.11 and
+  earlier, can be read wrongly and is not counted. Known limit:
   in TypeScript and JavaScript a class's `extends` expression and computed member names also run around the class, and are
   credited to it (#366). For module-level code, and for code inside an anonymous function with no named
   definition around it, `C` is the file itself, including a top-level variable whose initializer

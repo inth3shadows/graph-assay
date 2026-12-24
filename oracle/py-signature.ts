@@ -8,8 +8,9 @@ type Place = [line: number, col: number];
 export type Span = [from: Place, to: Place];
 
 /** A Python file's lines with string literals and comments blanked, for `signatureSpans`. Strings end where Python 3.12 and
- * later end them; code for an earlier Python reads the same. (`pyLine` in context.ts, which other rules read, ends an f-string at
- * the first quote like its own, also inside a field, and a string at a CRLF line end that continues it.) */
+ * later end them. Code that only 3.11 and earlier accept can be misread: there `{{` in a format spec always opens a field.
+ * (`pyLine` in context.ts, which other rules read, ends an f-string at the first quote like its own, also inside a field, and
+ * a string at a CRLF line end that continues it.) */
 export function pythonCode(t: string): string[] {
   let out = ''; let i = 0;
   while (i < t.length) {
@@ -31,7 +32,7 @@ function stringEnd(t: string, i: number, depth = 0): number {
 }
 
 interface Literal { quote: string; fields: boolean; raw: boolean; depth: number }
-/** Fields inside fields; Python refuses more than 150 f-strings in one another. */
+/** Fields inside fields. Python allows 200 brackets inside one another, and a field is one. */
 const DEEPEST = 200;
 
 /** The end of a string's literal text from `i`: after its closing quote, or where a format spec (`spec`) ends: at its `}`, or in
@@ -72,7 +73,7 @@ const WORD = /\p{XID_Continue}+/uy;
 
 /** The spans of the statement whose name ends at `col` on `line`, in lines as `pythonCode` gives them; `last` is the last line
  * to read. Null when the statement cannot be read: no `(` after a function's name, or no `)` that closes it.
- * Only code that Python cannot parse gives null; other broken code can give wrong spans. */
+ * Only code that Python 3.12 and later cannot parse gives null; other such code can give wrong spans. */
 export function signatureSpans(lines: string[], last: number, line: number, col: number, isClass: boolean): Span[] | null {
   const spans: Span[] = [];
   let depth = 0; let open = false; let typeParams = 0; let lambdas = 0;

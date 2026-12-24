@@ -40,6 +40,8 @@ check('a line end after a format spec, in a one-line string (Python 3.12 only), 
 check('strings nested deeper than Python allows leave the rest unread, and are no crash', () => {
   const nested = (n: number) => `def f(a=${'f"{'.repeat(n)}1${'}"'.repeat(n)}, b=g()): pass`;
   const specs = (n: number) => `def f(a=f"${'{x:'.repeat(n)}${'}'.repeat(n)}", b=g()): pass`;
+  const both = (n: number) => `def f(a=${'f"{x:{'.repeat(n)}1${'}}"'.repeat(n)}, b=g()): pass`; // two fields a string
+  assert.equal(spans(both(100))?.length, 2); assert.equal(spans(both(101)), null);
   assert.equal(spans(nested(149))?.length, 2); for (const n of [2_000, 100_000]) { assert.equal(spans(nested(n)), null); assert.equal(spans(specs(n)), null); }
 });
 check('a string that nothing closes leaves the rest unread', () => {
