@@ -30,8 +30,14 @@ check('what the chart cannot read is an error, never a gap', () => {
 });
 check('a table with a gap is an error, though each of its rows reads', () => {
   assert.throws(() => readTable(table(A, '', B)), /blank line inside/); assert.throws(() => readTable(table(A, '', ` ${B}`)), /blank line inside/);
-  assert.equal(readTable(table(A, B, '', '| Language | Tool |', '|---|:-:|', '| Go | x |')).length, 2); // a second table is no gap
+  assert.throws(() => readTable(table(A, '', B, '---')), /blank line inside/); // a rule under a lost row is no separator
+  // a second table is no gap, in any form GitHub reads as one
+  for (const [head, under] of [['| L | T |', '|---|:-:|'], [' | L | T |', ' |---|---|'], ['| L | T |', '   | --- | --- |'], ['| L | T', '|---|---'], ['| L | T |', '---|---'], ['| L |', '|---|']]) {
+    assert.equal(readTable(table(A, B, '', head, under, '| Go | x |')).length, 2, `${head} over ${under}`);
+  }
   assert.throws(() => readTable(table(A, B).replace('|---|---|---|---|---|\n', '')), /no separator line/);
+  for (const sep of ['|---|', '|---|---|---|---|---|---|', '| a | b | c | d | e |']) assert.throws(() => readTable(table(A, B).replace('|---|---|---|---|---|', sep)), /no separator line/, sep); // GitHub shows no table
+  for (const sep of ['---|---|---|---|---', ' | :-- | --: | :-: | - | --- | ']) assert.equal(readTable(table(A, B).replace('|---|---|---|---|---|', sep)).length, 2, sep);
   assert.throws(() => readTable(table(A, B.replace('n/a', '30.0 [29.0–31.0]'))), /n\/a in one call-site column/);
 });
 check('the note comes from the sentence above the table and is plain text that fits', () => {

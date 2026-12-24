@@ -24,18 +24,23 @@ function findTable(readme: string): { lines: string[]; at: number } {
   return { lines, at };
 }
 
-const SEPARATOR = /^\|(\s*:?-+:?\s*\|)+\s*$/;
+/** The number of columns of a table's separator line as GitHub reads it (indented or not, outer pipes optional); 0 for any
+ *  other line. */
+function separatorColumns(line = ''): number {
+  const cells = line.trim().replace(/^\||\|$/g, '').split('|');
+  return line.includes('|') && cells.every((c) => /^\s*:?-+:?\s*$/.test(c)) ? cells.length : 0;
+}
 
 /** The rows of the results table. */
 export function readTable(readme: string): Row[] {
   const { lines, at } = findTable(readme);
-  if (!SEPARATOR.test(lines[at + 1] ?? '')) throw new Error('the results table has no separator line under its header');
+  if (separatorColumns(lines[at + 1]) !== HEAD.length + 1) throw new Error(`the results table has no separator line of ${HEAD.length + 1} columns under its header`);
   const rows: Row[] = [];
   for (const [i, line] of lines.entries()) {
     if (i < at + 2) continue;
     if (!line.trim()) {
       const [next, under] = lines.slice(i).filter((l) => l.trim());
-      if (next?.trim().startsWith('|') && !SEPARATOR.test(under ?? '')) throw new Error('a blank line inside the results table: the rows after it would be left out');
+      if (next?.trim().startsWith('|') && !separatorColumns(under)) throw new Error('a blank line inside the results table: the rows after it would be left out');
       break;
     }
     if (!line.startsWith('|')) throw new Error(`not a table row, and no blank line ends the results table: ${line}`);
