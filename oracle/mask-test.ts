@@ -38,7 +38,7 @@ try {
   fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', '.code-review-graph'));
   for (const d of ['.codegraphcontext', '.cgcignore']) fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', d));
   masked.push('linked/.codebase-memory', 'linked/.code-review-graph', 'linked/.codegraphcontext', 'linked/.cgcignore'); kept.push('.codebase-memory-real/graph.db.zst');
-  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'seed');
+  git('init', '-q'); git('add', '-f', '.'); git('commit', '-qm', 'seed'); // -f: a user's global ignore list may name .env
   const head = git('rev-parse', 'HEAD').trim();
 
   // review of efa7825: a masked file the fresh clone shows as modified (an eol attribute, say) is still removed
