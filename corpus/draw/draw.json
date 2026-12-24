@@ -1,0 +1,13 @@
+{
+ "schema": "graph-assay/corpus-draw@1",
+ "chain": "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971",
+ "list": "e6e70dd75f03f8f962808ed2fcd0f7671a20c05e89a6271ac10b50f2190d1525",
+ "sides": {
+  "commit": "2788d8c030a1ea561d58ac07c3225b7c32d6e8bc",
+  "merged": "2026-12-22T21:24:50.000Z",
+  "round": 35085909,
+  "randomness": "58e7368c191191ab4d5f9bd835be88092940b8b8e220d2c5589f808c9d7eb8df",
+  "signature": "aedbb26196dfa73249e8bb86a1fc9e25b7263b8768769d57ee8d453b2f896fa9e54518d090f425d47f7102a044647272"
+ },
+ "heldout": null
+}
