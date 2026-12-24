@@ -14,7 +14,7 @@ const { definitions } = JSON.parse(fs.readFileSync(here('py-signature-odd.json')
 
 check('the recorded answers are for the source as it is', () => {
   const names = [...source.matchAll(/(?:^|\n)\s*(?:async )?(?:def|class)[\s\\]+([\p{XID_Continue}]+)/gu)].map((m) => m[1]).sort();
-  assert.deepEqual(definitions.map((d) => d.name).sort(), names); assert.equal(names.length, 34);
+  assert.deepEqual(definitions.map((d) => d.name).sort(), names); assert.equal(names.length, 35);
 });
 check('every odd signature is read as Python reads it', () => assert.deepEqual(compare('odd.py', source, definitions).differences, []));
 check('the comparison sees a value outside its span, an annotation inside one and a missing span', () => {

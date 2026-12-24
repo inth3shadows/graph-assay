@@ -26,11 +26,11 @@ const lineEnd = (t: string, i: number) => { const e = t.indexOf('\n', i); return
 /** The index after the string literal whose opening quote is at `i`; the end of the text when nothing closes it. */
 function stringEnd(t: string, i: number, depth = 0): number {
   const quote = t.startsWith(t[i].repeat(3), i) ? t[i].repeat(3) : t[i];
-  const fields = /(?<![a-z])(?:[ft]r?|r[ft])$/i.test(t.slice(Math.max(0, i - 3), i)); // f"", rt""; not the keyword in `if""`
-  return literalEnd(t, i + quote.length, { quote, fields, depth }, false);
+  const prefix = /(?<![a-z])(?:[ft]r?|r[ft])$/i.exec(t.slice(Math.max(0, i - 3), i))?.[0]; // f"", rt""; not the keyword in `if""`
+  return literalEnd(t, i + quote.length, { quote, fields: !!prefix, raw: prefix?.length === 2, depth }, false);
 }
 
-interface Literal { quote: string; fields: boolean; depth: number }
+interface Literal { quote: string; fields: boolean; raw: boolean; depth: number }
 /** Fields inside fields; Python refuses more than 150 f-strings in one another. */
 const DEEPEST = 200;
 
@@ -46,7 +46,8 @@ function literalEnd(t: string, i: number, s: Literal, spec: boolean): number {
     if (s.fields && c === '{' && escapes && t[i + 1] === '{') i += 2;
     else if (s.fields && c === '{') { i = s.depth < DEEPEST ? fieldEnd(t, i + 1, { ...s, depth: s.depth + 1 }) : t.length; escapes = true; }
     else if (c !== '\\') i++;
-    else if (s.fields && /[{}]/.test(t[i + 1] ?? '')) i++; // a backslash does not escape a brace; \N{NAME} ends like a field
+    else if (s.fields && !s.raw && t.startsWith('N{', i + 1)) i = (t.indexOf('}', i) + 1) || t.length; // \N{NAME} is no field
+    else if (s.fields && /[{}]/.test(t[i + 1] ?? '')) i++; // a backslash does not escape a brace
     else i += t.startsWith('\r\n', i + 1) ? 3 : 2;
   }
   return t.length;

@@ -16,6 +16,7 @@ def reused_spec(x=f"{a:{d[")"]}>{w}}", y=f"{{(" "}}", z=f"{ {1: 2}[1]:,}{a!r:)>4
 def reused_deep(x=f"{a:{{1: ")"}[1]}}", y=t"{d[a:")"]}", z=RT"\N{d[")"]}", w=g()): pass
 def reused_spec_braces(x=f"{a:{w}{{}", y=1): return ("}}" )
 def reused_spec_escape(x=f"{a:{w}{{>5}", y=f"{a:x{{1: 2}[1]}{{>{w}}", z=g()): pass
+def reused_named(x=f"{a:\N{EM DASH}{{1: ")"}[1]}}", y=rf"{a:\N{w}{{>5}", z=g()): pass
 def middle_dot(x·lambda=g(), y=g()): pass
 def reused_lines(x=f"{  # )"
         d[","]}", y=f"""{"""(""" + d[")"]}""", z=g()): pass
