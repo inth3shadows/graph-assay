@@ -28,6 +28,30 @@ check('what the chart cannot read is an error, never a gap', () => {
   assert.throws(() => readTable(table(A, B.slice(2))), /not a table row/); // GitHub shows this row too
   assert.throws(() => readScope(table(A).replace('in percent', '')), /which repositories/);
 });
+check('a table with a gap is an error, though each of its rows reads', () => {
+  assert.throws(() => readTable(table(A, '', B)), /blank line inside/); assert.throws(() => readTable(table(A, '', ` ${B}`)), /blank line inside/);
+  assert.throws(() => readTable(table(A, '', B, '---')), /blank line inside/); // a rule under a lost row is no separator
+  // a second table is no gap, in any form GitHub reads as one
+  for (const [head, under] of [['| L | T |', '|---|:-:|'], [' | L | T |', ' |---|---|'], ['| L | T |', '   | --- | --- |'], ['| L | T', '|---|---'], ['| L | T |', '---|---'], ['| L |', '|---|']]) {
+    assert.equal(readTable(table(A, B, '', head, under, '| Go | x |')).length, 2, `${head} over ${under}`);
+  }
+  assert.throws(() => readTable(table(A, B).replace('|---|---|---|---|---|\n', '')), /no separator line/);
+  for (const sep of ['|---|', '|---|---|---|---|---|---|', '| a | b | c | d | e |']) assert.throws(() => readTable(table(A, B).replace('|---|---|---|---|---|', sep)), /no separator line/, sep); // GitHub shows no table
+  for (const sep of ['---|---|---|---|---', ' | :-- | --: | :-: | - | --- | ']) assert.equal(readTable(table(A, B).replace('|---|---|---|---|---|', sep)).length, 2, sep);
+  assert.throws(() => readTable(table(A, B.replace('n/a', '30.0 [29.0–31.0]'))), /n\/a in one call-site column/);
+});
+check('the note comes from the sentence above the table and is plain text that fits', () => {
+  const scope = 'Two held-out repositories (one Python, one Go). Corpus v9, SPEC v1.2.';
+  const other = 'Averages over three old repositories, in percent, with 95% intervals. Corpus v3, SPEC v8.0, from';
+  assert.equal(readScope(table(A)), scope);
+  assert.equal(readScope(`${other}\n\n${table(A)}\n\n${other}\n`), scope); // the same words before the section and after the table
+  assert.equal(readScope(table(A).replace('# x\n', '# x\nAverages over repositories are unweighted.\n\n')), scope);
+  assert.throws(() => readScope(`${table(A).replace('in percent', '')}\n\n${other}\n`), /which repositories/);
+  assert.throws(() => readScope(table(A).replace('# x\n', '# x\nOnce: ')), /which repositories/); // it opens its paragraph
+  for (const c of '*_`<>[]&\\') assert.throws(() => readScope(table(A).replace('two held-out', `two ${c}held-out`)), /markup/, c);
+  const long = (n: number) => table(A).replace('two held-out', `two ${'x'.repeat(n - scope.length - 1)} held-out`);
+  assert.equal(readScope(long(90)).length, 90); assert.throws(() => readScope(long(91)), /too long/);
+});
 check('every value is drawn at its place, and both themes differ in colour only', () => {
   const svg = draw(readTable(table(A, B)), 'light', readScope(table(A))); const dark = draw(readTable(table(A, B)), 'dark', readScope(table(A)));
   // 0 to 100 spans 250 units from x=222: the band from 80 to 95.5, the tick centred on 90
