@@ -70,16 +70,20 @@ function trim(s: string, chars: string): string {
 /** A piece of text as it is, and without the punctuation or emphasis around it. */
 const forms = (s: string) => new Set([s, trim(s, '.-'), trim(s, '._-')]);
 /** The text without what addresses, code, JSON, Markdown and terminal logs do to a name: colour codes (a pasted one can lose its
- * start), characters written as numbers, and backslashes. Nobody can say what a backslash means here, so there is a reading for each
- * case: it takes the letter after it along ("\necho"), it is not there ("my\_repo", "\/"), or it stands between two words ("src\echo"). */
+ * start), characters written as numbers, and backslashes. Two of these have more than one meaning, and nobody can say which is meant
+ * here, so there is a reading for each. "%25" starts a character written twice over ("%253Dcast"), or is a percent sign ("100%25cast"), so
+ * a text is read with none to three of its layers undone.
+ * A backslash takes the letter after it along ("\necho"), is not there ("my\_repo", "\/"), or stands between two words ("src\echo"). */
 function unescape(s: string): string[] {
   const char = (code: number) => String.fromCharCode(code).toLowerCase();
-  const plain = s
-    .replace(/(?:\x1b|\^\[|\\{1,8}(?:x1b|u001b|u\{1b\}|033|e))\[[0-9;?]*[a-z]|\[\d[\d;]*m/g, ' ')
-    .replace(/%(?:25)+(?=2[0def]|5[cf])/g, '%') // an address inside an address
-    .replace(/(?:%|\\{1,8}(?:x|u00)|&#x0*)([0-9a-f]{2});?/g, (_, hex) => char(parseInt(hex, 16))).replace(/&#0*(\d{2,3});/g, (_, n) => char(Number(n)));
-  const ends = plain.replace(/\\{1,8}(?:u[0-9a-f]{4}|[a-z]|[0-7]{1,3})/g, ' ');
-  return [ends.replace(/\\/g, ''), plain.replace(/\\{1,8}(?=[a-z\d])/g, ' ').replace(/\\/g, ''), ends, plain];
+  const bare = s.replace(/(?:\x1b|\^\[|\\{1,8}(?:x1b|u001b|u\{1b\}|033|e))\[[0-9;?]*[a-z]|\[\d[\d;]*m/g, ' ');
+  const layers = new Set([bare]);
+  for (let i = 0, t = bare; i < 3; i++) layers.add(t = t.replace(/%25/g, '%'));
+  return [...layers].flatMap((t) => {
+    const plain = t.replace(/(?:%|\\{1,8}(?:x|u00)|&#x0*)([0-9a-f]{2});?/g, (_, hex) => char(parseInt(hex, 16))).replace(/&#0*(\d{2,3});/g, (_, n) => char(Number(n)));
+    const ends = plain.replace(/\\{1,8}(?:u[0-9a-f]{4}|[a-z]|[0-7]{1,3})/g, ' ');
+    return [ends.replace(/\\/g, ''), plain.replace(/\\{1,8}(?=[a-z\d])/g, ' ').replace(/\\/g, ''), ends, plain];
+  });
 }
 
 /** Collects why each candidate is dropped: the strongest rule, and the first place that shows it. */

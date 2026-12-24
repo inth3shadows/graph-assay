@@ -49,6 +49,13 @@ await check('a dot, an underscore or an escape next to a name does not hide it',
   assert.equal(by('own__my_repo', '\\nmy\\_repo'), 'name'); assert.equal(by('own__my_repo', 'src\\my\\_repo'), 'name'); assert.equal(by('spf13__cast', '\\ncast\\_0'), 'name');
   for (const t of ['100%25cast', '%20cast', '%63ast', '%43ast', '&#67;ast', '\\ufeffcast', 'file\\0cast', '\\012cast', '\\x1b[Kcast', '\\u001b[Kcast', '\\e[Kcast', 'src%5Ccast\\_0', 'x/.cast']) assert.equal(by('spf13__cast', t), 'name', t);
   assert.equal(by('own__go.uuid', 'own/.go.uuid', false), 'owner/name');
+  // a sign written twice over in an address, next to a percent sign that is only that
+  for (const c of ' !"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~\n\r\t') for (const n of [1, 2, 3]) {
+    const e = `%${'25'.repeat(n)}${c.charCodeAt(0).toString(16).padStart(2, '0')}`;
+    assert.equal(by('spf13__cast', `${e}cast${e} x`), 'name', e);
+    if (!'-._'.includes(c)) assert.equal(by('spf13__cast', `repo${e}spf13%252Fcast`, false), 'owner/name', e);
+  }
+  assert.equal(by('spf13__cast', '%2563ast'), 'name'); assert.equal(by('o__3dcast', '100%253dcast'), 'name');
   // a backslash before a letter: both with the letter and without it, whichever way the backslash is written
   for (const e of ['\\', '\\\\', '%5C', '%255C', '\\x5c', '\\u005c', '&#92;', '&#x5C;']) for (const c of 'abcdefghijklmnopqrstvwyzABDSW') { // not u and x, which numbers follow
     assert.equal(by(`own__${c}ast`, `src${e}${c}ast`), 'name', `${e}${c}ast`); assert.equal(by('spf13__cast', `x${e}${c}cast`), 'name', `${e}${c}cast`);
