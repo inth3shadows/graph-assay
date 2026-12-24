@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # One-command setup: the oracle's SCIP tools and a build of each subject, where lib/config.ts looks.
-# Usage: tools/setup.sh [--codegraph <commit>] [--no-codegraph] [--no-cgr] [--no-cbm] [--no-crg] [--no-scip] [--no-sandbox] [--unlocked] [--dry-run]
+# Usage: tools/setup.sh [--codegraph <commit>] [--no-codegraph] [--no-cgr] [--no-cbm] [--no-crg] [--no-scip] [--no-sandbox] [--cgc] [--unlocked] [--dry-run]
 #   --codegraph  codegraph commit to build (default: the Docker reproduction's pin)
 #   --no-*       skip that part; --dry-run prints the steps and changes nothing
 #   --unlocked   allow code-graph-rag without the hash lock (any Python but 3.12 on x86_64): its
 #                dependencies then float, so scores may differ from the reproduction's
+#   --cgc        also install CodeGraphContext (not a subject yet, #373): Python 3.12 on Linux x86_64, and zstd
 # Needs node 22.18+ (23.6+ on the 23 line), below 25, and git; python3 (3.12 for the hash-locked code-graph-rag install); go for scip-go.
 # The venvs use /usr/bin/python3.12 where it exists (the docker sandbox's Python, lib/sandbox.ts), else
 # python3. --no-sandbox skips building the sandbox image (needs docker; Linux only).
@@ -17,25 +18,27 @@ cg=$(pin CODEGRAPH_COMMIT)
 cgr_version=$(pin CGR_VERSION)
 cbm_version=$(pin CBM_VERSION)
 cbm_sha256=$(pin CBM_SHA256)
-do_cg=1 do_cgr=1 do_cbm=1 do_crg=1 do_scip=1 do_sandbox=1 dry=0 unlocked=0
+do_cg=1 do_cgr=1 do_cbm=1 do_crg=1 do_scip=1 do_sandbox=1 do_cgc=0 dry=0 unlocked=0
 py=python3; [ -x /usr/bin/python3.12 ] && py=/usr/bin/python3.12
 py=${GRAPH_ASSAY_SETUP_PYTHON:-$py}   # the tests use a stand-in
 while [ $# -gt 0 ]; do
   case $1 in
-    --codegraph) [ $# -ge 2 ] || { sed -n '3,7p' "$0"; exit 2; }; cg=$2; shift 2;;
+    --codegraph) [ $# -ge 2 ] || { sed -n '3,8p' "$0"; exit 2; }; cg=$2; shift 2;;
     --no-codegraph) do_cg=0; shift;;
     --no-cgr) do_cgr=0; shift;;
     --no-cbm) do_cbm=0; shift;;
     --no-crg) do_crg=0; shift;;
     --no-scip) do_scip=0; shift;;
     --no-sandbox) do_sandbox=0; shift;;
+    --cgc) do_cgc=1; shift;;
     --dry-run) dry=1; shift;;
     --unlocked) unlocked=1; shift;;
-    *) sed -n '3,7p' "$0"; exit 2;;
+    *) sed -n '3,8p' "$0"; exit 2;;
   esac
 done
-# the first 12 hex of the sha256 of stdin: a venv's identity
-hash12() { if command -v sha256sum >/dev/null; then sha256sum | cut -c1-12; else shasum -a 256 | cut -c1-12; fi; }
+# the sha256 of stdin, and its first 12 hex: a venv's identity
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-64; }
+hash12() { sha256 | cut -c1-12; }
 subjects=$(node "$qa/lib/config.ts" subjects)
 step() { echo "setup: $*"; }
 run() { if [ "$dry" = 1 ]; then echo "  would run: $*"; else "$@"; fi; }
@@ -61,6 +64,13 @@ if [ "$do_crg" = 1 ]; then
     echo "setup: the hash-locked code-review-graph install needs Python 3.11+ on Linux or macOS; pass --no-crg" >&2
     exit 1
   fi
+fi
+if [ "$do_cgc" = 1 ]; then
+  if [ "$("$py" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')" != 3.12 ] || [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
+    echo "setup: the hash-locked CodeGraphContext install needs Python 3.12 on Linux x86_64; leave out --cgc" >&2
+    exit 1
+  fi
+  command -v zstd >/dev/null || { echo "setup: --cgc needs the zstd program to unpack CodeGraphContext's parsers" >&2; exit 1; }
 fi
 
 if [ "$do_scip" = 1 ]; then
@@ -139,6 +149,45 @@ if [ "$do_crg" = 1 ]; then
     run ln -sfn "venv-$lockid" "$crg/venv"
     # venvs from earlier locks are no longer linked; remove them
     for old in "$crg"/venv-*; do [ "$old" = "$target" ] || [ ! -d "$old" ] || run rm -rf "$old"; done
+  fi
+fi
+if [ "$do_cgc" = 1 ]; then
+  # CodeGraphContext (#373), by the scheme of code-review-graph above. It would download its tree-sitter parsers on first
+  # use, which the sandbox does not allow, so that release file is fetched here, checked against docker/cgc-parsers.sha256
+  # and unpacked into the venv (<venv>/parsers, for TREE_SITTER_LANGUAGE_PACK_LIBS_DIR): one link switches both. All of
+  # its parsers are needed: a repository with one file of a language whose parser is missing fails to index.
+  cgc=$subjects/codegraphcontext
+  lock=$qa/docker/cgc-requirements.lock
+  # versions are read from the lock, so the parsers are always those of the locked package
+  locked_version() { sed -n "s/^$1==\([0-9][0-9A-Za-z.]*\).*/\1/p" "$lock"; }
+  cgc_version=$(locked_version codegraphcontext)
+  pack_version=$(locked_version tree-sitter-language-pack)
+  read -r parsers_sha256 parsers < "$qa/docker/cgc-parsers.sha256"
+  ident() { cat "$lock" "$qa/docker/cgc-parsers.sha256"; command -v "$py"; "$py" -V; }
+  lockid=$(ident | hash12)
+  target=$cgc/venv-$lockid
+  step "CodeGraphContext $cgc_version, parsers $pack_version -> $cgc/venv (-> venv-$lockid)"
+  # its own command is not run here: it writes its settings into HOME
+  if [ "$(readlink "$cgc/venv" 2>/dev/null)" = "venv-$lockid" ] && [ -x "$target/bin/cgc" ] && [ -d "$target/parsers" ] && "$target/bin/python" -c '' >/dev/null 2>&1; then
+    echo "  already installed from this lock"
+  elif [ "$dry" = 1 ]; then
+    echo "  would run: download $parsers of tree-sitter-language-pack v$pack_version, check sha256 $parsers_sha256"
+    echo "  would run: install $lock into $target, unpack the parsers there, link $cgc/venv to it"
+  else
+    cgc_tmp=$(mktemp -d); trap 'rm -rf "${tmp:-}" "$cgc_tmp"' EXIT
+    curl -fsSL --retry 3 --max-time 300 -o "$cgc_tmp/parsers.tar.zst" \
+      "https://github.com/xberg-io/tree-sitter-language-pack/releases/download/v$pack_version/$parsers"
+    got=$(sha256 < "$cgc_tmp/parsers.tar.zst")
+    [ "$got" = "$parsers_sha256" ] || { echo "setup: CodeGraphContext parsers checksum mismatch: got $got" >&2; exit 1; }
+    rm -rf "$target"
+    mkdir -p "$cgc"
+    "$py" -m venv "$target"
+    # --no-deps: the lock lists everything but one unused dependency (its header says which)
+    "$target/bin/pip" install -q --no-deps --only-binary=:all: --require-hashes -r "$lock"
+    mkdir "$target/parsers"
+    zstd -dc "$cgc_tmp/parsers.tar.zst" | tar xf - --no-same-owner -C "$target/parsers"
+    ln -sfn "venv-$lockid" "$cgc/venv"
+    for old in "$cgc"/venv-*; do [ "$old" = "$target" ] || [ ! -d "$old" ] || rm -rf "$old"; done
   fi
 fi
 if [ "$do_sandbox" = 1 ]; then

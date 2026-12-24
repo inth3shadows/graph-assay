@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373), ahead of an adapter for it.
+  Python packages come from a hash lock, and the parser file, which the tool would download on first use, is checked by sha256.
+  Nothing is installed without the flag, and no score, subject or reproduction pin changes.
 - **A reproduction runs the compiler reference on every repository before any tool** (`tools/repro.ts`, `tools/reference.ts`, #108).
   Each repository gets ten minutes, and a second try when the reference does not finish; `reference.json` holds every outcome. A failure
   counts only when the reference then finishes on a small repository of our own; otherwise the machine or the network is at fault, and
