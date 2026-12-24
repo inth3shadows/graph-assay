@@ -19,6 +19,7 @@ cgr_version=$(pin CGR_VERSION)
 cbm_version=$(pin CBM_VERSION)
 cbm_sha256=$(pin CBM_SHA256)
 do_cg=1 do_cgr=1 do_cbm=1 do_crg=1 do_scip=1 do_sandbox=1 do_cgc=0 dry=0 unlocked=0
+tmp='' cgc_tmp=''   # removed on exit, so never taken from the caller's environment
 py=python3; [ -x /usr/bin/python3.12 ] && py=/usr/bin/python3.12
 py=${GRAPH_ASSAY_SETUP_PYTHON:-$py}   # the tests use a stand-in
 while [ $# -gt 0 ]; do
@@ -174,11 +175,14 @@ if [ "$do_cgc" = 1 ]; then
     echo "  would run: download $parsers of tree-sitter-language-pack v$pack_version, check sha256 $parsers_sha256"
     echo "  would run: install $lock into $target, unpack the parsers there, link $cgc/venv to it"
   else
-    cgc_tmp=$(mktemp -d); trap 'rm -rf "${tmp:-}" "$cgc_tmp"' EXIT
+    cgc_tmp=$(mktemp -d); trap 'rm -rf "$tmp" "$cgc_tmp"' EXIT
     curl -fsSL --retry 3 --max-time 300 -o "$cgc_tmp/parsers.tar.zst" \
       "https://github.com/xberg-io/tree-sitter-language-pack/releases/download/v$pack_version/$parsers"
     got=$(sha256 < "$cgc_tmp/parsers.tar.zst")
     [ "$got" = "$parsers_sha256" ] || { echo "setup: CodeGraphContext parsers checksum mismatch: got $got" >&2; exit 1; }
+    # a rebuild of the linked venv: no link until it is whole, or a failed one would pass for an install next time. An older
+    # install under another name stays linked until then.
+    if [ "$(readlink "$cgc/venv" 2>/dev/null)" = "venv-$lockid" ]; then rm "$cgc/venv"; fi
     rm -rf "$target"
     mkdir -p "$cgc"
     "$py" -m venv "$target"
@@ -186,6 +190,7 @@ if [ "$do_cgc" = 1 ]; then
     "$target/bin/pip" install -q --no-deps --only-binary=:all: --require-hashes -r "$lock"
     mkdir "$target/parsers"
     zstd -dc "$cgc_tmp/parsers.tar.zst" | tar xf - --no-same-owner -C "$target/parsers"
+    if [ -d "$cgc/venv" ] && [ ! -L "$cgc/venv" ]; then rm -rf "$cgc/venv"; fi   # a plain directory, as above
     ln -sfn "venv-$lockid" "$cgc/venv"
     for old in "$cgc"/venv-*; do [ "$old" = "$target" ] || [ ! -d "$old" ] || rm -rf "$old"; done
   fi
