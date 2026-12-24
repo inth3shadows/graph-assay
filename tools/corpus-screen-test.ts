@@ -45,6 +45,15 @@ await check('a dot, an underscore or an escape next to a name does not hide it',
   for (const t of ['see my\\_repo', 'my\\\\_repo', '**my\\_repo**', 'my%5Frepo', 'my\\u005frepo', 'my\\x5frepo', 'my&#95;repo']) assert.equal(by('own__my_repo', t), 'name', t);
   for (const t of ['github.com/own/go\\.uuid', '/own\\/go\\.uuid/', 'own\\x2fgo.uuid', 'own&#x2F;go.uuid', 'own&#47;go.uuid', 'own%252Fgo.uuid', 'x%5Cown/go.uuid']) assert.equal(by('own__go.uuid', t, false), 'owner/name', t);
   for (const t of ['\u001b[Kcast', '^[[32mcast^[[0m', '\\033[1mcast', '\\u001b[1mcast', '[32mcast[0m', '\\u{1b}[32mcast', '\u001b[2Kcast', '^[[Kcast', '\\033[Kcast', '\\u{1b}[Kcast', '\u001b[?25hcast', `cast${'-'.repeat(400)}`, `${'_'.repeat(400)}cast`]) assert.equal(by('spf13__cast', t), 'name', t);
+  // each reading of a backslash finds one the others miss
+  assert.equal(by('own__my_repo', '\\nmy\\_repo'), 'name'); assert.equal(by('own__my_repo', 'src\\my\\_repo'), 'name'); assert.equal(by('spf13__cast', '\\ncast\\_0'), 'name');
+  for (const t of ['100%25cast', '%20cast', '%63ast', '%43ast', '&#67;ast', '\\ufeffcast', 'file\\0cast', '\\012cast', '\\x1b[Kcast', '\\u001b[Kcast', '\\e[Kcast', 'src%5Ccast\\_0', 'x/.cast']) assert.equal(by('spf13__cast', t), 'name', t);
+  assert.equal(by('own__go.uuid', 'own/.go.uuid', false), 'owner/name');
+  // a backslash before a letter: both with the letter and without it, whichever way the backslash is written
+  for (const e of ['\\', '\\\\', '%5C', '%255C', '\\x5c', '\\u005c', '&#92;', '&#x5C;']) for (const c of 'abcdefghijklmnopqrstvwyzABDSW') { // not u and x, which numbers follow
+    assert.equal(by(`own__${c}ast`, `src${e}${c}ast`), 'name', `${e}${c}ast`); assert.equal(by('spf13__cast', `x${e}${c}cast`), 'name', `${e}${c}cast`);
+    assert.equal(by(`${c}wn__cast`, `x${e}${c}wn/cast`, false), 'owner/name', `${e}${c}wn/cast`);
+  }
   for (const t of ['https://api.deps.dev/v3', 'deps.dev.', 'deps.dev.js', '_deps.dev_']) assert.equal(by('google__deps.dev', t), 'name', t);
   for (const t of ['deps', 'dev', 'deps.devx', 'mydeps.dev', 'deps dev']) assert.equal(by('google__deps.dev', t), null, t);
   assert.equal(by('rr-__docstring_parser', 'https://github.com/rr-/docstring_parser', false), 'owner/name');
@@ -58,9 +67,12 @@ await check('the strongest rule is kept, and the first place that shows it', () 
   m.id(1, 'corpus', 'v1'); m.id(2, 'maintainer', 'used'); m.id(9, 'corpus', 'v1'); m.text('o/x x', 'late', true);
   assert.deepEqual([m.hits.get(1)!.rule, m.hits.get(2)!.rule, m.hits.has(9), m.hits.has(3)], ['corpus', 'maintainer', false, false]);
 });
-await check('a line of megabytes is read in a moment', () => {
-  const t = Date.now(); by('o__x', `${'a.'.repeat(2e6)} ${'-/'.repeat(1e6)} ${'.'.repeat(2e6)} x${'-'.repeat(2e6)}x ${'\\'.repeat(2e6)} ${'_'.repeat(2e6)}/x`);
-  assert.ok(Date.now() - t < 20_000, `${Date.now() - t} ms`);
+await check('a very long line takes no longer than its length', () => {
+  // processor time, since a busy machine makes everything late; a pattern that starts again at every character needs minutes
+  const before = process.cpuUsage(), k = 3e5;
+  by('o__x', `${'a.'.repeat(k)} ${'-/'.repeat(k)} ${'.'.repeat(k)} x${'-'.repeat(k)}x ${'\\'.repeat(k)} ${'_'.repeat(k)}/x ${'%25'.repeat(k)} ${'[0'.repeat(k)}`);
+  const { user } = process.cpuUsage(before);
+  assert.ok(user < 20e6, `${user / 1e6} s`);
 });
 
 await check('entries, the list of used repositories and the corpus files are refused when they are not what they should be', () => {
@@ -104,6 +116,9 @@ await check('a list that ends early, or an error in place of a page, stops the f
   let lists = 0;
   const shifted: Api = async (args) => (kind(args) === 'comments' && ++lists === 1 ? `[1,10,"${T}","c"]\n` : api()(args));
   assert.equal((await fetchTexts('o/r', shifted, 0)).comments.length, 2);
+  lists = 0;
+  const shiftedItems: Api = async (args) => (kind(args) === 'items' && ++lists === 1 ? `[1,0,"${T}","a"]\n` : api()(args));
+  assert.equal((await fetchTexts('o/r', shiftedItems, 0)).items.length, 2);
   // what `gh` says is what the reader needs, and a refused call is made three times, not nine
   let refused = 0;
   const failed = Object.assign(new Error(`Command failed: gh api ${'x'.repeat(900)}\nHTTP 403: API rate limit exceeded`), { stderr: 'HTTP 403: API rate limit exceeded\n' });

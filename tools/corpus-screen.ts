@@ -69,14 +69,18 @@ function trim(s: string, chars: string): string {
 }
 /** A piece of text as it is, and without the punctuation or emphasis around it. */
 const forms = (s: string) => new Set([s, trim(s, '.-'), trim(s, '._-')]);
-/** Undoes what addresses, code, JSON, Markdown and terminal logs do to a name: colour codes, characters written as numbers, and
- * backslashes. One before a letter or digit ends a word, and takes the letter along where the two stand for a line break or the like; one before
- * a sign goes ("my\_repo"). A colour code can lose its first character when it is pasted. */
-const unescape = (s: string) => s
-  .replace(/(?:\x1b|\^\[|\\{1,8}(?:x1b|u001b|u\{1b\}|033|e))\[[0-9;?]*[a-z]|\[\d[\d;]*m/g, ' ')
-  .replace(/(?:%(?:25)*|\\{1,8}(?:x|u00)|&#x0*)([0-9a-f]{2});?/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)).toLowerCase())
-  .replace(/&#0*(\d{2,3});/g, (_, n) => String.fromCharCode(Number(n)).toLowerCase())
-  .replace(/\\{1,8}(?:u[0-9a-f]{4}|[abefnrtv]|[0-7]{1,3}|(?=[a-z\d]))/g, ' ').replace(/\\/g, '');
+/** The text without what addresses, code, JSON, Markdown and terminal logs do to a name: colour codes (a pasted one can lose its
+ * start), characters written as numbers, and backslashes. Nobody can say what a backslash means here, so there is a reading for each
+ * case: it takes the letter after it along ("\necho"), it is not there ("my\_repo", "\/"), or it stands between two words ("src\echo"). */
+function unescape(s: string): string[] {
+  const char = (code: number) => String.fromCharCode(code).toLowerCase();
+  const plain = s
+    .replace(/(?:\x1b|\^\[|\\{1,8}(?:x1b|u001b|u\{1b\}|033|e))\[[0-9;?]*[a-z]|\[\d[\d;]*m/g, ' ')
+    .replace(/%(?:25)+(?=2[0def]|5[cf])/g, '%') // an address inside an address
+    .replace(/(?:%|\\{1,8}(?:x|u00)|&#x0*)([0-9a-f]{2});?/g, (_, hex) => char(parseInt(hex, 16))).replace(/&#0*(\d{2,3});/g, (_, n) => char(Number(n)));
+  const ends = plain.replace(/\\{1,8}(?:u[0-9a-f]{4}|[a-z]|[0-7]{1,3})/g, ' ');
+  return [ends.replace(/\\/g, ''), plain.replace(/\\{1,8}(?=[a-z\d])/g, ' ').replace(/\\/g, ''), ends, plain];
+}
 
 /** Collects why each candidate is dropped: the strongest rule, and the first place that shows it. */
 export class Matcher {
@@ -105,14 +109,15 @@ export class Matcher {
   /** Every piece between dots, and every row of such pieces a name could be. `first`: only those `s` starts with. */
   private pieces(s: string, first: boolean): string[] {
     const p = s.split('.'), out: string[] = [];
-    for (let i = 0; i < (first ? 1 : p.length); i++) for (let j = i + 1; j <= Math.min(p.length, i + 1 + this.dots); j++) out.push(p.slice(i, j).join('.'));
+    const from = first ? p.findIndex(Boolean) + 1 : p.length; // ".x" starts with x too
+    for (let i = 0; i < from; i++) for (let j = i + 1; j <= Math.min(p.length, i + 1 + this.dots); j++) out.push(p.slice(i, j).join('.'));
     return out;
   }
   /** `names`: whether the bare name counts here. */
   text(text: string, where: string, names: boolean): void {
     const low = text.toLowerCase();
     this.read(low, where, names);
-    if (/[\\%\x1b]|&#|\^\[|\[\d[\d;]*m/.test(low)) this.read(unescape(low), where, names);
+    if (/[\\%\x1b]|&#|\^\[|\[\d[\d;]*m/.test(low)) for (const t of new Set(unescape(low))) this.read(t, where, names);
   }
   private read(text: string, where: string, names: boolean): void {
     // one class and no nesting: a line of code can be megabytes without a space
