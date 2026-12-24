@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Draws the README's first results table as a chart, in a light and a dark version: node tools/readme-chart.ts [--check]
 //
-// The table in README.md is the only source, so the picture cannot say anything the table does not. `--check` writes
-// nothing and exits 1 when a committed chart is not the one the table gives (tools/readme-chart-test.ts runs it in CI).
+// README.md is the only source: the values come from the table, and the note on what they cover from the sentence above
+// it. `--check` writes nothing and exits 1 when a committed chart is not the one the README gives
+// (tools/readme-chart-test.ts runs it in CI).
 // Tools stay in the table's order and share one colour: the chart ranks nothing.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -11,19 +12,33 @@ import { isMain } from '../lib/main.ts';
 
 export interface Cell { value: string; low: number; high: number }
 export interface Row { tool: string; cells: (Cell | null)[] }
+/** The longest scope that fits on the note's line. */
+const SCOPE_MAX = 80;
 export const HEAD = ['Call-site precision', 'Call-site recall', 'Pair precision', 'Pair recall'];
 
-/** The rows of the table whose header is `| Tool, measured version | <HEAD> |`. */
-export function readTable(readme: string): Row[] {
+/** The README's lines, and the one that holds the header `| Tool, measured version | <HEAD> |`. */
+function findTable(readme: string): { lines: string[]; at: number } {
   const lines = readme.split('\n');
   const at = lines.indexOf(`| Tool, measured version | ${HEAD.join(' | ')} |`);
   if (at < 0) throw new Error('README.md has no results table with the header this chart reads');
+  return { lines, at };
+}
+
+/** The rows of the results table. */
+export function readTable(readme: string): Row[] {
+  const { lines, at } = findTable(readme);
+  if (!/^\|(\s*:?-+:?\s*\|)+\s*$/.test(lines[at + 1] ?? '')) throw new Error('the results table has no separator line under its header');
   const rows: Row[] = [];
-  for (const line of lines.slice(at + 2)) {
-    if (!line.trim()) break;
+  for (const [i, line] of lines.entries()) {
+    if (i < at + 2) continue;
+    if (!line.trim()) {
+      if (lines.slice(i).find((l) => l.trim())?.startsWith('|')) throw new Error('a blank line inside the results table: the rows after it would be left out');
+      break;
+    }
     if (!line.startsWith('|')) throw new Error(`not a table row, and no blank line ends the results table: ${line}`);
     const [tool, ...cells] = line.split('|').slice(1, -1).map((c) => c.trim());
     if (cells.length !== HEAD.length) throw new Error(`the results table has a row of ${cells.length} values: ${line}`);
+    if ((cells[0] === 'n/a') !== (cells[1] === 'n/a')) throw new Error(`n/a in one call-site column only, where the chart's reason would be false: ${line}`);
     rows.push({ tool: tool.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'), cells: cells.map((c, i) => {
       if (c === 'n/a' && i > 1) throw new Error(`n/a on pairs, where the chart has no reason to give: ${line}`);
       if (c === 'n/a') return null;
@@ -38,11 +53,17 @@ export function readTable(readme: string): Row[] {
   return rows;
 }
 
-/** What the averages cover, from the sentence above the table, so that the picture says it when it is shared alone. */
+/** What the averages cover, from the sentence that opens a paragraph between the table and the heading above it, so that
+ *  the picture says it when it is shared alone. */
 export function readScope(readme: string): string {
-  const m = /Averages over (.+?), in percent, with 95% intervals\. (Corpus v\d+, SPEC v\d+\.\d+), from/.exec(readme.replace(/\s+/g, ' '));
+  const { lines, at } = findTable(readme); const above = lines.slice(0, at);
+  const section = above.slice(above.findLastIndex((l) => /^#+ /.test(l)) + 1).join('\n');
+  const m = section.split(/\n\s*\n/).map((p) => /^Averages over (.+?), in percent, with 95% intervals\. (Corpus v\d+, SPEC v\d+\.\d+), from/.exec(p.trim().replace(/\s+/g, ' '))).find((x) => x);
   if (!m) throw new Error('README.md does not say which repositories, corpus and SPEC the results cover in the form this chart reads');
-  return `${m[1][0].toUpperCase()}${m[1].slice(1)}. ${m[2]}.`;
+  if (/[*_`<>[\]]/.test(m[1])) throw new Error(`the sentence above the results table has markup, which the chart would draw as it is: ${m[1]}`);
+  const scope = `${m[1][0].toUpperCase()}${m[1].slice(1)}. ${m[2]}.`;
+  if (scope.length > SCOPE_MAX) throw new Error(`the sentence above the results table is too long for the chart: ${scope.length} characters, at most ${SCOPE_MAX}`);
+  return scope;
 }
 
 const THEMES = {
