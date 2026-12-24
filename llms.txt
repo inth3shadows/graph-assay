@@ -4,7 +4,7 @@
 
 ## Docs
 
-- [README](README.md): what it is, current results and their limits, where to start, quick start
+- [README](README.md): what it is, current results and their limits, which languages count, where to start, quick start
 - [Usage guide](USAGE.md): the workflows (replay known bugs, find new ones, review a change, reproduce tables)
 - [Technical reference](TECHNICAL.md): architecture, every file, configuration, adapter contract, limits
 - [SPEC](SPEC.md): scoring semantics (call-site and function-pair tracks, equivalences, verdicts, failure policy)

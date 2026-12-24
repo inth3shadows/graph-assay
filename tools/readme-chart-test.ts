@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+// The README's chart is drawn from its table, and the committed files are up to date (tools/readme-chart.ts).
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { HEAD, draw, file, main, readTable } from './readme-chart.ts';
+
+const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+let n = 0; const check = (name: string, f: () => void) => { f(); n++; console.log(`ok    ${name}`); };
+const table = (...rows: string[]) => ['# x', '', `| Tool, measured version | ${HEAD.join(' | ')} |`, '|---|---|---|---|---|', ...rows, '', 'text'].join('\n');
+const A = '| [b-tool](https://example.com/b) 1.2 | 90.0 [80.0–95.5] | 50.0 [0.0–100.0] | 10.0 [9.0–11.0] | 20.0 [19.0–21.0] |';
+const B = '| a<b 2 | n/a | n/a | 30.0 [29.0–31.0] | 40.0 [39.0–41.0] |';
+
+check('the committed charts are the ones the README gives', () => assert.equal(main(qa, true), 0));
+check('rows keep the table\'s order, a link gives its text, and n/a is no value', () => {
+  const rows = readTable(table(A, B));
+  assert.deepEqual(rows.map((r) => r.tool), ['b-tool 1.2', 'a<b 2']);
+  assert.deepEqual(rows[0].cells[0], { value: '90.0', low: 80, high: 95.5 }); assert.equal(rows[1].cells[0], null);
+});
+check('what the chart cannot read is an error, never a gap', () => {
+  assert.throws(() => readTable('no table'), /no results table/); assert.throws(() => readTable(table()), /empty/);
+  assert.throws(() => readTable(table(A.replace('90.0 [', '90 ['))), /not a value/); assert.throws(() => readTable(table(A.replace('90.0 [', '99.0 ['))), /outside its interval/);
+  assert.throws(() => readTable(table('| x | n/a |')), /row of 1/);
+});
+check('every value is drawn at its place, and both themes differ in colour only', () => {
+  const svg = draw(readTable(table(A, B)), 'light'); const dark = draw(readTable(table(A, B)), 'dark');
+  // 0 to 100 spans 250 units from x=222: the band from 80 to 95.5, the tick centred on 90
+  assert.match(svg, /<rect x="422" y="\d+" width="38.8"/); assert.match(svg, /<rect x="445.5" y="\d+" width="3"/);
+  for (const v of ['90.0', '50.0', '10.0', '20.0', '30.0', '40.0']) assert.equal(svg.split(`>${v}</text>`).length, 2, v);
+  assert.equal(svg.split('not measured').length, 3); assert.match(svg, />a&lt;b 2</);
+  const plain = (s: string) => s.replace(/#[0-9a-f]{6}/g, '#'); assert.notEqual(svg, dark); assert.equal(plain(svg), plain(dark));
+});
+check('--check finds a chart that is stale or missing, and writes nothing', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'readme-chart-')); const err = console.error; const log = console.log; console.error = console.log = () => {};
+  try {
+    fs.writeFileSync(path.join(d, 'README.md'), table(A)); assert.equal(main(d, true), 1); assert.equal(fs.existsSync(path.join(d, 'assets')), false);
+    assert.equal(main(d, false), 0); assert.equal(main(d, true), 0);
+    fs.writeFileSync(path.join(d, 'README.md'), table(A.replace('90.0 [', '90.1 ['))); const before = fs.readFileSync(path.join(d, file('dark')), 'utf8');
+    assert.equal(main(d, true), 1); assert.equal(fs.readFileSync(path.join(d, file('dark')), 'utf8'), before);
+  } finally { console.error = err; console.log = log; fs.rmSync(d, { recursive: true, force: true }); }
+});
+console.log(`${n}/${n} README chart checks`);

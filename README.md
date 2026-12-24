@@ -6,13 +6,18 @@
 this?" or "what breaks if I change this?") is only as good as its edges. graph-assay checks those edges against the
 compiler, turns confirmed mistakes into small repros, and scores tools under a [published spec](SPEC.md).
 
-[Results](#results) · [Start here](#start-here) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Documentation](#documentation)
+[Results](#results) · [Languages](#languages) · [Start here](#start-here) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Get involved](#get-involved) · [Documentation](#documentation)
 
 ## Results
 
 Averages over six held-out repositories (three Python, three Go), in percent, with 95% intervals. Corpus v4, SPEC v9.0, from
 [results-2026-12-v4-spec9](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-spec9). Tools are in
 alphabetical order. **This is not a ranking.**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
+  <img src="assets/results-light.svg" width="880" alt="Average precision and recall of the four tools with 95% intervals, on call sites and on pairs. The table below has the same numbers.">
+</picture>
 
 | Tool, measured version | Call-site precision | Call-site recall | Pair precision | Pair recall |
 |---|---|---|---|---|
@@ -48,9 +53,6 @@ Before you quote a number:
 - **Conflict of interest.** graph-assay's maintainer also contributes to codegraph (17 merged pull requests as of 2026-12-21).
 - **The averages hide differences.** The order of the tools changes with the language and the column. Between codegraph and
   code-graph-rag, only the difference in average pair precision has an interval that excludes zero.
-- **These scores cover the graph a tool stores, not the answer an agent gets.** A tool's own command can return less than its
-  graph holds. The [answer track](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers)
-  measures that (development results).
 - **The run was not fully blind.** The held-out repositories were read in a search for codegraph bugs earlier on the day of the
   run. The measured builds were released before that reading, so it could not have changed them. graph-assay's
   own rules were not blind: SPEC v9.0 came after that reading and was checked on development repositories. It lowered
@@ -59,13 +61,30 @@ Before you quote a number:
 - **The compiler reference is not perfect.** On a sample from the development repositories, labelled blind by AI models, it
   was right on 94.5% of Python calls and 96.2% of Go calls. code-graph-rag uses the same Go type checker as the reference, so
   the two are not independent on Go.
-- **Only Python and Go count.** There are no held-out scores for TypeScript, Java or Kotlin on this corpus. Three JavaScript
-  repositories were measured but not averaged, because the check on the reference does not cover them well enough
-  ([SPEC §9](SPEC.md)).
+- **Only Python and Go count.** A tool can do better or worse on other [languages](#languages).
+- **These scores cover the graph a tool stores, not the answer an agent gets.** A tool's own command can return less than its
+  graph holds. The [answer track](https://github.com/inth3shadows/graph-assay/releases/tag/results-2026-12-v4-answers)
+  measures that (development results).
 - **Most of the scored calls are in tests,** about 79%.
 - **These are the measured versions,** not always the latest.
 
 [RESULTS.md](RESULTS.md) lists every release and says which numbers are current.
+
+## Languages
+
+A language counts in the averages only once a blind labelled sample shows that the compiler reference is reliable enough for it
+([SPEC §9](SPEC.md)).
+
+| Language | Compare a tool with the compiler | In the published averages |
+|---|---|---|
+| Python, Go | yes | yes |
+| JavaScript | yes | no: three held-out repositories were measured, but the check on the reference does not cover them well enough |
+| TypeScript | yes | no: development repositories only |
+| Java, Kotlin | yes, with Docker | no: no held-out repositories yet |
+| Rust, C#, C, C++, Ruby, PHP | not yet | [planned](https://github.com/inth3shadows/graph-assay/issues/368), after the next corpus |
+
+The next corpus is Python and Go again, with repositories
+[drawn at random](https://github.com/inth3shadows/graph-assay/issues/108) from public lists instead of chosen by hand.
 
 ## What a wrong edge looks like
 
@@ -199,6 +218,16 @@ against a wrong guess instead of reproducing a bug.
 **Neutrality.** No tool is scored against itself, every tool goes through the same adapter contract, and scoring rules are
 versioned. Nothing about a tool is published until two weeks after its maintainers are sent its first results. Results of
 later runs are sent to them a shorter time before they are published.
+
+## Get involved
+
+- **Report a wrong score or rule:** [open an issue](https://github.com/inth3shadows/graph-assay/issues) with the call site and
+  what the compiler says.
+- **Add a tool:** write one adapter ([Adding a subject](TECHNICAL.md#adding-a-subject)). No scorer changes.
+- **Change the code:** start from an issue, and see the standard procedure in [AGENTS.md](AGENTS.md).
+  `node bin/graph-assay check` must pass.
+- **See what is next:** [all open work, by priority](https://github.com/inth3shadows/graph-assay/issues/71).
+- **Report a vulnerability** in private, as [SECURITY.md](SECURITY.md) says.
 
 ## Documentation
 
