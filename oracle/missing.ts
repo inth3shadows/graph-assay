@@ -131,7 +131,7 @@ export function missing(ctx: Context): Tally {
       // stub. `def get(` names a definition, so it is no call and no unit of either track.
       if (on('skip-def-name') && PY && /\bdef\s+$/.test(before)) { skip('skip-def-name'); continue; }
       // A skipped call is out of both tracks: its function pair is skipped too, not judged (SPEC §3).
-      const skipUnit = (why) => { skippedUnits.push({ file, line, sym }); return skip(why); };
+      const skipUnit = (why) => { skippedUnits.push({ file, line, start, sym }); return skip(why); };
       if (on('skip-type-without-new') && !PY && kind === 'type' && !isNew && skipUnit('skip-type-without-new')) continue; // `Matcher<Args<P>>(`: a type position, not a call
       if (on('skip-method-shorthand') && !PY && isMethodShorthand(before, after) && skipUnit('skip-method-shorthand')) continue;
       // `var request = require('supertest')`: SCIP's definition is the binding line, but the callee is

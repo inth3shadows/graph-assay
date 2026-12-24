@@ -127,6 +127,13 @@ All notable changes to this project are recorded here. The format follows
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
 ### Changed
+- **SPEC v10.0: a call in a Python default value, class base or class keyword belongs to the scope around the statement** (#322), on
+  the function-pair track. Python runs it there; the oracle credited the function or class, so a tool that named the right scope got
+  a wrong pair and a missed one, and one that named the function was right. The call-site track does not change. The dev split has no such call and
+  moves nothing. Published function-pair scores of Python repositories can move; they stay as published, under SPEC v9.0. A result
+  scored under v9 has to be scored again before a v10 table takes it. The answer track keeps the earlier rule on corpus v4,
+  and its results now say which one they use (`callerRule`). Results of Python repositories have a new count,
+  `pairs.unreadSignatures`: the signatures with no readable end, in broken code, that keep the function as the caller.
 - **The held-out question sample is committed, and corpus v4 gets no canonical answer run** (#334).
   `answers/heldout-v4-sample.json` is the file `results-2026-12-v4-answers` published, now pinned with the frozen files. A new
   Deviations entry in `answers/PREREGISTRATION.md` says that the answers of 2026-12-13 stay corpus v4's result, as a

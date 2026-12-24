@@ -175,6 +175,9 @@ export function diagnosticLanguages(tables: Tables, corpus: string, questions: P
   return languages.filter((lang) => tables.diagnostic[lang]).sort();
 }
 
+/** The rule that picks an oracle pair's caller here: the frozen pairs-full.ts has no `py-signature-scope` (SPEC §3, #322). */
+export const CALLER_RULE = 'SPEC v9';
+
 export function scoreSample(questions: Question[], results: Answer[], project: (repo: string) => Project) {
   const ids = new Map(questions.map((q) => [q.id, q.repo]));
   if (!ids.size || ids.size !== questions.length) throw new Error('empty sample or duplicate question IDs');
@@ -306,13 +309,13 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   if (fileDigest(corpusFile) !== corpusSha256) throw new Error('corpus changed during scoring');
   fs.writeFileSync(out, JSON.stringify({
     // Development means not canonical (SPEC §3, §10), whichever split the questions come from.
-    spec: SPEC_VERSION, development: true, split, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
+    spec: SPEC_VERSION, callerRule: CALLER_RULE, development: true, split, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
     sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), diagnostic,
     tables: { sha256: digest(tablesBytes), spec: tables.spec, split, canonical: tables.canonical ?? null }, rows, summary,
   }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
   const both = (headline: { mean: number | null; questions: number }, pooled: number | null) => `${pct(headline.mean)} (n=${headline.questions}) / ${pct(pooled)}`;
-  console.log(`${SPEC_VERSION}, answer track, \`${split}\` split, development result (not canonical, SPEC §10), ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
+  console.log(`${SPEC_VERSION} (callers by ${CALLER_RULE}), answer track, \`${split}\` split, development result (not canonical, SPEC §10), ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
   console.log('');
   console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Guessed (in oracle) | Stored precision | Stored recall |');
   console.log('|---|---|---|---|---|---|---|---|');
