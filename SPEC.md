@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v10.0)
+# Code-graph accuracy: scoring semantics (SPEC v10.1)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-23. Results produced under it record `SPEC v10.0`. Results
-produced under SPEC v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-24. Results produced under it record `SPEC v10.1`. Results
+produced under SPEC v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -136,6 +136,10 @@ those with newer syntax from 3.12 on (`py-pairs-signature`), and a scoring of th
 published function-pair numbers of Python repositories, so it is a major step (§12). The call-site track is unchanged.
 The answer track keeps the earlier rule until the next corpus (§3), because the code that drew corpus v4's sample is
 frozen. Annotations are left as they were: whether and when they run depends on the Python version.
+
+v10.1 (§11, #373): CodeGraphContext's private files, `.cgcignore` and `.codegraphcontext/`, join the files removed from every
+clone, ahead of an adapter for that tool. It is no subject in this version. No existing number moves, so this is a minor step
+(§12): none of the 20 repositories of corpus v1 to v4 holds either name at its pin, so each indexed tree is unchanged.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -758,8 +762,8 @@ version it applies and the versions its oracle results were recorded under.
   subject alike: `codegraph.json`; `.cgrignore`, `.cgr.toml` and code-graph-rag's `.cgr-*` state files;
   `.code-review-graphignore`, `.code-review-graph.db` (with its `-wal` and `-shm`), `.code-review-graph-managed.json`
   and `.code-review-graph/`; `.cbmignore`,
-  `.codebase-memory.json` and `.codebase-memory/`. Names match case-insensitively, and a symlink named like a listed
-  directory is removed too. Ecosystem manifests and `.gitignore` are the repository's own
+  `.codebase-memory.json` and `.codebase-memory/`; `.cgcignore` (a file or a directory) and `.codegraphcontext/` (v10.1).
+  Names match case-insensitively, and a symlink named like a listed directory is removed too. Ecosystem manifests and `.gitignore` are the repository's own
   setup and stay. The removed paths are recorded per repository with the run, every subject must have had the
   same files removed, and the oracle's index of a clone with files removed is never one of the unmasked commit.
 

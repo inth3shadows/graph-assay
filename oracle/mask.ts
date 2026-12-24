@@ -22,9 +22,11 @@ export const MASKED_FILES = new Set([
   '.code-review-graphignore', '.code-review-graph.db', '.code-review-graph.db-wal', '.code-review-graph.db-shm',
   '.code-review-graph-managed.json', // code-review-graph
   '.cbmignore', '.codebase-memory.json', // codebase-memory-mcp
+  '.cgcignore', // CodeGraphContext: its ignore list
 ]);
-/** Tool-private directories: every file under one is removed, and a symlink of that name (a tool would follow it). */
-export const MASKED_DIRS = new Set(['.code-review-graph', '.codebase-memory']);
+/** Tool-private directories: every file under one is removed, and a symlink of that name (a tool would follow it).
+ * `.cgcignore` is here too: CodeGraphContext cannot read a directory of that name and then drops all its ignore rules. */
+export const MASKED_DIRS = new Set(['.code-review-graph', '.codebase-memory', '.codegraphcontext', '.cgcignore']);
 /** code-graph-rag's state files (CGR_STATE_FILENAMES: .cgr-hash-cache.json, .cgr-parser-fingerprint, ...), adopted by `start`. */
 const CGR_STATE = /^\.cgr-/;
 
