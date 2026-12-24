@@ -72,19 +72,20 @@ Before you quote a number:
 
 ## Languages
 
-A language counts in the averages only once a blind labelled sample shows that the compiler reference is reliable enough for it
-([SPEC §9](SPEC.md)).
+A language counts in the held-out averages only once a blind labelled sample shows that the compiler reference is reliable
+enough for it ([SPEC §9](SPEC.md)).
 
-| Language | Compare a tool with the compiler | In the published averages |
+| Language | Compare a tool with the compiler | In the held-out averages above |
 |---|---|---|
 | Python, Go | yes | yes |
-| JavaScript | yes | no: three held-out repositories were measured, but the check on the reference does not cover them well enough |
-| TypeScript | yes | no: development repositories only |
-| Java, Kotlin | yes, with Docker | no: no held-out repositories yet |
-| Rust, C#, C, C++, Ruby, PHP | not yet | [planned](https://github.com/inth3shadows/graph-assay/issues/368), after the next corpus |
+| JavaScript | yes | no: three held-out repositories were measured, but the labelled sample does not cover them well enough |
+| TypeScript | yes | no: the labelled sample does not cover it well enough, and corpus v4 holds out no TypeScript repository |
+| Java, Kotlin | yes, with Docker | no: no labelled sample and no held-out repositories yet |
+| Rust, C#, C, C++ | not yet | no: [proposed](https://github.com/inth3shadows/graph-assay/issues/368) for after the next corpus |
+| Ruby, PHP | not yet | no: the same proposal first tries whether a good enough reference exists |
 
 The next corpus is Python and Go again, with repositories
-[drawn at random](https://github.com/inth3shadows/graph-assay/issues/108) from public lists instead of chosen by hand.
+[drawn at random](https://github.com/inth3shadows/graph-assay/issues/108) from a GitHub search with fixed criteria, not chosen by hand.
 
 ## What a wrong edge looks like
 

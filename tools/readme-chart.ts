@@ -20,10 +20,12 @@ export function readTable(readme: string): Row[] {
   if (at < 0) throw new Error('README.md has no results table with the header this chart reads');
   const rows: Row[] = [];
   for (const line of lines.slice(at + 2)) {
-    if (!line.startsWith('|')) break;
+    if (!line.trim()) break;
+    if (!line.startsWith('|')) throw new Error(`not a table row, and no blank line ends the results table: ${line}`);
     const [tool, ...cells] = line.split('|').slice(1, -1).map((c) => c.trim());
     if (cells.length !== HEAD.length) throw new Error(`the results table has a row of ${cells.length} values: ${line}`);
-    rows.push({ tool: tool.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'), cells: cells.map((c) => {
+    rows.push({ tool: tool.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'), cells: cells.map((c, i) => {
+      if (c === 'n/a' && i > 1) throw new Error(`n/a on pairs, where the chart has no reason to give: ${line}`);
       if (c === 'n/a') return null;
       const m = /^(\d+\.\d) \[(\d+\.\d)–(\d+\.\d)\]$/.exec(c);
       if (!m) throw new Error(`not a value with its interval, nor n/a: ${c}`);
@@ -36,6 +38,13 @@ export function readTable(readme: string): Row[] {
   return rows;
 }
 
+/** What the averages cover, from the sentence above the table, so that the picture says it when it is shared alone. */
+export function readScope(readme: string): string {
+  const m = /Averages over (.+?), in percent, with 95% intervals\. (Corpus v\d+, SPEC v\d+\.\d+), from/.exec(readme.replace(/\s+/g, ' '));
+  if (!m) throw new Error('README.md does not say which repositories, corpus and SPEC the results cover in the form this chart reads');
+  return `${m[1][0].toUpperCase()}${m[1].slice(1)}. ${m[2]}.`;
+}
+
 const THEMES = {
   light: { surface: '#ffffff', ink: '#1f2328', quiet: '#59636e', grid: '#d1d9e0', mark: '#257de0' },
   dark: { surface: '#0d1117', ink: '#f0f6fc', quiet: '#9198a1', grid: '#3d444d', mark: '#338ced' },
@@ -46,11 +55,11 @@ export const file = (theme: Theme) => `assets/results-${theme}.svg`;
 const W = 880, LABEL = 222, PLOT = 250, VALUE = 48, GAP = 24, ROW = 28;
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function draw(rows: Row[], theme: Theme): string {
+export function draw(rows: Row[], theme: Theme, scope: string): string {
   const c = THEMES[theme]; const out: string[] = [];
   const text = (x: number, y: number, s: string, how = '') => out.push(`<text x="${x}" y="${y}" ${how || `fill="${c.ink}"`}>${xml(s)}</text>`);
   const block = 58 + rows.length * ROW + 34;
-  const H = 2 * block + 18;
+  const H = 2 * block + 36;
   [0, 1].forEach((track) => {
     const top = track * block;
     text(0, top + 20, ['Call sites', 'Pairs'][track], `fill="${c.ink}" font-weight="600" font-size="15"`);
@@ -66,7 +75,7 @@ export function draw(rows: Row[], theme: Theme): string {
       }
       rows.forEach((r, i) => {
         const cell = r.cells[track * 2 + measure]; const y = first + i * ROW + 14;
-        if (!cell) { text(x(0) + 8, y + 5, 'not measured: it records no call lines', `fill="${c.quiet}" font-size="12" stroke="${c.surface}" stroke-width="6" paint-order="stroke"`); return; }
+        if (!cell) { text(x(0) + 8, y + 5, 'n/a: it records no call lines', `fill="${c.quiet}" font-size="12" stroke="${c.surface}" stroke-width="6" paint-order="stroke"`); return; }
         // a band and a tick: a dot would hide the narrow intervals
         out.push(`<rect x="${x(cell.low)}" y="${y - 5}" width="${+(x(cell.high) - x(cell.low)).toFixed(1)}" height="10" rx="2" fill="${c.mark}" fill-opacity="0.4"/>`,
           `<rect x="${+(x(Number(cell.value)) - 1.5).toFixed(1)}" y="${y - 9}" width="3" height="18" rx="1" fill="${c.mark}"/>`);
@@ -74,7 +83,8 @@ export function draw(rows: Row[], theme: Theme): string {
       });
     });
   });
-  text(LABEL, H - 6, 'Tick: average. Band: 95% interval. Tools in alphabetical order.', `fill="${c.quiet}" font-size="12"`);
+  text(LABEL, H - 24, 'Tick: average, in percent. Band: 95% interval. Tools in alphabetical order.', `fill="${c.quiet}" font-size="12"`);
+  text(LABEL, H - 6, `Not a ranking. ${scope}`, `fill="${c.quiet}" font-size="12"`);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" font-size="14" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
 <title>Precision and recall of ${rows.length} tools, with 95% intervals</title>
 ${out.join('\n')}
@@ -83,9 +93,9 @@ ${out.join('\n')}
 }
 
 export function main(root: string, check: boolean): number {
-  const rows = readTable(fs.readFileSync(path.join(root, 'README.md'), 'utf8')); let stale = 0;
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8'); const rows = readTable(readme); const scope = readScope(readme); let stale = 0;
   for (const theme of Object.keys(THEMES) as Theme[]) {
-    const p = path.join(root, file(theme)); const want = draw(rows, theme);
+    const p = path.join(root, file(theme)); const want = draw(rows, theme, scope);
     if (!check) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, want); console.log(`wrote ${file(theme)}`); continue; }
     if (fs.existsSync(p) && fs.readFileSync(p, 'utf8') === want) continue;
     stale++; console.error(`${file(theme)} is not the chart of README.md's table: run node tools/readme-chart.ts`);
