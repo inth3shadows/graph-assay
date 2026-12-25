@@ -1,7 +1,7 @@
 {
- "codegraph": "6b9839fe13e62d8ea2836f49dbd043b0ef05b398",
- "recordedAt": "2026-12-13",
- "graphAssay": "7d90cd66ab6cb6910e959a2305f2f48cda4a483e",
+ "codegraph": "e0a0db7b3bf68cad29f34eecbd7ce1567958ea4e",
+ "recordedAt": "2026-12-25",
+ "graphAssay": "a522cf7d0750c05dbd23622977db675e50db11f4",
  "erroring": [],
  "results": [
   {
@@ -572,7 +572,13 @@
    "name": "issue-3686",
    "issue": 3686,
    "verdict": "BROKEN",
-   "detail": "missing default_value -calls-> lib.py:Option; annotated -calls-> lib.py:Option"
+   "detail": "missing cli.py -calls-> lib.py:Argument"
+  },
+  {
+   "name": "issue-3686-annotated",
+   "issue": 3686,
+   "verdict": "BROKEN",
+   "detail": "missing annotated -calls-> lib.py:Option"
   },
   {
    "name": "issue-3687",
@@ -723,6 +729,18 @@
    "issue": 3240,
    "verdict": "FIXED",
    "detail": ""
+  },
+  {
+   "name": "m3-py-callback-parameter",
+   "issue": null,
+   "verdict": "BROKEN",
+   "detail": "missing pick -calls-> streams.py:is_reader"
+  },
+  {
+   "name": "m4-py-class-attribute-constructor",
+   "issue": null,
+   "verdict": "BROKEN",
+   "detail": "missing Command::make_context -instantiates-> core.py:Context"
   },
   {
    "name": "n1-py-local-import",
