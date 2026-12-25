@@ -5,7 +5,7 @@ import { readRepos } from '../differential/builds.ts';
 import { isMain } from '../lib/main.ts';
 import { recordedAdapterHash } from '../lib/provenance.ts';
 import { sameMajor, SPEC_VERSION } from '../lib/spec.ts';
-import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
+import { CANONICAL_SUBJECTS } from '../lib/subjects/names.ts';
 import type { SnapshotNode } from '../lib/types.ts';
 import { createContext } from '../oracle/context.ts';
 import { missing, namesIt } from '../oracle/missing.ts';
@@ -259,7 +259,7 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   const answers = JSON.parse(answerBytes.toString()) as CapturedAnswers;
   const sampleSha256 = digest(sampleBytes);
   if (sample.corpus !== path.basename(corpusFile)) throw new Error('sample names a different corpus file');
-  if (!SUBJECT_NAMES.includes(answers.tool)) throw new Error('unknown subject');
+  if (!CANONICAL_SUBJECTS.includes(answers.tool)) throw new Error('unknown subject');
   if (answers.capture?.schema !== CAPTURE_SCHEMA) throw new Error('capture metadata required; use answers/capture.ts');
   if (sampleSha256 !== answers.capture.sampleSha256) throw new Error('sample digest mismatch');
   if (answersDigest(answers) !== answers.capture.answersSha256) throw new Error('answers digest mismatch');

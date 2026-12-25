@@ -9,7 +9,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   allowlisted environment (codegraph sees only paths, locale, `NODE_OPTIONS` and its own
   `CODEGRAPH_*` switches; code-graph-rag only PATH, locale and its sandbox HOME, and it runs from that HOME,
   not from the repository, so a `.env` the repository commits sets none of its settings, #168; code-review-graph also
-  runs from its sandbox HOME, so the Python it starts imports no module from the repository), isolated by
+  runs from its sandbox HOME, so the Python it starts imports no module from the repository; CodeGraphContext runs from its sandbox
+  HOME with a fixed environment, and so does the step that reads its store), isolated by
   `lib/sandbox.ts`, the first of these that works:
   - `unshare -rn` (Linux with unprivileged user namespaces): no network, but the tool still runs
     with your user's file permissions.
@@ -28,7 +29,7 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     unprivileged user namespaces; do not lift that policy for `unshare` (it would let any process
     create user namespaces). Being in the `docker` group is itself root-equivalent on the host.
   - Neither (macOS, or no image): codegraph, codebase-memory-mcp and code-review-graph run with
-    network access and your file permissions; code-graph-rag refuses to run.
+    network access and your file permissions; code-graph-rag and CodeGraphContext refuse to run.
   `GRAPH_ASSAY_ISOLATION=unshare|docker|none` picks one explicitly.
 - **Git in an indexed directory.** Git obeys settings it finds in a repository, and some of them name programs to run
   or put the files elsewhere. A directory without `.git` can be laid out so that git takes it for a repository. The

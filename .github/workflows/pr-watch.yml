@@ -43,6 +43,7 @@ on:
       - lib/subjects/code-graph-rag.ts
       - lib/subjects/code-review-graph.ts
       - lib/subjects/codebase-memory-mcp.ts
+      - lib/subjects/codegraphcontext.ts
       - lib/subjects/codegraph.ts
       - lib/subjects/index.ts
       - lib/subjects/version.ts

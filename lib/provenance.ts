@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const qa = fileURLToPath(new URL('../', import.meta.url));
-const adapters = { codegraph: 'codegraph.ts', 'code-graph-rag': 'code-graph-rag.ts', 'codebase-memory-mcp': 'codebase-memory-mcp.ts', 'code-review-graph': 'code-review-graph.ts' };
+const adapters = { codegraph: 'codegraph.ts', 'code-graph-rag': 'code-graph-rag.ts', 'codebase-memory-mcp': 'codebase-memory-mcp.ts', 'code-review-graph': 'code-review-graph.ts', codegraphcontext: 'codegraphcontext.ts' };
 export const ADAPTER_SHARED = ['lib/provenance.ts', 'lib/config.ts', 'lib/snapshot.ts', 'lib/main.ts', 'lib/sandbox.ts', 'lib/sandbox-relay.ts',
   'lib/subjects/index.ts', 'lib/subjects/version.ts', 'schema/snapshot.v1.json'];
 

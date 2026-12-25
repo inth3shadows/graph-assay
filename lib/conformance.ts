@@ -58,6 +58,15 @@ const STORE: Record<string, (dir: string, snap: Snapshot) => [string, number, nu
     const files = g.nodes.filter((n) => n.labels.includes('File') && n.properties?.path).length;
     return [['nodes', kept.size, snap.nodes.length], ['edges', rels, snap.edges.length], ['files', files, snap.files.length]];
   },
+  // lib/subjects/codegraphcontext.ts keeps every node with a path in the repo but Repository and Directory nodes (a made-up
+  // `<module>` function becomes the file node), and every call edge between two kept nodes. The counts are the
+  // store's own count(*) per table, not the number of rows read.
+  codegraphcontext: (dir, snap) => {
+    const g = JSON.parse(fs.readFileSync(sandbox.confined(dir, path.join(dir, '.graph-assay/cgc.json')), 'utf8'));
+    const { CALLS, HEURISTIC_CALLS, ...tables } = g.counts as Record<string, number>;
+    const nodes = Object.values(tables).reduce((a, b) => a + b, 0) - g.left.folders - g.left.modules - g.left.noPath;
+    return [['nodes', nodes, snap.nodes.length], ['edges', CALLS + HEURISTIC_CALLS - g.left.edges, snap.edges.length], ['files', tables.File, snap.files.length]];
+  },
 };
 
 /** Edges as the subject's output holds them and as exported, keyed by endpoints, line and column, where

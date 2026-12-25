@@ -4,7 +4,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-export const SUBJECT_NAMES = ['codegraph', 'code-graph-rag', 'codebase-memory-mcp', 'code-review-graph'];
+export const SUBJECT_NAMES = ['codegraph', 'code-graph-rag', 'codebase-memory-mcp', 'code-review-graph', 'codegraphcontext'];
 
 /**
  * SPEC §10 (v8.0): the canonical subjects. A canonical run indexes every one of them on every repository of its
@@ -24,10 +24,10 @@ export const NOISE_SUBJECTS = ['codegraph', 'code-graph-rag'];
  * checks the two agree). SPEC §3: a subject without them has no call-site score, on any repository, including
  * one where it failed (the failure stub run.sh writes records no capability of the adapter's).
  */
-export const SITE_LINES: Record<string, boolean> = { codegraph: true, 'code-graph-rag': true, 'codebase-memory-mcp': false, 'code-review-graph': true };
+export const SITE_LINES: Record<string, boolean> = { codegraph: true, 'code-graph-rag': true, 'codebase-memory-mcp': false, 'code-review-graph': true, codegraphcontext: true };
 
 /** Short tag in T1/T3 result file names: replay-<tag>.json, pycg-<tag>.json, meta-<tag>.json. */
-export const TAG = { codegraph: 'cg', 'code-graph-rag': 'cgr', 'codebase-memory-mcp': 'cbm', 'code-review-graph': 'crg' };
+export const TAG = { codegraph: 'cg', 'code-graph-rag': 'cgr', 'codebase-memory-mcp': 'cbm', 'code-review-graph': 'crg', codegraphcontext: 'cgc' };
 
 /** Work-dir suffix, as oracle/run.sh names them: w-<name> for codegraph, w-<name>-<subject> otherwise. */
 export const workSuffix = (subject: string) => (subject === 'codegraph' ? '' : `-${subject}`);

@@ -16,9 +16,11 @@ import * as codegraph from './subjects/codegraph.ts';
 import * as cgr from './subjects/code-graph-rag.ts';
 import * as cbm from './subjects/codebase-memory-mcp.ts';
 import * as crg from './subjects/code-review-graph.ts';
+import * as cgc from './subjects/codegraphcontext.ts';
 import { validateSnapshot } from './snapshot.ts';
 import * as sandbox from './sandbox.ts';
 import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The sandbox probes below are Node scripts: under the docker backend the container needs this Node.
@@ -29,7 +31,7 @@ const check = (name, fn) => { n++; try { fn(); } catch (e) { console.error(`FAIL
 
 // Fields that name the adapter build or the machine, not the mapping.
 const normalize = (s) => JSON.parse(JSON.stringify({ ...s, subject: { ...s.subject, adapterSha256: '<hash>', version: '<version>' } }));
-for (const [name, adapter] of [['codegraph', codegraph], ['code-graph-rag', cgr], ['codebase-memory-mcp', cbm], ['code-review-graph', crg]] as const) {
+for (const [name, adapter] of [['codegraph', codegraph], ['code-graph-rag', cgr], ['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['codegraphcontext', cgc]] as const) {
   const dir = path.join(here, 'test', 'adapters', name);
   const golden = path.join(here, 'test', 'adapters', `${name}.snapshot.json`);
   check(`${name}: snapshot of the frozen index matches the golden snapshot`, () => {
@@ -364,6 +366,135 @@ const crgStore = (file: string, nodes: unknown[][], edges: unknown[][]) => {
   db.close();
 };
 
+/** A stand-in CodeGraphContext install: `bin/cgc` records what it sees and runs `body`, `bin/python` writes `graph` where the reader would. */
+const cgcVenv = (tmp: string, { body = '', graph = { counts: { File: 0, CALLS: 0, HEURISTIC_CALLS: 0 }, nodes: [], edges: [] } as unknown, python = '' } = {}) => {
+  const bin = path.join(tmp, 'venv', 'bin'); fs.mkdirSync(bin, { recursive: true });
+  for (const d of ['parsers', 'lib/python3.12/site-packages']) fs.mkdirSync(path.join(tmp, 'venv', d), { recursive: true });
+  const seen = (file: string) => `#!${process.execPath}
+import * as fs from 'node:fs'; import * as os from 'node:os';
+const ifaces = Object.entries(os.networkInterfaces()).filter(([k]) => k !== 'lo').length; const args = process.argv.slice(2); const at = args[0] === 'index' ? args[1] + '/.cgcignore' : '';
+fs.writeFileSync(process.env.HOME + '/${file}', JSON.stringify({ env: process.env, ifaces, args, cwd: process.cwd(), ignore: at && fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : null }));\n`;
+  fs.writeFileSync(path.join(bin, 'cgc'), `${seen('cgc.json')}${body}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'python'), `${seen('python.json')}${python}\nfs.writeFileSync(args[3], ${JSON.stringify(JSON.stringify(graph))});\n`, { mode: 0o755 });
+  return path.join(bin, 'cgc');
+};
+const inTmp = (fn: (tmp: string, work: string) => void) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-cgc-'))); const work = path.join(tmp, 'repo'); fs.mkdirSync(work);
+  try { fn(tmp, work); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+};
+const noIsolation = (what: string) => { sandbox.resetBackend(); if (sandbox.isolated()) return false; console.log(`note: no isolation here; ${what} not checked`); return true; };
+
+check('codegraphcontext sandbox: fixed env, run from a private HOME, parsers named, no network; its ignore file is there only during the index (#373)', () => {
+  if (noIsolation('codegraphcontext')) return;
+  inTmp((tmp, work) => {
+    const build = cgcVenv(tmp); const home = path.join(tmp, 'home'); fs.writeFileSync(path.join(work, 'a.py'), 'x = 1\n');
+    fs.mkdirSync(path.join(work, '.graph-assay')); fs.writeFileSync(path.join(work, '.graph-assay', 'cgc.json'), 'stale');
+    fs.mkdirSync(path.join(home, '.codegraphcontext'), { recursive: true }); fs.writeFileSync(path.join(home, '.codegraphcontext', 'old-store'), '');
+    let r; withEnv({ GRAPH_ASSAY_TEST_SECRET: 'x', SCIP_INDEXER: 'true', CGC_LOAD_PROJECT_ENV: '1', DEFAULT_DATABASE: 'neo4j' }, () => { r = cgc.index(work, build, { home, env: { SCIP_INDEXER: 'true' } }); });
+    assert.equal(r.ok, true, r.output); assert.match(r.output, /1 source file\(s\) are not in the graph .*a\.py/);
+    const read = (f: string) => JSON.parse(fs.readFileSync(path.join(home, f), 'utf8')); const [tool, py] = [read('cgc.json'), read('python.json')];
+    for (const [what, s] of [['index', tool], ['reader', py]]) {
+      for (const k of ['GRAPH_ASSAY_TEST_SECRET', 'CGC_LOAD_PROJECT_ENV']) assert(!(k in s.env), `${what}: ${k} of the caller got in`);
+      assert.deepEqual([s.env.SCIP_INDEXER, s.env.DEFAULT_DATABASE, s.env.CGC_IGNORE_PROJECT_ENV, s.env.PYTHONSAFEPATH], ['false', 'kuzudb', '1', '1'], what);
+      assert.equal(s.cwd, home, `${what}: runs from its HOME, never from the repository`); assert.equal(s.env.HOME, home); assert.equal(s.ifaces, 0, `${what} has a network interface`);
+    }
+    assert(!fs.existsSync(path.join(home, '.codegraphcontext', 'old-store')), 'the store of an earlier index in this HOME is still there');
+    assert.deepEqual(tool.args, ['index', work, '--no-progress']); assert.equal(tool.env.TREE_SITTER_LANGUAGE_PACK_LIBS_DIR, path.join(tmp, 'venv/parsers'));
+    assert.equal(py.env.PYTHONPATH, path.join(tmp, 'venv/lib/python3.12/site-packages')); assert.equal(py.args[0], '-c');
+    assert.equal(tool.ignore, '', 'an empty ignore file is there while the tool indexes');
+    assert.deepEqual(fs.readdirSync(work).sort(), ['.graph-assay', 'a.py'], 'the repository holds something new');
+    assert.deepEqual(cgc.snapshot(work).nodes, []); assert.equal(cgc.snapshot(work).subject.config!.sourceFilesNotInGraph, 1);
+    // no parsers: said before anything is run
+    fs.rmSync(path.join(tmp, 'venv/parsers'), { recursive: true }); const none = cgc.index(work, build);
+    assert.equal(none.ok, false); assert.match(none.output, /no parsers at .*setup\.sh --cgc/);
+  });
+});
+
+check('codegraphcontext: a plain ignore file is kept, a link or folder there fails the index, and ours is removed after a failure (#373)', () => {
+  if (noIsolation("codegraphcontext's ignore file")) return;
+  inTmp((tmp, work) => {
+    const build = cgcVenv(tmp); const ignore = path.join(work, '.cgcignore'); const home = path.join(tmp, 'home');
+    fs.writeFileSync(ignore, 'gen/\n'); const r = cgc.index(work, build, { home }); assert.equal(r.ok, true, r.output);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'cgc.json'), 'utf8')).ignore, 'gen/\n'); assert.equal(fs.readFileSync(ignore, 'utf8'), 'gen/\n');
+    fs.rmSync(ignore); fs.rmSync(path.join(work, '.graph-assay'), { recursive: true }); const victim = path.join(tmp, 'victim');
+    for (const target of [victim, path.join(tmp, 'missing')]) {
+      fs.writeFileSync(victim, 'host file'); fs.symlinkSync(target, ignore); const l = cgc.index(work, build);
+      assert.equal(l.ok, false); assert.match(l.output, /not a plain file/); assert.equal(fs.readlinkSync(ignore), target, 'the link is left as it was');
+      assert.equal(fs.readFileSync(victim, 'utf8'), 'host file'); assert(!fs.existsSync(path.join(tmp, 'missing')), 'a file was made through the link'); fs.rmSync(ignore);
+    }
+    fs.mkdirSync(ignore); const d = cgc.index(work, build); assert.equal(d.ok, false); assert.match(d.output, /not a plain file/); assert(fs.statSync(ignore).isDirectory()); fs.rmdirSync(ignore);
+    for (const broken of [{ body: 'process.exit(3);' }, { python: 'process.exit(3);' }, { python: `fs.writeFileSync(args[3], '{"counts":{},"nodes":[],"edges":[]}'); process.exit(3);` }, { graph: {} }]) {
+      fs.rmSync(path.join(tmp, 'venv'), { recursive: true }); const f = cgc.index(work, cgcVenv(tmp, broken));
+      assert.equal(f.ok, false, JSON.stringify(broken)); assert.deepEqual(fs.readdirSync(work), [], `files are left after a failed index (${JSON.stringify(broken)})`);
+    }
+  });
+});
+
+check('codegraphcontext: a link the tool leaves in its HOME fails the index; a run refused for want of isolation leaves the repo as it was (#373)', () => {
+  inTmp((tmp, work) => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+      sandbox.resetBackend(); fs.mkdirSync(path.join(work, '.graph-assay')); const r = cgc.index(work, cgcVenv(tmp));
+      assert.equal(r.ok, false); assert.match(r.output, /refusing to run without isolation/); assert.deepEqual(fs.readdirSync(work), ['.graph-assay']);
+    });
+    if (noIsolation('a link in its HOME')) return;
+    const victim = path.join(tmp, 'victim.json'); fs.writeFileSync(victim, '{"counts":{},"nodes":[],"edges":[]}');
+    const l = cgc.index(work, cgcVenv(tmp, { python: `fs.symlinkSync(${JSON.stringify(victim)}, args[3]); process.exit(0);` }));
+    assert.equal(l.ok, false); assert.match(l.output, /graph\.json is a link/); assert.deepEqual(fs.readdirSync(work), []);
+  });
+});
+
+check('codegraphcontext extract: files, parameters, repeated names, guesses and what is left out; the row order does not matter (#373)', () => {
+  inTmp((_tmp, work) => {
+    for (const [f, t] of [['a.py', 'import os\n\ndef run(fn):\n    fn()\n\nrun(1)\n'], ['s.css', 'tfoot th, tfoot td {}\n'], ['m.go', 'package m\n'], ['skipped.ts', '']]) fs.writeFileSync(path.join(work, f), t);
+    const at = (f: string) => path.join(work, f);
+    const raw: cgc.Raw = { counts: { Repository: 1, File: 3, Module: 1, Function: 4, Parameter: 1, Class: 3, CALLS: 5, HEURISTIC_CALLS: 1 }, nodes: [
+      { key: '0:0', label: 'Repository', name: 'repo', path: work },
+      { key: '1:0', label: 'File', name: 'a.py', path: at('a.py'), language: 'python' }, { key: '1:1', label: 'File', name: 's.css', path: at('s.css'), language: 'css' }, { key: '1:2', label: 'File', name: 'm.go', path: at('m.go'), language: 'go' },
+      { key: '3:0', label: 'Module', name: 'os', lang: 'python' },
+      { key: '4:0', label: 'Function', name: '<module>', path: at('a.py'), line_number: 1, end_line: 6, lang: 'python' },
+      { key: '4:1', label: 'Function', name: 'run', path: at('a.py'), line_number: 3, end_line: 4, lang: 'python' },
+      { key: '4:2', label: 'Function', name: 'Get', path: at('m.go'), line_number: 9, end_line: null, class_context: 'Router', lang: 'go' },
+      { key: '4:3', label: 'Function', name: 'far', path: '/elsewhere/x.py', line_number: 1, end_line: 2, lang: 'python' },
+      { key: '17:0', label: 'Parameter', name: 'fn', path: at('a.py'), function_line_number: 3 },
+      { key: '5:0', label: 'Class', name: 'tfoot', path: at('s.css'), line_number: 1, end_line: 1, occurrence_index: 0 }, { key: '5:1', label: 'Class', name: 'tfoot', path: at('s.css'), line_number: 1, end_line: 1, occurrence_index: 1 },
+      { key: '5:2', label: 'Class', name: 'Router', path: at('m.go'), line_number: 3, end_line: 5, lang: 'go' }], edges: [
+      { table: 'CALLS', src: '4:0', dst: '4:1', line_number: 6, full_call_name: 'run', resolution_tier: 2 },
+      { table: 'CALLS', src: '4:1', dst: '17:0', line_number: 4, full_call_name: 'fn', resolution_tier: 2 },
+      { table: 'CALLS', src: '4:1', dst: '4:3', line_number: 4, resolution_tier: 4 }, { table: 'CALLS', src: '4:1', dst: '3:0', line_number: 4 },
+      { table: 'CALLS', src: '4:2', dst: '5:2', line_number: 0, full_call_name: 'Router' },
+      { table: 'HEURISTIC_CALLS', src: '4:2', dst: '4:1', line_number: 9, full_call_name: 'run', resolution_tier: 8 }] };
+    const g = cgc.extract(raw, work); const node = (n: string) => g.nodes.filter((x) => x.name === n);
+    assert.deepEqual(g.left, { folders: 1, modules: 1, noPath: 2, edges: 2 }); assert.deepEqual(g.unread, ['skipped.ts']);
+    assert.deepEqual(node('fn').map((n) => [n.kind, n.qname, n.start, n.end]), [['parameter', 'run::fn', 3, 4]], 'a parameter spans its function');
+    assert.equal(new Set(node('tfoot').map((n) => n.id)).size, 2, 'two of one name on a line keep separate nodes');
+    assert.deepEqual(node('Get').map((n) => [n.qname, n.start, n.end]), [['Router::Get', 9, 9]]); assert.deepEqual(node('a.py').map((n) => [n.kind, n.start, n.end]), [['file', 1, 7]]);
+    const name = new Map(g.nodes.map((n) => [n.id, n.qname])); const text = (x: unknown) => JSON.stringify(x);
+    assert.deepEqual(g.edges.map((e) => text([name.get(e.src), name.get(e.dst), e.line, e.ref, e.resolvedBy, e.provenance])).sort(), [
+      ['Router::Get', 'Router', null, 'Router', null, null], ['Router::Get', 'run', 9, 'run', 'tier 8', 'heuristic'], ['a.py', 'run', 6, 'run', 'tier 2', null], ['run', 'run::fn', 4, 'fn', 'parameter', null]].map(text).sort());
+    const other = cgc.extract({ counts: raw.counts, nodes: [...raw.nodes].reverse(), edges: [...raw.edges].reverse() }, work); assert.deepEqual(other, g);
+    assert.throws(() => cgc.extract({ ...raw, edges: [{ ...raw.edges[0], source: 'scip' }] }, work), /SCIP/);
+  });
+});
+
+check('codegraphcontext (real, where installed): ignored sources stay out and repeated names stay apart, the same under each backend (#373)', () => {
+  if (!fs.existsSync(cgc.defaultBuild())) { console.log('note: CodeGraphContext is not installed (tools/setup.sh --cgc); its own ignore rules not checked'); return; }
+  const seen: string[] = [];
+  for (const how of ['unshare', 'docker'] as const) inTmp((_tmp, work) => {
+    withEnv({ GRAPH_ASSAY_ISOLATION: how }, () => {
+      sandbox.resetBackend();
+      if (sandbox.run(['/usr/bin/true'], { cwd: work, env: { PATH: '/usr/bin:/bin' }, timeoutMs: 30_000, rw: [], ro: [work] }).status !== 0) { console.log(`note: ${how} does not work here`); return; }
+      spawnSync('git', ['init', '-q', work]);
+      for (const [f, t] of [['.gitignore', 'gen/\n'], ['gen/g.py', 'def g(): pass\n'], ['a.py', 'def f(): pass\nf()\n'], ['s.css', 'tfoot th, tfoot td {}\n'], ['x.js', 'const o = { a: { x() {} }, b: { x() {} } };\n']]) {
+        fs.mkdirSync(path.dirname(path.join(work, f)), { recursive: true }); fs.writeFileSync(path.join(work, f), t);
+      }
+      const r = cgc.index(work); assert.equal(r.ok, true, r.output); const s = cgc.snapshot(work); assert.deepEqual(validateSnapshot(s), []);
+      assert.deepEqual(s.files.map((f) => f.path), ['.gitignore', 'a.py', 's.css', 'x.js'], how); assert.equal(s.nodes.filter((n) => n.name === 'x').length, 2, `${how}: two functions of one name on a line`);
+      assert.equal(s.subject.config!.sourceFilesNotInGraph, 1); assert(!fs.existsSync(path.join(work, '.cgcignore'))); seen.push(JSON.stringify(s));
+    });
+  });
+  sandbox.resetBackend(); assert.equal(new Set(seen).size, seen.length ? 1 : 0, 'the backends give different graphs');
+});
+
 check('codebase-memory-mcp: links the tool leaves in its output lead the host nowhere outside the repo (V3)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-cbm-links-'));
   try {
@@ -422,9 +553,10 @@ check('every adapter mounts the indexed repo read-only and only its own output d
     withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${bin}:${oldPath}` }, () => {
       sandbox.resetBackend();
       for (const [name, adapter, writes] of [['codegraph', codegraph, ['.codegraph']], ['code-graph-rag', cgr, ['.graph-assay']],
-        ['codebase-memory-mcp', cbm, []], ['code-review-graph', crg, ['.code-review-graph']]] as const) {
+        ['codebase-memory-mcp', cbm, []], ['code-review-graph', crg, ['.code-review-graph']], ['codegraphcontext', cgc, []]] as const) {
         fs.rmSync(log, { force: true });
-        adapter.index(work, build, { home: path.join(tmp, `home-${name}`) });
+        // any command of codegraphcontext mounts what its index does, and leaves out the second step, which reads its store
+        adapter.index(work, build, { home: path.join(tmp, `home-${name}`), ...(adapter === cgc ? { args: ['index', work] } : {}) } as any);
         const args = fs.readFileSync(log, 'utf8').split('\n');
         const m = args.flatMap((a, i) => (args[i - 1] === '--mount' ? [a] : []));
         const target = (x: string) => /target=([^,]*)/.exec(x)![1];
@@ -602,11 +734,12 @@ check('every adapter: a relative directory and HOME are the caller\'s, wherever 
     const probe = path.join(tmp, 'probe.mjs');
     fs.writeFileSync(probe, `#!${process.execPath}\nimport * as fs from 'node:fs';\nconsole.log('HOME=' + process.env.HOME + ' settings=' + fs.existsSync(process.env.HOME + '/.gitconfig'));\n`, { mode: 0o755 });
     process.chdir(tmp);
-    for (const [name, adapter] of [['codegraph', codegraph], ['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['code-graph-rag', cgr]] as const) {
-      // code-graph-rag refuses to run without isolation
-      withEnv(name === 'code-graph-rag' ? {} : { GRAPH_ASSAY_ISOLATION: 'none' }, () => {
+    for (const [name, adapter] of [['codegraph', codegraph], ['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['code-graph-rag', cgr], ['codegraphcontext', cgc]] as const) {
+      // these two refuse to run without isolation
+      const refuses = adapter === cgr || adapter === cgc;
+      withEnv(refuses ? {} : { GRAPH_ASSAY_ISOLATION: 'none' }, () => {
         sandbox.resetBackend();
-        if (name === 'code-graph-rag' && !sandbox.isolated()) { console.log('note: no isolation here; code-graph-rag not checked with a relative HOME'); return; }
+        if (refuses && !sandbox.isolated()) { console.log(`note: no isolation here; ${name} not checked with a relative HOME`); return; }
         fs.mkdirSync(`${name}/repo`, { recursive: true }); fs.mkdirSync(`${name}/home`);
         const r = adapter.index(`${name}/repo`, probe, { home: `${name}/home`, args: ['status'] });
         assert.match(r.output, new RegExp(`HOME=${path.join(tmp, name, 'home')} settings=true`), `${name}: ${r.output}`);
@@ -627,7 +760,7 @@ check('a missing build is a failed index, not a throw, and leaves no sandbox HOM
   const homes = () => fs.readdirSync(priv).filter((d) => d.startsWith('cgqa-home-')).length;
   try {
     const before = homes();
-    for (const [name, adapter] of [['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['code-graph-rag', cgr]] as const) {
+    for (const [name, adapter] of [['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['code-graph-rag', cgr], ['codegraphcontext', cgc]] as const) {
       const r = adapter.index(tmp, path.join(tmp, 'no-such-build'));
       assert.equal(r.ok, false, name);
     }

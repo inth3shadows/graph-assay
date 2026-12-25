@@ -21,7 +21,11 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
-- **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373), ahead of an adapter for it.
+- **CodeGraphContext is a subject** (`--subject codegraphcontext`, #373), outside the canonical set: no table, reproduction or published
+  number changes. Its adapter runs the tool and the reader of its store in the sandbox, and refuses to run without one. It exports
+  the tool's call edges, with the ones it marks as guesses marked so. SPEC v10.2 (minor) names the tool in the Terms. The reproduction
+  and the answer track take the canonical subjects only and refuse it.
+- **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373).
   Python packages come from a hash lock, and the parser file, which the tool would download on first use, is checked by sha256.
   Nothing is installed without the flag, and no score, subject or reproduction pin changes.
 - **A screen for held-out candidates the tools' makers or users may have worked with** (`tools/corpus-screen.ts`, #108). It looks for

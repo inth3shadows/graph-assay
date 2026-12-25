@@ -132,7 +132,7 @@ try {
   });
   check('bad subjects, foreign rows and mixed splits are refused', () => {
     const run = makeRun('dev', ['click']);
-    for (const s of [[], ['nope'], ['codegraph', 'codegraph']]) assert.throws(() => go(run, s), /subjects must be/);
+    for (const s of [[], ['nope'], ['codegraph', 'codegraph'], ['codegraphcontext']]) assert.throws(() => go(run, s), /subjects must be/);
     const text = fs.readFileSync(path.join(run, 'corpus-v4.txt'), 'utf8');
     write(path.join(run, 'corpus-v4.txt'), text.replace(/[0-9a-f]{40}/, '0'.repeat(40)));
     assert.throws(() => go(run), /not rows of corpus\/v4\.txt: click/);
