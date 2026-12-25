@@ -24,6 +24,9 @@ import { inSpans, pythonCode, signatureSpans } from './py-signature.ts';
 /** A call-site reference the missing check considered (or skipped), as the pair track reads it. `start` is its column. */
 export interface Unit { file: string; line: number; start: number; sym: string; decorator?: boolean }
 
+/** The pairs themselves and the mappers that made them, beside the counts a result carries. */
+export type PairMaps = ReturnType<typeof pairTrack>['maps'];
+
 export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
@@ -180,7 +183,8 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     : skippedPairs.has(k) ? 'skipped' : voiced.has(k) ? 'disagrees' : 'silent');
   const list = () => [...new Map([...oracle, ...decoratorOnly, ...subject])].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, [caller, callee]]) => ({ caller, callee, state: state(k) }));
   const show = ([c, d]) => `${c.startsWith('file:') ? c : name(c)} -> ${name(d)}`;
-  return { oracle: oracle.size, subject: subject.size, matched: matched.length, guessOnly, subjectOnly, skipped: skippedSubject, decorators, unmappedEdges, skippedEdges, callerRanges, ...(PY ? { unreadSignatures } : {}), unitsAtFileLevel: atFile, slices,
+  const maps = { oracle, decoratorOnly, skippedPairs, subject, guessed, voiced, key, mapCaller, mapTarget, name, answers };
+  return { maps, oracle: oracle.size, subject: subject.size, matched: matched.length, guessOnly, subjectOnly, skipped: skippedSubject, decorators, unmappedEdges, skippedEdges, callerRanges, ...(PY ? { unreadSignatures } : {}), unitsAtFileLevel: atFile, slices,
     ...(ALLSITES ? { sets: { oracle: [...oracle.values()].map(show).sort(), subject: [...subject.values()].map(show).sort(), matched: matched.map((k) => show(subject.get(k))).sort(),
       disagrees: only.filter((k) => voiced.has(k)).map((k) => show(subject.get(k))).sort(), silent: only.filter((k) => !voiced.has(k)).map((k) => show(subject.get(k))).sort(),
       decorators: [...decoratorOnly.values()].map(show).sort() }, list: list() } : {}) };

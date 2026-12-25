@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRepos } from '../differential/builds.ts';
 import { isMain } from '../lib/main.ts';
-import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
+import { CANONICAL_SUBJECTS } from '../lib/subjects/names.ts';
 import { loadScip, repoPath } from '../lib/scip.ts';
 import { loadSnapshot } from '../lib/snapshot.ts';
 import type { SnapshotNode } from '../lib/types.ts';
@@ -96,7 +96,7 @@ export function codegraphRow(item: AnswerItem, nodes: SnapshotNode[]): AnswerIte
 }
 
 export function captureAnswers(subject: string, sampleFile: string, scratch: string, scipDir: string, corpusFile: string, collect: () => CollectorOutput): CapturedAnswers {
-  if (!SUBJECT_NAMES.includes(subject)) throw new Error(`unknown subject ${subject}`);
+  if (!CANONICAL_SUBJECTS.includes(subject)) throw new Error(`unknown subject ${subject}`);
   const sampleBytes = fs.readFileSync(sampleFile);
   const { items } = JSON.parse(sampleBytes.toString()) as { items: { repo: string }[] };
   const repos = [...new Set(items.map((item) => item.repo))];

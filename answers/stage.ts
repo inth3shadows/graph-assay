@@ -21,7 +21,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { readRepos } from '../differential/builds.ts';
 import { isMain } from '../lib/main.ts';
 import { sameMajor, SPEC_VERSION } from '../lib/spec.ts';
-import { SUBJECT_NAMES, workSuffix } from '../lib/subjects/names.ts';
+import { CANONICAL_SUBJECTS, workSuffix } from '../lib/subjects/names.ts';
 import { scipPath } from './capture.ts';
 
 const qa = path.dirname(import.meta.dirname);
@@ -105,8 +105,8 @@ export function stepEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export function stage(run: string, subjects: string[], exec: Exec = spawnStep, base: NodeJS.ProcessEnv = process.env, { recorded = null, corpusFile = CORPUS, frozenFile = FROZEN }: { recorded?: string | null; corpusFile?: string; frozenFile?: string } = {}) {
-  const unknown = subjects.filter((s) => !SUBJECT_NAMES.includes(s));
-  if (!subjects.length || unknown.length || new Set(subjects).size !== subjects.length) throw new Error(`subjects must be one or more of ${SUBJECT_NAMES.join(', ')}, each once; got: ${subjects.join(', ') || '(none)'}`);
+  const unknown = subjects.filter((s) => !CANONICAL_SUBJECTS.includes(s));
+  if (!subjects.length || unknown.length || new Set(subjects).size !== subjects.length) throw new Error(`subjects must be one or more of ${CANONICAL_SUBJECTS.join(', ')}, each once; got: ${subjects.join(', ') || '(none)'}`);
   const rows = readRepos(path.join(run, 'corpus-v4.txt'));
   const pins = new Map(readRepos(corpusFile).map((r) => [r.name, r]));
   const foreign = rows.filter((r) => !isDeepStrictEqual(r, pins.get(r.name)));
@@ -201,7 +201,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     // Null when the run has no result of the subject there.
     const failedInRun = (r: Row, s: string) => { try { return Boolean(json(path.join(work(r, s), 'out-missing.json')).subjectFailed); } catch { return null; } };
     const usable = (r: Row, s: string) => failedInRun(r, s) === false && fs.existsSync(path.join(work(r, s), 'snapshot.json'));
-    const sources = ['code-graph-rag', ...SUBJECT_NAMES.filter((s) => s !== 'codegraph' && s !== 'code-graph-rag')];
+    const sources = ['code-graph-rag', ...CANONICAL_SUBJECTS.filter((s) => s !== 'codegraph' && s !== 'code-graph-rag')];
     // By name: the sample lists its inputs in the order the dumps are given.
     const byName = [...rows].sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const r of byName) {
