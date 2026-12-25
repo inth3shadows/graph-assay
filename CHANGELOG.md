@@ -137,6 +137,9 @@ All notable changes to this project are recorded here. The format follows
   the function was called. `tools/fetch-benchmarks.sh` now also fetches Jelly (BSD-3-Clause) at `JELLY_COMMIT` in
   `pins.env`. It is a diagnostic: no table reads it, no published number moves, and SPEC does not change. Later
   reproduction manifests record other hashes for `pins.env` and the scorers. TypeScript is not covered.
+- **Four fixtures for cases reported upstream on 2026-12-24**: `cgr5-py-star-import-class` (vitali87/code-graph-rag#4292),
+  `cbm3-py-src-layout-reexport` (DeusData/codebase-memory-mcp#3549), `crg9-go-bare-call-imported-package`
+  (tirth8205/code-review-graph#1259) and `crg10-py-bare-call-own-method` (tirth8205/code-review-graph#1333).
 - **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): eight repros of bugs filed upstream on
   2026-12-15 and 2026-12-16 (tirth8205/code-review-graph#1290, #1292, #1294, #1296, #1297, #1302, #1303 and #1304),
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root

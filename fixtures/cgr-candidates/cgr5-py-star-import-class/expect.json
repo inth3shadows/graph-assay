@@ -1,0 +1,23 @@
+{
+ "issue": 4292,
+ "note": "Pins vitali87/code-graph-rag#4292: after `from pkg.trace import *`, t = Trace(); t.start() in main is pkg/trace.py's Trace.start, not the one of a same-named class in old/trace.py or zold/trace.py, which nothing imports. zold/ is not in the report: with a wrong class on each side of pkg/ in name order, a build that takes the first or the last match by name cannot pass.",
+ "wrong": [
+  {
+   "from": "main",
+   "kind": "calls",
+   "to": "old/trace.py:Trace::start"
+  },
+  {
+   "from": "main",
+   "kind": "calls",
+   "to": "zold/trace.py:Trace::start"
+  }
+ ],
+ "right": [
+  {
+   "from": "main",
+   "kind": "calls",
+   "to": "pkg/trace.py:Trace::start"
+  }
+ ]
+}
