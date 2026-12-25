@@ -1,0 +1,288 @@
+{
+ "schema": "graph-assay/snapshot@1",
+ "subject": {
+  "name": "codegraphcontext",
+  "adapterSha256": "<hash>",
+  "version": "<version>",
+  "config": {
+   "database": "kuzudb",
+   "scipIndexer": false,
+   "sourceFilesNotInGraph": 0,
+   "callEdgesOutsideRepo": 0,
+   "basesNotResolved": 0,
+   "filesFailed": 0
+  }
+ },
+ "capabilities": {
+  "siteLines": true,
+  "siteColumns": false,
+  "columnEncoding": null,
+  "unresolved": false,
+  "provenance": true,
+  "edgeKinds": [
+   "calls",
+   "extends"
+  ]
+ },
+ "files": [
+  {
+   "path": "app.py",
+   "language": "python"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "[\"File\",\"app.py\"]",
+   "kind": "file",
+   "name": "app.py",
+   "qname": "app.py",
+   "file": "app.py",
+   "language": "python",
+   "start": 1,
+   "end": 31
+  },
+  {
+   "id": "[\"Function\",\"app.py\",\"echo\",1,0]",
+   "kind": "function",
+   "name": "echo",
+   "qname": "echo",
+   "file": "app.py",
+   "language": "python",
+   "start": 1,
+   "end": 2
+  },
+  {
+   "id": "[\"Parameter\",\"app.py\",\"message\",1,0]",
+   "kind": "parameter",
+   "name": "message",
+   "qname": "echo::message",
+   "file": "app.py",
+   "language": null,
+   "start": 1,
+   "end": 2
+  },
+  {
+   "id": "[\"Class\",\"app.py\",\"Greeter\",5,0]",
+   "kind": "class",
+   "name": "Greeter",
+   "qname": "Greeter",
+   "file": "app.py",
+   "language": "python",
+   "start": 5,
+   "end": 11
+  },
+  {
+   "id": "[\"Function\",\"app.py\",\"greet\",6,0]",
+   "kind": "function",
+   "name": "greet",
+   "qname": "Greeter::greet",
+   "file": "app.py",
+   "language": "python",
+   "start": 6,
+   "end": 8
+  },
+  {
+   "id": "[\"Parameter\",\"app.py\",\"name\",6,0]",
+   "kind": "parameter",
+   "name": "name",
+   "qname": "Greeter::greet::name",
+   "file": "app.py",
+   "language": null,
+   "start": 6,
+   "end": 8
+  },
+  {
+   "id": "[\"Parameter\",\"app.py\",\"self\",6,0]",
+   "kind": "parameter",
+   "name": "self",
+   "qname": "Greeter::greet::self",
+   "file": "app.py",
+   "language": null,
+   "start": 6,
+   "end": 8
+  },
+  {
+   "id": "[\"Function\",\"app.py\",\"loud\",10,0]",
+   "kind": "function",
+   "name": "loud",
+   "qname": "Greeter::loud",
+   "file": "app.py",
+   "language": "python",
+   "start": 10,
+   "end": 11
+  },
+  {
+   "id": "[\"Parameter\",\"app.py\",\"name\",10,0]",
+   "kind": "parameter",
+   "name": "name",
+   "qname": "Greeter::loud::name",
+   "file": "app.py",
+   "language": null,
+   "start": 10,
+   "end": 11
+  },
+  {
+   "id": "[\"Parameter\",\"app.py\",\"self\",10,0]",
+   "kind": "parameter",
+   "name": "self",
+   "qname": "Greeter::loud::self",
+   "file": "app.py",
+   "language": null,
+   "start": 10,
+   "end": 11
+  },
+  {
+   "id": "[\"Function\",\"app.py\",\"version_option\",14,0]",
+   "kind": "function",
+   "name": "version_option",
+   "qname": "version_option",
+   "file": "app.py",
+   "language": "python",
+   "start": 14,
+   "end": 18
+  },
+  {
+   "id": "[\"Parameter\",\"app.py\",\"version\",14,0]",
+   "kind": "parameter",
+   "name": "version",
+   "qname": "version_option::version",
+   "file": "app.py",
+   "language": null,
+   "start": 14,
+   "end": 18
+  },
+  {
+   "id": "[\"Function\",\"app.py\",\"callback\",15,0]",
+   "kind": "function",
+   "name": "callback",
+   "qname": "version_option::callback",
+   "file": "app.py",
+   "language": "python",
+   "start": 15,
+   "end": 16
+  },
+  {
+   "id": "[\"Parameter\",\"app.py\",\"ctx\",15,0]",
+   "kind": "parameter",
+   "name": "ctx",
+   "qname": "version_option::callback::ctx",
+   "file": "app.py",
+   "language": null,
+   "start": 15,
+   "end": 16
+  },
+  {
+   "id": "[\"Function\",\"app.py\",\"main\",21,0]",
+   "kind": "function",
+   "name": "main",
+   "qname": "main",
+   "file": "app.py",
+   "language": "python",
+   "start": 21,
+   "end": 23
+  },
+  {
+   "id": "[\"Class\",\"app.py\",\"Loud\",26,0]",
+   "kind": "class",
+   "name": "Loud",
+   "qname": "Loud",
+   "file": "app.py",
+   "language": "python",
+   "start": 26,
+   "end": 27
+  }
+ ],
+ "edges": [
+  {
+   "kind": "extends",
+   "src": "[\"Class\",\"app.py\",\"Loud\",26,0]",
+   "dst": "[\"Class\",\"app.py\",\"Greeter\",5,0]",
+   "line": null,
+   "col": null,
+   "ref": null,
+   "resolvedBy": null,
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"File\",\"app.py\"]",
+   "dst": "[\"Class\",\"app.py\",\"Loud\",26,0]",
+   "line": 30,
+   "col": null,
+   "ref": "Loud",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"File\",\"app.py\"]",
+   "dst": "[\"Function\",\"app.py\",\"greet\",6,0]",
+   "line": 30,
+   "col": null,
+   "ref": "Loud().greet",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"Function\",\"app.py\",\"callback\",15,0]",
+   "dst": "[\"Function\",\"app.py\",\"echo\",1,0]",
+   "line": 16,
+   "col": null,
+   "ref": "echo",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"Function\",\"app.py\",\"greet\",6,0]",
+   "dst": "[\"Function\",\"app.py\",\"echo\",1,0]",
+   "line": 7,
+   "col": null,
+   "ref": "echo",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"Function\",\"app.py\",\"greet\",6,0]",
+   "dst": "[\"Function\",\"app.py\",\"loud\",10,0]",
+   "line": 8,
+   "col": null,
+   "ref": "self.loud",
+   "resolvedBy": "tier 1",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"Function\",\"app.py\",\"main\",21,0]",
+   "dst": "[\"Class\",\"app.py\",\"Greeter\",5,0]",
+   "line": 22,
+   "col": null,
+   "ref": "Greeter",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"Function\",\"app.py\",\"main\",21,0]",
+   "dst": "[\"Function\",\"app.py\",\"greet\",6,0]",
+   "line": 22,
+   "col": null,
+   "ref": "Greeter().greet",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"Function\",\"app.py\",\"main\",21,0]",
+   "dst": "[\"Function\",\"app.py\",\"version_option\",14,0]",
+   "line": 23,
+   "col": null,
+   "ref": "version_option",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  }
+ ],
+ "unresolved": []
+}

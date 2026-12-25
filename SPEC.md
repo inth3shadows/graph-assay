@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v10.1)
+# Code-graph accuracy: scoring semantics (SPEC v10.2)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-24. Results produced under it record `SPEC v10.1`. Results
-produced under SPEC v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-24. Results produced under it record `SPEC v10.2`. Results
+produced under SPEC v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -141,6 +141,9 @@ v10.1 (§11, #373): CodeGraphContext's private files, `.cgcignore` and `.codegra
 clone, ahead of an adapter for that tool. It is no subject in this version. No existing number moves, so this is a minor step
 (§12): none of the 20 repositories of corpus v1 to v4 holds either name at its pin, so each indexed tree is unchanged.
 
+v10.2 (Terms, #373): CodeGraphContext is a subject. It is not a canonical one, so no canonical run or table changes and no existing
+number moves: a minor step (§12). "Canonical subjects" now names its four.
+
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
 TECHNICAL.md and are not part of this specification.
@@ -148,8 +151,9 @@ TECHNICAL.md and are not part of this specification.
 ## Terms
 
 - **Subject:** the code-graph tool being scored: codegraph, code-graph-rag, codebase-memory-mcp or
-  code-review-graph.
-- **Canonical subjects:** the subjects a canonical run indexes (§10): all four in this version.
+  code-review-graph, and CodeGraphContext (v10.2).
+- **Canonical subjects:** the subjects a canonical run indexes (§10): codegraph, code-graph-rag, codebase-memory-mcp and
+  code-review-graph in this version.
 - **Oracle:** the reference a subject is compared with: a SCIP index (T2), hand-verified fixtures
   or PyCG expectations (T1).
 - **Definition:** a function, method, class or other callable the project defines.
@@ -163,7 +167,10 @@ TECHNICAL.md and are not part of this specification.
     `suffix_match`, `field_type_hint`, `fuzzy`);
   - code-review-graph: the `AMBIGUOUS` tier (`ambiguous`), linked to each candidate. Its `INFERRED` tier is a
     resolver's choice from other evidence, a resolved claim, and is scored with `EXTRACTED`; the tables break
-    call-site precision down by such tiers, as a report only.
+    call-site precision down by such tiers, as a report only;
+  - CodeGraphContext: its `HEURISTIC_CALLS` table (`heuristic`). A call it links to a function's parameter (`fn()`, where `fn`
+    is an argument) is a claimed edge, with the tier `parameter`.
+    Where the function is written on one line, the call is on its target's own line, and `skip-framework-self-site` (§5) skips it.
 
   The answer track (§3) also has guessed pairs that no call edge holds: the subject's CLI joins a caller and a
   callee by name alone when it is asked.

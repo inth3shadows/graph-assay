@@ -104,7 +104,7 @@ const [chosen, chosenBy] = (() => {
   for (const [has, why] of [[hasRun, 'every subject with a complete run'], [hasTier, 'no complete run: every subject with a T1 or T3 file']] as const) {
     const found = SUBJECT_NAMES.filter(has); if (found.length) return [found, why];
   }
-  return [SUBJECT_NAMES, 'no inputs: every subject'];
+  return [CANONICAL_SUBJECTS, 'no inputs: the canonical subjects'];
 })();
 // SPEC §10 (v8.0): canonical tables are the reproduction's (tools/repro.ts), which runs every canonical subject.
 // A canonical table shows any of them; the others' runs must exist too (checked below), so a table cut for one

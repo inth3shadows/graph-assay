@@ -32,7 +32,7 @@ import { CORPUS, readRepos } from '../differential/builds.ts';
 import { FORWARD_MISMATCH, forward, missing } from '../lib/scores.ts';
 import { isMain } from '../lib/main.ts';
 import { issueLabel } from '../lib/expect.ts';
-import { SUBJECT_NAMES, TAG, baseWorkDir, parseSubjects, runDir, halfFinishedNote } from '../lib/subjects/names.ts';
+import { SUBJECT_NAMES, CANONICAL_SUBJECTS, TAG, baseWorkDir, parseSubjects, runDir, halfFinishedNote } from '../lib/subjects/names.ts';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
@@ -155,7 +155,7 @@ if (isMain(import.meta.url)) {
   // A subject with no complete run in the split would only list every repo as not run: left out unless asked for with
   // --subjects, and named if it has half-finished runs (#161).
   const found = SUBJECT_NAMES.filter((s) => repos.some((r) => runDir(work, r.name, s).dir) || (t3Dir && fs.existsSync(path.join(t3Dir, `meta-${TAG[s]}.json`))));
-  const chosen = subjectsOpt !== null ? parseSubjects(subjectsOpt ?? '') : found.length ? found : SUBJECT_NAMES;
+  const chosen = subjectsOpt !== null ? parseSubjects(subjectsOpt ?? '') : found.length ? found : CANONICAL_SUBJECTS;
   const stray = subjectsOpt === null ? halfFinishedNote(work, repos.map((r) => r.name), SUBJECT_NAMES.filter((s) => !chosen.includes(s))) : '';
   for (const subj of chosen) {
     const tag = TAG[subj];

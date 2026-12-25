@@ -246,7 +246,7 @@ try {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], missingDir: `${repos[2]}-codebase-memory-mcp` });
     assert.match(tables(work).stderr, /codebase-memory-mcp ran on fewer repos/);
     assert.doesNotMatch(tables(work, ['--subjects', 'codegraph,codebase-memory-mcp']).stderr, /ran on fewer repos/);
-    assert.match(tables(path.join(tmp, 'absent')).md, /Subjects: codegraph, code-graph-rag, codebase-memory-mcp, code-review-graph \(no inputs: every subject\)/);
+    assert.match(tables(path.join(tmp, 'absent')).md, /Subjects: codegraph, code-graph-rag, codebase-memory-mcp, code-review-graph \(no inputs: the canonical subjects\)/);
   });
   check('confidence bounds print to one decimal place (SPEC §9)', () => {
     fabricate(work);

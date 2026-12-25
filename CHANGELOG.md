@@ -21,6 +21,10 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **CodeGraphContext is a subject** (`--subject codegraphcontext`, #373), outside the canonical set: no table, reproduction or published
+  number changes. Its adapter runs the tool and the reader of its store in the sandbox, and refuses to run without one. It exports
+  the tool's call edges, with the ones it marks as guesses marked so, and its inheritance links as `extends`. SPEC v10.2 (minor) names the tool in the Terms. The reproduction
+  and the answer track take the canonical subjects only and refuse it.
 - **The question sample of the next held-out corpus, with functions that nobody calls** (`answers/sample-v5.ts`,
   `answers/PREREGISTRATION-v5.md`, #224). It draws per repository: up to 2 functions for each count of callers, and up to 2 that no code
   in the repository calls, where every other place the name is written is accounted for. The preregistration also fixes how a reply such
@@ -28,7 +32,7 @@ All notable changes to this project are recorded here. The format follows
 - **The answer scorer takes the caller rule from the sample** (`answers/score.ts`, #224). Corpus v4's sample keeps the rule of SPEC v9
   and its scores are byte-identical; the next corpus's sample is scored by the rule of SPEC v10, as SPEC §3 says. `callerRule` in the
   result names the one used, and a sample that records neither sampling rule is refused.
-- **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373), ahead of an adapter for it.
+- **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373).
   Python packages come from a hash lock, and the parser file, which the tool would download on first use, is checked by sha256.
   Nothing is installed without the flag, and no score, subject or reproduction pin changes.
 - **A screen for held-out candidates the tools' makers or users may have worked with** (`tools/corpus-screen.ts`, #108). It looks for
