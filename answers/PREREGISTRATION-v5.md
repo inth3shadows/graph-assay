@@ -22,8 +22,8 @@ corpus no longer takes a command, the replacement is an entry below, merged befo
 `answers/sample-v5.ts`, per repository, so that a large one cannot fill the sample. It reads the corpus file, the SCIP index and
 the repository's files. It never reads a tool's graph or answer.
 
-**F** is an oracle function or method definition (SCIP symbol ending in `).`, not a local), not in a test file (SPEC §9,
-`lib/test-path.ts`) and not in a path the corpus row excludes. A constructor counts as its class (SPEC §4), so it is never F.
+**F** is an oracle function or method definition (SCIP symbol ending in `).`, not a local) in one of the repository's files, not in
+a test file (SPEC §9, `lib/test-path.ts`) and not in a path the corpus row excludes. A constructor counts as its class (SPEC §4), so it is never F.
 Callers and callees are those of the function-pair track (SPEC §3) with the caller rule of SPEC v10.0. F is where its first definition is.
 
 **Called group.** F has an oracle caller that is neither F itself nor in a test file. Up to 2 functions for each number of oracle callers
@@ -33,7 +33,7 @@ other than F, tests included: 1, 2-5, 6-20, more than 20.
 
 - F is decorated, or the index relates it to another definition (an override, an interface's method), in either direction.
 - Python: its name starts with `__`. Go: it is named `main` or `init`.
-- **Python:** its name is written anywhere else in the repository's Python files. An import, a string, a comment behind code or a second
+- **Python:** its name is written anywhere in the repository's Python files but at its definition. An import, a string, a comment behind code or a second
   definition is enough. The oracle binds a name that can come from two modules to one of them (SPEC §4, Overloads), so no use of
   the name can be trusted to mean something else.
 - **Go:** its name is written somewhere in the repository's Go files where the oracle has no reference to another symbol, or where a
@@ -42,12 +42,15 @@ other than F, tests included: 1, 2-5, 6-20, more than 20.
   interface method as it writes a concrete one. An interface member or a field of that name is a definition, not a reference, so it
   is enough too.
 - Its name is written in any other text file of the repository (a template, Cython, C, a configuration file), except
-  documentation: `.md`, `.markdown`, `.rst`, `.adoc`, `.txt`, and files named like a licence, notice, readme, authors list or changelog.
+  documentation: `.md`, `.markdown`, `.rst`, `.adoc`, `.txt`, and files named exactly LICENSE, LICENCE, COPYING, NOTICE, AUTHORS,
+  README, CHANGELOG or CHANGES, in either case.
 
-Lines that hold only a comment do not count, except Go's `//go:` and `//export`. The repository's files are those git tracks or the
-index holds; links are not followed.
+Lines that hold only a comment do not count, except Go's `//go:` and `//export`. A line inside a string is no comment, whatever it starts
+with. In Go only `//` lines are left out, not `/* */` blocks. A name directly behind an escape sequence or a `%` with one letter counts as
+written: `"\nlone()"` holds `lone`. The repository's files are the regular files that git tracks or the index holds; links are not followed.
 
-A *shared name* (Go only) is called somewhere in the repository, as another symbol. An *own name* is not. Shared names are drawn first,
+A *shared name* (Go only) is called somewhere in the repository, as another symbol; a conversion to a type is no call. An *own name*
+is not. Shared names are drawn first,
 because only there does a tool have something to confuse; own names fill the rest of the 2 places.
 
 **Draw.** In each stratum the functions are sorted by symbol and shuffled (Fisher-Yates, mulberry32). The seed is the first four bytes, big-endian,
@@ -75,8 +78,9 @@ Declining texts known today: code-review-graph's "is a common builtin" with "ski
 "skipped N same-named test symbol(s)" follow a lookup that was done, so they are not declining. The list is completed from a dev run of the
 tool versions this corpus is measured with. After that entry nothing is added, and no text named here ever changes its class.
 
-A default that leaves out test code cannot matter to these outcomes: in the called group F has a caller outside tests, and in the
-"nobody" group it has none anywhere.
+Every function of the called group has a caller outside test files, so a default that leaves out test code does not by itself turn a right
+answer into "nobody". It still can where a tool takes more files for tests than SPEC §9 does: codebase-memory-mcp 0.12.1 also leaves out
+callers in a file such as `testing.py`. That reply counts as outcome 6, because each tool is asked with its defaults (SPEC §3).
 
 ## Measures
 
@@ -98,6 +102,8 @@ The wording is "no caller the compiler oracle resolves inside the repository", n
   interface, counts as called by nobody in the repository.
 - The "nobody" group holds an unusual kind of function, and few in Python: about 24 expected there and 35 in Go. Its rates describe those
   functions, and only large differences mean anything.
+- What a tool takes for test code can be wider than SPEC §9 (above). On click, 7 of the 269 functions of the called group have non-test
+  callers only in `testing.py`.
 - A name in a docstring or in a comment behind code leaves F out. That costs functions, not truth.
 
 ## Checked on dev before the freeze
@@ -115,6 +121,6 @@ None yet.
 `answers/sample-v5-test.ts` checks each line below against the file. The code these files import keeps changing on `main`; the commit
 named above pins it for the draw.
 
-5f5f15fe8a3dbd23b8f79ceab9195b8b8a23cb3fe24d5ecb1f57b562c17466f3  answers/sample-v5.ts
+b53b4fef72e296ec63acaa57bde6985593e430ec46cf828b2df179ed902cab5e  answers/sample-v5.ts
 9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts

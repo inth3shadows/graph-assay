@@ -23,6 +23,7 @@ import { SUBJECT_NAMES } from '../lib/subjects/names.ts';
 import { isTestFile } from '../lib/test-path.ts';
 import { createContext, type Context } from '../oracle/context.ts';
 import { missing } from '../oracle/missing.ts';
+import { stringEnd } from '../oracle/py-signature.ts';
 import { SOURCES } from '../oracle/sources.ts';
 import { defName, scipKind } from '../oracle/symbols.ts';
 
@@ -38,10 +39,39 @@ export interface Subject { sym: string; name: string; file: string; line: number
 export interface Population { oraclePairs: number; strata: Record<string, Subject[]> }
 
 /** Files that are read by people: a name there is no use of the function. */
-const PROSE = /\.(?:md|markdown|rst|adoc|txt)$|(?:^|\/)(?:LICEN[CS]E|COPYING|NOTICE|AUTHORS|README|CHANGELOG|CHANGES)[^/]*$/i;
+const PROSE = /\.(?:md|markdown|rst|adoc|txt)$|(?:^|\/)(?:LICEN[CS]E|COPYING|NOTICE|AUTHORS|README|CHANGELOG|CHANGES)$/i;
 const WORD = /[\p{L}_][\p{L}\p{N}_]*/gu;
+/** What an escape or a format verb takes of the word behind its `\\` or `%`: `"\\nlone()"` holds `lone`. */
+const ESCAPE = /^(?:x[\da-f]{2}|u[\da-f]{4}|U[\da-f]{8}|[a-z])/i;
+/** The words of a text and where they start; one behind an escape both with and without the escape's letters. */
+function* words(text: string): Generator<[word: string, at: number]> {
+  for (const { 0: word, index } of text.matchAll(WORD)) {
+    yield [word, index];
+    const taken = /[\\%]/.test(text[index - 1] ?? '') ? ESCAPE.exec(word)?.[0].length ?? 0 : 0;
+    if (taken) yield [word.slice(taken), index + taken];
+  }
+}
 
-/** A Go name's other written places: the symbols the oracle has there (none: unaccounted for), and whether it is a call. */
+const GO_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|`[^`]*`|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'/g;
+/** The lines (from 0) that hold only a comment. A line inside a string is none, whatever it starts with; Go's directives are code. */
+function commentLines(text: string, lang: Lang): Set<number> {
+  const at: number[] = [];
+  if (lang === 'go') for (const { 0: token, index } of text.matchAll(GO_TOKEN)) { if (/^\/\/(?!go:|export )/.test(token)) at.push(index); }
+  else for (let i = 0; i < text.length;) {
+    if (text[i] === '#') { at.push(i); const end = text.indexOf('\n', i); i = end < 0 ? text.length : end; } else i = /["']/.test(text[i]) ? stringEnd(text, i) : i + 1;
+  }
+  const lines = new Set<number>(); let line = 0; let from = 0;
+  for (const i of at) {
+    for (let next = text.indexOf('\n', from); next >= 0 && next < i; next = text.indexOf('\n', from)) { line++; from = next + 1; }
+    if (!text.slice(from, i).trim()) lines.add(line);
+  }
+  return lines;
+}
+
+/** What follows a called name in Go: maybe type arguments, brackets in them too, then `(`. */
+const CALL = /^\s*(?:\[(?:[^[\]]|\[(?:[^[\]]|\[[^[\]]*\])*\])*\])?\(/;
+/** A Go name's other written places: the symbols the oracle has there (none: unaccounted for), and whether it is a call. A
+ * conversion to a type is none. */
 interface Use { symbols: string[]; call: boolean }
 
 /** The regular files that are tracked or indexed; a link is not read through. */
@@ -53,32 +83,34 @@ function repoFiles(repo: string, indexed: Set<string>): string[] {
   return [...new Set([...r.stdout.split('\0'), ...indexed])].filter((f) => f && fs.lstatSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile());
 }
 
-/** Every place one of `names` is written: how often in Python code, each use in Go code, and the names any other file holds. */
-function written(ctx: Context, repo: string, lang: Lang, names: Set<string>) {
-  const count = new Map<string, number>(); const uses = new Map<string, Use[]>(); const elsewhere = new Set<string>();
-  for (const file of repoFiles(repo, ctx.scipFiles)) {
+/** Every place one of `names` is written: the lines of Python code, each use in Go code, and the names any other file holds. */
+function written(ctx: Context, repo: string, files: Iterable<string>, lang: Lang, names: Set<string>) {
+  const lines = new Map<string, string[]>(); const uses = new Map<string, Use[]>(); const elsewhere = new Set<string>();
+  for (const file of files) {
     const own = SOURCES[lang].test(file);
     if (!own && PROSE.test(file)) continue;
     const text = fs.readFileSync(path.join(repo, file), 'utf8');
-    if (!own) { if (!text.includes('\0')) for (const [word] of text.matchAll(WORD)) if (names.has(word)) elsewhere.add(word); continue; }
-    text.split(/\r?\n/).forEach((line, i) => {
+    if (!own) { if (!text.includes('\0')) for (const [word] of words(text)) if (names.has(word)) elsewhere.add(word); continue; }
+    // a carriage return ends a line in Python, alone too
+    const code = lang === 'python' ? text.replace(/\r\n?/g, '\n') : text;
+    const comments = commentLines(code, lang);
+    code.split('\n').forEach((line, i) => {
+      if (comments.has(i)) return;
       if (lang === 'python') {
-        if (/^\s*#/.test(line)) return;
         // Python compares names in this form
-        for (const [word] of line.normalize('NFKC').matchAll(WORD)) if (names.has(word)) count.set(word, (count.get(word) ?? 0) + 1);
+        for (const [word] of words(line.normalize('NFKC'))) if (names.has(word)) (lines.get(word) ?? lines.set(word, []).get(word)).push(`${file}:${i + 1}`);
         return;
       }
-      if (/^\s*\/\/(?!go:|export )/.test(line)) return;
       const refs = ctx.refsAt.get(`${file}:${i + 1}`) ?? [];
-      for (const m of line.matchAll(WORD)) {
-        const word = m[0];
-        if (!names.has(word) || /^\s*func\s+(?:\([^)]*\)\s*)?$/.test(line.slice(0, m.index))) continue;
-        const symbols = refs.filter((r) => r.start <= m.index && m.index < r.end).map((r) => r.symbol);
-        (uses.get(word) ?? uses.set(word, []).get(word)).push({ symbols, call: /^\s*(?:\[[^\]]*\])?\(/.test(line.slice(m.index + word.length)) });
+      for (const [word, at] of words(line)) {
+        if (!names.has(word) || /^\s*func\s+(?:\([^)]*\)\s*)?$/.test(line.slice(0, at))) continue;
+        const symbols = refs.filter((r) => r.start <= at && at < r.end).map((r) => r.symbol);
+        const call = CALL.test(line.slice(at + word.length)) && !symbols.every((s) => scipKind(s) === 'type');
+        (uses.get(word) ?? uses.set(word, []).get(word)).push({ symbols, call });
       }
     });
   }
-  return { count, uses, elsewhere };
+  return { lines, uses, elsewhere };
 }
 
 /** The functions of one repository that may be asked about, by stratum. It reads the index and the files, no tool. */
@@ -111,11 +143,11 @@ export function population(repo: string, scipFile: string, lang: Lang, exclude: 
     if (((o.symbol_roles ?? 0) & 1) && o.enclosing_range?.length && o.enclosing_range[0] < (o.range?.[0] ?? 0)) decorated.add(o.symbol);
   }
 
-  const all: Subject[] = [];
+  const files = new Set(repoFiles(repo, ctx.scipFiles)); const all: Subject[] = [];
   for (const [sym, places] of ctx.defs) {
     const name = scipKind(sym) === 'method' ? defName(sym) : null;
     // a constructor needs no rule: its calls are its class's (SPEC §4), and its name starts with `__`
-    if (!name || isTestFile(places[0].file) || ctx.excluded(places[0].file)) continue;
+    if (!name || !files.has(places[0].file) || isTestFile(places[0].file) || ctx.excluded(places[0].file)) continue;
     all.push({ sym, name, ...places[0], callers: [...callers.get(sym) ?? []].sort(), callees: [...callees.get(sym) ?? []].sort() });
   }
   all.sort((a, b) => (a.sym < b.sym ? -1 : 1));
@@ -129,11 +161,11 @@ export function population(repo: string, scipFile: string, lang: Lang, exclude: 
 
   const uncalled = all.filter((f) => !f.callers.length && !decorated.has(f.sym) && !related.has(f.sym)
     && !(lang === 'python' ? f.name.startsWith('__') : /^(?:main|init)$/.test(f.name)));
-  const { count, uses, elsewhere } = written(ctx, repo, lang, new Set(uncalled.map((f) => f.name)));
+  const { lines, uses, elsewhere } = written(ctx, repo, files, lang, new Set(uncalled.map((f) => f.name)));
   const inRepo = (sym: string) => scipKind(sym) === 'method' && ctx.defs.has(sym);
   for (const f of uncalled) {
     if (elsewhere.has(f.name)) continue;
-    if (lang === 'python') { if (count.get(f.name) === 1) strata['nobody-own'].push(f); continue; }
+    if (lang === 'python') { if (lines.get(f.name)?.join() === `${f.file}:${f.line}`) strata['nobody-own'].push(f); continue; }
     const others = uses.get(f.name) ?? [];
     const method = f.sym.includes('#');
     if (!others.every((u) => u.symbols.length && u.symbols.every((s) => s !== f.sym && !(u.call && scipKind(s) === 'local') && (!method || inRepo(s))))) continue;

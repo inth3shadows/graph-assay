@@ -61,9 +61,10 @@ try {
   check('python: a function whose name is written nowhere else', () => assert.deepEqual(nobody(lone(), 'python'), OWN('lone')));
   for (const [what, files] of Object.entries<Record<string, string>>({
     'a whole-line comment': { 'n.py': '# lone is old\n   # lone(1)\n' },
-    documentation: { 'README.md': 'lone()\n', 'docs/a.rst': 'lone\n', 'docs/b.adoc': 'lone\n', 'c.markdown': 'lone\n', 'd.txt': 'lone\n', LICENSE: 'lone\n', COPYING: 'lone\n', NOTICE: 'lone\n', AUTHORS: 'lone\n', README: 'lone\n', CHANGELOG: 'lone\n', 'CHANGES.old': 'lone\n' },
+    documentation: { 'README.md': 'lone()\n', 'docs/a.rst': 'lone\n', 'docs/b.adoc': 'lone\n', 'c.markdown': 'lone\n', 'd.txt': 'lone\n', LICENSE: 'lone\n', COPYING: 'lone\n', NOTICE: 'lone\n', AUTHORS: 'lone\n', README: 'lone\n', CHANGELOG: 'lone\n', 'lib/CHANGES': 'lone\n' },
     'a binary file': { 'a.bin': 'lone\0lone' },
     'a longer word': { 'n.py': 'lonely = alone = lone_1 = 1\n' },
+    'a comment after a string with a quote or a # in it': { 'n.py': 'x = "#\\""\n# lone\ny = """\n"# """\n# lone\n' },
   })) check(`python: ${what} is no use of the name`, () => assert.deepEqual(nobody(lone({ files }), 'python'), OWN('lone')));
   for (const [what, files] of Object.entries<Record<string, string>>({
     'a string': { 'n.py': 'getattr(m, "lone")\n' },
@@ -74,6 +75,15 @@ try {
     'a template': { 't.html': '{{ lone(1) }}\n' },
     Cython: { 'n.pyx': 'from m import lone\n' },
     'an entry point': { 'pyproject.toml': 'run = "m:lone"\n' },
+    'a line of a string that looks like a comment': { 'n.py': 'T = f"""\n# {m.lone(1)}\n"""\n' },
+    'a name right after an escape': { 'n.py': 'exec("from m import *\\nlone(1)")\n' },
+    'a name whose first letter an escape could take': { 'n.py': 'PATTERN = r"\\lone"\n' },
+    'a name after an escaped code point': { 'n.py': 'exec("\\x0alone(1)")\n' },
+    'a template named like a document': { 'templates/authors.html': '{{ lone(1) }}\n' },
+    'a name right after a format verb': { 'n.py': 'exec("%slone(1)" % "m.")\n' },
+    'an escape in another file': { 'job.json': '{"run": "import m\\nlone(1)"}\n' },
+    'code after a carriage return': { 'n.py': '# x\rfrom m import lone\r' },
+    'a script named like a document': { 'license_check.sh': 'python -c "import m; m.lone(1)"\n' },
   })) check(`python: ${what} is a use of the name`, () => assert.deepEqual(nobody(lone({ files }), 'python'), NONE));
   check('python: a fallback import is a use, whichever module the index names', () => {
     const slow = PY('slow', 'dumps'); const fast = PY('fast', 'dumps');
@@ -116,6 +126,16 @@ try {
     fs.writeFileSync(path.join(tmp, 'outside.py'), 'lone(1)\n'); fs.symlinkSync(path.join(tmp, 'outside.py'), path.join(repo, 'link.py')); git(repo, 'add', '-A');
     assert.deepEqual(names(population(repo, scip, 'python', []), ...NOBODY), ['lone']);
   });
+  check('a function indexed through a link, or in a file that is gone, is no question', () => {
+    const { repo, scip } = build(lone({ files: { 'k.py': 'def lone(x):\n    return x\n', 'a.py': 'def run():\n    return lone(1)\n' }, defs: [['k.py', 1, 'lone', PY('k', 'lone')], ['a.py', 1, 'run', PY('a', 'run')]], refs: [['a.py', 2, 'lone', PY('k', 'lone')]] }), 'python');
+    fs.rmSync(path.join(repo, 'k.py')); fs.symlinkSync('m.py', path.join(repo, 'k.py')); git(repo, 'add', '-A');
+    const p = population(repo, scip, 'python', []); assert.deepEqual(names(p, ...Object.keys(p.strata)), ['run']);
+  });
+  check('python: the one place must be the definition itself', () => {
+    const { repo, scip } = build(lone({ files: { 'n.py': 'x = 1\n' } }), 'python');
+    fs.writeFileSync(path.join(repo, 'm.py'), 'def other(x):\n    return x\n'); fs.writeFileSync(path.join(repo, 'n.py'), 'getattr(m, "lone")\n');
+    assert.deepEqual(names(population(repo, scip, 'python', []), ...NOBODY), []);
+  });
   check('an indexed file counts although git does not track it; another untracked file does not', () => {
     const { repo, scip } = build(lone({ files: { 'n.py': 'x = 1\n' }, indexed: ['m.py', 'n.py'] }), 'python');
     fs.writeFileSync(path.join(repo, 'o.py'), 'lone(1)\n');
@@ -144,6 +164,10 @@ try {
   });
   check('go: a string, or a file the index does not have, is a use', () => {
     assert.deepEqual(nobody(goCase('var s = "Put"\n'), 'go'), NONE);
+    assert.deepEqual(nobody(goCase('var s = "\\nPut"\n'), 'go'), NONE);
+    assert.deepEqual(nobody(goCase('var s = `\n// {{ .Put 1 }}\n`\n'), 'go'), NONE);
+    assert.deepEqual(nobody(goCase('var q = \'`\'\n\n// Put is old, `\n'), 'go'), OWN('Put'));
+    assert.deepEqual(nobody(goCase('/* a ` b */\n\n// Put is old, `\n'), 'go'), OWN('Put'));
     assert.deepEqual(nobody(goCase('', [], { files: { 'b_windows.go': 'package t\n\nvar y = T{}.Put(1)\n' } }), 'go'), NONE);
     assert.deepEqual(nobody(goCase('', [], { files: { 'page.tmpl': '{{ .Put 1 }}\n' } }), 'go'), NONE);
   });
@@ -155,6 +179,8 @@ try {
       assert.deepEqual(names(population(repo, scip, 'go', []), ...NOBODY), [], line);
     }
   });
+  check('go: a place where the index has the method and something else is a use', () => assert.deepEqual(
+    nobody(goCase('type U struct{}\nfunc (U) Put(v int) int { return v }\nvar x = U{}.Put\n', [['a.go', 8, 'Put', U], ['a.go', 8, 'Put', T]], { defs: [['a.go', 7, 'Put', U]] }), 'go'), NONE));
   check('go: a method passed as a value is a use', () => assert.deepEqual(nobody(goCase('var f = T{}.Put\n', [['a.go', 6, 'Put', T]]), 'go'), NONE));
   check('go: a generic interface of the repository, which the index relates to nothing', () => {
     const S = 'scip-go gomod t 0 t/Store#Put.';
@@ -171,12 +197,19 @@ try {
     const c = (line: string): Case => ({ files: { 'a.go': `package t\n\nfunc Close() {}\n\n${line}\n` }, defs: [['a.go', 3, 'Close', F]], refs: [['a.go', 5, 'Close', D]] });
     assert.deepEqual(nobody(c('var x = f.Close()'), 'go'), SHARED('Close'));
     assert.deepEqual(nobody(c('var x = f.Close[int](1)'), 'go'), SHARED('Close'));
+    assert.deepEqual(nobody(c('var x = f.Close[map[string][]int, int](1)'), 'go'), SHARED('Close'));
+    assert.deepEqual(nobody(c('var x = f.Close[map[[2]int]int](1)'), 'go'), SHARED('Close'));
     assert.deepEqual(nobody(c('var x = f.Close'), 'go'), OWN('Close'));
+  });
+  check('go: a conversion to a type of that name is no call', () => {
+    const F = GO('Span'); const c: Case = { files: { 'a.go': 'package t\n\nfunc Span() {}\n\nvar x = dep.Span(5)\n' }, defs: [['a.go', 3, 'Span', F]], refs: [['a.go', 5, 'Span', 'scip-go gomod dep 0 dep/Span#']] };
+    assert.deepEqual(nobody(c, 'go'), OWN('Span'));
   });
   check('go: a call of a local by that name is a use, reading the local is not', () => {
     const F = GO('Close');
     const c = (line: string): Case => ({ files: { 'a.go': `package t\n\nfunc Close() {}\n\n${line}\n` }, defs: [['a.go', 3, 'Close', F]], refs: [['a.go', 5, 'Close', 'local 1']] });
     assert.deepEqual(nobody(c('var x = Close()'), 'go'), NONE);
+    assert.deepEqual(nobody(c('var x = Close[map[string]int]()'), 'go'), NONE);
     assert.deepEqual(nobody(c('var x = Close'), 'go'), OWN('Close'));
   });
   check('go: main and init are left out', () => {
