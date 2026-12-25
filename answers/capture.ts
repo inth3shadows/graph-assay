@@ -20,6 +20,8 @@ export type AnswerItem = { node: SnapshotNode | null; label?: string; relations?
 export type Answer = {
   id: string; repo: string; dirn: 'callers' | 'callees'; error: string | null; stable: boolean | null;
   ambiguous: boolean; truncated: boolean; targetNode: SnapshotNode | null; items: AnswerItem[];
+  /** The rows the tool reports, and the start of each reply it gave (answers/ask.ts). */
+  total?: number | null; raw?: string[];
 };
 type CollectorOutput = { tool: string; version: string | null; sample: string; results: Answer[] };
 export type CapturedAnswers = CollectorOutput & {

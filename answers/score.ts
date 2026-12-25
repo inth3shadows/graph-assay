@@ -16,7 +16,9 @@ import { pairTrackFull } from './pairs-full.ts';
 
 const directions = ['callers', 'callees'] as const;
 type Direction = typeof directions[number];
-type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; file: string; line: number; callers: string[]; callees: string[] };
+type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; file: string; line: number; callers: string[]; callees: string[]; group?: Group };
+/** A sample of answers/sample-v5.ts has two groups (SPEC §3, #224). Corpus v4's has none. */
+type Group = 'called' | 'nobody';
 type Project = Omit<PairMaps, 'skippedPairs'> & {
   /** Pairs the pair track skips: for how the snapshot holds them (a Go composite literal, a property read), or
    * because only oracle sites a `skip-*` rule removes carry them. */
@@ -161,6 +163,75 @@ export function summarizeAll(rows: ScoreRow[], diagnostic: string[]) {
   };
 }
 
+/** How a reply to "who calls F" reads (SPEC §3, answers/PREREGISTRATION-v5.md): the first of these that fits. */
+export const OUTCOMES = ['failed', 'names-caller', 'guess-only', 'declined', 'target-not-shown', 'nobody'] as const;
+type Outcome = typeof OUTCOMES[number];
+
+/** The texts that say a lookup was not done, per tool. An entry in answers/PREREGISTRATION-v5.md completes the list
+ * before any held-out question is asked; no text here ever changes its class. */
+const DECLINES: Record<string, RegExp> = { 'code-review-graph': /is a common builtin.*skipped to avoid noise/ };
+
+function readReply(scored: ScoreRow, reply: Answer | undefined, tool: string): { outcome: Outcome; unread: boolean } {
+  // The tool reports callers and the collector could read none of them: the tool did not say "nobody".
+  const unread = scored.status === 'answered' && scored.shown === 0 && reply.total > 0;
+  const as = (outcome: Outcome) => ({ outcome, unread });
+  if (scored.status !== 'answered' || unread) return as('failed');
+  // Every row but a guess, a guess by name and one that is not a call claims a caller, also where §3 cannot judge it.
+  const { tp, fp, unaligned } = scored.answer;
+  if (tp + fp + unaligned + scored.unmapped + scored.skipped > 0) return as('names-caller');
+  if (scored.shown > 0) return as('guess-only');
+  if (!reply.raw?.length) throw new Error(`${scored.repo} ${questionKey(scored.id, scored.dir)}: no reply text`);
+  if (DECLINES[tool]?.test(reply.raw.at(-1))) return as('declined');
+  return as(reply.targetNode ? 'nobody' : 'target-not-shown');
+}
+
+/** Whether the sample has groups. They come with the sampler of the next corpus, on every question or on none. */
+export function checkGroups(questions: Question[], rule: CallerRule) {
+  const grouped = rule === 'SPEC v10';
+  for (const q of questions) {
+    const fits = !grouped ? q.group === undefined
+      : q.group === 'nobody' ? q.callers.length === 0 && /^nobody-(shared|own)$/.test(q.bin) : q.group === 'called' && q.callers.length > 0 && !q.bin.startsWith('nobody');
+    if (!fits) throw new Error(`${q.repo} ${q.id}: group ${q.group ?? '(none)'} does not fit the question or the sample`);
+  }
+  return grouped;
+}
+
+/** The rows of a sample with groups: each names its group, and "who calls F" its outcome. What a function nobody calls
+ * calls itself is asked but not scored. */
+export function readReplies(questions: Question[], rows: ScoreRow[], replies: Answer[], tool: string) {
+  const groups = new Map(questions.map((q) => [q.id, q.group]));
+  const byQuestion = new Map(replies.map((reply) => [questionKey(reply.id, reply.dirn), reply]));
+  return rows.filter((row) => row.dir === 'callers' || groups.get(row.id) !== 'nobody').map((row) => ({
+    ...row, group: groups.get(row.id), ...(row.dir === 'callers' ? readReply(row, byQuestion.get(questionKey(row.id, row.dir)), tool) : {} as { outcome?: Outcome; unread?: boolean }),
+  }));
+}
+
+type GroupedRow = ReturnType<typeof readReplies>[number];
+
+function countOutcomes(rows: GroupedRow[]) {
+  const outcomes = Object.fromEntries(OUTCOMES.map((name) => [name, rows.filter((row) => row.outcome === name).length])) as Record<Outcome, number>;
+  const answered = outcomes['names-caller'] + outcomes['guess-only'] + outcomes.nobody;
+  return { questions: rows.length, answered, answeredShare: fraction(answered, rows.length), unread: rows.filter((row) => row.unread).length, outcomes };
+}
+
+/** The outcomes of "who calls F" and the three rates on them. Over all languages the diagnostic ones are left out, as in the averages. */
+export function summarizeOutcomes(rows: GroupedRow[], diagnostic: string[]) {
+  const slice = (part: GroupedRow[]) => {
+    const of = (group: Group, bin?: string) => countOutcomes(part.filter((row) => row.dir === 'callers' && row.group === group && (!bin || row.bin === bin)));
+    const called = of('called'), nobody = of('nobody');
+    return {
+      called: { ...called, falseNobody: fraction(called.outcomes.nobody, called.answered) },
+      nobody: { ...nobody, rightNobody: fraction(nobody.outcomes.nobody, nobody.questions), inventedCaller: fraction(nobody.outcomes['names-caller'], nobody.answered),
+        shared: of('nobody', 'nobody-shared'), own: of('nobody', 'nobody-own') },
+    };
+  };
+  return {
+    all: slice(rows.filter((row) => !diagnostic.includes(row.lang))),
+    languages: Object.fromEntries([...new Set(rows.map((row) => row.lang))].sort().map((lang) => (
+      [lang, { diagnostic: diagnostic.includes(lang), ...slice(rows.filter((row) => row.lang === lang)) }]))),
+  };
+}
+
 type Tables = { corpus?: string; repos?: string[]; spec?: string; split?: string; canonical?: boolean; noiseGate?: Record<string, unknown>; diagnostic?: Record<string, unknown> };
 
 /** The sampled languages that the same run's tables hold diagnostic; refuses tables that do not say for each. */
@@ -277,6 +348,7 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   if (sampleSha256 !== answers.capture.sampleSha256) throw new Error('sample digest mismatch');
   if (answersDigest(answers) !== answers.capture.answersSha256) throw new Error('answers digest mismatch');
   const rule = callerRule(sample);
+  const grouped = checkGroups(sample.items, rule);
   const corpusSha256 = fileDigest(corpusFile);
   if (corpusSha256 !== answers.capture.corpusSha256) throw new Error('corpus digest mismatch');
   // Tables name no SCIP index, so the run directory ties the two: <run>/tables.json beside <run>/scip (tools/repro.ts).
@@ -292,7 +364,7 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   const inputs = new Map<string, RepoInputs>();
   const positionEncoding: Record<string, unknown> = {};
   let adapterSha256: string | null = null;
-  const rows = scoreSample(sample.items, answers.results, (name) => {
+  const scored = scoreSample(sample.items, answers.results, (name) => {
     if (projects.has(name)) return projects.get(name);
     const row = repos.get(name);
     if (!row || !/^[\w-][\w.-]*$/.test(name)) throw new Error(`unknown repository ${name}`);
@@ -319,13 +391,17 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
     inputs.set(name, read);
     return pairs;
   });
-  const summary = summarizeAll(rows, diagnostic);
+  const read = grouped ? readReplies(sample.items, scored, answers.results, answers.tool) : null;
+  const rows = read ?? scored;
+  // Precision and recall are the called group's: a function nobody calls has no caller to find.
+  const summary = summarizeAll(read ? read.filter((row) => row.group !== 'nobody') : scored, diagnostic);
+  const outcomes = read && summarizeOutcomes(read, diagnostic);
   if (fileDigest(corpusFile) !== corpusSha256) throw new Error('corpus changed during scoring');
   fs.writeFileSync(out, JSON.stringify({
     // Development means not canonical (SPEC §3, §10), whichever split the questions come from.
     spec: SPEC_VERSION, callerRule: rule, development: true, split, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
     sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), diagnostic,
-    tables: { sha256: digest(tablesBytes), spec: tables.spec, split, canonical: tables.canonical ?? null }, rows, summary,
+    tables: { sha256: digest(tablesBytes), spec: tables.spec, split, canonical: tables.canonical ?? null }, rows, summary, ...(outcomes ? { outcomes } : {}),
   }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
   const both = (headline: { mean: number | null; questions: number }, pooled: number | null) => `${pct(headline.mean)} (n=${headline.questions}) / ${pct(pooled)}`;
@@ -338,6 +414,20 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
     directions.map((dir): [string, ReturnType<typeof summarize>] => [`${lang}${s.diagnostic ? ' (diagnostic)' : ''} ${dir}`, s[dir]])))];
   for (const [name, s] of lines) {
     console.log(`| ${name} | ${s.answered}/${s.questions} | ${both(s.answer.precision, s.answer.pooledPrecision)} | ${both(s.answer.recall, s.answer.pooledRecall)} | ${both(s.answer.recallAtCutoff, s.answer.pooledRecallAtCutoff)} | ${s.guessed} (${s.guessedFound}) | ${both(s.stored.precision, s.stored.pooledPrecision)} | ${both(s.stored.recall, s.stored.pooledRecall)} |`);
+  }
+  if (!outcomes) return;
+  console.log('');
+  console.log('Replies to "who calls F" (SPEC §3), for functions with a caller and for functions with no caller the compiler oracle resolves inside the repository. The first table covers the called group only. A blank cell does not apply to the group.');
+  console.log('');
+  console.log('| Slice | Group | Questions | Answered | Names a caller | Guess only | Nobody | Declined | Target not shown | Failed (unread) | False "nobody" | Right "nobody" | Invented caller |');
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  const line = (slice: string, group: string, c: ReturnType<typeof countOutcomes>, ...cells: string[]) => console.log(`| ${[slice, group, c.questions, `${c.answered} (${pct(c.answeredShare)})`,
+    c.outcomes['names-caller'], c.outcomes['guess-only'], c.outcomes.nobody, c.outcomes.declined, c.outcomes['target-not-shown'], `${c.outcomes.failed} (${c.unread})`, ...cells].join(' | ')} |`);
+  for (const [name, s] of [['all', outcomes.all] as const, ...Object.entries(outcomes.languages).map(([lang, l]) => [`${lang}${l.diagnostic ? ' (diagnostic)' : ''}`, l] as const)]) {
+    line(name, 'called', s.called, pct(s.called.falseNobody), '', '');
+    line(name, 'nobody', s.nobody, '', pct(s.nobody.rightNobody), pct(s.nobody.inventedCaller));
+    line(name, 'nobody, shared name', s.nobody.shared, '', '', '');
+    line(name, 'nobody, own name', s.nobody.own, '', '', '');
   }
 }
 
