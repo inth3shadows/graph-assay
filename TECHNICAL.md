@@ -74,7 +74,8 @@ Design decisions:
   script is text in the adapter, so `adapterSha256` covers it), and the host keeps the mapped nodes and edges, with paths
   relative to the repo, in `.graph-assay/cgc.json`. `CALLS` and `HEURISTIC_CALLS` become call edges, the second one guessed.
   `INHERITS` becomes `extends`, with no line: the PyCG benchmark needs it to credit a call to a class whose constructor is inherited. No
-  call-site or recall track reads it. A base class outside the repository has no node; `subject.config.basesOutsideRepo` counts those.
+  call-site or recall track reads it. A base class that is outside the repository, or that the tool
+  did not resolve, has no node; `subject.config.basesNotResolved` counts those links.
   `resolvedBy` is the tool's tier (`tier 2`), or `parameter` for a call it links to a function's parameter. The function
   `<module>` it makes up for a Python file's own code becomes the file node. The tool wants to write a default `.cgcignore`
   into the repository, and where it cannot, it silently drops its ignore rules, `.gitignore` included: so the adapter puts an empty
@@ -82,7 +83,8 @@ Design decisions:
   fails the index. `f(1); f(1)` on one line is one edge in its store, and in a call chain over several lines it stores the chain's
   first line for Go and Python. An index stopped by a signal can leave the empty `.cgcignore` behind. It calls C# `c_sharp`, which
   `benchmarks/definitions.ts` does not read. It can exit 0 after it failed to read a file, so `subject.config.sourceFilesNotInGraph` counts the
-  sources (JS, TS, Python with its `.pyi` stubs, Go) with no file node, or with one that has no language (a parse that failed), ignored ones included, and the index output names some.
+  sources (JS, TS, Python with its `.pyi` stubs, Go) with no file node, or with one that has no language (a parse that failed), ignored ones included, and the index output names some. A file whose parse
+  or write failed is in the count the tool prints, kept as `subject.config.filesFailed`.
   `lib/subjects/index.ts` (and `lib/subjects/version.ts`, the shared reader behind each adapter's `versionInfo`, hashed into every adapter's `adapterSha256`)
   is the registry scorers take `--subject` from. `SPEC.md` says
   what the scorers compare. `bin/graph-assay conformance [--subject <name>] <build>` checks that an adapter exports the

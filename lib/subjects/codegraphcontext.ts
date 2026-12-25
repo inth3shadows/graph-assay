@@ -72,6 +72,14 @@ function ignoreFile(file: string): { made: boolean; error: string | null } {
   }
 }
 
+/** Remove what is at `p`: a link or a file itself, never what it points to, or a folder with all it holds. False when it is still there. */
+function clear(p: string): boolean {
+  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  if (!st) return true;
+  if (st.isDirectory()) sandbox.remove(p); else try { fs.unlinkSync(p); } catch { /* reported below */ }
+  return !fs.lstatSync(p, { throwIfNoEntry: false });
+}
+
 /**
  * Index `dir` with the cgc binary `build`: one `cgc index` into the embedded Kuzu store under HOME, then READER over that
  * store with the venv's Python, both isolated (lib/sandbox.ts; never with network) and with a fixed environment. It
@@ -107,12 +115,12 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
       if (!fs.existsSync(parsers)) return done({}, false, `[graph-assay] no parsers at ${parsers}: install with tools/setup.sh --cgc`);
       // a run refused for want of isolation leaves the repo as it was
       if (sandbox.isolated()) {
-        sandbox.remove(out); // or the tool would index the last graph
-        if (fs.lstatSync(out, { throwIfNoEntry: false })) return done({}, false, `[graph-assay] cannot remove ${out}, which an earlier run left`);
+        // or the tool would index the last graph
+        if (!clear(out)) return done({}, false, `[graph-assay] cannot remove ${out}, which an earlier run left`);
         const put = ignoreFile(ignore); made = put.made;
         if (put.error) return done({}, false, put.error);
       }
-      sandbox.remove(path.join(h, '.codegraphcontext')); fs.rmSync(dump, { force: true });
+      for (const p of [path.join(h, '.codegraphcontext'), dump]) if (!clear(p)) return done({}, false, `[graph-assay] cannot remove ${p}, which an earlier run left`);
     }
     // Fail closed: it never indexes with network access (lib/sandbox.ts `require`).
     const opts = { cwd: h, timeoutMs, nice, rw: [h], venv: true, require: true };
@@ -128,15 +136,18 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     const bad = sandbox.vetAll(h, out);
     if (bad) return done(r, false, `${output}\n${bad}`);
     try {
-      const graph = extract(JSON.parse(fs.readFileSync(sandbox.confined(h, dump), 'utf8')), dir);
+      // it can exit 0 after it failed on a file, and one it failed to write has the same row as a good one: its summary has the number
+      const failed = Number(/^\W*Files failed to parse\W+(\d+)\W*$/m.exec(output)?.[1] ?? 0);
+      const graph: Graph = { ...extract(JSON.parse(fs.readFileSync(sandbox.confined(h, dump), 'utf8')), dir), failed };
       sandbox.confined(dir, out); fs.mkdirSync(out, { recursive: true });
       const to = sandbox.confined(dir, path.join(out, FILE));
       fs.writeFileSync(`${to}.tmp`, JSON.stringify(graph), { flag: 'wx' }); fs.renameSync(`${to}.tmp`, to);
+      if (failed) output += `\n[graph-assay] the tool failed on ${failed} file(s): the graph may lack what they hold`;
       if (graph.unread.length) output += `\n[graph-assay] ${graph.unread.length} source file(s) are not in the graph (ignored, or not read), e.g. ${graph.unread.slice(0, 3).join(', ')}`;
     } catch (e) { return done(r, false, `${output}\n[graph-assay] extract failed: ${e.message}`); }
     return done(r, true, output);
   } finally {
-    if (made) sandbox.remove(ignore); // the entry itself, never what a link points to
+    if (made) clear(ignore);
     if (ownHome) sandbox.remove(h);
   }
 }
@@ -147,7 +158,7 @@ type RawEdge = { table: string; src: string; dst: string; line_number?: number |
 export type Raw = { counts: Record<string, number>; nodes: RawNode[]; edges: RawEdge[] };
 /** What index() keeps: the snapshot's nodes and edges, the store's own counts, and what was left out of the snapshot and why. */
 export type Graph = { counts: Record<string, number>; nodes: SnapshotNode[]; edges: SnapshotEdge[];
-  left: { folders: number; modules: number; noPath: number; edges: number; extends: number }; unread: string[] };
+  left: { folders: number; modules: number; noPath: number; edges: number; extends: number }; unread: string[]; failed?: number };
 
 /** Sources of the languages SPEC scores, for the count of files the tool did not read. */
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|pyi?|go)$/i;
@@ -216,7 +227,7 @@ export function extract(raw: Raw, root: string): Graph {
     if (e.source === 'scip') throw new Error('an edge comes from a SCIP index (SCIP_INDEXER is on)');
     const src = ids.get(e.src); const dst = ids.get(e.dst);
     const inherits = e.table === 'INHERITS';
-    if (!src || !dst) { left[inherits ? 'extends' : 'edges']++; continue; } // most often a base class outside the repository
+    if (!src || !dst) { left[inherits ? 'extends' : 'edges']++; continue; } // a base class that is outside the repository, or that the tool did not resolve
     if (inherits) { edges.push({ kind: 'extends', src, dst, line: null, col: null, ref: null, resolvedBy: null, provenance: null }); continue; }
     // A call through a parameter ends at the parameter: claimed, and tagged so that a table by tier shows it apart.
     edges.push({ kind: 'calls', src, dst, line: line(e.line_number), col: null, ref: e.full_call_name ?? null,
@@ -267,7 +278,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
   return {
     schema: SNAPSHOT_SCHEMA,
     subject: { name, adapterSha256: adapterHash(name), version: build ? version(build) : null,
-      config: { database: 'kuzudb', scipIndexer: false, sourceFilesNotInGraph: g.unread.length, callEdgesOutsideRepo: g.left.edges, basesOutsideRepo: g.left.extends } },
+      config: { database: 'kuzudb', scipIndexer: false, sourceFilesNotInGraph: g.unread.length, callEdgesOutsideRepo: g.left.edges, basesNotResolved: g.left.extends, filesFailed: g.failed ?? 0 } },
     capabilities: {
       // one edge per caller, callee, line and argument text: `f(1); f(1)` on one line is one edge; no columns
       siteLines: true, siteColumns: false, columnEncoding: null, unresolved: false, provenance: true,

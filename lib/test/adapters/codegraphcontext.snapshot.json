@@ -9,7 +9,8 @@
    "scipIndexer": false,
    "sourceFilesNotInGraph": 0,
    "callEdgesOutsideRepo": 0,
-   "basesOutsideRepo": 0
+   "basesNotResolved": 0,
+   "filesFailed": 0
   }
  },
  "capabilities": {

@@ -506,6 +506,22 @@ check('codegraphcontext: the version is read from a private HOME and directory; 
     if (process.getuid?.() === 0) return;
     const old = path.join(work, '.graph-assay'); fs.writeFileSync(path.join(old, 'x.py'), 'def stale(): pass\n'); fs.writeFileSync(path.join(work, '.cgcignore'), ''); fs.chmodSync(work, 0o500);
     try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, false, 'an index beside old output that is still there'); assert.match(r.output, /cannot remove .*\.graph-assay/); } finally { fs.chmodSync(work, 0o700); }
+    // a link in its place is removed itself or fails the index: what it points to is not touched
+    const target = path.join(tmp, 'target');
+    const mode = () => fs.statSync(path.join(target, 'f')).mode & 0o777;
+    fs.mkdirSync(target); fs.writeFileSync(path.join(target, 'f'), ''); fs.chmodSync(path.join(target, 'f'), 0o400); fs.rmSync(old, { recursive: true }); fs.symlinkSync(target, old); fs.chmodSync(work, 0o500);
+    try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, false); assert.equal(mode(), 0o400, 'the mode of a file outside the repository changed'); } finally { fs.chmodSync(work, 0o700); }
+    const l = cgc.index(work, cgcVenv(tmp)); assert.equal(l.ok, true, l.output); assert.equal(mode(), 0o400); assert(fs.lstatSync(old).isDirectory());
+  });
+});
+
+check('codegraphcontext: files the tool says it failed on are recorded; a kept HOME with a folder in the way still works (#373)', () => {
+  if (noIsolation('files the tool failed on')) return;
+  inTmp((tmp, work) => {
+    const home = path.join(tmp, 'home'); fs.mkdirSync(path.join(home, 'graph.json', 'x'), { recursive: true });
+    const r = cgc.index(work, cgcVenv(tmp, { body: "console.log('| Files by extension    | .py (python): 2 |\\n| Files failed to parse | 2               |');" }), { home }); assert.equal(r.ok, true, r.output);
+    assert.equal(cgc.snapshot(work).subject.config!.filesFailed, 2); assert.match(r.output, /failed on 2 file/);
+    const ok = cgc.index(work, cgcVenv(tmp)); assert.equal(cgc.snapshot(work).subject.config!.filesFailed, 0); assert.doesNotMatch(ok.output, /failed on/);
   });
 });
 
@@ -517,13 +533,13 @@ check('codegraphcontext (real, where installed): ignored sources stay out and re
       sandbox.resetBackend();
       if (sandbox.run(['/usr/bin/true'], { cwd: work, env: { PATH: '/usr/bin:/bin' }, timeoutMs: 30_000, rw: [], ro: [work] }).status !== 0) { console.log(`note: ${how} does not work here`); return; }
       spawnSync('git', ['init', '-q', work]);
-      for (const [f, t] of [['.gitignore', 'gen/\n'], ['gen/g.py', 'def g(): pass\n'], ['a.py', 'def f(): pass\nf()\nclass A(Exception):\n    def __init__(self): pass\nclass B(A): pass\nB()\n'], ['s.css', 'tfoot th, tfoot td {}\n'], ['x.js', 'const o = { a: { x() {} }, b: { x() {} } };\n']]) {
+      for (const [f, t] of [['.gitignore', 'gen/\n'], ['gen/g.py', 'def g(): pass\n'], ['a.py', 'def f(): pass\nf()\nclass A(Exception):\n    def __init__(self): pass\nclass B(A): pass\nB()\n'], ['deep.py', `x = ${Array(3000).fill(1).join('+')}\n`], ['s.css', 'tfoot th, tfoot td {}\n'], ['x.js', 'const o = { a: { x() {} }, b: { x() {} } };\n']]) {
         fs.mkdirSync(path.dirname(path.join(work, f)), { recursive: true }); fs.writeFileSync(path.join(work, f), t);
       }
       const r = cgc.index(work); assert.equal(r.ok, true, r.output); const s = cgc.snapshot(work); assert.deepEqual(validateSnapshot(s), []);
-      assert.deepEqual(s.files.map((f) => f.path), ['.gitignore', 'a.py', 's.css', 'x.js'], how); assert.equal(s.nodes.filter((n) => n.name === 'x').length, 2, `${how}: two functions of one name on a line`);
+      assert.deepEqual(s.files.map((f) => f.path), ['.gitignore', 'a.py', 'deep.py', 's.css', 'x.js'], how); assert.equal(s.nodes.filter((n) => n.name === 'x').length, 2, `${how}: two functions of one name on a line`);
       const q = new Map(s.nodes.map((n) => [n.id, n.name])); assert.deepEqual(s.edges.filter((e) => e.kind === 'extends').map((e) => [q.get(e.src), q.get(e.dst)]), [['B', 'A']], how); assert.equal(cgc.version(), '0.6.16');
-      assert.equal(s.subject.config!.sourceFilesNotInGraph, 1); assert(!fs.existsSync(path.join(work, '.cgcignore'))); seen.push(JSON.stringify(s));
+      assert.equal(s.subject.config!.sourceFilesNotInGraph, 2); assert.equal(s.subject.config!.filesFailed, 1); assert(!fs.existsSync(path.join(work, '.cgcignore'))); seen.push(JSON.stringify(s));
     });
   });
   sandbox.resetBackend(); assert.equal(new Set(seen).size, seen.length ? 1 : 0, 'the backends give different graphs');
