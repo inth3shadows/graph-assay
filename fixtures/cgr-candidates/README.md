@@ -17,6 +17,7 @@ CHANGED instead of FIXED (TECHNICAL.md, code-graph-rag adapter). The earlier col
 | `../oracle-candidates/g1-go-new-receiver` | #3 `missing\|no-ref\|go\|method>method` (mux) | 232 | CHANGED | CHANGED | CHANGED | FIXED | vitali87/code-graph-rag#2893 |
 | `cgr3-py-nested-call-duplicated` | pair track: click `version_option -> echo` | - | BROKEN | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2688 |
 | `cgr4-py-function-arg-as-call` | pair track: click `test_* -> cli` (184 pairs) | - | BROKEN | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2689 |
+| `cgr5-py-star-import-class` | found in a bug search, 2026-12: after `from pkg.trace import *`, a method call links to the same-named class of a module nothing imports | - | - | - | - | - | vitali87/code-graph-rag#4292 |
 
 Most of ky's 697 #2 sites are the case where cgr's edge reaches the right body: `createInstance` returns an inner function that happens to be named `ky`. The fixture pins the case where the name match picks the wrong function.
 

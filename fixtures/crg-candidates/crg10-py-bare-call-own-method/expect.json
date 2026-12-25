@@ -1,0 +1,17 @@
+{
+ "issue": 1333,
+ "note": "Pins tirth8205/code-review-graph#1333: a bare call in a method never reaches the class's own method in Python, so ip_address(...) in Peer.ip_address is the imported function and sorted(...) in Report.sorted is the builtin. Both targets are outside the repo, so there is no right edge.",
+ "wrong": [
+  {
+   "from": "Peer::ip_address",
+   "kind": "calls",
+   "to": "peer.py:Peer::ip_address"
+  },
+  {
+   "from": "Report::sorted",
+   "kind": "calls",
+   "to": "peer.py:Report::sorted"
+  }
+ ],
+ "right": []
+}

@@ -1,0 +1,18 @@
+{
+ "issue": 3549,
+ "note": "Pins DeusData/codebase-memory-mcp#3549: under src/, `from pkg import add_resource` is the function that pkg/__init__.py re-exports from _context.py, not the method of that name in _component.py.",
+ "wrong": [
+  {
+   "from": "main",
+   "kind": "calls",
+   "to": "src/pkg/_component.py:ComponentContext::add_resource"
+  }
+ ],
+ "right": [
+  {
+   "from": "main",
+   "kind": "calls",
+   "to": "src/pkg/_context.py:add_resource"
+  }
+ ]
+}

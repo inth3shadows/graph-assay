@@ -19,6 +19,8 @@ upstream issue's repro, with an `expect.json` naming the edges it pins. They sta
 | `crg6-py-builtin-type-receiver` | A receiver annotated with the built-in `type[Pool]` is the class `Pool`, as `typing.Type[Pool]` is, so `cls.create()` is `Pool.create`; a second class with a `create` classmethod keeps a build that links the only method of that name from passing (one that links every same-named method still has the right edge). | tirth8205/code-review-graph#1302 |
 | `crg7-py-union-none-receiver` | A parameter annotated `Union[Pool, None]` is a `Pool` when it is not `None`, as `Optional[Pool]` is. The `Pool \| Other` case is in the repro but not pinned: the issue accepts links to both methods or no link. | tirth8205/code-review-graph#1303 |
 | `crg8-php-app-make-not-container` | `App::make(...)` where `App` is the repo's own class, not Laravel's facade: its `make` returns a `Report`, so the call is not `A::execute`. | tirth8205/code-review-graph#1304 |
+| `crg9-go-bare-call-imported-package` | A bare Go call, `module(...)` in `stdlib.Use`, is the function in its own package, not the one of that name in the imported root package. The case was added to the issue on 2026-12-24. | tirth8205/code-review-graph#1259 |
+| `crg10-py-bare-call-own-method` | A bare call inside a method is never the class's own method: `ip_address(...)` in `Peer.ip_address` is the imported function, and `sorted(...)` in `Report.sorted` the builtin. | tirth8205/code-review-graph#1333 |
 
 Verdicts per release are added after code-review-graph's notice period ends on 2026-12-21. Until then, the
 maintainers see graph-assay's results first.

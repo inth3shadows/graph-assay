@@ -1,0 +1,18 @@
+{
+ "issue": 1259,
+ "note": "Pins the case added to tirth8205/code-review-graph#1259 on 2026-12-24: a bare Go call reaches the caller's own package, so module(...) in stdlib.Use is stdlib/helper.go's, not the function of that name in the imported root package.",
+ "wrong": [
+  {
+   "from": "Use",
+   "kind": "calls",
+   "to": "root.go:module"
+  }
+ ],
+ "right": [
+  {
+   "from": "Use",
+   "kind": "calls",
+   "to": "stdlib/helper.go:module"
+  }
+ ]
+}
