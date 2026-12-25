@@ -144,9 +144,9 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
   const answers = (c, d, tname) => {
     const names = new Set([name(d), tname]);
     const where = c.startsWith('file:') ? [{ file: c.slice(5), s: 1, e: Number.POSITIVE_INFINITY }] : rangesOf.get(c) ?? [];
-    return where.some((w) => (refNames.get(w.file) ?? []).some((r) => r.line >= w.s && r.line <= w.e && names.has(r.name)
-      // SPEC §5 `ok-undefined-class`: a call of C itself that names this very callee is no answer against the pair.
-      && !(namesUndefined(w.file, r.line, r.ref, d) && callerAt(w.file, r.line, r.ref.start) === c)));
+    const inside = where.flatMap((w) => (refNames.get(w.file) ?? []).filter((r) => r.line >= w.s && r.line <= w.e).map((r) => ({ ...r, file: w.file })));
+    // SPEC §5 `ok-undefined-class`: where C itself calls this very callee, the oracle has the call and lacks only the pair, so nothing here is an answer against it.
+    return inside.some((r) => names.has(r.name)) && !inside.some((r) => namesUndefined(r.file, r.line, r.ref, d) && callerAt(r.file, r.line, r.ref.start) === c);
   };
   const voiced = new Set();
   const skippedEdges = {};

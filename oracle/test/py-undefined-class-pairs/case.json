@@ -2,7 +2,7 @@
  "lang": "python",
  "mode": "missing",
  "inputs": "py-undefined-class",
- "note": "The function-pair track of py-undefined-class. The oracle has no pair for a class its index does not define; an edge to the class's `__init__` still makes one, and the reference that names the class is no answer against it. It is an answer against a caller that does not make the call: a nested function and the scope around a default value make their own (owner.py); so is a class passed as a value (passed.py).",
+ "note": "The function-pair track of py-undefined-class. The oracle has no pair for a class its index does not define; an edge to the class's `__init__` still makes one, and the reference that names the class is no answer against it. It is an answer against a caller that does not make the call: a nested function and the scope around a default value make their own (owner.py); so is a class passed as a value (passed.py). Where the caller makes the call itself, nothing else inside it is an answer against its pair: not another caller's call, an `except` that names the class, or a `super().__init__()` (both.py).",
  "patch": [
   {
    "op": "retarget",
@@ -83,13 +83,167 @@
     "file": "errs.py"
    },
    "line": 10
+  },
+  {
+   "op": "drop",
+   "at": "both.py:7"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:9"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:12"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:13"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:18"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:24"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:28"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:33"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:35"
+  },
+  {
+   "op": "drop",
+   "at": "both.py:38"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "inside",
+    "file": "both.py"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 7
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "both",
+    "file": "both.py",
+    "kind": "function"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 9
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "given"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 13
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "caught"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 18
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "Held",
+    "file": "both.py"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 24
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "__init__",
+    "file": "both.py"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 28
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "plain"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 33
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "renamed"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 35
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "both.py",
+    "kind": "file"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 38
   }
  ],
  "expect": [],
  "pairs": {
   "silent": [
    "to_init -> ConnectionError",
-   "inner -> ConnectionError"
+   "inner -> ConnectionError",
+   "inside -> ConnectionError",
+   "both -> ConnectionError",
+   "given -> ConnectionError",
+   "caught -> ConnectionError",
+   "Held -> ConnectionError",
+   "__init__ -> ConnectionError",
+   "plain -> ConnectionError",
+   "renamed -> ConnectionError",
+   "file:both.py -> ConnectionError"
   ],
   "disagrees": [
    "wait -> Event",
