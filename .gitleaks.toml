@@ -4,9 +4,10 @@ useDefault = true
 
 # The candidate list holds one commit id per repository. Some of its repositories have "sourcegraph" in their name, which
 # makes this rule read every 40-hex commit id in the file as a token. The file is generated and must not change
-# (tools/corpus-draw.ts). Only this rule, only this file, only a bare commit id: every other rule still reads the file.
+# (tools/corpus-draw.ts). The screen's result (tools/corpus-screen.ts) names commits and such repositories too, and is made only
+# once. Only this rule, only these files, only a bare commit id: every other rule still reads them.
 [[allowlists]]
 targetRules = ["sourcegraph-access-token"]
 condition = "AND"
-paths = ['''^corpus/draw/candidates\.tsv$''']
+paths = ['''^corpus/draw/(?:candidates|screen)\.tsv$''']
 regexes = ['''^[0-9a-f]{40}$''']

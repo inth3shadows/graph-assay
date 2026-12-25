@@ -21,6 +21,10 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **A screen for held-out candidates the tools' makers or users may have worked with** (`tools/corpus-screen.ts`, #108). It looks for
+  each candidate's name in the four tools' code, commits, issues, pull requests and comments, in the earlier corpora and in the
+  maintainer's own list, and writes what it dropped and why. It runs once, before the held-out order is drawn, and has not run yet.
+  No score changes.
 - **A reproduction runs the compiler reference on every repository before any tool** (`tools/repro.ts`, `tools/reference.ts`, #108).
   Each repository gets ten minutes, and a second try when the reference does not finish; `reference.json` holds every outcome. A failure
   counts only when the reference then finishes on a small repository of our own; otherwise the machine or the network is at fault, and
