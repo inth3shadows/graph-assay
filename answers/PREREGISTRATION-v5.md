@@ -44,7 +44,7 @@ other than F, tests included: 1, 2-5, 6-20, more than 20.
   is enough too.
 - Its name is written in any other text file of the repository (a template, Cython, C, a configuration file), except
   documentation: `.md`, `.markdown`, `.rst`, `.adoc`, `.txt`, and files named exactly LICENSE, LICENCE, COPYING, NOTICE, AUTHORS,
-  README, CHANGELOG or CHANGES, in either case.
+  README, CHANGELOG or CHANGES, in either case. A file with a NUL byte counts as binary, not as text, so a file in UTF-16 does too.
 
 Lines that hold only a comment do not count, except Go's `//go:` and `//export`. A line inside a string is no comment, whatever it starts
 with. In Go only `//` lines are left out, not `/* */` blocks. On a line with a backslash or a `%`, each word
