@@ -9,6 +9,7 @@ import { CANONICAL_SUBJECTS } from '../lib/subjects/names.ts';
 import type { SnapshotNode } from '../lib/types.ts';
 import { createContext } from '../oracle/context.ts';
 import { missing, namesIt } from '../oracle/missing.ts';
+import type { PairMaps } from '../oracle/pairs.ts';
 import { answersDigest, CAPTURE_SCHEMA, changedInput, digest, fileDigest, repoInputs, scipPath, snapshotPath } from './capture.ts';
 import type { Answer, CapturedAnswers, RepoInputs } from './capture.ts';
 import { pairTrackFull } from './pairs-full.ts';
@@ -16,8 +17,7 @@ import { pairTrackFull } from './pairs-full.ts';
 const directions = ['callers', 'callees'] as const;
 type Direction = typeof directions[number];
 type Question = { id: string; repo: string; lang: string; bin: string; sym: string; name: string; file: string; line: number; callers: string[]; callees: string[] };
-type PairIndex = ReturnType<typeof pairTrackFull>;
-type Project = Pick<PairIndex, 'oracle' | 'decoratorOnly' | 'subject' | 'voiced' | 'key' | 'mapCaller' | 'mapTarget' | 'name' | 'answers' | 'guessed'> & {
+type Project = Omit<PairMaps, 'skippedPairs'> & {
   /** Pairs the pair track skips: for how the snapshot holds them (a Go composite literal, a property read), or
    * because only oracle sites a `skip-*` rule removes carry them. */
   skipped: Set<string>;
@@ -175,8 +175,20 @@ export function diagnosticLanguages(tables: Tables, corpus: string, questions: P
   return languages.filter((lang) => tables.diagnostic[lang]).sort();
 }
 
-/** The rule that picks an oracle pair's caller here: the frozen pairs-full.ts has no `py-signature-scope` (SPEC §3, #322). */
-export const CALLER_RULE = 'SPEC v9';
+/** What a sample says it was drawn by (`rule`) -> the SPEC whose rule picks an oracle pair's caller in it (SPEC §3, #322).
+ * Corpus v4's was drawn, and is scored, by the frozen pairs-full.ts, which has no `py-signature-scope`. */
+const CALLER_RULES = {
+  // answers/sample.ts
+  'F = oracle function/method definition (SCIP `().`, no local) with >=1 oracle caller on the SPEC function-pair track; strata language x caller count (1, 2-5, 6-20, >20); per stratum sort by (repo, symbol), mulberry32(seed) Fisher-Yates, first perCell': 'SPEC v9',
+  // answers/sample-v5.ts
+  'answers/PREREGISTRATION-v5.md': 'SPEC v10',
+} as const;
+export type CallerRule = typeof CALLER_RULES[keyof typeof CALLER_RULES];
+
+export function callerRule(sample: { rule?: string }): CallerRule {
+  if (!Object.hasOwn(CALLER_RULES, sample.rule ?? '')) throw new Error('the sample names no known sampling rule, so no caller rule');
+  return CALLER_RULES[sample.rule];
+}
 
 export function scoreSample(questions: Question[], results: Answer[], project: (repo: string) => Project) {
   const ids = new Map(questions.map((q) => [q.id, q.repo]));
@@ -193,17 +205,18 @@ export function scoreSample(questions: Question[], results: Answer[], project: (
   return questions.flatMap((q) => directions.map((dir) => scoreQuestion(q, dir, project(q.repo), byQuestion.get(questionKey(q.id, dir)))));
 }
 
-export function loadProject(repo: string, scipFile: string, lang: string, snapshot: string, exclude: string) {
+export function loadProject(repo: string, scipFile: string, lang: string, snapshot: string, exclude: string, rule: CallerRule) {
   const ctx = createContext({ repo, scipFile, lang, snapshot, exclude, missing: true, redact: false, allSites: true, show: 0, disabled: new Set() });
   const log = console.log;
   console.log = () => {};
-  try { missing(ctx); } finally { console.log = log; }
+  let maps: PairMaps;
+  try { maps = missing(ctx).pairMaps; } finally { console.log = log; }
   // The same missing-site projection the frozen oracle-dump.ts uses to derive the sample.
   const units = ctx.allSites.map((site) => {
     const i = site.site.lastIndexOf(':');
     return { file: site.site.slice(0, i), line: Number(site.site.slice(i + 1)), sym: site.scip, decorator: site.key.startsWith('decorator|') };
   });
-  const pairs = pairTrackFull(ctx, units, ctx.skippedUnits);
+  const pairs = rule === 'SPEC v9' ? pairTrackFull(ctx, units, ctx.skippedUnits) : maps;
   // The pair track puts every call edge it can map in `subject` or `guessed`, except the ones a rule skips. Some
   // rules apply before it looks at provenance, so a guessed edge can be skipped too.
   const skipped = new Set<string>();
@@ -255,7 +268,7 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   if (!out || extra.length) throw new Error('usage: node answers/score.ts <sample.json> <answers.json> <scratch dir> <scip dir> <corpus file> <tables.json> <out.json>');
   const sampleBytes = fs.readFileSync(sampleFile);
   const answerBytes = fs.readFileSync(answersFile);
-  const sample = JSON.parse(sampleBytes.toString()) as { corpus: string; items: Question[] };
+  const sample = JSON.parse(sampleBytes.toString()) as { corpus: string; rule?: string; items: Question[] };
   const answers = JSON.parse(answerBytes.toString()) as CapturedAnswers;
   const sampleSha256 = digest(sampleBytes);
   if (sample.corpus !== path.basename(corpusFile)) throw new Error('sample names a different corpus file');
@@ -263,6 +276,7 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   if (answers.capture?.schema !== CAPTURE_SCHEMA) throw new Error('capture metadata required; use answers/capture.ts');
   if (sampleSha256 !== answers.capture.sampleSha256) throw new Error('sample digest mismatch');
   if (answersDigest(answers) !== answers.capture.answersSha256) throw new Error('answers digest mismatch');
+  const rule = callerRule(sample);
   const corpusSha256 = fileDigest(corpusFile);
   if (corpusSha256 !== answers.capture.corpusSha256) throw new Error('corpus digest mismatch');
   // Tables name no SCIP index, so the run directory ties the two: <run>/tables.json beside <run>/scip (tools/repro.ts).
@@ -290,7 +304,7 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
     const mismatch = changedInput(answers.capture.inputs?.[name], read);
     if (mismatch) throw new Error(`${name}: ${mismatch} digest mismatch`);
     const lang = ['typescript', 'javascript'].includes(row.language) ? undefined : row.language;
-    const { snapshot, pairs, positionEncoding: encoding } = loadProject(path.join(base, 'repo'), scipFile, lang, snapshotFile, row.exclude.join(','));
+    const { snapshot, pairs, positionEncoding: encoding } = loadProject(path.join(base, 'repo'), scipFile, lang, snapshotFile, row.exclude.join(','), rule);
     const changed = changedInput(read, repoInputs(scratch, answers.tool, name, scipFile));
     if (changed) throw new Error(`${name}: ${changed} changed during scoring`);
     if (snapshot.subject.name !== answers.tool || (snapshot.subject.version ?? null) !== answers.version) {
@@ -309,13 +323,13 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   if (fileDigest(corpusFile) !== corpusSha256) throw new Error('corpus changed during scoring');
   fs.writeFileSync(out, JSON.stringify({
     // Development means not canonical (SPEC §3, §10), whichever split the questions come from.
-    spec: SPEC_VERSION, callerRule: CALLER_RULE, development: true, split, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
+    spec: SPEC_VERSION, callerRule: rule, development: true, split, subject: answers.tool, version: answers.version, adapterSha256, positionEncoding, corpus: sample.corpus, corpusSha256,
     sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), diagnostic,
     tables: { sha256: digest(tablesBytes), spec: tables.spec, split, canonical: tables.canonical ?? null }, rows, summary,
   }, null, 2) + '\n');
   const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
   const both = (headline: { mean: number | null; questions: number }, pooled: number | null) => `${pct(headline.mean)} (n=${headline.questions}) / ${pct(pooled)}`;
-  console.log(`${SPEC_VERSION} (callers by ${CALLER_RULE}), answer track, \`${split}\` split, development result (not canonical, SPEC §10), ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
+  console.log(`${SPEC_VERSION} (callers by ${rule}), answer track, \`${split}\` split, development result (not canonical, SPEC §10), ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
   console.log('');
   console.log('| Slice | Answered / planned | Answer precision | Answer recall | Cut-off recall | Guessed (in oracle) | Stored precision | Stored recall |');
   console.log('|---|---|---|---|---|---|---|---|');

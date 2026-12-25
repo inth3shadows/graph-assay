@@ -167,7 +167,7 @@ try{
  check('every tracked file the manifest fingerprints ships in the image, so the no-git fingerprint equals git\'s (F5)',()=>{
   const viaGit=scorers(qa);
   // #334: the answer track's code and the documents its hash check reads; ask.ts, index.ts and the draw run by path, so no import reaches them.
-  for(const f of ['answers/ask.ts','answers/capture.ts','answers/index.ts','answers/oracle-dump.ts','answers/pairs-full.ts','answers/sample.ts','answers/score.ts','answers/package.json','answers/PREREGISTRATION.md'])assert(f in viaGit.files,`the scorer fingerprint leaves out ${f}`);
+  for(const f of ['answers/ask.ts','answers/capture.ts','answers/index.ts','answers/oracle-dump.ts','answers/pairs-full.ts','answers/sample.ts','answers/sample-v5.ts','answers/score.ts','answers/package.json','answers/PREREGISTRATION.md','answers/PREREGISTRATION-v5.md'])assert(f in viaGit.files,`the scorer fingerprint leaves out ${f}`);
   // Docker sends a file when its rules allow it and each parent directory is allowed or may be entered.
   const shipped=(f)=>{const parts=f.split('/');return allowed(f)&&parts.slice(0,-1).every((_,i)=>{const d=parts.slice(0,i+1).join('/');return allowed(d)||allowed.mayEnter(d);});};
   const dropped=Object.keys(viaGit.files).filter((f)=>!shipped(f));
