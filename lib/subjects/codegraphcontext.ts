@@ -72,12 +72,20 @@ function ignoreFile(file: string): { made: boolean; error: string | null } {
   }
 }
 
-/** Remove what is at `p`: a link or a file itself, never what it points to, or a folder with all it holds. False when it is still there. */
+/** Remove what is at `p`: a link or a file itself, or a folder with all it holds. Only folders are made writable for it (a file needs
+ * no mode of its own to be deleted), and no link is followed. False, and said on stderr, when it is still there. */
 function clear(p: string): boolean {
-  const st = fs.lstatSync(p, { throwIfNoEntry: false });
-  if (!st) return true;
-  if (st.isDirectory()) sandbox.remove(p); else try { fs.unlinkSync(p); } catch { /* reported below */ }
-  return !fs.lstatSync(p, { throwIfNoEntry: false });
+  const there = () => fs.lstatSync(p, { throwIfNoEntry: false });
+  try { if (there()?.isDirectory()) fs.rmSync(p, { recursive: true, force: true }); else if (there()) fs.unlinkSync(p); } catch {
+    if (there()?.isDirectory()) {
+      const opts = { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } } as const;
+      spawnSync('find', [p, '-type', 'd', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], opts); // before it enters each one
+      spawnSync('rm', ['-rf', '--', p], opts);
+    }
+  }
+  if (!there()) return true;
+  console.error(`[graph-assay] could not remove ${p}`);
+  return false;
 }
 
 /**
@@ -136,8 +144,9 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     const bad = sandbox.vetAll(h, out);
     if (bad) return done(r, false, `${output}\n${bad}`);
     try {
-      // it can exit 0 after it failed on a file, and one it failed to write has the same row as a good one: its summary has the number
-      const failed = Number(/^\W*Files failed to parse\W+(\d+)\W*$/m.exec(output)?.[1] ?? 0);
+      // it can exit 0 after it failed on a file, and one it failed to write has the same row as a good one: its summary has the number.
+      // That row only: before it, the tool can print source text of the repository, in a table drawn with other lines
+      const failed = Number(/^\| Files failed to parse +\| (\d+) +\|$/m.exec(r.stdout)?.[1] ?? 0);
       const graph: Graph = { ...extract(JSON.parse(fs.readFileSync(sandbox.confined(h, dump), 'utf8')), dir), failed };
       sandbox.confined(dir, out); fs.mkdirSync(out, { recursive: true });
       const to = sandbox.confined(dir, path.join(out, FILE));

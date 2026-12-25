@@ -505,13 +505,16 @@ check('codegraphcontext: the version is read from a private HOME and directory; 
     // output that cannot be deleted would be indexed as source (root can delete anything)
     if (process.getuid?.() === 0) return;
     const old = path.join(work, '.graph-assay'); fs.writeFileSync(path.join(old, 'x.py'), 'def stale(): pass\n'); fs.writeFileSync(path.join(work, '.cgcignore'), ''); fs.chmodSync(work, 0o500);
-    try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, false, 'an index beside old output that is still there'); assert.match(r.output, /cannot remove .*\.graph-assay/); } finally { fs.chmodSync(work, 0o700); }
+    const said: string[] = []; const error = console.error; console.error = (m: string) => { said.push(m); };
+    try { const r = cgc.index(work, cgcVenv(tmp)); assert.deepEqual(said, [`[graph-assay] could not remove ${old}`]); assert.equal(r.ok, false, 'an index beside old output that is still there'); assert.match(r.output, /cannot remove .*\.graph-assay/); } finally { console.error = error; fs.chmodSync(work, 0o700); }
     // a link in its place is removed itself or fails the index: what it points to is not touched
     const target = path.join(tmp, 'target');
     const mode = () => fs.statSync(path.join(target, 'f')).mode & 0o777;
     fs.mkdirSync(target); fs.writeFileSync(path.join(target, 'f'), ''); fs.chmodSync(path.join(target, 'f'), 0o400); fs.rmSync(old, { recursive: true }); fs.symlinkSync(target, old); fs.chmodSync(work, 0o500);
     try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, false); assert.equal(mode(), 0o400, 'the mode of a file outside the repository changed'); } finally { fs.chmodSync(work, 0o700); }
     const l = cgc.index(work, cgcVenv(tmp)); assert.equal(l.ok, true, l.output); assert.equal(mode(), 0o400); assert(fs.lstatSync(old).isDirectory());
+    const inner = path.join(old, 'a', 'b'); fs.mkdirSync(inner, { recursive: true }); fs.linkSync(path.join(target, 'f'), path.join(inner, 'f')); fs.chmodSync(inner, 0o100); fs.chmodSync(path.dirname(inner), 0);
+    const h = cgc.index(work, cgcVenv(tmp)); assert.equal(h.ok, true, h.output); assert.equal(mode(), 0o400, 'a hard link in locked old output'); assert.deepEqual(fs.readdirSync(old), ['cgc.json']);
   });
 });
 
@@ -519,7 +522,7 @@ check('codegraphcontext: files the tool says it failed on are recorded; a kept H
   if (noIsolation('files the tool failed on')) return;
   inTmp((tmp, work) => {
     const home = path.join(tmp, 'home'); fs.mkdirSync(path.join(home, 'graph.json', 'x'), { recursive: true });
-    const r = cgc.index(work, cgcVenv(tmp, { body: "console.log('| Files by extension    | .py (python): 2 |\\n| Files failed to parse | 2               |');" }), { home }); assert.equal(r.ok, true, r.output);
+    const r = cgc.index(work, cgcVenv(tmp, { body: "console.log('\u2502 f(` \u2502 a.js:1 \u2502\\n\u2502 Files failed to parse 7 \u2502\\nFiles failed to parse 8'); console.error('| Files failed to parse | 9               |'); console.log('| Files by extension    | .py (python): 2 |\\n| Files failed to parse | 2               |');" }), { home }); assert.equal(r.ok, true, r.output);
     assert.equal(cgc.snapshot(work).subject.config!.filesFailed, 2); assert.match(r.output, /failed on 2 file/);
     const ok = cgc.index(work, cgcVenv(tmp)); assert.equal(cgc.snapshot(work).subject.config!.filesFailed, 0); assert.doesNotMatch(ok.output, /failed on/);
   });
