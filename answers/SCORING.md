@@ -50,6 +50,9 @@ version makes one canonical (SPEC §3, §10), and corpus v4 gets no canonical an
 - Nodes map to definitions as the function-pair track maps them, including module-level callers. The unit is the pair
   of definitions, not the row: a row that only references F counts when another node of the same definition (a nested
   function, a constant in a file) calls F.
+- **Caller rule:** the sample decides it, by the `rule` it records. A sample of `answers/sample.ts` (corpus v4) is scored with the
+  frozen `answers/pairs-full.ts`, the rule of SPEC v9; one of `answers/sample-v5.ts` with the pairs of `oracle/pairs.ts`, the rule of
+  SPEC v10. A sample that names neither is refused. The result's `callerRule` and the table's first line name the rule used.
 - A wrong pair needs an oracle reference named like the callee in the caller. A pair only decorators carry is unaligned.
 - **Skipped** covers a Go composite literal, a read of a Python property, a framework edge at its target's declaration,
   a pair only skipped oracle sites carry (a Go conversion `T(x)`, a JavaScript alias of a required module's member), and

@@ -226,7 +226,7 @@ export function missing(ctx: Context): Tally {
     });
   }
   console.log(`call-site references considered: ${considered}`);
-  const pairs = pairTrack(ctx, units, skippedUnits);
+  const { maps, ...pairs } = pairTrack(ctx, units, skippedUnits);
   console.log(`function pairs: oracle ${pairs.oracle}, subject ${pairs.subject}, matched ${pairs.matched}`);
-  return { buckets, samples, total: considered, unit: 'call sites', extra: { decorators, waterfall: ctx.waterfall(), pairs } };
+  return { buckets, samples, total: considered, unit: 'call sites', extra: { decorators, waterfall: ctx.waterfall(), pairs }, pairMaps: maps };
 }

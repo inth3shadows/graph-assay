@@ -6,6 +6,7 @@ import { recordedAdapterHash } from '../lib/provenance.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { graphSha256 } from './graph-digest.ts';
 import type { Context } from './context.ts';
+import type { PairMaps } from './pairs.ts';
 import * as fs from 'node:fs';
 
 /** One track's result, as forward() and missing() return it. */
@@ -16,6 +17,8 @@ export interface Tally {
   /** What `total` counts, for the ORACLE_SHOW headings: edges or call sites. */
   unit: string;
   extra: Record<string, unknown>;
+  /** missing() only: the function pairs behind `extra.pairs`, for the answer track's scorer. Never in a result. */
+  pairMaps?: PairMaps;
 }
 
 /** The out.json object for a tally, and its groups (for printing). */
