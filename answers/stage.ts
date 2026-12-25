@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The answer track as one stage (#334): runs the steps of answers/PREREGISTRATION.md "Held-out commands", then capture and
 // score (answers/SCORING.md), over one finished reproduction run directory. It adds no scoring rule and writes only under
-// <run>/answers/.
+// <run>/answers/, or <run>/answers-v5/ with --questions v5; neither may exist before.
 //
 // Usage: node answers/stage.ts <run dir> <subject>... [--questions v4|v5] [--recorded <dir of <subject>.json captures>]
 //   <run dir> is a finished `tools/repro.ts --corpus v4` output: repos/, scip/, work/, corpus-v4.txt, manifest.json, tables.json.
