@@ -1,6 +1,6 @@
 # codebase-memory-mcp fixtures
 
-Minimal repros of codebase-memory-mcp defects, found while building its adapter. They stay out of
+Minimal repros of codebase-memory-mcp defects; `cbm1` and `cbm2` were found while building its adapter. They stay out of
 `fixtures/oracle-candidates/`, codegraph's regression set and the input of the canonical replay.
 
     node fixtures/replay.mts --subject codebase-memory-mcp --root fixtures/cbm-candidates default

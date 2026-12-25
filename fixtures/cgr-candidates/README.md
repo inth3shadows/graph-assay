@@ -1,7 +1,7 @@
 # code-graph-rag fixtures
 
 Minimal repros of code-graph-rag's top `graph-assay triage` shapes and function-pair disagreements on a
-SPEC v1.0 run over the dev corpus. They stay out of `fixtures/oracle-candidates/`, which is
+SPEC v1.0 run over the dev corpus, and of bugs found later (`cgr5`, not replayed on the versions below). They stay out of `fixtures/oracle-candidates/`, which is
 codegraph's regression set and the input of the canonical replay.
 
     node fixtures/replay.mts --subject code-graph-rag --root fixtures/cgr-candidates default
