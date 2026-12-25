@@ -512,6 +512,11 @@ sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'
       fs.mkdirSync('host/d', { recursive: true }); fs.chmodSync('host/d', 0o500); fs.symlinkSync('../host', 'far/link'); fs.chmodSync('far', 0o500);
       const error = console.error; console.error = () => {}; try { sandbox.remove('far/link/'); } finally { console.error = error; fs.chmodSync('far', 0o700); }
       assert.equal(fs.statSync('host/d').mode & 0o777, 0o500, 'a link with a trailing slash');
+      // so is one with `/.`, and `/..` is the directory above that one: neither is an entry that can be deleted
+      fs.chmodSync('far', 0o500); console.error = () => {};
+      try { for (const p of ['far/link/.', 'far/link/.//', 'far/link/..', 'far/link/d/..', 'far/link/d/../.']) { sandbox.remove(p); assert.equal(fs.statSync('host/d').mode & 0o777, 0o500, p); } } finally { console.error = error; fs.chmodSync('far', 0o700); }
+      assert(fs.existsSync('host/d') && fs.existsSync('x'), 'nothing outside is deleted');
+      const start = performance.now(); sandbox.remove(`no${'/'.repeat(34)}entry`); assert(performance.now() - start < 5000, 'a run of slashes is read once');
       sandbox.remove('far/link/'); assert(!fs.existsSync('far/link')); assert(fs.existsSync('host/d'), 'the link goes, not what it leads to');
     } finally { process.chdir(cwd); }
   });

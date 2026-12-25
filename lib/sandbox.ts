@@ -306,8 +306,10 @@ export const vetAll = (...trees: string[]) => trees.map(vet).find(Boolean) ?? nu
  * The run must be over: a process still writing in `p` could put a link where find has just seen a directory.
  */
 export function remove(p: string) {
-  // with a trailing slash, a link would be the directory it leads to
-  const at = p.replace(/(?<=[^/])\/+$/, '');
+  // with a trailing `/` or `/.`, a link would be the directory it leads to
+  const at = p.replace(/(?<=[^/])(?:\/\.?)+$/, '');
+  // `..` names no entry of its own, and after a link it is a directory outside
+  if (/(?:^|\/)\.\.?$/.test(at)) { console.error(`[graph-assay] could not remove ${p}`); return; }
   try { fs.rmSync(at, { recursive: true, force: true }); return; } catch { /* below */ }
   // `find -execdir` changes each dir before it enters it and, like `rm -rf`, descends by directory handle, so a tree
   // too deep for one path (ENAMETOOLONG) goes too. -execdir refuses a PATH with relative parts, so it gets a fixed one.
