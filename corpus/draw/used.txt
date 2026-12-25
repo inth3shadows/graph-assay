@@ -8,8 +8,9 @@
 #      The draw takes Python and Go repositories with 200 stars or more, so one with fewer than 100 cannot be in it.
 # Being named is not being used: most of group 2 was never measured. The rule is wide on purpose, because a missed name could put a
 # known repository on the held-out side, and an extra one costs one candidate.
-# Not listed: repositories known only from this corpus's own work on the discovery side, which cannot be on the held-out side; and names
-# that only a listing of a package manager's whole catalogue holds. On the maintainer's second machine only group 1 was searched for.
+# Not listed: repositories that this corpus's own work took from the discovery side, which cannot be on the held-out side; names that a
+# session about the draw gives only after it first mentions the draw; and names that only a listing of a package manager's whole
+# catalogue holds. On the maintainer's second machine only group 1 was searched for.
 1Panel-dev/1Panel
 3stoneBrother/code-audit
 567-labs/instructor
@@ -1006,6 +1007,7 @@ sabhiram/go-gitignore
 sahat/hackathon-starter
 saleor/saleor
 saltstack/salt
+samber/lo
 samuelcolvin/watchfiles
 SamurAIGPT/llm-wiki-agent
 sanic-org/sanic
