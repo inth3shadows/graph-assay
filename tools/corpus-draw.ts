@@ -268,9 +268,11 @@ export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv 
 const git = (root: string, ...a: string[]) => execFileSync('git', ['--no-replace-objects', '-C', root, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv() });
 const isShallow = (root: string) => git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false';
 const MAIN = 'refs/remotes/origin/main';
+/** Takes origin/main as it is now, so nothing is judged by an old copy of it. */
+export const fetchMain = (root: string) => git(root, 'fetch', '--quiet', 'origin', `+refs/heads/main:${MAIN}`);
 /** origin/main's own commits that touch a file, newest first: a merge counts, the branch it merged does not. Plumbing, since
  * `git log` also prints or follows what the user's log.* settings say. */
-const touches = (root: string, file: string) => git(root, 'rev-list', '--first-parent', '--timestamp', MAIN, '--', file).split('\n').filter(Boolean)
+export const touches = (root: string, file: string) => git(root, 'rev-list', '--first-parent', '--timestamp', MAIN, '--', file).split('\n').filter(Boolean)
   .map((l) => l.split(' ')).map(([time, commit]) => ({ commit, merged: new Date(Number(time) * 1000).toISOString() }));
 
 /** The one commit that put the list on origin/main, its time, and the list as it is there. A second one would choose another
@@ -330,7 +332,7 @@ async function searchGitHub(q: string, after: string | null, first: number): Pro
   }
 }
 /** All of the file or none of it. */
-function writeNew(root: string, file: string, text: string): void {
+export function writeNew(root: string, file: string, text: string): void {
   const to = path.join(root, file), part = `${to}.part`;
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(part, text);
@@ -351,7 +353,7 @@ async function list(root: string): Promise<void> {
 async function sides(root: string): Promise<void> {
   const once = `${DRAW} exists or was on main before: the sides are drawn once`;
   if (fs.existsSync(path.join(root, DRAW))) throw new Error(once);
-  git(root, 'fetch', '--quiet', 'origin', `+refs/heads/main:${MAIN}`);
+  fetchMain(root);
   // The commit is looked up, not given: a choice of commit would be a choice of random value.
   const { commit, merged, text } = listCommit(root);
   if (touches(root, DRAW).length) throw new Error(once);

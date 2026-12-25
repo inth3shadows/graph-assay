@@ -25,16 +25,20 @@ try {
     // its own, so the pair does not collapse on such a filesystem), and a path with a newline (1)
     'case/CodeGraph.json', 'case2/.CGRIGNORE', 'case3/.CGR-Hash-Cache.json', 'nl\n/.cbmignore',
     // code-review-graph's SQLite side files and managed-file record
-    '.code-review-graph.db-wal', '.code-review-graph.db-shm', '.code-review-graph-managed.json'];
+    '.code-review-graph.db-wal', '.code-review-graph.db-shm', '.code-review-graph-managed.json',
+    // CodeGraphContext (#373): its ignore list, also as a directory (which turns the tool's own ignore rules off), and its settings
+    '.cgcignore', 'pkg/sub/.cgcignore', 'dir/.cgcignore/notes.txt', '.codegraphcontext/.env', 'pkg/.codegraphcontext/config.yaml'];
   const kept = ['src/index.ts', 'src/codegraph.ts', 'package.json', 'tsconfig.json', 'go.mod', 'pyproject.toml', '.gitignore',
-    'docs/codegraph.json.md', 'cgr-notes.txt', 'src/.cgrignore.ts', 'jsconfig.json', 'codegraph.jsonc'];
+    'docs/codegraph.json.md', 'cgr-notes.txt', 'src/.cgrignore.ts', 'jsconfig.json', 'codegraph.jsonc',
+    'docs/.cgcignore.md', 'codegraphcontext/index.py', '.env'];
   for (const f of [...masked, ...kept]) put(f);
   // review of ded5914 (2): a tracked symlink named like a masked directory is masked itself, as a tool would follow it
   put('.codebase-memory-real/graph.db.zst'); fs.mkdirSync(path.join(tmp, 'linked'));
   fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', '.codebase-memory'));
   fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', '.code-review-graph'));
-  masked.push('linked/.codebase-memory', 'linked/.code-review-graph'); kept.push('.codebase-memory-real/graph.db.zst');
-  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'seed');
+  for (const d of ['.codegraphcontext', '.cgcignore']) fs.symlinkSync('../.codebase-memory-real', path.join(tmp, 'linked', d));
+  masked.push('linked/.codebase-memory', 'linked/.code-review-graph', 'linked/.codegraphcontext', 'linked/.cgcignore'); kept.push('.codebase-memory-real/graph.db.zst');
+  git('init', '-q'); git('add', '-f', '.'); git('commit', '-qm', 'seed'); // -f: a user's global ignore list may name .env
   const head = git('rev-parse', 'HEAD').trim();
 
   // review of efa7825: a masked file the fresh clone shows as modified (an eol attribute, say) is still removed

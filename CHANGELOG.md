@@ -24,6 +24,10 @@ All notable changes to this project are recorded here. The format follows
 - **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373), ahead of an adapter for it.
   Python packages come from a hash lock, and the parser file, which the tool would download on first use, is checked by sha256.
   Nothing is installed without the flag, and no score, subject or reproduction pin changes.
+- **A screen for held-out candidates the tools' makers or users may have worked with** (`tools/corpus-screen.ts`, #108). It looks for
+  each candidate's name in the four tools' code, commits, issues, pull requests and comments, in the earlier corpora and in the
+  maintainer's own list, and writes what it dropped and why. It runs once, before the held-out order is drawn, and has not run yet.
+  No score changes.
 - **A reproduction runs the compiler reference on every repository before any tool** (`tools/repro.ts`, `tools/reference.ts`, #108).
   Each repository gets ten minutes, and a second try when the reference does not finish; `reference.json` holds every outcome. A failure
   counts only when the reference then finishes on a small repository of our own; otherwise the machine or the network is at fault, and
@@ -132,6 +136,9 @@ All notable changes to this project are recorded here. The format follows
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
 ### Changed
+- **SPEC v10.1** (minor, §11, #373): `.cgcignore` (a file or a directory) and `.codegraphcontext/`, the private files of
+  CodeGraphContext, are removed from every clone before any index, as the other tools' are since v8.2. The tool has no adapter
+  yet. No existing number moves: none of the 20 repositories of corpus v1 to v4 holds either name at its pin.
 - **SPEC v10.0: a call in a Python default value, class base or class keyword belongs to the scope around the statement** (#322), on
   the function-pair track. Python runs it there; the oracle credited the function or class, so a tool that named the right scope got
   a wrong pair and a missed one, and one that named the function was right. The call-site track does not change. The dev split has no such call and
