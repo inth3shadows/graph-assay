@@ -21,7 +21,7 @@ node answers/score.ts <sample.json> <answers.json> <scratch-dir> <scip-dir> <cor
 
 `tools/repro.ts --corpus v4` ends with this step. `node answers/stage.ts <run> <subject>...` does all four over a finished `tools/repro.ts --corpus v4` run directory, inside
 the reproduction image, started with `--security-opt seccomp=unconfined` as the reproduction is (TECHNICAL.md). The run must be
-complete, and a dev run's tables of this SPEC major. It writes only under `<run>/answers/`, which must not exist yet:
+complete, and a dev run's tables of this SPEC major. Without `--questions v5` (below) it writes only under `<run>/answers/`, which must not exist yet:
 
 - `stage.json`: the status of the stage and of each subject, with the sha256 of the sample, the captures and the scores.
 - `captures/` and `scores/`: what steps 3 and 4 write. `dumps/`, `drawn-sample.json`, `logs/` and `scratch/` are what they were made from.
@@ -37,6 +37,12 @@ complete, and a dev run's tables of this SPEC major. It writes only under `<run>
   other builds than the canonical held-out run's, and stops when its own draw differs from that sample. `--recorded <dir>`, a directory of
   `<subject>.json` captures, counts the questions answered otherwise than there (the preregistration's entry of 2026-12-22, #334).
   The reproduction does not pass it, and the stage does not run again over its `answers/`: compare those captures with `differentAnswers` (`answers/stage.ts`).
+- `--questions v5` asks a dev run the next corpus's kind of questions (`answers/PREREGISTRATION-v5.md`, #224) instead of corpus v4's, and writes only to `<run>/answers-v5/`,
+  which must not exist yet, so a run the reproduction made keeps its `answers/`.
+  `answers/sample-v5.ts` draws them over the run's Python and Go rows, with the code of the tree the stage runs from. `v4.txt` there holds the
+  run's rows, those of other languages too; there are no `dumps/`, and `stage.json` has `questions: "v5"`. Such answers are exploratory. The list of declining texts is completed from them.
+  Any held-out run is refused: no held-out question is asked before the preregistration holds that list and the rule for a canonical run (#334).
+  The draw needs a checkout of each repository from a subject other than codegraph, which every full run has.
 
 The scorer prints one table (each cell is the mean over its questions, then the pooled rate), a second one for a sample with groups (below), and writes the per-question
 rows, the counts and the hashes. The stored baseline covers the full sample even if `ASK_REPOS` limits which questions

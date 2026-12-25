@@ -301,16 +301,23 @@ export const vetAll = (...trees: string[]) => trees.map(vet).find(Boolean) ?? nu
 /**
  * Remove a temp tree the sandboxed tool could write (its HOME): it may have left a directory it made
  * unreadable (mode 000), which rmSync cannot descend. Such dirs get their owner bits back, then it
- * retries. Links are never followed (lstat), so this changes nothing outside `p`.
+ * retries. This changes nothing outside `p`: no link is followed, `p` itself included, and only
+ * directories change mode. A file needs no mode of its own to be deleted, and it can be a hard link to one elsewhere.
+ * The run must be over: a process still writing in `p` could put a link where find has just seen a directory.
  */
 export function remove(p: string) {
-  try { fs.rmSync(p, { recursive: true, force: true }); return; } catch { /* below */ }
-  // `chmod -R u+rwx` and `rm -rf` descend by directory handle, so a tree too deep for one path
-  // (ENAMETOOLONG) goes too; chmod -R never follows a link below p (GNU default -P).
-  spawnSync('chmod', ['-R', 'u+rwx', '--', p], { stdio: 'ignore' });
-  spawnSync('rm', ['-rf', '--', p], { stdio: 'ignore' });
+  // with a trailing `/` or `/.`, a link would be the directory it leads to
+  const at = p.replace(/(?<=[^/])(?:\/\.?)+$/, '');
+  // `..` names no entry of its own, and after a link it is a directory outside
+  if (/(?:^|\/)\.\.?$/.test(at)) { console.error(`[graph-assay] could not remove ${p}`); return; }
+  try { fs.rmSync(at, { recursive: true, force: true }); return; } catch { /* below */ }
+  // `find -execdir` changes each dir before it enters it and, like `rm -rf`, descends by directory handle, so a tree
+  // too deep for one path (ENAMETOOLONG) goes too. -execdir refuses a PATH with relative parts, so it gets a fixed one.
+  // The path is not normalized: `..` after a link is the parent of the link's target, for find as for rm.
+  spawnSync('find', [at.startsWith('/') ? at : `./${at}`, '-type', 'd', '!', '-perm', '-700', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } });
+  spawnSync('rm', ['-rf', '--', at], { stdio: 'ignore' });
   // cleanup never replaces the caller's result: what is left is reported, not thrown
-  if (fs.lstatSync(p, { throwIfNoEntry: false })) console.error(`[graph-assay] could not remove ${p}`);
+  if (fs.lstatSync(at, { throwIfNoEntry: false })) console.error(`[graph-assay] could not remove ${p}`);
 }
 
 /**

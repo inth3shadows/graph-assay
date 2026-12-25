@@ -36,6 +36,10 @@ All notable changes to this project are recorded here. The format follows
   `answers/score.ts` gives each reply to "who calls F" one of six outcomes, and a second table shows three rates: how often a tool
   says "nobody" of a function that has a caller, how often it is right to, and how often it names a caller where there is none. Those
   functions stay out of the precision and recall averages. Corpus v4's scores and tables do not change.
+- **The answer stage can ask the next corpus's questions** (`answers/stage.ts --questions v5`, #224), over a dev run only. It draws them with
+  `answers/sample-v5.ts`, asks every tool and scores the replies with their outcomes, in `<run>/answers-v5/`. Every held-out run is refused until
+  `answers/PREREGISTRATION-v5.md` holds the complete list of declining texts and the rule for a canonical run (#334). Without the option
+  nothing changes, and the reproduction does not pass it.
 - **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373).
   Python packages come from a hash lock, and the parser file, which the tool would download on first use, is checked by sha256.
   Nothing is installed without the flag, and no score, subject or reproduction pin changes.
@@ -137,6 +141,9 @@ All notable changes to this project are recorded here. The format follows
   the function was called. `tools/fetch-benchmarks.sh` now also fetches Jelly (BSD-3-Clause) at `JELLY_COMMIT` in
   `pins.env`. It is a diagnostic: no table reads it, no published number moves, and SPEC does not change. Later
   reproduction manifests record other hashes for `pins.env` and the scorers. TypeScript is not covered.
+- **Four fixtures for cases reported upstream on 2026-12-24**: `cgr5-py-star-import-class` (vitali87/code-graph-rag#4292),
+  `cbm3-py-src-layout-reexport` (DeusData/codebase-memory-mcp#3549), `crg9-go-bare-call-imported-package`
+  (tirth8205/code-review-graph#1259) and `crg10-py-bare-call-own-method` (tirth8205/code-review-graph#1333).
 - **`fixtures/crg-candidates/`, code-review-graph's own fixture set** (#298): eight repros of bugs filed upstream on
   2026-12-15 and 2026-12-16 (tirth8205/code-review-graph#1290, #1292, #1294, #1296, #1297, #1302, #1303 and #1304),
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
@@ -191,6 +198,11 @@ All notable changes to this project are recorded here. The format follows
   strict tables still refuse such a run.
 
 ### Security
+- **Clearing old output changes no file's permissions outside it.** To delete a folder a tool had locked, graph-assay ran
+  `chmod -R u+rwx` on it. Where that output was a link or held a hard link, the command could give the owner's read, write and run
+  permission on files elsewhere; it read and deleted none of them. Now only folders inside the output change mode, and no link is
+  followed (`lib/sandbox.ts`, `oracle/run.sh`, `oracle/scip-python.sh`).
+  Every cached SCIP index is re-made once, since `scip-python.sh` is part of the cache key.
 - **The oracle reads only files inside the repository it scores** (#325, SPEC v9.1). An index that names a file outside
   it, as `go test`'s build-cache files are named (`../../../<cache>/go-build/...`), had that file read, its
   functions counted and its lines compared; a file a subject's snapshot names outside the repository was read too, and

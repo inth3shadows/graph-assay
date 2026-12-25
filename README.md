@@ -213,8 +213,8 @@ not trust.
 SPEC v11.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
 function-pair scores of Python repositories. v11.0 no longer scores two kinds of correct Python link as wrong, so it can raise their
 call-site precision. The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
-repros (145 name the upstream issue or PR they reproduce, 128 distinct), plus 4 for code-graph-rag.
-codebase-memory-mcp also has 2 repros of its own; code-review-graph 8 repros. One codegraph fixture is a decoy: it guards
+repros (145 name the upstream issue or PR they reproduce, 128 distinct), plus 5 for code-graph-rag.
+codebase-memory-mcp also has 3 repros of its own; code-review-graph 10 repros. One codegraph fixture is a decoy: it guards
 against a wrong guess instead of reproducing a bug.
 
 **Neutrality.** No tool is scored against itself, every tool goes through the same adapter contract, and scoring rules are

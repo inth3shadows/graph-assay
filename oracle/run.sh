@@ -75,8 +75,9 @@ export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_
 reference_failed() { echo "$name: $1 FAILED"; [ -z "${2:-}" ] || logtail "$2"; exit 3; }
 logtail() { if [ "${ORACLE_REDACT:-}" = 1 ]; then echo "  (log withheld: $1)"; else tail -5 "$1"; fi; }
 
-# a tool may have left a dir it made unreadable in its output dir: give the owner bits back first
-if [ -e "$w" ]; then chmod -R u+rwx "$w" 2>/dev/null || true; fi
+# a tool may have left a dir it made unreadable in its output dir: give the owner bits back first. Dirs only, and no link
+# followed: a file there can be a hard link to one elsewhere (as lib/sandbox.ts remove())
+if [ -e "$w" ]; then PATH=/usr/bin:/bin find "$w" -type d ! -perm -700 -execdir chmod u+rwx -- {} \; 2>/dev/null || true; fi
 rm -rf "$w"; mkdir -p "$w/home" "$scip_cache"
 git clone -q --no-hardlinks "$src" "$w/repo"
 sha=$(git -C "$w/repo" rev-parse HEAD)
