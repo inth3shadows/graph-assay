@@ -2,7 +2,7 @@
  "lang": "python",
  "mode": "missing",
  "inputs": "py-undefined-class",
- "note": "The function-pair track of py-undefined-class. The oracle has no pair for a class its index does not define; an edge to the class's `__init__` still makes one, and the reference that names the class is no answer against it.",
+ "note": "The function-pair track of py-undefined-class. The oracle has no pair for a class its index does not define; an edge to the class's `__init__` still makes one, and the reference that names the class is no answer against it. It is an answer against a caller that does not make the call: a nested function and the scope around a default value make their own (owner.py); so is a class passed as a value (passed.py).",
  "patch": [
   {
    "op": "retarget",
@@ -38,19 +38,64 @@
     "file": "passed.py"
    },
    "to": {
-    "name": "ConnectionError",
+    "name": "__init__",
     "file": "errs.py"
    },
    "line": 9
+  },
+  {
+   "op": "drop",
+   "at": "owner.py:6"
+  },
+  {
+   "op": "drop",
+   "at": "owner.py:10"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "outer"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 6
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "inner"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 6
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "default"
+   },
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   },
+   "line": 10
   }
  ],
  "expect": [],
  "pairs": {
   "silent": [
-   "to_init -> ConnectionError"
+   "to_init -> ConnectionError",
+   "inner -> ConnectionError"
   ],
   "disagrees": [
-   "wait -> Event"
+   "wait -> Event",
+   "go -> ConnectionError",
+   "outer -> ConnectionError",
+   "default -> ConnectionError"
   ]
  }
 }

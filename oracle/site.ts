@@ -87,7 +87,7 @@ export function explainSite({ subject, site, name, records, source, edges, defs,
     if (r.target) out.push(`            subject target: ${r.target}`);
     if (r.scip) out.push(`            SCIP symbol: ${r.scip}`);
   }
-  if (defs) out.push(defs.length ? `   SCIP definition: ${defs.map((d) => `${d.file}:${d.line}  ${d.text ?? ''}`.trim()).join('\n                    ')}` : '   SCIP definition: none in the index (external, or a local it never defines)');
+  if (defs) out.push(defs.length ? `   SCIP definition: ${defs.map((d) => `${d.file}:${d.line}  ${d.text ?? ''}`.trim()).join('\n                    ')}` : '   SCIP definition: none in the index (external, a local it never defines, or a class it leaves out: ok-undefined-class)');
   out.push(edges.length ? `   ${subject} edges on this line: ${edges.map((e) => `${e.kind} ${e.tqname} ${e.tfile}:${e.tstart}${e.prov ? ` [${e.prov}]` : ''}`).join('\n                              ')}` : `   ${subject} edges on this line: none`);
   return out;
 }
