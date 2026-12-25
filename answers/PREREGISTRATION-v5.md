@@ -116,7 +116,21 @@ is also a method of `Router`, and each of its calls is on a `Router`.
 
 ## Deviations and additions
 
-None yet.
+- **2026-12-25, the commit the draw runs from (#224).** `88f6345a10eac0b0d2ea42dc227fd99065483f31` on `main`. The sample is drawn with
+  the command above from a clean checkout of that commit, whatever `main` holds by then. The corpus file did not exist yet at that commit;
+  it is passed by path. The commit fixes everything the sampler imports, above all `oracle/`, `lib/` and the reader of the
+  corpus file. Its `answers/score.ts` already scores this sample by the caller rule of SPEC v10.
+  - **What the run fixes:** the tool versions, the compiler indexes and the repositories' files are those of the run whose results are
+    published. The draw runs inside that run's image, which fixes Node, git and `scip`, the program that decodes the indexes. That is
+    `scip` v0.10.0, with the checksum in this commit's `pins.env`.
+  - **Reserves:** the sampler reads the rows marked `heldout` and knows no reserves. If reserves took the place of rows in the run (SPEC §8),
+    the file passed to the draw, the capture and the scorer is the registered corpus file under its own name, with each replaced row taken
+    out, each reserve that was used marked `heldout`, and nothing else changed. The sha256 of both files is recorded with the sample. The
+    draw is per repository, so a replacement changes nothing about another repository's questions but their numbers.
+  - **Checked:** a clean checkout of the commit, also inside a reproduction image, draws the 26 dev functions described above again.
+  - **Other code:** until the second random value of #108, only another entry here that gives the reason replaces the commit. After that
+    value, other code is a departure from this file, allowed only where the named commit cannot run or ends with an error. An entry merged
+    before the new draw quotes the error, changes only what removes it, and gives the sha256 of any sample already drawn.
 
 ## Frozen files (sha256)
 
