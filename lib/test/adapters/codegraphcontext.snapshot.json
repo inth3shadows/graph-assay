@@ -52,11 +52,11 @@
    "id": "[\"Parameter\",\"app.py\",\"message\",1,0]",
    "kind": "parameter",
    "name": "message",
-   "qname": "message",
+   "qname": "echo::message",
    "file": "app.py",
    "language": null,
    "start": 1,
-   "end": 24
+   "end": 2
   },
   {
    "id": "[\"Class\",\"app.py\",\"Greeter\",5,0]",

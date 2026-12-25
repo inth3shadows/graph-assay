@@ -78,19 +78,24 @@ function ignoreFile(file: string): { made: boolean; error: string | null } {
  * afterwards, apart from .graph-assay/.
  * Returns {ok, status, signal, output, stdout, ms}.
  */
+/** What each run of the tool gets, on top of a caller's variables (minus the tool's own, CGC_*): the backend, no SCIP pass, no settings of a project. */
+const fixedEnv = (h: string, parsers: string, extra: Record<string, string> = {}): Record<string, string> => ({
+  PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', NO_COLOR: '1', DO_NOT_TRACK: '1', PYTHONDONTWRITEBYTECODE: '1',
+  ...Object.fromEntries(Object.entries(extra).filter(([k]) => !k.startsWith('CGC_'))),
+  HOME: h, XDG_CONFIG_HOME: path.join(h, '.config'), XDG_CACHE_HOME: path.join(h, '.cache'), TMPDIR: path.join(h, 'tmp'), PYTHONSAFEPATH: '1',
+  DEFAULT_DATABASE: 'kuzudb', SCIP_INDEXER: 'false', CGC_IGNORE_PROJECT_ENV: '1', TREE_SITTER_LANGUAGE_PACK_LIBS_DIR: parsers,
+});
+const parsersOf = (build: string) => path.join(path.dirname(path.dirname(path.resolve(build))), 'parsers');
+
 export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
   dir = path.resolve(dir); // the tool runs from HOME: a relative dir would name another one there
   const ownHome = !home;
   const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
   fs.mkdirSync(path.join(h, 'tmp'), { recursive: true });
   const venv = path.dirname(path.dirname(path.resolve(build)));
-  const parsers = path.join(venv, 'parsers');
+  const parsers = parsersOf(build);
   const out = path.join(dir, OUT); const ignore = path.join(dir, IGNORE); const dump = path.join(h, 'graph.json');
-  const env: Record<string, string> = {
-    PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', NO_COLOR: '1', DO_NOT_TRACK: '1', PYTHONDONTWRITEBYTECODE: '1', ...extra,
-    HOME: h, XDG_CONFIG_HOME: path.join(h, '.config'), XDG_CACHE_HOME: path.join(h, '.cache'), TMPDIR: path.join(h, 'tmp'), PYTHONSAFEPATH: '1',
-    DEFAULT_DATABASE: 'kuzudb', SCIP_INDEXER: 'false', CGC_IGNORE_PROJECT_ENV: '1', TREE_SITTER_LANGUAGE_PACK_LIBS_DIR: parsers,
-  };
+  const env = fixedEnv(h, parsers, extra);
   const t0 = Date.now(); let made = false;
   const done = (r: { status?: number | null; signal?: any; stdout?: string }, ok: boolean, output: string) =>
     ({ ok, status: r.status ?? null, signal: r.signal ?? null, output, stdout: r.stdout ?? '', ms: Date.now() - t0 });
@@ -100,7 +105,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
       if (!fs.existsSync(parsers)) return done({}, false, `[graph-assay] no parsers at ${parsers}: install with tools/setup.sh --cgc`);
       // a run refused for want of isolation leaves the repo as it was
       if (sandbox.isolated()) {
-        fs.rmSync(out, { recursive: true, force: true }); // or the tool would index the last graph
+        sandbox.remove(out); // or the tool would index the last graph
         const put = ignoreFile(ignore); made = put.made;
         if (put.error) return done({}, false, put.error);
       }
@@ -142,7 +147,7 @@ export type Graph = { counts: Record<string, number>; nodes: SnapshotNode[]; edg
   left: { folders: number; modules: number; noPath: number; edges: number }; unread: string[] };
 
 /** Sources of the languages SPEC scores, for the count of files the tool did not read. */
-const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|py|go)$/i;
+const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|pyi?|go)$/i;
 const SKIP_DIRS = new Set(['.git', 'node_modules', OUT]);
 function sources(root: string): string[] {
   const found: string[] = [];
@@ -169,7 +174,7 @@ export function extract(raw: Raw, root: string): Graph {
     const f = path.join(root, p);
     try { return sandbox.within(root, f) && fs.statSync(f).isFile() ? Math.max(1, fs.readFileSync(f, 'utf8').split('\n').length) : 1; } catch { return 1; }
   };
-  const left = { folders: 0, modules: 0, noPath: 0, edges: 0 };
+  const left = { folders: 0, modules: 0, noPath: 0, edges: 0 }; const read = new Set<string>();
   const ids = new Map<string, string>(); const labels = new Map<string, string>(); // by the store's own key
   const nodes: SnapshotNode[] = []; const owner = new Map<SnapshotNode, string>(); const files = new Map<string, string>();
   const ends = new Map<string, number>(); // the last line of the function(s) that start on a line, for their parameters
@@ -177,7 +182,8 @@ export function extract(raw: Raw, root: string): Graph {
   for (const n of raw.nodes) {
     labels.set(n.key, n.label); const file = rel(n.path);
     if (n.label === 'File' && file) files.set(file, JSON.stringify(['File', file]));
-    if (n.label === 'Function' && file && line(n.line_number)) ends.set(at(file, n.line_number!), Math.max(ends.get(at(file, n.line_number!)) ?? 0, n.end_line ?? 0));
+    if (n.label === 'File' && file && n.language) read.add(file); // a file it failed to parse has a node with no language
+    if (n.label === 'Function' && n.name !== '<module>' && file && line(n.line_number)) ends.set(at(file, n.line_number!), Math.max(ends.get(at(file, n.line_number!)) ?? 0, n.end_line ?? 0));
   }
   for (const n of raw.nodes) {
     if (n.label === 'Repository' || n.label === 'Directory') { left.folders++; continue; }
@@ -214,7 +220,7 @@ export function extract(raw: Raw, root: string): Graph {
   }
   const order = new Map(edges.map((e) => [e, JSON.stringify([e.src, e.dst, e.line, e.ref, e.resolvedBy, e.provenance])]));
   edges.sort((a, b) => byText(order.get(a)!, order.get(b)!));
-  return { counts: raw.counts, nodes, edges, left, unread: sources(root).filter((f) => !files.has(f)).sort(byText) };
+  return { counts: raw.counts, nodes, edges, left, unread: sources(root).filter((f) => !read.has(f)).sort(byText) };
 }
 
 /** Give every definition its container chain (`Class::method`, `f::inner`): the definitions whose span strictly holds it,
@@ -237,7 +243,10 @@ function qualify(nodes: SnapshotNode[], owner: Map<SnapshotNode, string>) {
 
 /** The release version the program reports (`CodeGraphContext 0.6.16`), or null. */
 export function versionInfo(build = defaultBuild()): VersionInfo {
-  return versionOf(spawnSync(build, ['--version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: os.tmpdir() } }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
+  // on the host: from an empty HOME of its own, so no settings of the caller's directory or of a shared one are read
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
+  try { return versionOf(spawnSync(path.resolve(build), ['--version'], { encoding: 'utf8', cwd: h, env: fixedEnv(h, parsersOf(build)) }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/); }
+  finally { sandbox.remove(h); }
 }
 export const version = (build = defaultBuild()) => versionInfo(build).version;
 

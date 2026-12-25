@@ -170,6 +170,7 @@ TECHNICAL.md and are not part of this specification.
     call-site precision down by such tiers, as a report only;
   - CodeGraphContext: its `HEURISTIC_CALLS` table (`heuristic`). A call it links to a function's parameter (`fn()`, where `fn`
     is an argument) is a claimed edge, with the tier `parameter`.
+    Where the function is written on one line, the call is on its target's own line, and `skip-framework-self-site` (§5) skips it.
 
   The answer track (§3) also has guessed pairs that no call edge holds: the subject's CLI joins a caller and a
   callee by name alone when it is asked.

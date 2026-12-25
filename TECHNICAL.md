@@ -78,8 +78,9 @@ Design decisions:
   into the repository, and where it cannot, it silently drops its ignore rules, `.gitignore` included: so the adapter puts an empty
   one there for the index and removes it afterwards. A plain file that is there is kept; a link or a folder of that name
   fails the index. `f(1); f(1)` on one line is one edge in its store, and in a call chain over several lines it stores the chain's
-  first line for Go and Python. It can exit 0 after it failed to read a file, so `subject.config.sourceFilesNotInGraph` counts the
-  sources (JS, TS, Python, Go) with no file node, ignored ones included, and the index output names some.
+  first line for Go and Python. An index stopped by a signal can leave the empty `.cgcignore` behind. It calls C# `c_sharp`, which
+  `benchmarks/definitions.ts` does not read. It can exit 0 after it failed to read a file, so `subject.config.sourceFilesNotInGraph` counts the
+  sources (JS, TS, Python with its `.pyi` stubs, Go) with no file node, or with one that has no language (a parse that failed), ignored ones included, and the index output names some.
   `lib/subjects/index.ts` (and `lib/subjects/version.ts`, the shared reader behind each adapter's `versionInfo`, hashed into every adapter's `adapterSha256`)
   is the registry scorers take `--subject` from. `SPEC.md` says
   what the scorers compare. `bin/graph-assay conformance [--subject <name>] <build>` checks that an adapter exports the
@@ -125,7 +126,7 @@ A tool under test is one module in `lib/subjects/`, registered in `lib/subjects/
 Then replay the fixtures with `--subject <name>`, run the oracle with `CGQA_SUBJECT=<name>`, and check
 that the adapter's hash appears in results (`lib/provenance.ts`). Run `bin/graph-assay conformance --subject <name> <build>`:
 the generic checks run for any subject. A count check against the subject's own output is a `STORE`
-entry in `lib/conformance.ts`; codegraph and code-graph-rag have one.
+entry in `lib/conformance.ts`; codegraph, code-graph-rag and CodeGraphContext have one.
 
 ## File Descriptions
 
@@ -384,7 +385,7 @@ Known noise on the candidate buckets, which you should rule out before filing:
 
 ## API Integrations
 
-None. Everything runs locally; every subject indexes isolated where it can (`lib/sandbox.ts`: `unshare -rn`, else a no-network container), and code-graph-rag only isolated. `gh` is used by hand, outside these scripts, to file issues.
+None. Everything runs locally; every subject indexes isolated where it can (`lib/sandbox.ts`: `unshare -rn`, else a no-network container), and code-graph-rag and CodeGraphContext only isolated. `gh` is used by hand, outside these scripts, to file issues.
 
 ## Configuration
 

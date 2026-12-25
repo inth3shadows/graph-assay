@@ -390,11 +390,11 @@ check('codegraphcontext sandbox: fixed env, run from a private HOME, parsers nam
     const build = cgcVenv(tmp); const home = path.join(tmp, 'home'); fs.writeFileSync(path.join(work, 'a.py'), 'x = 1\n');
     fs.mkdirSync(path.join(work, '.graph-assay')); fs.writeFileSync(path.join(work, '.graph-assay', 'cgc.json'), 'stale');
     fs.mkdirSync(path.join(home, '.codegraphcontext'), { recursive: true }); fs.writeFileSync(path.join(home, '.codegraphcontext', 'old-store'), '');
-    let r; withEnv({ GRAPH_ASSAY_TEST_SECRET: 'x', SCIP_INDEXER: 'true', CGC_LOAD_PROJECT_ENV: '1', DEFAULT_DATABASE: 'neo4j' }, () => { r = cgc.index(work, build, { home, env: { SCIP_INDEXER: 'true' } }); });
+    let r; withEnv({ GRAPH_ASSAY_TEST_SECRET: 'x', SCIP_INDEXER: 'true', CGC_LOAD_PROJECT_ENV: '1', DEFAULT_DATABASE: 'neo4j' }, () => { r = cgc.index(work, build, { home, env: { SCIP_INDEXER: 'true', CGC_RUNTIME_DB_TYPE: 'neo4j', CGC_RUNTIME_DB_PATH: '/tmp/x' } }); });
     assert.equal(r.ok, true, r.output); assert.match(r.output, /1 source file\(s\) are not in the graph .*a\.py/);
     const read = (f: string) => JSON.parse(fs.readFileSync(path.join(home, f), 'utf8')); const [tool, py] = [read('cgc.json'), read('python.json')];
     for (const [what, s] of [['index', tool], ['reader', py]]) {
-      for (const k of ['GRAPH_ASSAY_TEST_SECRET', 'CGC_LOAD_PROJECT_ENV']) assert(!(k in s.env), `${what}: ${k} of the caller got in`);
+      for (const k of ['GRAPH_ASSAY_TEST_SECRET', 'CGC_LOAD_PROJECT_ENV', 'CGC_RUNTIME_DB_TYPE', 'CGC_RUNTIME_DB_PATH']) assert(!(k in s.env), `${what}: ${k} of the caller got in`);
       assert.deepEqual([s.env.SCIP_INDEXER, s.env.DEFAULT_DATABASE, s.env.CGC_IGNORE_PROJECT_ENV, s.env.PYTHONSAFEPATH], ['false', 'kuzudb', '1', '1'], what);
       assert.equal(s.cwd, home, `${what}: runs from its HOME, never from the repository`); assert.equal(s.env.HOME, home); assert.equal(s.ifaces, 0, `${what} has a network interface`);
     }
@@ -473,6 +473,32 @@ check('codegraphcontext extract: files, parameters, repeated names, guesses and 
       ['Router::Get', 'Router', null, 'Router', null, null], ['Router::Get', 'run', 9, 'run', 'tier 8', 'heuristic'], ['a.py', 'run', 6, 'run', 'tier 2', null], ['run', 'run::fn', 4, 'fn', 'parameter', null]].map(text).sort());
     const other = cgc.extract({ counts: raw.counts, nodes: [...raw.nodes].reverse(), edges: [...raw.edges].reverse() }, work); assert.deepEqual(other, g);
     assert.throws(() => cgc.extract({ ...raw, edges: [{ ...raw.edges[0], source: 'scip' }] }, work), /SCIP/);
+  });
+});
+
+check('codegraphcontext extract: a function on line 1 keeps its parameters; a file it could not parse, or a stub, counts as not read (#373)', () => {
+  inTmp((_tmp, work) => {
+    for (const [f, t] of [['a.py', 'def run(fn):\n    fn()\n\ndef fn(): pass\n'], ['deep.py', 'x = 1\n'], ['stub.pyi', 'x: int\n'], ['empty.py', '']]) fs.writeFileSync(path.join(work, f), t);
+    const at = (f: string) => path.join(work, f);
+    const g = cgc.extract({ counts: {}, nodes: [
+      { key: '1:0', label: 'File', name: 'a.py', path: at('a.py'), language: 'python' }, { key: '1:1', label: 'File', name: 'deep.py', path: at('deep.py'), language: null }, { key: '1:2', label: 'File', name: 'empty.py', path: at('empty.py'), language: 'python' },
+      { key: '4:0', label: 'Function', name: '<module>', path: at('a.py'), line_number: 1, end_line: 4, lang: 'python' }, { key: '4:1', label: 'Function', name: 'run', path: at('a.py'), line_number: 1, end_line: 2, lang: 'python' },
+      { key: '17:0', label: 'Parameter', name: 'fn', path: at('a.py'), function_line_number: 1 }], edges: [] }, work);
+    assert.deepEqual(g.nodes.filter((n) => n.kind === 'parameter').map((n) => [n.qname, n.start, n.end]), [['run::fn', 1, 2]], 'the span is the function\'s, not the one of the made-up <module>');
+    assert.deepEqual(g.unread, ['deep.py', 'stub.pyi']);
+  });
+});
+
+check('codegraphcontext: the version is read from a private HOME and directory; a locked output directory of an earlier run is replaced (#373)', () => {
+  inTmp((tmp, work) => {
+    const build = path.join(tmp, 'cgc'); const log = path.join(tmp, 'log.json');
+    fs.writeFileSync(build, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), env: process.env })); console.log('CodeGraphContext 9.8.7');\n`, { mode: 0o755 });
+    withEnv({ GRAPH_ASSAY_TEST_SECRET: 'x' }, () => assert.equal(cgc.version(build), '9.8.7'));
+    const seen = JSON.parse(fs.readFileSync(log, 'utf8')); assert.equal(seen.cwd, seen.env.HOME); assert.notEqual(seen.env.HOME, os.tmpdir()); assert(!fs.existsSync(seen.env.HOME), 'its HOME is removed');
+    assert.equal(seen.env.CGC_IGNORE_PROJECT_ENV, '1'); assert(!('GRAPH_ASSAY_TEST_SECRET' in seen.env));
+    if (noIsolation('a locked output directory')) return;
+    const locked = path.join(work, '.graph-assay', 'locked'); fs.mkdirSync(locked, { recursive: true }); fs.writeFileSync(path.join(locked, 'f'), ''); fs.chmodSync(locked, 0o500);
+    try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, true, r.output); assert(!fs.existsSync(locked), 'the old output is still there'); } finally { if (fs.existsSync(locked)) fs.chmodSync(locked, 0o700); }
   });
 });
 
