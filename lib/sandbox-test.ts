@@ -480,6 +480,25 @@ sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'
     assert.equal(fs.existsSync(d), false);
   });
 
+  check('remove: no mode changes outside the tree, through a link in its place or a hard link in it; locked dirs still go', () => {
+    if (process.getuid?.() === 0) { console.log('note: running as root, which can delete anything; modes not checked'); return; }
+    const host = path.join(tmp, 'rm-host'); fs.mkdirSync(path.join(host, 'd'), { recursive: true }); const f = path.join(host, 'f'); fs.writeFileSync(f, 'host'); fs.chmodSync(f, 0o400); fs.chmodSync(path.join(host, 'd'), 0o500);
+    const modes = () => [f, path.join(host, 'd')].map((x) => fs.statSync(x).mode & 0o777);
+    const repo = path.join(tmp, 'rm-repo'); fs.mkdirSync(repo); const out = path.join(repo, '.out'); const said: string[] = []; const error = console.error;
+    for (const to of [host, f]) {
+      fs.symlinkSync(to, out); fs.chmodSync(repo, 0o500); console.error = (m: string) => { said.push(m); }; // the link cannot be deleted there
+      try { sandbox.remove(out); assert.match(sandbox.outputDir(out) ?? 'prepared', /cannot prepare/); } finally { console.error = error; fs.chmodSync(repo, 0o700); }
+      assert.deepEqual(modes(), [0o400, 0o500], `a link to ${to}`); fs.unlinkSync(out);
+    }
+    assert.deepEqual(said, Array(4).fill(`[graph-assay] could not remove ${out}`));
+    const inner = path.join(out, 'a', '-b'); fs.mkdirSync(inner, { recursive: true }); fs.linkSync(f, path.join(inner, 'f')); fs.symlinkSync(host, path.join(inner, 'l')); fs.chmodSync(inner, 0o100); fs.chmodSync(path.dirname(inner), 0);
+    sandbox.remove(out); assert.equal(fs.existsSync(out), false); assert.deepEqual(modes(), [0o400, 0o500], 'a hard link'); assert.equal(fs.readFileSync(f, 'utf8'), 'host');
+    // too deep for one path, with locked dirs near the bottom
+    fs.mkdirSync(out); const cwd = process.cwd();
+    try { process.chdir(out); for (let i = 0; i < 40; i++) { fs.mkdirSync('d'.repeat(200)); process.chdir('d'.repeat(200)); } fs.mkdirSync('x/y', { recursive: true }); fs.chmodSync('x', 0); fs.chmodSync('.', 0o500); } finally { process.chdir(cwd); }
+    sandbox.remove(out); assert.equal(fs.existsSync(out), false, 'deep and locked');
+  });
+
   check('within: a missing path whose .. steps back through a link out of the root is outside (#52 F5)', () => {
     const root = path.join(tmp, 'f5'); fs.mkdirSync(root); fs.symlinkSync(tmp, path.join(root, 'out-link'));
     assert.equal(sandbox.within(root, `${root}/nodir/../out-link/f`), false);

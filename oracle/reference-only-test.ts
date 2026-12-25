@@ -51,6 +51,14 @@ if(how==='fail'){console.error('cannot index');process.exit(1);}if(how==='ok')fs
     assert(!fs.existsSync(path.join(w, 'repo', '.codegraph')));
     assert(fs.existsSync(path.join(w, 'masked.txt')));
   });
+  check('an earlier run\'s work dir is cleared, locked dirs too, and no mode changes outside it', () => {
+    if (process.getuid?.() === 0) { console.log('note: running as root; modes not checked'); return; }
+    const host = put('host/f', 'host', 0o400); const mode = () => fs.statSync(host).mode & 0o777;
+    const inner = path.join(w, 'left', 'x'); fs.mkdirSync(inner, { recursive: true }); fs.linkSync(host, path.join(inner, 'f')); fs.chmodSync(inner, 0o100); fs.chmodSync(path.dirname(inner), 0);
+    const r = run('ok', 'none'); assert.equal(r.status, 0, r.stdout + r.stderr); assert(!fs.existsSync(path.join(w, 'left'))); assert.equal(mode(), 0o400, 'a hard link in it');
+    fs.rmSync(w, { recursive: true }); fs.symlinkSync(path.dirname(host), w);
+    const l = run('ok', 'none'); assert.equal(l.status, 0, l.stdout + l.stderr); assert(fs.lstatSync(w).isDirectory()); assert.equal(mode(), 0o400, 'a link in its place'); assert.equal(fs.readFileSync(host, 'utf8'), 'host');
+  });
   check('a tool without a build still stops the script, with another status than a failed reference', () => {
     const r = run('ok', ''); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, /no build at/);
   });

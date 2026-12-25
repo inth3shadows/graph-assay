@@ -174,6 +174,10 @@ All notable changes to this project are recorded here. The format follows
   strict tables still refuse such a run.
 
 ### Security
+- **Clearing old output changes no file's permissions outside it.** To delete a folder a tool had locked, graph-assay ran
+  `chmod -R u+rwx` on it. Where that output was a link in a folder it could not write to, or held a hard link, the command gave the
+  owner's read, write and run permission on files elsewhere; it read and deleted none of them. Now only folders inside the output
+  change mode, and no link is followed (`lib/sandbox.ts`, `oracle/run.sh`).
 - **The oracle reads only files inside the repository it scores** (#325, SPEC v9.1). An index that names a file outside
   it, as `go test`'s build-cache files are named (`../../../<cache>/go-build/...`), had that file read, its
   functions counted and its lines compared; a file a subject's snapshot names outside the repository was read too, and
