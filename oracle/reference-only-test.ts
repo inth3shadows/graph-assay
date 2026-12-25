@@ -17,10 +17,11 @@ try {
   const put = (f: string, t = '', mode = 0o644) => { const p = path.join(tmp, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, { mode }); return p; };
   const tree = `tools/${lockTree()}/node_modules`;
   put(`${tree}/@sourcegraph/scip-python/package.json`, '{"version":"0.0.0"}');
-  // STANDIN: ok writes an index; fail exits 1; none writes nothing
+  // STANDIN: ok writes an index; lock also leaves a locked dir that holds a hard link to host/py; fail exits 1; none writes nothing
   put(`${tree}/.bin/scip-python`, `#!/usr/bin/env node
-const fs=require('node:fs');const how=fs.readFileSync(${JSON.stringify(path.join(tmp, 'how'))},'utf8');const a=process.argv;
-if(how==='fail'){console.error('cannot index');process.exit(1);}if(how==='ok')fs.writeFileSync(a[a.indexOf('--output')+1],'index');
+const fs=require('node:fs');const path=require('node:path');const how=fs.readFileSync(${JSON.stringify(path.join(tmp, 'how'))},'utf8');const a=process.argv;
+if(how==='fail'){console.error('cannot index');process.exit(1);}const out=a[a.indexOf('--output')+1];if(how==='ok'||how==='lock')fs.writeFileSync(out,'index');
+if(how==='lock'){const d=path.join(path.dirname(out),'left/x');fs.mkdirSync(d,{recursive:true});fs.linkSync(${JSON.stringify(path.join(tmp, 'host/py'))},d+'/f');fs.chmodSync(d,0o100);fs.chmodSync(path.dirname(d),0);}
 `, 0o755);
   // one call of a.f, at line 4, in a file the reference indexed
   const occ = (line: number, a: number, b: number, symbol: string, roles = 0) => ({ range: [line, a, b], symbol, symbol_roles: roles });
@@ -50,6 +51,20 @@ if(how==='fail'){console.error('cannot index');process.exit(1);}if(how==='ok')fs
     assert(!fs.existsSync(path.join(w, 'index.time')) && !fs.existsSync(path.join(w, 'init.log')), 'no tool was timed or logged');
     assert(!fs.existsSync(path.join(w, 'repo', '.codegraph')));
     assert(fs.existsSync(path.join(w, 'masked.txt')));
+  });
+  check('an earlier run\'s work dir is cleared, locked dirs too, and no mode changes outside it', () => {
+    if (process.getuid?.() === 0) { console.log('note: running as root; modes not checked'); return; }
+    const host = put('host/f', 'host', 0o400); const mode = () => fs.statSync(host).mode & 0o777;
+    const inner = path.join(w, 'left', 'x'); fs.mkdirSync(inner, { recursive: true }); fs.linkSync(host, path.join(inner, 'f')); fs.chmodSync(inner, 0o100); fs.chmodSync(path.dirname(inner), 0);
+    const r = run('ok', 'none'); assert.equal(r.status, 0, r.stdout + r.stderr); assert(!fs.existsSync(path.join(w, 'left'))); assert.equal(mode(), 0o400, 'a hard link in it');
+    fs.rmSync(w, { recursive: true }); fs.symlinkSync(path.dirname(host), w);
+    const l = run('ok', 'none'); assert.equal(l.status, 0, l.stdout + l.stderr); assert(fs.lstatSync(w).isDirectory()); assert.equal(mode(), 0o400, 'a link in its place'); assert.equal(fs.readFileSync(host, 'utf8'), 'host');
+  });
+  check('what the Python indexer wrote is cleared, locked dirs too, and no mode changes outside it', () => {
+    if (process.getuid?.() === 0) { console.log('note: running as root; modes not checked'); return; }
+    const host = put('host/py', 'host', 0o400); const boxes = path.join(tmp, 'boxes'); fs.mkdirSync(boxes);
+    const r = run('lock', 'none', { TMPDIR: boxes }); assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(fs.readdirSync(boxes).filter((x) => x.startsWith('scip-py')), []); assert.equal(fs.statSync(host).mode & 0o777, 0o400);
   });
   check('a tool without a build still stops the script, with another status than a failed reference', () => {
     const r = run('ok', ''); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, /no build at/);

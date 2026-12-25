@@ -480,6 +480,47 @@ sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'
     assert.equal(fs.existsSync(d), false);
   });
 
+  check('remove: no mode changes outside the tree, through a link in its place or a hard link in it; locked dirs still go', () => {
+    if (process.getuid?.() === 0) { console.log('note: running as root, which can delete anything; modes not checked'); return; }
+    const host = path.join(tmp, 'rm-host'); fs.mkdirSync(path.join(host, 'd'), { recursive: true }); const f = path.join(host, 'f'); fs.writeFileSync(f, 'host'); fs.chmodSync(f, 0o400); fs.chmodSync(path.join(host, 'd'), 0o500);
+    const modes = () => [f, path.join(host, 'd')].map((x) => fs.statSync(x).mode & 0o777);
+    const repo = path.join(tmp, 'rm-repo'); fs.mkdirSync(repo); const out = path.join(repo, '.out'); const said: string[] = []; const error = console.error;
+    for (const to of [host, f]) {
+      fs.symlinkSync(to, out); fs.chmodSync(repo, 0o500); console.error = (m: string) => { said.push(m); }; // the link cannot be deleted there
+      try { sandbox.remove(out); assert.match(sandbox.outputDir(out) ?? 'prepared', /cannot prepare/); } finally { console.error = error; fs.chmodSync(repo, 0o700); }
+      assert.deepEqual(modes(), [0o400, 0o500], `a link to ${to}`); fs.unlinkSync(out);
+    }
+    assert.deepEqual(said, Array(4).fill(`[graph-assay] could not remove ${out}`));
+    const inner = path.join(out, 'a', '-b'); fs.mkdirSync(inner, { recursive: true }); fs.linkSync(f, path.join(inner, 'f')); fs.symlinkSync(host, path.join(inner, 'l')); fs.chmodSync(inner, 0o100); fs.chmodSync(path.dirname(inner), 0);
+    sandbox.remove(out); assert.equal(fs.existsSync(out), false); assert.deepEqual(modes(), [0o400, 0o500], 'a hard link'); assert.equal(fs.readFileSync(f, 'utf8'), 'host');
+    // too deep for one path, with locked dirs near the bottom
+    fs.mkdirSync(out); const cwd = process.cwd();
+    try { process.chdir(out); for (let i = 0; i < 40; i++) { fs.mkdirSync('d'.repeat(200)); process.chdir('d'.repeat(200)); } fs.mkdirSync('x/y', { recursive: true }); fs.chmodSync('x', 0); fs.chmodSync('.', 0o500); } finally { process.chdir(cwd); }
+    sandbox.remove(out); assert.equal(fs.existsSync(out), false, 'deep and locked');
+  });
+  check('remove() unlocks the path it deletes: `..` through a link, relative, starting with -', () => {
+    if (process.getuid?.() === 0) return;
+    const at = path.join(tmp, 'rm-dots'); fs.mkdirSync(path.join(at, 'far/sub'), { recursive: true }); fs.symlinkSync('far/sub', path.join(at, 'ln')); fs.mkdirSync(path.join(at, 'x'), { mode: 0o500 });
+    const cwd = process.cwd(); process.chdir(at);
+    try {
+      for (const [p, real] of [['ln/../x', 'far/x'], ['-R', '-R'], [path.join(at, 'far/y'), 'far/y']]) {
+        fs.mkdirSync(`./${real}/a/b`, { recursive: true }); fs.chmodSync(`./${real}/a`, 0); fs.chmodSync(`./${real}`, 0);
+        sandbox.remove(p); assert(!fs.existsSync(`./${real}`), p);
+      }
+      assert.equal(fs.statSync('x').mode & 0o777, 0o500, 'the directory `..` as text would name');
+      // to the system, a link with a trailing slash is the directory it leads to
+      fs.mkdirSync('host/d', { recursive: true }); fs.chmodSync('host/d', 0o500); fs.symlinkSync('../host', 'far/link'); fs.chmodSync('far', 0o500);
+      const error = console.error; console.error = () => {}; try { sandbox.remove('far/link/'); } finally { console.error = error; fs.chmodSync('far', 0o700); }
+      assert.equal(fs.statSync('host/d').mode & 0o777, 0o500, 'a link with a trailing slash');
+      // so is one with `/.`, and `/..` is the directory above that one: neither is an entry that can be deleted
+      fs.chmodSync('far', 0o500); console.error = () => {};
+      try { for (const p of ['far/link/.', 'far/link/.//', 'far/link/..', 'far/link/d/..', 'far/link/d/../.']) { sandbox.remove(p); assert.equal(fs.statSync('host/d').mode & 0o777, 0o500, p); } } finally { console.error = error; fs.chmodSync('far', 0o700); }
+      assert(fs.existsSync('host/d') && fs.existsSync('x'), 'nothing outside is deleted');
+      const start = performance.now(); sandbox.remove(`no${'/'.repeat(34)}entry`); assert(performance.now() - start < 5000, 'a run of slashes is read once');
+      sandbox.remove('far/link/'); assert(!fs.existsSync('far/link')); assert(fs.existsSync('host/d'), 'the link goes, not what it leads to');
+    } finally { process.chdir(cwd); }
+  });
+
   check('within: a missing path whose .. steps back through a link out of the root is outside (#52 F5)', () => {
     const root = path.join(tmp, 'f5'); fs.mkdirSync(root); fs.symlinkSync(tmp, path.join(root, 'out-link'));
     assert.equal(sandbox.within(root, `${root}/nodir/../out-link/f`), false);
