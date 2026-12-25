@@ -1,0 +1,120 @@
+# Answer track: preregistered question sample of the next held-out corpus
+
+Written 2026-12-24 (#224), before the second random value of #108 picks the held-out repositories. The corpus will hold
+26 Python and 26 Go repositories. The first preregistration (`PREREGISTRATION.md`) stays as it is and covers corpus v4 only.
+The held-out repositories have no oracle output yet, so what is fixed here is the procedure: the sampler as code, with its
+hash, and how the replies are read.
+
+Two things are added later, each as an entry under Deviations and additions, merged by the date given:
+
+- **Before the second random value:** the commit the draw runs from.
+- **Before any question about a held-out repository is asked:** the complete list of declining texts (below), and the rule that
+  makes an answer result canonical (#334).
+
+## What is asked
+
+For every sampled function F, "who calls F" and "what does F call", with the commands, the defaults and the choice among
+several candidates of the first preregistration: `answers/ask.ts` and `answers/index.ts`, unchanged. If a tool version used for this
+corpus no longer takes a command, the replacement is an entry below, merged before any held-out question is asked.
+
+## The sample
+
+`answers/sample-v5.ts`, per repository, so that a large one cannot fill the sample. It reads the corpus file, the SCIP index and
+the repository's files. It never reads a tool's graph or answer.
+
+**F** is an oracle function or method definition (SCIP symbol ending in `).`, not a local), not in a test file (SPEC §9,
+`lib/test-path.ts`) and not in a path the corpus row excludes. A constructor counts as its class (SPEC §4), so it is never F.
+Callers and callees are those of the function-pair track (SPEC §3) with the caller rule of SPEC v10.0. F is where its first definition is.
+
+**Called group.** F has an oracle caller that is neither F itself nor in a test file. Up to 2 functions for each number of oracle callers
+other than F, tests included: 1, 2-5, 6-20, more than 20.
+
+**"Nobody" group.** Up to 2 functions that have no oracle caller, and of which none of these holds:
+
+- F is decorated, or the index relates it to another definition (an override, an interface's method), in either direction.
+- Python: its name starts with `__`. Go: it is named `main` or `init`.
+- **Python:** its name is written anywhere else in the repository's Python files. An import, a string, a comment behind code or a second
+  definition is enough. The oracle binds a name that can come from two modules to one of them (SPEC §4, Overloads), so no use of
+  the name can be trusted to mean something else.
+- **Go:** its name is written somewhere in the repository's Go files where the oracle has no reference to another symbol, or where a
+  local of that name is called. The name position of another `func` does not count. For a method, a reference to anything but a function
+  or method defined in the repository is enough: the index relates no method to a generic interface, and writes a dependency's
+  interface method as it writes a concrete one. An interface member or a field of that name is a definition, not a reference, so it
+  is enough too.
+- Its name is written in any other text file of the repository (a template, Cython, C, a configuration file), except
+  documentation: `.md`, `.markdown`, `.rst`, `.adoc`, `.txt`, and files named like a licence, notice, readme, authors list or changelog.
+
+Lines that hold only a comment do not count, except Go's `//go:` and `//export`. The repository's files are those git tracks or the
+index holds; links are not followed.
+
+A *shared name* (Go only) is called somewhere in the repository, as another symbol. An *own name* is not. Shared names are drawn first,
+because only there does a tool have something to confuse; own names fill the rest of the 2 places.
+
+**Draw.** In each stratum the functions are sorted by symbol and shuffled (Fisher-Yates, mulberry32). The seed is the first four bytes, big-endian,
+of sha256 of `224|<repository>|<stratum>`, where the stratum is `1`, `2-5`, `6-20`, `>20`, `nobody-shared` or `nobody-own`. No
+stratum of the called group is filled from another. The sample records every population, empty ones too.
+
+**Command:** `node answers/sample-v5.ts <corpus file> heldout <run>/scip <run>/work <sample.json>`, over the run whose results are published.
+The sample stores each function's callers and callees. The scorer refuses oracle pairs that differ from them. If a later change to the
+oracle causes that, the answers are scored with the `oracle/` of the commit named below, and an entry says so.
+
+## How a reply to "who calls F" is read
+
+The first that fits. Rows are read as `answers/score.ts` reads them, from the reply and the tool's snapshot.
+
+1. **Failed:** no response, an error, an answer about another definition, or a reported total above 0 with no row that could be read.
+   The last kind is also counted apart.
+2. **Names a caller:** at least one row that SPEC §3 does not set aside as guessed, guessed by name or not a call. A row that maps to no
+   definition counts here, because it still claims a caller.
+3. **Guess only:** rows, all of them set aside for those reasons.
+4. **Declined:** no rows, and the reply says that the lookup was not done.
+5. **Target not shown:** no rows, and the reply does not show which definition it is about.
+6. **Nobody:** no rows, about F.
+
+Declining texts known today: code-review-graph's "is a common builtin" with "skipped to avoid noise". Its notes "callers can be missing here" and
+"skipped N same-named test symbol(s)" follow a lookup that was done, so they are not declining. The list is completed from a dev run of the
+tool versions this corpus is measured with. After that entry nothing is added, and no text named here ever changes its class.
+
+A default that leaves out test code cannot matter to these outcomes: in the called group F has a caller outside tests, and in the
+"nobody" group it has none anywhere.
+
+## Measures
+
+- **Precision and recall** of the called group, exactly as SPEC §3 defines them, in both directions.
+- **False "nobody" rate:** in the called group, outcome 6 among the answered questions (outcomes 2, 3 and 6).
+- **Right "nobody" rate:** in the "nobody" group, outcome 6 among all its questions.
+- **Invented caller rate:** in the "nobody" group, outcome 2 among its answered questions.
+
+Each rate is given per language and over all questions, with its number of questions, the answered share and the number of guess-only
+replies beside it. A rate with no question to divide by is left blank. All six outcomes are shown as counts for both groups, with shared and own
+names apart. "What does F call" is asked for the "nobody" group too, but not scored. A tool that failed to index a sampled
+repository has no score, as SPEC §3 says. None of these is a rank.
+
+The wording is "no caller the compiler oracle resolves inside the repository", never "dead code".
+
+## Known limits
+
+- A call from outside the repository, or by a name built at run time, is invisible. A Go method that only a dependency calls, through an
+  interface, counts as called by nobody in the repository.
+- The "nobody" group holds an unusual kind of function, and few in Python: about 24 expected there and 35 in Go. Its rates describe those
+  functions, and only large differences mean anything.
+- A name in a docstring or in a comment behind code leaves F out. That costs functions, not truth.
+
+## Checked on dev before the freeze
+
+From the recorded dev run on corpus v4 (requests, click, mux), 26 functions: 21 called, 5 called by nobody. The populations of the
+"nobody" group are 12, 1 and 5. A text search finds no other use of 17 of those 18 names; the last, `SkipClean` in mux,
+is also a method of `Router`, and each of its calls is on a `Router`.
+
+## Deviations and additions
+
+None yet.
+
+## Frozen files (sha256)
+
+`answers/sample-v5-test.ts` checks each line below against the file. The code these files import keeps changing on `main`; the commit
+named above pins it for the draw.
+
+5f5f15fe8a3dbd23b8f79ceab9195b8b8a23cb3fe24d5ecb1f57b562c17466f3  answers/sample-v5.ts
+9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
+553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts
