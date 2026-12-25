@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // answers/stage.ts with stub steps: no tool build, no network. Each stub writes what the real step would leave behind.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -74,7 +75,7 @@ function go(run: string, subjects = ALL, stub: Stub = {}, base: NodeJS.ProcessEn
   try { return { record: stage(run, subjects, exec, base, opts), steps, labels: steps.map((s) => s.label) }; } finally { console.log = log; }
 }
 const tree = (dir: string) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
-  .map((e) => path.join(e.parentPath, e.name)).filter((f) => !f.startsWith(path.join(dir, 'answers') + path.sep)).sort()
+  .map((e) => path.join(e.parentPath, e.name)).filter((f) => !/^answers(-v5)?\//.test(path.relative(dir, f))).sort()
   .map((f) => `${path.relative(dir, f)} ${createHash('sha256').update(fs.readFileSync(f)).digest('hex')}`);
 const heldoutNames = pinned.filter((r) => r.split === 'heldout').map((r) => r.name);
 
@@ -283,11 +284,18 @@ try {
   const next = { questions: 'v5' } as const;
   check("the next corpus's questions over a dev run: its own sampler, the run's rows, no oracle dump, and the same steps after that", () => {
     const run = makeRun('dev', ['click', 'ky', 'mux']); const before = tree(run);
+    // As tools/repro.ts leaves a run: corpus v4's questions already asked.
+    go(run); const first = fs.readFileSync(path.join(run, 'answers', 'stage.json'), 'utf8');
     const { record, steps, labels } = go(run, ALL, {}, GO, next);
     assert.equal(record.status, 'complete', record.error);
     assert.deepEqual(labels, ['namespace-check', 'frozen-files', 'go-version', 'gomod-mux', 'sample', ...ALL.flatMap((s) => [`index-${s}-click`, `index-${s}-mux`, `capture-${s}`, `score-${s}`])]);
     assert.deepEqual(tree(run), before);
-    const at = (...x: string[]) => path.join(run, 'answers', ...x); const corpus = path.join(run, 'corpus-v4.txt');
+    assert.equal(fs.readFileSync(path.join(run, 'answers', 'stage.json'), 'utf8'), first, "corpus v4's answers stay as they were");
+    // `v4.txt`: the scorer takes the tables of that name and of the run's `corpus-v4.txt`.
+    const at = (...x: string[]) => path.join(run, 'answers-v5', ...x); const corpus = at('v4.txt');
+    assert.equal(fs.readFileSync(corpus, 'utf8'), fs.readFileSync(path.join(run, 'corpus-v4.txt'), 'utf8'));
+    assert.deepEqual([fs.existsSync(at('dumps')), fs.existsSync(path.join(run, 'answers', 'dumps'))], [false, true]);
+    assert.throws(() => go(run, ALL, {}, GO, next), /EEXIST/);
     const script = (label: string) => path.basename(steps.find((s) => s.label === label).args[0]);
     const args = (label: string) => steps.find((s) => s.label === label).args.slice(1);
     assert.deepEqual([script('frozen-files'), script('sample')], ['sample-v5-test.ts', 'sample-v5.ts']);
@@ -302,12 +310,23 @@ try {
     for (const opts of [next, { ...next, recorded: tmp }]) {
       const run = makeRun('heldout');
       assert.throws(() => go(run, ALL, {}, GO, opts), /no held-out question .*PREREGISTRATION-v5\.md.*declining texts.*#334/);
-      assert.equal(fs.existsSync(path.join(run, 'answers')), false);
+      assert.deepEqual(fs.readdirSync(run).filter((f) => f.startsWith('answers')), []);
     }
     const run = makeRun('dev', ['click']);
     assert.throws(() => go(run, ALL, {}, GO, { ...next, recorded: tmp }), /held-out run only/);
     assert.throws(() => go(run, ALL, {}, GO, { questions: 'v6' as 'v5' }), /--questions must be v4 or v5, not v6/);
-    assert.equal(fs.existsSync(path.join(run, 'answers')), false);
+    assert.deepEqual(fs.readdirSync(run).filter((f) => f.startsWith('answers')), []);
+    assert.equal(go(makeRun('dev', ['mux', 'ky']), ['codegraph'], {}, GO, next).record.status, 'complete', 'Go without Python');
+    const typed = makeRun('dev', ['ky', 'express']);
+    assert.throws(() => go(typed, ALL, {}, GO, next), /no Python or Go repository/);
+    assert.deepEqual(fs.readdirSync(typed).filter((f) => f.startsWith('answers')), []);
+  });
+  check('the command line passes --questions on', () => {
+    const cli = (...a: string[]) => { const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'stage.ts'), ...a], { encoding: 'utf8', env: { ...process.env, PATH: '', CGQA_CGR_GO_FRONTEND: '' } }); return [r.status, r.stderr] as const; };
+    const [status, err] = cli(makeRun('heldout'), 'codegraph', '--questions', 'v5');
+    assert.equal(status, 2, err); assert.match(err, /no held-out question .*declining texts/);
+    const [bad, why] = cli(makeRun('dev', ['click']), 'codegraph', '--questions', 'v6');
+    assert.equal(bad, 2, why); assert.match(why, /--questions must be v4 or v5, not v6/);
   });
   check("the next corpus's stage stops at a changed frozen file, a failed draw and a draw with no question", () => {
     for (const label of ['frozen-files', 'sample']) {
@@ -316,6 +335,7 @@ try {
     }
     const none = go(makeRun('dev', ['click']), ['codegraph'], { drawn: { items: [] } }, GO, next);
     assert.equal(none.record.status, 'failed'); assert.match(none.record.error, /the sample holds no question/); assert.equal(none.labels.at(-1), 'sample');
+    assert.equal(go(makeRun('dev', ['click']), ['codegraph'], { drawn: { items: [] } }).labels.at(-1), 'score-codegraph', "corpus v4's stage goes on as before");
   });
 
   const drawn = { ...json(FROZEN), oracle: DESCRIPTION };

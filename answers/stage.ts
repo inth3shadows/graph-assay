@@ -8,9 +8,9 @@
 // A dev run asks its own draw and scores the answers, which are exploratory. A held-out run asks the committed sample
 // (answers/heldout-v4-sample.json) after checking that its own draw equals it in every field but `oracle`, and scores nothing:
 // with --recorded it counts the questions answered otherwise than in those captures (PREREGISTRATION.md, 2026-12-22, #334).
-// --questions v5 asks a dev run the next corpus's kind of questions instead (answers/PREREGISTRATION-v5.md, #224), drawn by its own
-// sampler over the run's Python and Go rows. It refuses every held-out run until that file says how one is asked.
-// It refuses a run with only some of the held-out rows, or with other tool builds than the canonical held-out run's.
+// It refuses a held-out run with only some of the rows, or with other tool builds than the canonical held-out run's.
+// --questions v5 asks a dev run the next corpus's kind of questions instead, in <run>/answers-v5/ (answers/PREREGISTRATION-v5.md, #224), drawn by
+// its own sampler over the run's Python and Go rows. With it, every held-out run is refused until that file says how one is asked.
 // Every subject must be the build the run measured, isolated by `unshare` (SPEC §11). A subject that did not index every sampled
 // repository is not asked; stage.json names it and the repositories. That is a result of the subject only when the run recorded the
 // same failure: any other failed index may be this machine's, and fails the stage. Exit 0 with a subject not indexed, 1 when the stage
@@ -125,6 +125,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
   if (runStatus !== 'complete') throw new Error(`the run is not complete (manifest.json status: ${runStatus ?? '(none)'})`);
   const isHeldout = tables.split === 'heldout';
   if (next && isHeldout) throw new Error('no held-out question is asked with this sample before answers/PREREGISTRATION-v5.md holds the complete list of declining texts and the rule for a canonical run (#334)');
+  if (next && !rows.some((r) => r.language === 'python' || r.language === 'go')) throw new Error("no Python or Go repository in the run, and the next corpus's questions are about those");
   const askCgr = subjects.includes('code-graph-rag');
   const goFrontend = base.CGQA_CGR_GO_FRONTEND || null;
   if (askCgr && goFrontend !== (versions.cgrGoFrontendEnv || null)) throw new Error(`CGQA_CGR_GO_FRONTEND is ${goFrontend ?? 'unset'} here and was ${versions.cgrGoFrontendEnv || 'unset'} in the run`);
@@ -148,11 +149,12 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     }
   }
 
-  const out = path.join(run, 'answers');
+  // Its own directory: tools/repro.ts has already put the answers to corpus v4's questions in the other.
+  const out = path.join(run, next ? 'answers-v5' : 'answers');
   // Not recursive: an earlier stage's output is never mixed with this one's, nor a link followed.
   fs.mkdirSync(out);
   const at = (...x: string[]) => path.join(out, ...x);
-  for (const d of ['logs', 'dumps', 'scratch', 'captures', 'scores']) fs.mkdirSync(at(d));
+  for (const d of ['logs', ...(next ? [] : ['dumps']), 'scratch', 'captures', 'scores']) fs.mkdirSync(at(d));
   const record = {
     schema: STAGE_SCHEMA, status: 'running', error: undefined as string | undefined, split: tables.split as string, ...(next ? { questions } : {}), repositories: rows.map((r) => r.name),
     sample: null as null | { file: string; sha256: string; frozen: boolean; drawnSha256: string },
@@ -211,8 +213,9 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     const usable = (r: Row, s: string) => failedInRun(r, s) === false && fs.existsSync(path.join(work(r, s), 'snapshot.json'));
     const sources = ['code-graph-rag', ...CANONICAL_SUBJECTS.filter((s) => s !== 'codegraph' && s !== 'code-graph-rag')];
     const drawn = at('drawn-sample.json');
-    // The new sample is drawn over the run's own copy of its corpus rows, which its tables name too.
-    const corpus = next ? path.join(run, 'corpus-v4.txt') : corpusFile;
+    // The new sampler takes every row of a split, so it gets the run's rows alone, under the corpus file's own name.
+    const corpus = next ? at('v4.txt') : corpusFile;
+    if (next) fs.copyFileSync(path.join(run, 'corpus-v4.txt'), corpus);
     // By name: the sample lists its inputs in the order the dumps are given.
     const byName = [...rows].sort((a, b) => (a.name < b.name ? -1 : 1));
     // The new sampler reads the oracle itself.
@@ -237,7 +240,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     save();
     const asked = new Set((json(sample).items as { repo: string }[]).map((q) => q.repo));
     const sampled = rows.filter((r) => asked.has(r.name));
-    if (!sampled.length) throw new Error('the sample holds no question');
+    if (next && !sampled.length) throw new Error('the sample holds no question');
 
     // Why a subject's index of one repository is unusable, or null. `tool`: a result of the subject (SPEC §8), only when the run
     // recorded the same subject failing on the same repository, with the same build, and nothing was killed here. Any other failure
