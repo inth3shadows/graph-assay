@@ -21,12 +21,13 @@
 //   plus w-…-<subject> for the others. One without both outputs is a missing run (names.ts runDir, #161). --t1 <dir>: replay-<tag>.json and pycg-<tag>.json (tags in names.ts).
 //
 // T2 call-site, forward (precision of the subject's located call edges against SCIP):
-//   match     ok, ok-overload-set (SPEC §4 equivalences)       + tolerant: ok-other-column, local-module-alias
+//   match     ok, ok-overload-set, ok-undefined-class (SPEC §4, §5)      + tolerant: ok-other-column, local-module-alias
 //   mismatch  wrong-target, external, local-shadow, cross-file-unimported, receiver-fallback, wrong-value-use;
 //             noise:* counts as mismatch in strict and is left out in tolerant
 //   unaligned no-scip-ref, outside-scip, scip-local-undefined (SCIP names a local it never defines:
 //             the oracle has no answer, e.g. CommonJS require under an inferred tsconfig), scip-name-mismatch
-//             (Python: SCIP's symbol names another definition than its token); not scored
+//             (Python: SCIP's symbol names another definition than its token), scip-module-called (Python: it names a
+//             star-imported module); not scored
 // T2 call-site, missing (recall over SCIP-resolved call sites): found; tolerant adds found-other-line.
 //   found-heuristic-only (the subject's only edge there is a guess) is reported, never counted.
 // T2 function-pair (SPEC §3, out-missing.json `pairs`): matched (caller, callee) pairs over the oracle's

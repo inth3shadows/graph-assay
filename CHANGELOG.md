@@ -151,6 +151,12 @@ All notable changes to this project are recorded here. The format follows
   names each tool that kept one. A fleet refuses to start while a `sync-history` still runs with one of its tools' history caches.
 
 ### Changed
+- **Two correct Python links are no longer scored as wrong** (SPEC v11.0, #262). scip-python names the module for a name that comes from
+  `from m import *`, and it leaves out the definition of a project class named like a builtin, such as requests' `ConnectionError`. A link to
+  the module's own definition is now left out of the score (`scip-module-called`), and a link to that very class counts as right
+  (`ok-undefined-class`). Links to anything else are scored as before. On requests, call-site precision goes from 84.62% to 84.98% for
+  codegraph, 97.55% to 97.87% for code-graph-rag and 97.58% to 98.23% for code-review-graph; recall does not change. Published tables
+  keep their SPEC version. Still scored as wrong: a method named like a builtin (`backend.map(...)`), which #262 keeps open.
 - **SPEC v10.1** (minor, §11, #373): `.cgcignore` (a file or a directory) and `.codegraphcontext/`, the private files of
   CodeGraphContext, are removed from every clone before any index, as the other tools' are since v8.2. The tool has no adapter
   yet. No existing number moves: none of the 20 repositories of corpus v1 to v4 holds either name at its pin.

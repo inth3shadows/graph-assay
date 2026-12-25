@@ -7,6 +7,8 @@
 //   subject-only  a subject has an edge where SCIP has no reference (`no-scip-ref`)
 // A `wrong-value-use` edge counts as the `ok` it refines: SCIP names the subject's target there, and the strata ask
 // whether SCIP names the right definition, so the sample's strata do not move with the forward rule (SPEC §9, #316).
+// `scip-module-called` and `ok-undefined-class` stay in `disagree`, where their sites were before those rules (SPEC v11.0), for the
+// same reason: SCIP's symbol there has no definition of the called name.
 // Anything else (a guessed or skipped edge, a subject without a forward result) is in no stratum.
 
 export const STRATA = ['agree', 'disagree', 'scip-only', 'subject-only'] as const;
@@ -16,7 +18,7 @@ export const SCIP_STRATA: Stratum[] = ['agree', 'disagree', 'scip-only'];
 
 /** A unit's stratum from each subject's forward keys and missing-direction keys, or null. */
 export function stratumOf(fwd: string[], miss: string[], subjects: number): Stratum | null {
-  if (fwd.some((k) => /^(wrong-target|external|local-shadow|cross-file-unimported|scip-local-undefined)/.test(k)) || miss.some((k) => /^missing\|wrong-edge/.test(k))) return 'disagree';
+  if (fwd.some((k) => /^(wrong-target|external|local-shadow|cross-file-unimported|scip-local-undefined|scip-module-called|ok-undefined-class)/.test(k)) || miss.some((k) => /^missing\|wrong-edge/.test(k))) return 'disagree';
   if (miss.some((k) => /^missing\|(no-ref|unresolved-ref|not-extracted|target-not-a-node)/.test(k))) return 'scip-only';
   if (fwd.some((k) => k.startsWith('no-scip-ref'))) return 'subject-only';
   return fwd.length === subjects && fwd.every((k) => k.startsWith('ok') || k.startsWith('wrong-value-use|')) ? 'agree' : null;

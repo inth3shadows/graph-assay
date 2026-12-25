@@ -134,6 +134,12 @@ no dev repository holds one.
   from now on names SPEC v10.0 and, as `callerRule`, the rule its oracle pairs use. The next corpus takes the new rule on both
   tracks. This entry merges before any run it affects.
 
+- **2026-12-25, the answer track keeps the rule for unanswered pairs it was drawn with (#262, SPEC v11.0).** SPEC v11.0 says that a Python
+  reference to a star-imported module, or to a class the index does not define, is no answer against the pair it could stand for. This
+  corpus's answers are judged by the frozen `answers/pairs-full.ts`, which has no such rule: there such a pair stays wrong. None of the frozen
+  files, the sample or its truth sets change, and no answer score moves. The next corpus takes the rule on both tracks. This entry
+  merges before any run it affects.
+
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
 

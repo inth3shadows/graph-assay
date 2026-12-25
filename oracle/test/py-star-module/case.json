@@ -1,0 +1,169 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "note": "scip-python 0.6.8 gives a name that arrives through `from m import *` the module's symbol (sourcegraph/scip-python#247). A module cannot be called, so the oracle has no answer for an edge to m's own top-level definition of the name (rule scip-module-called), when the file does nothing with the name but call it. Every other edge stays wrong: to a method, to the same name in another imported file, to a file nobody imports, to another definition of m, and any edge where the file binds the name again (rebind.py: an import, an assignment, a definition) or passes it as a value. dotted.py: `pkg.run()` gets an unrelated module `run`. dots.py: a line that ends in `...` or `1.` does not make the name on the next line an attribute.",
+ "patch": [
+  {
+   "op": "retarget",
+   "at": "main.py:8",
+   "to": {
+    "name": "helper",
+    "file": "impl.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "main.py:16",
+   "to": {
+    "name": "helper",
+    "file": "other.py",
+    "kind": "method"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "main.py:20",
+   "to": {
+    "name": "helper",
+    "file": "other.py",
+    "kind": "function"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "main.py:28",
+   "to": {
+    "name": "Widget",
+    "file": "impl.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "dotted.py:6",
+   "to": {
+    "name": "run",
+    "file": "run.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "rebind.py:6",
+   "to": {
+    "name": "late",
+    "file": "impl.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "rebind.py:14",
+   "to": {
+    "name": "helper",
+    "file": "impl.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "rebind.py:22",
+   "to": {
+    "name": "rebound",
+    "file": "impl.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "rebind.py:26",
+   "to": {
+    "name": "wrapped",
+    "file": "impl.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "dots.py:15",
+   "to": {
+    "name": "rebound",
+    "file": "impl.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "dots.py:19",
+   "to": {
+    "name": "wrapped",
+    "file": "impl.py"
+   }
+  }
+ ],
+ "expect": [
+  {
+   "at": "main.py:8",
+   "name": "helper",
+   "key": "scip-module-called|calls"
+  },
+  {
+   "at": "main.py:12",
+   "name": "café",
+   "key": "scip-module-called|calls"
+  },
+  {
+   "at": "main.py:16",
+   "name": "helper",
+   "key": "wrong-target"
+  },
+  {
+   "at": "main.py:20",
+   "name": "helper",
+   "key": "wrong-target"
+  },
+  {
+   "at": "main.py:24",
+   "name": "helper",
+   "key": "cross-file-unimported"
+  },
+  {
+   "at": "main.py:28",
+   "name": "helper",
+   "key": "wrong-target"
+  },
+  {
+   "at": "dotted.py:6",
+   "name": "run",
+   "key": "wrong-target"
+  },
+  {
+   "at": "rebind.py:6",
+   "name": "late",
+   "key": "wrong-target"
+  },
+  {
+   "at": "rebind.py:14",
+   "name": "helper",
+   "key": "wrong-target"
+  },
+  {
+   "at": "rebind.py:22",
+   "name": "rebound",
+   "key": "wrong-target"
+  },
+  {
+   "at": "rebind.py:26",
+   "name": "wrapped",
+   "key": "wrong-target"
+  },
+  {
+   "at": "rebind.py:30",
+   "name": "passed",
+   "key": "wrong-target"
+  },
+  {
+   "at": "dots.py:15",
+   "name": "rebound",
+   "key": "wrong-target"
+  },
+  {
+   "at": "dots.py:19",
+   "name": "wrapped",
+   "key": "wrong-target"
+  }
+ ]
+}

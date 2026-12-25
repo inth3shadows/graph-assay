@@ -129,6 +129,9 @@ check('snapshot: items have relative repos and stubs, no home paths', snap.lengt
     { fwd: { sites: [{ site: 'b:1', name: 'f', key: 'ok|y' }, { site: 'b:2', name: 'f', key: 'ok|y' }, { site: 'b:3', name: 'f', key: 'ok|y' }] }, miss: { sites: [] } },
   ]);
   check('strata: SCIP-answered sites exclude a local SCIP never defines and a site with no symbol', ans.disagree.sites === 3 && ans.disagree.scipSites === 1);
+  // SPEC v11.0 (#262): the two verdicts that took over from `wrong-target` and `external` leave their sites in `disagree`.
+  const v11 = stratumCounts([out([['c:1', 'scip-module-called|x'], ['c:2', 'ok-undefined-class|x']], []), out([['c:1', 'scip-module-called|y'], ['c:2', 'ok-undefined-class|y']], [])]);
+  check('strata: scip-module-called and ok-undefined-class sites stay in disagree', JSON.stringify(Object.entries(v11).map(([k, c]) => [k, c.sites])) === JSON.stringify([['disagree', 2]]));
   // One subject's results alone (the other failed): `agree` needs that subject's edge to agree.
   // #316: a `wrong-value-use` edge is stratified as the `ok` it refines, so the drawn sample's strata do not move (SPEC §9).
   const valueUse = stratumCounts([

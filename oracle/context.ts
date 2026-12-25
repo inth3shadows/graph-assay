@@ -11,9 +11,13 @@ import { goTypes } from './go-types.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
 import { CTOR, defName, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
+import { pythonCode } from './py-signature.ts';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+
+/** One reference of the oracle on a line: its columns and symbol. */
+export interface OracleRef { start: number; end: number; symbol: string }
 
 export interface Options {
   repo: string;
@@ -104,7 +108,7 @@ export function createContext(opts: Options) {
 
   // symbol -> definition sites, and file:line -> references on that line
   const defs = new Map<string, { file: string; line: number }[]>();
-  const refsAt = new Map<string, { start: number; end: number; symbol: string }[]>();
+  const refsAt = new Map<string, OracleRef[]>();
   // a local's or an object literal property's (`count0:`) name, read at its definition
   const localNames = new Map<string, string>();
   // a local's definition sites with the name's column, for the syntax tree (`ts-ast.ts`)
@@ -420,6 +424,54 @@ export function createContext(opts: Options) {
     return !!n && n !== token && !aliased(n, token);
   };
 
+  // SPEC §5 `scip-module-called` and `ok-undefined-class`: the oracle's symbol names a module, or a class the index does not define.
+  const calledAt = (file: string, line: number, r: OracleRef) => /^\s*\(/.test(lineOf(file, line).slice(r.end));
+  /** Whether the first definition at or below `line` (a node can start at its decorators) is an unindented one of `name`. */
+  const topLevelDef = (file: string, line: number, name: string, keyword: string) => {
+    for (let l = line; l < line + 50; l++) {
+      if (/^\s*(class|def|async\s+def)\b/.test(lineOf(file, l))) return new RegExp(`^(${keyword})\\s+${reLit(name)}(?![\\p{L}\\p{N}_])`, 'u').test(lineOf(file, l));
+    }
+    return false;
+  };
+  const onlyCalled = new Map<string, boolean>();
+  /** Whether a star import alone can bind `name` in `file`: the file has one, and every use of the bare name in its code is a call. */
+  const boundByStar = (file: string, name: string) => {
+    const k = `${file}\0${name}`;
+    let v = onlyCalled.get(k);
+    if (v == null) {
+      const code = pythonCode(fileText(file).replace(/^\uFEFF/, '')).join('\n');
+      const before = (i: number) => code.slice(Math.max(0, i - 40), i);
+      const uses = [...code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])${reLit(name)}(?![\\p{L}\\p{N}_])`, 'gu'))].filter((m) => !/\.[ \t]*$/.test(before(m.index))); // on its own line: `...` can end the line above
+      v = /^[ \t]*from[ \t]+[.\p{L}\p{N}_]+[ \t]+import[ \t]*\*/mu.test(code)
+        && uses.every((m) => /^[ \t]*\(/.test(code.slice(m.index + name.length)) && !/(?:^|[^\p{L}\p{N}_])(?:def|class)\s+$/u.test(before(m.index)));
+      onlyCalled.set(k, v);
+    }
+    return v;
+  };
+  /** The bare name called at `r` when the oracle names a module of the project there and only a star import binds the name; else null. */
+  const starCalled = (file: string, line: number, r: OracleRef) => {
+    if (!on('scip-module-called') || !PY || !/\/__init__:$/.test(r.symbol) || !defs.has(r.symbol) || !calledAt(file, line, r)) return null;
+    const text = lineOf(file, line); const name = text.slice(r.start, r.end);
+    return !/\.\s*$/.test(text.slice(0, r.start)) && boundByStar(file, name) ? name : null;
+  };
+  /** `scip-module-called`: target `t` is that module's own top-level definition of the name. */
+  const moduleCalled = (file: string, line: number, r: OracleRef, t) => {
+    const name = starCalled(file, line, r);
+    return name != null && t.tname === name && defs.get(r.symbol).some((d) => d.file === t.tfile) && topLevelDef(t.tfile, t.tstart, name, 'class|def|async\\s+def');
+  };
+  /** `ok-undefined-class`: the oracle names class N of a module it defines, but defines no N; target `t` is the top-level N of that module's file. */
+  const undefinedClass = (file: string, line: number, r: OracleRef, t) => {
+    const m = /^(scip-python (?:\S+ ){3}(?:`[^`]+`|[^\s/`]+)\/)`?([\p{L}\p{N}_]+)`?#$/u.exec(r.symbol);
+    if (!on('ok-undefined-class') || !PY || !m || defs.has(r.symbol) || t.tname !== m[2] || !calledAt(file, line, r)) return false;
+    const token = lineOf(file, line).slice(r.start, r.end);
+    return (token === m[2] || aliased(m[2], token)) && !!defs.get(`${m[1]}__init__:`)?.some((d) => d.file === t.tfile) && topLevelDef(t.tfile, t.tstart, m[2], 'class');
+  };
+  /** The pair track's form of both rules: the call at `r` names `callee` itself, by its module or as a class without a definition. */
+  const namesUndefined = (file: string, line: number, r: OracleRef, callee: string) => {
+    if (on('ok-undefined-class') && PY && r.symbol === callee && callee.endsWith('#') && !defs.has(callee)) return calledAt(file, line, r);
+    const name = starCalled(file, line, r); const m = r.symbol.replace(/__init__:$/, '');
+    return name != null && [`${m}${name}#`, `${m}${name}().`, `${m}\`${name}\`#`, `${m}\`${name}\`().`].includes(callee);
+  };
   // SPEC §1 `nested-callable`: a function nested in another (scip-typescript `local N`) or an object
   // literal's function property (`count0:`) is a definition in the project. Its name when every
   // definition line of the symbol defines a callable of that name (a function, class or method
@@ -620,7 +672,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, moduleCalled, undefinedClass, namesUndefined, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }
 

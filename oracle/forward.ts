@@ -9,7 +9,7 @@ import { repoPath } from '../lib/scip.ts';
 
 export function forward(ctx: Context): Tally {
   const { on, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
-    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, compositeLiteral, bindsModule, valueUse } = ctx;
+    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, moduleCalled, undefinedClass, compositeLiteral, bindsModule, valueUse } = ctx;
   const ALLSITES = ctx.opts.allSites;
   for (const e of allEdges) {
     if (!CALL_KINDS.has(e.kind) || !LANGS.has(e.slang)) continue;
@@ -119,6 +119,8 @@ export function forward(ctx: Context): Tally {
         else if (on('noise:scip-unresolved-module') && verdict === 'external' && /\/__init__:$/.test(scip)) verdict = 'noise:scip-unresolved-module';
         else if (on('noise:external-target-outside-scip') && verdict === 'external' && !scipFiles.has(e.tfile)) verdict = 'noise:external-target-outside-scip';
         else if (on('cross-file-unimported') && PY && !/\.\s*$/.test(text.slice(0, r.start)) && e.tfile !== e.sfile && !pyImportsFile(e.sfile, e.tfile)) verdict = 'cross-file-unimported';
+        else if (verdict === 'wrong-target' && moduleCalled(e.sfile, e.line, r, t)) verdict = 'scip-module-called';
+        else if (verdict === 'external' && undefinedClass(e.sfile, e.line, r, t)) verdict = 'ok-undefined-class';
       }
     }
     const plain = verdict === 'ok' || verdict === 'ok-other-column' || verdict === 'outside-scip';

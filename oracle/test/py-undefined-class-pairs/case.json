@@ -1,0 +1,56 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "inputs": "py-undefined-class",
+ "note": "The function-pair track of py-undefined-class. The oracle has no pair for a class its index does not define; an edge to the class's `__init__` still makes one, and the reference that names the class is no answer against it.",
+ "patch": [
+  {
+   "op": "retarget",
+   "at": "main.py:16",
+   "to": {
+    "name": "__init__",
+    "file": "errs.py"
+   }
+  },
+  {
+   "op": "retarget",
+   "at": "main.py:20",
+   "to": {
+    "name": "ConnectionError",
+    "file": "errs2.py"
+   }
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "wait"
+   },
+   "to": {
+    "name": "Event",
+    "file": "errs.py"
+   },
+   "line": 12
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "go",
+    "file": "passed.py"
+   },
+   "to": {
+    "name": "ConnectionError",
+    "file": "errs.py"
+   },
+   "line": 9
+  }
+ ],
+ "expect": [],
+ "pairs": {
+  "silent": [
+   "to_init -> ConnectionError"
+  ],
+  "disagrees": [
+   "wait -> Event"
+  ]
+ }
+}

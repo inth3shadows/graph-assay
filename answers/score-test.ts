@@ -531,7 +531,7 @@ try {
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(result.spec, SPEC_VERSION);
   // SPEC §3 (v10.0): corpus v4's sample is scored by the frozen pair code, without `py-signature-scope`, and the result and its table say so.
-  assert.equal(result.callerRule, 'SPEC v9'); assert.match(good.stdout, /^SPEC v10\.\d+ \(callers by SPEC v9\), answer track, /);
+  assert.equal(result.callerRule, 'SPEC v9'); assert.ok(good.stdout.startsWith(`${SPEC_VERSION} (callers by SPEC v9), answer track, `), good.stdout);
   assert.equal(result.development, true);
   assert.equal(result.split, 'dev');
   assert.match(good.stdout, /answer track, `dev` split, development result \(not canonical, SPEC §10\), /);
@@ -694,7 +694,7 @@ try {
   response();
   const next = cli();
   assert.equal(next.status, 0, next.stderr);
-  assert.match(next.stdout, /^SPEC v10\.\d+ \(callers by SPEC v10\), answer track, /);
+  assert.ok(next.stdout.startsWith(`${SPEC_VERSION} (callers by SPEC v10), answer track, `), next.stdout);
   assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).callerRule, 'SPEC v10');
   fs.writeFileSync(sample, JSON.stringify({ ...qSample, rule: 'another rule' }));
   response();

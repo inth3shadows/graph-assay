@@ -19,7 +19,7 @@ many unjudged edges that run has and how their call names show in the source. No
 ## 2. What is sampled
 
 - **Population.** For one subject and one repository: the unaligned call edges (SPEC §5: `no-scip-ref`, `outside-scip`,
-  `scip-local-undefined`, `scip-name-mismatch`). Guessed edges and edges out of scope by a rule are not in it (SPEC §7),
+  `scip-local-undefined`, `scip-name-mismatch` and, from SPEC v11.0, `scip-module-called`). Guessed edges and edges out of scope by a rule are not in it (SPEC §7),
   which is narrower than #258 proposed ("non-guess skips"). An edge with no line (`no-site-line`) has no call site to ask
   about, so it is not in it either; its count is shown beside the estimate (§5).
 - **Subjects:** those with a call-site score. codebase-memory-mcp records no site lines, so it has none.

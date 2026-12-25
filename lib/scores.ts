@@ -1,11 +1,11 @@
 // Shared T2 bucket mapping for benchmark tables and build-vs-build effect-size gating.
 import { isTestFile } from './test-path.ts';
-const STRICT_OK = /^(ok|ok-overload-set)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
+const STRICT_OK = /^(ok|ok-overload-set|ok-undefined-class)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
 /** The forward verdicts that are a non-match in both variants (SPEC §5); triage reads the same set (bench/triage.ts, tools/triage/tag-fixtures.ts). */
 export const FORWARD_MISMATCH = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback|wrong-value-use)\|/;
 const MISMATCH = FORWARD_MISMATCH;
 /** The §5 reasons a forward unit has no oracle answer (unaligned), in SPEC order; the tables show each (SPEC §7, v8.5). */
-export const UNALIGNED_REASONS = ['no-scip-ref', 'outside-scip', 'scip-local-undefined', 'scip-name-mismatch'] as const;
+export const UNALIGNED_REASONS = ['no-scip-ref', 'outside-scip', 'scip-local-undefined', 'scip-name-mismatch', 'scip-module-called'] as const;
 const NOISE = /^noise:/; const UNALIGNED = new RegExp(`^(${UNALIGNED_REASONS.join('|')})\\|`);
 
 /** Verdict counts keyed `verdict|...` (oracle out-forward.json / out-missing.json `buckets`). */
