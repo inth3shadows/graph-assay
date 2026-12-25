@@ -46,12 +46,12 @@ other than F, tests included: 1, 2-5, 6-20, more than 20.
   README, CHANGELOG or CHANGES, in either case.
 
 Lines that hold only a comment do not count, except Go's `//go:` and `//export`. A line inside a string is no comment, whatever it starts
-with. In Go only `//` lines are left out, not `/* */` blocks. A name directly behind an escape sequence or a `%` with one letter counts as
-written: `"\nlone()"` holds `lone`. The repository's files are the regular files that git tracks or the index holds; links are not followed.
+with. In Go only `//` lines are left out, not `/* */` blocks. A word directly behind a backslash or a `%` format (with its key, flags and
+width) counts for every name it ends with: `"\nlone()"` and `"%-5slone()"` hold `lone`. The repository's files are the regular files that
+git tracks or the index holds; links, to a file or a directory, are not followed.
 
 A *shared name* (Go only) is called somewhere in the repository, as another symbol; a conversion to a type is no call. An *own name*
-is not. Shared names are drawn first,
-because only there does a tool have something to confuse; own names fill the rest of the 2 places.
+is not. Shared names are drawn first, because only there does a tool have something to confuse; own names fill the rest of the 2 places.
 
 **Draw.** In each stratum the functions are sorted by symbol and shuffled (Fisher-Yates, mulberry32). The seed is the first four bytes, big-endian,
 of sha256 of `224|<repository>|<stratum>`, where the stratum is `1`, `2-5`, `6-20`, `>20`, `nobody-shared` or `nobody-own`. No
@@ -121,6 +121,6 @@ None yet.
 `answers/sample-v5-test.ts` checks each line below against the file. The code these files import keeps changing on `main`; the commit
 named above pins it for the draw.
 
-b53b4fef72e296ec63acaa57bde6985593e430ec46cf828b2df179ed902cab5e  answers/sample-v5.ts
+81d0b215f85ec75071d4dafd35d0cdfc02860195ed1a161c4e4146d6de3f7f06  answers/sample-v5.ts
 9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts

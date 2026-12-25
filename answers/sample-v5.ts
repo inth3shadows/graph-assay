@@ -41,27 +41,38 @@ export interface Population { oraclePairs: number; strata: Record<string, Subjec
 /** Files that are read by people: a name there is no use of the function. */
 const PROSE = /\.(?:md|markdown|rst|adoc|txt)$|(?:^|\/)(?:LICEN[CS]E|COPYING|NOTICE|AUTHORS|README|CHANGELOG|CHANGES)$/i;
 const WORD = /[\p{L}_][\p{L}\p{N}_]*/gu;
-/** What an escape or a format verb takes of the word behind its `\\` or `%`: `"\\nlone()"` holds `lone`. */
-const ESCAPE = /^(?:x[\da-f]{2}|u[\da-f]{4}|U[\da-f]{8}|[a-z])/i;
-/** The words of a text and where they start; one behind an escape both with and without the escape's letters. */
+/** What stands before a word that an escape or a format may begin with: `"\\nlone()"`, `"%-5slone()"`, `"%(mod)slone()"`. */
+const FORMAT = /(?:\\|%(?:\([^()]*\))?[^\p{L}\s"'`%]*)$/u;
+const LONGEST = 200;
+/** The words of a text and where they start. How many letters an escape or a format takes depends on the language, so a word behind
+ * one stands for every name it ends with. */
 function* words(text: string): Generator<[word: string, at: number]> {
   for (const { 0: word, index } of text.matchAll(WORD)) {
     yield [word, index];
-    const taken = /[\\%]/.test(text[index - 1] ?? '') ? ESCAPE.exec(word)?.[0].length ?? 0 : 0;
-    if (taken) yield [word.slice(taken), index + taken];
+    if (!FORMAT.test(text.slice(Math.max(0, index - LONGEST), index))) continue;
+    for (let i = Math.max(1, word.length - LONGEST); i < word.length; i++) yield [word.slice(i), index + i];
   }
 }
 
-const GO_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|`[^`]*`|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'/g;
-/** The lines (from 0) that hold only a comment. A line inside a string is none, whatever it starts with; Go's directives are code. */
-function commentLines(text: string, lang: Lang): Set<number> {
+/** Where the comments of a Python or Go file start, Go's directives and block comments left out. */
+function commentStarts(text: string, lang: Lang): number[] {
   const at: number[] = [];
-  if (lang === 'go') for (const { 0: token, index } of text.matchAll(GO_TOKEN)) { if (/^\/\/(?!go:|export )/.test(token)) at.push(index); }
-  else for (let i = 0; i < text.length;) {
-    if (text[i] === '#') { at.push(i); const end = text.indexOf('\n', i); i = end < 0 ? text.length : end; } else i = /["']/.test(text[i]) ? stringEnd(text, i) : i + 1;
+  const after = (mark: string, i: number) => { const end = text.indexOf(mark, i); return end < 0 ? text.length : end + mark.length; };
+  const start = lang === 'python' ? /["'#]/g : /\/\/|\/\*|["'`]/g;
+  for (let m = start.exec(text); m; m = start.exec(text)) {
+    const i = m.index;
+    if (m[0] === '#' || m[0] === '//') { if (!/^\/\/(?:go:|export )/.test(text.slice(i, i + 9))) at.push(i); start.lastIndex = after('\n', i); }
+    else if (lang === 'python') start.lastIndex = stringEnd(text, i);
+    else if (m[0] === '/*') start.lastIndex = after('*/', i + 2);
+    else if (m[0] === '`') start.lastIndex = after('`', i + 1);
+    else { let j = i + 1; while (j < text.length && text[j] !== m[0] && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1; start.lastIndex = j + 1; }
   }
+  return at;
+}
+/** The lines (from 0) that hold only a comment. A line inside a string is none, whatever it starts with. */
+function commentLines(text: string, lang: Lang): Set<number> {
   const lines = new Set<number>(); let line = 0; let from = 0;
-  for (const i of at) {
+  for (const i of commentStarts(text, lang)) {
     for (let next = text.indexOf('\n', from); next >= 0 && next < i; next = text.indexOf('\n', from)) { line++; from = next + 1; }
     if (!text.slice(from, i).trim()) lines.add(line);
   }
@@ -74,13 +85,15 @@ const CALL = /^\s*(?:\[(?:[^[\]]|\[(?:[^[\]]|\[[^[\]]*\])*\])*\])?\(/;
  * conversion to a type is none. */
 interface Use { symbols: string[]; call: boolean }
 
-/** The regular files that are tracked or indexed; a link is not read through. */
+/** The regular files that are tracked or indexed; a link, to a file or a directory, is not followed. */
 function repoFiles(repo: string, indexed: Set<string>): string[] {
   // git would otherwise answer for a repository around this directory, with none of its files
   if (!fs.existsSync(path.join(repo, '.git'))) throw new Error(`${repo} is no git checkout`);
   const r = spawnSync('git', [...SAFE_GIT, 'ls-files', '-z'], { cwd: repo, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`git ls-files in ${repo}: ${r.error?.message ?? r.stderr.trim()}`);
-  return [...new Set([...r.stdout.split('\0'), ...indexed])].filter((f) => f && fs.lstatSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile());
+  const root = fs.realpathSync(repo);
+  return [...new Set([...r.stdout.split('\0'), ...indexed])].filter((f) => f && fs.lstatSync(path.join(root, f), { throwIfNoEntry: false })?.isFile()
+    && fs.realpathSync(path.join(root, f)) === path.join(root, f));
 }
 
 /** Every place one of `names` is written: the lines of Python code, each use in Go code, and the names any other file holds. */

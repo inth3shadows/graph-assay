@@ -64,7 +64,7 @@ try {
     documentation: { 'README.md': 'lone()\n', 'docs/a.rst': 'lone\n', 'docs/b.adoc': 'lone\n', 'c.markdown': 'lone\n', 'd.txt': 'lone\n', LICENSE: 'lone\n', COPYING: 'lone\n', NOTICE: 'lone\n', AUTHORS: 'lone\n', README: 'lone\n', CHANGELOG: 'lone\n', 'lib/CHANGES': 'lone\n' },
     'a binary file': { 'a.bin': 'lone\0lone' },
     'a longer word': { 'n.py': 'lonely = alone = lone_1 = 1\n' },
-    'a comment after a string with a quote or a # in it': { 'n.py': 'x = "#\\""\n# lone\ny = """\n"# """\n# lone\n' },
+    'a comment after a string with a quote or a # in it': { 'n.py': 'x = "#\\""\n# lone\ny = """\n"# """\n# lone\nz = \'"""\'\n# it\'s\n# lone\n' },
   })) check(`python: ${what} is no use of the name`, () => assert.deepEqual(nobody(lone({ files }), 'python'), OWN('lone')));
   for (const [what, files] of Object.entries<Record<string, string>>({
     'a string': { 'n.py': 'getattr(m, "lone")\n' },
@@ -80,6 +80,11 @@ try {
     'a name whose first letter an escape could take': { 'n.py': 'PATTERN = r"\\lone"\n' },
     'a name after an escaped code point': { 'n.py': 'exec("\\x0alone(1)")\n' },
     'a template named like a document': { 'templates/authors.html': '{{ lone(1) }}\n' },
+    'a name after a long escaped code point': { 'n.py': 'exec("\\U0000000alone(1)")\n' },
+    'a name after a hexadecimal verb': { 'n.py': 'exec("0x%xlone(1)" % 1)\n' },
+    'a name after a verb with a width': { 'n.py': 'exec("%-5slone(1)" % "m.")\n' },
+    'a name after a verb with a key': { 'n.py': 'exec("%(mod)slone(1)" % {"mod": "m."})\n' },
+    'a name after a percent-encoded line end': { 'n.py': 'URL = "x?q=%0Alone"\n' },
     'a name right after a format verb': { 'n.py': 'exec("%slone(1)" % "m.")\n' },
     'an escape in another file': { 'job.json': '{"run": "import m\\nlone(1)"}\n' },
     'code after a carriage return': { 'n.py': '# x\rfrom m import lone\r' },
@@ -131,6 +136,17 @@ try {
     fs.rmSync(path.join(repo, 'k.py')); fs.symlinkSync('m.py', path.join(repo, 'k.py')); git(repo, 'add', '-A');
     const p = population(repo, scip, 'python', []); assert.deepEqual(names(p, ...Object.keys(p.strata)), ['run']);
   });
+  check('a directory that is a link is not followed either', () => {
+    const { repo, scip } = build(lone({ files: { 'link/m.py': 'def lone(x):\n    return x\n', 'a.py': 'def run():\n    return lone(1)\n' }, defs: [['link/m.py', 1, 'lone', PY('link', 'lone')], ['a.py', 1, 'run', PY('a', 'run')]], refs: [['a.py', 2, 'lone', PY('link', 'lone')]] }), 'python');
+    fs.rmSync(path.join(repo, 'link'), { recursive: true }); fs.mkdirSync(path.join(repo, 'pkg')); fs.writeFileSync(path.join(repo, 'pkg', 'm.py'), 'def lone(x):\n    return x\n');
+    fs.symlinkSync('pkg', path.join(repo, 'link')); git(repo, 'add', '-A');
+    const p = population(repo, scip, 'python', []); assert.deepEqual(names(p, ...Object.keys(p.strata)), ['run']);
+  });
+  check('a submodule is no file, and the checkout may itself be reached through a link', () => {
+    const { repo, scip } = build(lone(), 'python'); fs.mkdirSync(path.join(repo, 'sub')); fs.symlinkSync(repo, `${repo}-link`);
+    git(repo, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},sub`);
+    for (const at of [repo, `${repo}-link`]) assert.deepEqual(names(population(at, scip, 'python', []), ...NOBODY), ['lone'], at);
+  });
   check('python: the one place must be the definition itself', () => {
     const { repo, scip } = build(lone({ files: { 'n.py': 'x = 1\n' } }), 'python');
     fs.writeFileSync(path.join(repo, 'm.py'), 'def other(x):\n    return x\n'); fs.writeFileSync(path.join(repo, 'n.py'), 'getattr(m, "lone")\n');
@@ -162,11 +178,15 @@ try {
     assert.deepEqual(nobody(goCase('//export Put\n'), 'go'), NONE);
     assert.deepEqual(nobody(goCase('//go:linkname Put x.Put\n'), 'go'), NONE);
   });
+  check('go: a string with millions of escapes is read', () => {
+    assert.deepEqual(nobody(goCase('', [], { files: { 'data.go': `package t\n\nvar d = "${'\\x1f'.repeat(4_000_000)}"\n\n// Put is old\n` } }), 'go'), OWN('Put'));
+  });
   check('go: a string, or a file the index does not have, is a use', () => {
     assert.deepEqual(nobody(goCase('var s = "Put"\n'), 'go'), NONE);
     assert.deepEqual(nobody(goCase('var s = "\\nPut"\n'), 'go'), NONE);
     assert.deepEqual(nobody(goCase('var s = `\n// {{ .Put 1 }}\n`\n'), 'go'), NONE);
     assert.deepEqual(nobody(goCase('var q = \'`\'\n\n// Put is old, `\n'), 'go'), OWN('Put'));
+    for (const quoted of ['"`"', '"a" + "`"', '"\\"`"']) assert.deepEqual(nobody(goCase(`var q = ${quoted}\n\n// Put is old, \`\n`), 'go'), OWN('Put'), quoted);
     assert.deepEqual(nobody(goCase('/* a ` b */\n\n// Put is old, `\n'), 'go'), OWN('Put'));
     assert.deepEqual(nobody(goCase('', [], { files: { 'b_windows.go': 'package t\n\nvar y = T{}.Put(1)\n' } }), 'go'), NONE);
     assert.deepEqual(nobody(goCase('', [], { files: { 'page.tmpl': '{{ .Put 1 }}\n' } }), 'go'), NONE);
