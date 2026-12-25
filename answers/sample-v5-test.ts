@@ -63,6 +63,7 @@ try {
     'a whole-line comment': { 'n.py': '# lone is old\n   # lone(1)\n' },
     documentation: { 'README.md': 'lone()\n', 'docs/a.rst': 'lone\n', 'docs/b.adoc': 'lone\n', 'c.markdown': 'lone\n', 'd.txt': 'lone\n', LICENSE: 'lone\n', COPYING: 'lone\n', NOTICE: 'lone\n', AUTHORS: 'lone\n', README: 'lone\n', CHANGELOG: 'lone\n', 'lib/CHANGES': 'lone\n' },
     'a binary file': { 'a.bin': 'lone\0lone' },
+    'a longer word before a %, or on another line': { 'n.py': 'alone = 5 % 2\nalone\n', 'n.sh': 'echo 5%\nalone\n' },
     'a longer word': { 'n.py': 'lonely = alone = lone_1 = 1\n' },
     'a comment after a string with a quote or a # in it': { 'n.py': 'x = "#\\""\n# lone\ny = """\n"# """\n# lone\nz = \'"""\'\n# it\'s\n# lone\n' },
   })) check(`python: ${what} is no use of the name`, () => assert.deepEqual(nobody(lone({ files }), 'python'), OWN('lone')));
@@ -84,6 +85,10 @@ try {
     'a name after a hexadecimal verb': { 'n.py': 'exec("0x%xlone(1)" % 1)\n' },
     'a name after a verb with a width': { 'n.py': 'exec("%-5slone(1)" % "m.")\n' },
     'a name after a verb with a key': { 'n.py': 'exec("%(mod)slone(1)" % {"mod": "m."})\n' },
+    'a name after a verb with a space': { 'n.py': 'exec("% slone(1)" % "m.")\n' },
+    'a name after a verb with brackets in its key': { 'n.py': 'exec("%(a(b))slone(1)" % {"a(b)": "m."})\n' },
+    'a name after a verb whose width is filled in': { 'n.py': 'exec(f"%{width}slone(1)" % "m.")\n' },
+    'a name after a verb in another file': { 'run.sh': 'x=1\nprintf "% slone(1)" m.\n' },
     'a name after a percent-encoded line end': { 'n.py': 'URL = "x?q=%0Alone"\n' },
     'a name right after a format verb': { 'n.py': 'exec("%slone(1)" % "m.")\n' },
     'an escape in another file': { 'job.json': '{"run": "import m\\nlone(1)"}\n' },
@@ -147,6 +152,12 @@ try {
     git(repo, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},sub`);
     for (const at of [repo, `${repo}-link`]) assert.deepEqual(names(population(at, scip, 'python', []), ...NOBODY), ['lone'], at);
   });
+  check('a file whose name is not UTF-8 is read', () => {
+    const { repo, scip } = build(lone(), 'python');
+    for (const [byte, text] of [[0xe8, 'm.lone(1)'], [0xe9, 'true']] as const) fs.writeFileSync(Buffer.concat([Buffer.from(`${repo}/caf`), Buffer.from([byte]), Buffer.from('.sh')]), text);
+    git(repo, 'add', '-A');
+    assert.deepEqual(names(population(repo, scip, 'python', []), ...NOBODY), []);
+  });
   check('python: the one place must be the definition itself', () => {
     const { repo, scip } = build(lone({ files: { 'n.py': 'x = 1\n' } }), 'python');
     fs.writeFileSync(path.join(repo, 'm.py'), 'def other(x):\n    return x\n'); fs.writeFileSync(path.join(repo, 'n.py'), 'getattr(m, "lone")\n');
@@ -173,10 +184,24 @@ try {
     nobody(goCase('type U struct{}\nfunc (U) Put(v int) int { return v }\nvar x = U{}.Put(1)\n', [['a.go', 8, 'Put', U]], { defs: [['a.go', 7, 'Put', U]] }), 'go'), SHARED('Put')));
   check('go: another definition of the name alone leaves it an own name', () => assert.deepEqual(
     nobody(goCase('', [], { files: { 'b_windows.go': 'package t\n\nfunc (W) Put(v int) int { return v }\n' } }), 'go'), OWN('Put')));
+  check('go: a use the index has in a linked file is a use', () => {
+    const { repo, scip } = build(goCase('', [['x/b.go', 3, 'Put', T]], { files: { 'x/b.go': 'package t\n\nvar f = reg(Put)\n' } }), 'go');
+    fs.rmSync(path.join(repo, 'x/b.go')); fs.symlinkSync('../a.go', path.join(repo, 'x/b.go')); git(repo, 'add', '-A');
+    assert.deepEqual(names(population(repo, scip, 'go', []), ...NOBODY), []);
+  });
   check('go: a doc comment is no use, a directive is', () => {
     assert.deepEqual(nobody(goCase('// Put is old\n'), 'go'), OWN('Put'));
     assert.deepEqual(nobody(goCase('//export Put\n'), 'go'), NONE);
     assert.deepEqual(nobody(goCase('//go:linkname Put x.Put\n'), 'go'), NONE);
+  });
+  check('go: a remainder is no format: the oracle knows the longer name behind it', () => {
+    const [F, S] = [GO('Put'), GO('sizePut')];
+    for (const line of ['var x = i%sizePut(1) + 1', 'var x = i % sizePut(1)']) assert.deepEqual(
+      nobody({ files: { 'a.go': `package t\n\nfunc Put() {}\n\nfunc sizePut(v int) int { return v }\n\n${line}\n` }, defs: [['a.go', 3, 'Put', F], ['a.go', 5, 'sizePut', S]], refs: [['a.go', 7, 'sizePut', S]] }, 'go'), OWN('Put'), line);
+    assert.deepEqual(nobody(goCase('var s = fmt.Sprintf("% xPut", b)\n'), 'go'), NONE);
+  });
+  check('go: brackets that go on for millions of characters are read', () => {
+    assert.deepEqual(nobody(goCase('', [], { files: { 'data.go': `package t\n\nvar d = "Put[${'1,'.repeat(6_000_000)}"\n` } }), 'go'), NONE);
   });
   check('go: a string with millions of escapes is read', () => {
     assert.deepEqual(nobody(goCase('', [], { files: { 'data.go': `package t\n\nvar d = "${'\\x1f'.repeat(4_000_000)}"\n\n// Put is old\n` } }), 'go'), OWN('Put'));
@@ -219,6 +244,7 @@ try {
     assert.deepEqual(nobody(c('var x = f.Close[int](1)'), 'go'), SHARED('Close'));
     assert.deepEqual(nobody(c('var x = f.Close[map[string][]int, int](1)'), 'go'), SHARED('Close'));
     assert.deepEqual(nobody(c('var x = f.Close[map[[2]int]int](1)'), 'go'), SHARED('Close'));
+    assert.deepEqual(nobody(c('var x = f.Close [map[[2][3]map[int]int]int] (1)'), 'go'), SHARED('Close'));
     assert.deepEqual(nobody(c('var x = f.Close'), 'go'), OWN('Close'));
   });
   check('go: a conversion to a type of that name is no call', () => {

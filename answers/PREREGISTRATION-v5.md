@@ -31,7 +31,8 @@ other than F, tests included: 1, 2-5, 6-20, more than 20.
 
 **"Nobody" group.** Up to 2 functions that have no oracle caller, and of which none of these holds:
 
-- F is decorated, or the index relates it to another definition (an override, an interface's method), in either direction.
+- The index has a reference to F, called or not. F is decorated. The index relates F to another definition (an override, an interface's
+  method), in either direction.
 - Python: its name starts with `__`. Go: it is named `main` or `init`.
 - **Python:** its name is written anywhere in the repository's Python files but at its definition. An import, a string, a comment behind code or a second
   definition is enough. The oracle binds a name that can come from two modules to one of them (SPEC §4, Overloads), so no use of
@@ -46,8 +47,9 @@ other than F, tests included: 1, 2-5, 6-20, more than 20.
   README, CHANGELOG or CHANGES, in either case.
 
 Lines that hold only a comment do not count, except Go's `//go:` and `//export`. A line inside a string is no comment, whatever it starts
-with. In Go only `//` lines are left out, not `/* */` blocks. A word directly behind a backslash or a `%` format (with its key, flags and
-width) counts for every name it ends with: `"\nlone()"` and `"%-5slone()"` hold `lone`. The repository's files are the regular files that
+with. In Go only `//` lines are left out, not `/* */` blocks. On a line with a backslash or a `%`, each word
+behind it counts for every name it ends with, because an escape or a format may take its first letters: `"\nlone()"` and `"%-5slone()"`
+hold `lone`. In Go this leaves out words the oracle has a reference for: they are code. The repository's files are the regular files that
 git tracks or the index holds; links, to a file or a directory, are not followed.
 
 A *shared name* (Go only) is called somewhere in the repository, as another symbol; a conversion to a type is no call. An *own name*
@@ -121,6 +123,6 @@ None yet.
 `answers/sample-v5-test.ts` checks each line below against the file. The code these files import keeps changing on `main`; the commit
 named above pins it for the draw.
 
-81d0b215f85ec75071d4dafd35d0cdfc02860195ed1a161c4e4146d6de3f7f06  answers/sample-v5.ts
+32251e05f4383dab21c14fa3ab1801b72e36eab16bb53be1154a39ab2b26c15f  answers/sample-v5.ts
 9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts

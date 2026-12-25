@@ -41,16 +41,15 @@ export interface Population { oraclePairs: number; strata: Record<string, Subjec
 /** Files that are read by people: a name there is no use of the function. */
 const PROSE = /\.(?:md|markdown|rst|adoc|txt)$|(?:^|\/)(?:LICEN[CS]E|COPYING|NOTICE|AUTHORS|README|CHANGELOG|CHANGES)$/i;
 const WORD = /[\p{L}_][\p{L}\p{N}_]*/gu;
-/** What stands before a word that an escape or a format may begin with: `"\\nlone()"`, `"%-5slone()"`, `"%(mod)slone()"`. */
-const FORMAT = /(?:\\|%(?:\([^()]*\))?[^\p{L}\s"'`%]*)$/u;
 const LONGEST = 200;
-/** The words of a text and where they start. How many letters an escape or a format takes depends on the language, so a word behind
- * one stands for every name it ends with. */
-function* words(text: string): Generator<[word: string, at: number]> {
-  for (const { 0: word, index } of text.matchAll(WORD)) {
-    yield [word, index];
-    if (!FORMAT.test(text.slice(Math.max(0, index - LONGEST), index))) continue;
-    for (let i = Math.max(1, word.length - LONGEST); i < word.length; i++) yield [word.slice(i), index + i];
+/** The words of a line and where they start. An escape or a format takes letters of the word behind it (`"\\nlone()"`, `"%-5slone()"`), how
+ * many depends on the language, and a format can hold nearly anything. So a word with a backslash or a `%` anywhere before it on the
+ * line stands for every name it ends with (`ending`). */
+function* words(line: string): Generator<{ word: string; at: number; ending: boolean }> {
+  const format = line.search(/[\\%]/);
+  for (const { 0: word, index: at } of line.matchAll(WORD)) {
+    yield { word, at, ending: false };
+    if (format >= 0 && format < at) for (let i = Math.max(1, word.length - LONGEST); i < word.length; i++) yield { word: word.slice(i), at: at + i, ending: true };
   }
 }
 
@@ -79,31 +78,44 @@ function commentLines(text: string, lang: Lang): Set<number> {
   return lines;
 }
 
-/** What follows a called name in Go: maybe type arguments, brackets in them too, then `(`. */
-const CALL = /^\s*(?:\[(?:[^[\]]|\[(?:[^[\]]|\[[^[\]]*\])*\])*\])?\(/;
+/** Whether a Go name that ends at `i` is called: maybe type arguments, brackets in them too, then `(`. */
+function called(line: string, i: number): boolean {
+  const skip = () => { while (line[i] === ' ' || line[i] === '\t') i++; };
+  skip();
+  if (line[i] === '[') {
+    let depth = 0;
+    do { if (line[i] === '[') depth++; else if (line[i] === ']') depth--; i++; } while (depth && i < line.length);
+    skip();
+  }
+  return line[i] === '(';
+}
 /** A Go name's other written places: the symbols the oracle has there (none: unaccounted for), and whether it is a call. A
  * conversion to a type is none. */
 interface Use { symbols: string[]; call: boolean }
 
-/** The regular files that are tracked or indexed; a link, to a file or a directory, is not followed. */
-function repoFiles(repo: string, indexed: Set<string>): string[] {
+/** The regular files that are tracked or indexed, by name, with their paths: a name need not be UTF-8. A link, to a file or a
+ * directory, is not followed. */
+function repoFiles(repo: string, indexed: Set<string>): Map<string, Buffer> {
   // git would otherwise answer for a repository around this directory, with none of its files
   if (!fs.existsSync(path.join(repo, '.git'))) throw new Error(`${repo} is no git checkout`);
-  const r = spawnSync('git', [...SAFE_GIT, 'ls-files', '-z'], { cwd: repo, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const r = spawnSync('git', [...SAFE_GIT, 'ls-files', '-z'], { cwd: repo, encoding: 'latin1', maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`git ls-files in ${repo}: ${r.error?.message ?? r.stderr.trim()}`);
-  const root = fs.realpathSync(repo);
-  return [...new Set([...r.stdout.split('\0'), ...indexed])].filter((f) => f && fs.lstatSync(path.join(root, f), { throwIfNoEntry: false })?.isFile()
-    && fs.realpathSync(path.join(root, f)) === path.join(root, f));
+  const root = Buffer.from(`${fs.realpathSync(repo)}/`); const files = new Map<string, Buffer>();
+  for (const bytes of new Set([...r.stdout.split('\0'), ...[...indexed].map((f) => Buffer.from(f).toString('latin1'))])) {
+    const name = Buffer.from(bytes, 'latin1').toString(); const at = Buffer.concat([root, Buffer.from(bytes, 'latin1')]);
+    if (bytes && fs.lstatSync(at, { throwIfNoEntry: false })?.isFile() && fs.realpathSync.native(at, { encoding: 'buffer' }).equals(at)) files.set(name.includes('\uFFFD') ? bytes : name, at);
+  }
+  return files;
 }
 
 /** Every place one of `names` is written: the lines of Python code, each use in Go code, and the names any other file holds. */
-function written(ctx: Context, repo: string, files: Iterable<string>, lang: Lang, names: Set<string>) {
+function written(ctx: Context, files: Map<string, Buffer>, lang: Lang, names: Set<string>) {
   const lines = new Map<string, string[]>(); const uses = new Map<string, Use[]>(); const elsewhere = new Set<string>();
-  for (const file of files) {
+  for (const [file, at] of files) {
     const own = SOURCES[lang].test(file);
     if (!own && PROSE.test(file)) continue;
-    const text = fs.readFileSync(path.join(repo, file), 'utf8');
-    if (!own) { if (!text.includes('\0')) for (const [word] of words(text)) if (names.has(word)) elsewhere.add(word); continue; }
+    const text = fs.readFileSync(at, 'utf8');
+    if (!own) { if (!text.includes('\0')) for (const line of text.split(/\r\n?|\n/)) for (const { word } of words(line)) if (names.has(word)) elsewhere.add(word); continue; }
     // a carriage return ends a line in Python, alone too
     const code = lang === 'python' ? text.replace(/\r\n?/g, '\n') : text;
     const comments = commentLines(code, lang);
@@ -111,14 +123,15 @@ function written(ctx: Context, repo: string, files: Iterable<string>, lang: Lang
       if (comments.has(i)) return;
       if (lang === 'python') {
         // Python compares names in this form
-        for (const [word] of words(line.normalize('NFKC'))) if (names.has(word)) (lines.get(word) ?? lines.set(word, []).get(word)).push(`${file}:${i + 1}`);
+        for (const { word } of words(line.normalize('NFKC'))) if (names.has(word)) (lines.get(word) ?? lines.set(word, []).get(word)).push(`${file}:${i + 1}`);
         return;
       }
       const refs = ctx.refsAt.get(`${file}:${i + 1}`) ?? [];
-      for (const [word, at] of words(line)) {
+      for (const { word, at, ending } of words(line)) {
         if (!names.has(word) || /^\s*func\s+(?:\([^)]*\)\s*)?$/.test(line.slice(0, at))) continue;
         const symbols = refs.filter((r) => r.start <= at && at < r.end).map((r) => r.symbol);
-        const call = CALL.test(line.slice(at + word.length)) && !symbols.every((s) => scipKind(s) === 'type');
+        if (ending && symbols.length) continue; // code, no string: the oracle knows the whole word
+        const call = called(line, at + word.length) && !symbols.every((s) => scipKind(s) === 'type');
         (uses.get(word) ?? uses.set(word, []).get(word)).push({ symbols, call });
       }
     });
@@ -156,7 +169,7 @@ export function population(repo: string, scipFile: string, lang: Lang, exclude: 
     if (((o.symbol_roles ?? 0) & 1) && o.enclosing_range?.length && o.enclosing_range[0] < (o.range?.[0] ?? 0)) decorated.add(o.symbol);
   }
 
-  const files = new Set(repoFiles(repo, ctx.scipFiles)); const all: Subject[] = [];
+  const files = repoFiles(repo, ctx.scipFiles); const all: Subject[] = [];
   for (const [sym, places] of ctx.defs) {
     const name = scipKind(sym) === 'method' ? defName(sym) : null;
     // a constructor needs no rule: its calls are its class's (SPEC §4), and its name starts with `__`
@@ -172,16 +185,18 @@ export function population(repo: string, scipFile: string, lang: Lang, exclude: 
     if (!others.every(inTests)) strata[CALLED.find(([, lo, hi]) => others.length >= lo && others.length <= hi)[0]].push(f);
   }
 
-  const uncalled = all.filter((f) => !f.callers.length && !decorated.has(f.sym) && !related.has(f.sym)
+  // any reference at all: one in a linked file is in none of the files read below
+  const referenced = new Set([...ctx.refsAt.values()].flatMap((refs) => refs.map((x) => x.symbol)));
+  const uncalled = all.filter((f) => !f.callers.length && !referenced.has(f.sym) && !decorated.has(f.sym) && !related.has(f.sym)
     && !(lang === 'python' ? f.name.startsWith('__') : /^(?:main|init)$/.test(f.name)));
-  const { lines, uses, elsewhere } = written(ctx, repo, files, lang, new Set(uncalled.map((f) => f.name)));
+  const { lines, uses, elsewhere } = written(ctx, files, lang, new Set(uncalled.map((f) => f.name)));
   const inRepo = (sym: string) => scipKind(sym) === 'method' && ctx.defs.has(sym);
   for (const f of uncalled) {
     if (elsewhere.has(f.name)) continue;
     if (lang === 'python') { if (lines.get(f.name)?.join() === `${f.file}:${f.line}`) strata['nobody-own'].push(f); continue; }
     const others = uses.get(f.name) ?? [];
     const method = f.sym.includes('#');
-    if (!others.every((u) => u.symbols.length && u.symbols.every((s) => s !== f.sym && !(u.call && scipKind(s) === 'local') && (!method || inRepo(s))))) continue;
+    if (!others.every((u) => u.symbols.length && u.symbols.every((s) => !(u.call && scipKind(s) === 'local') && (!method || inRepo(s))))) continue;
     strata[others.some((u) => u.call) ? 'nobody-shared' : 'nobody-own'].push(f);
   }
   return { oraclePairs: pairs.length, strata };
