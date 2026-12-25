@@ -173,6 +173,20 @@ try {
     fabricate(work);
     assert.doesNotMatch(tables(work).md, /resolution tier/);
   });
+  check('matched call edges are shown by verdict, zeros included, and each row sums to its strict matches (SPEC §7, v11.1, #262)', () => {
+    fabricate(work);
+    const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    j.buckets = { 'ok|calls': 5, 'ok-overload-set|calls': 2, 'ok-undefined-class|calls|-|class>type': 3, 'external|calls': 1 };
+    fs.writeFileSync(f, JSON.stringify(j));
+    const { json, md } = tables(work); const row = json.subjects.codegraph.rows.find((x) => x.repo === repos[0]);
+    assert.deepEqual(row.fwd.matchedBy, { ok: 5, 'ok-overload-set': 2, 'ok-undefined-class': 3 }); assert.deepEqual(row.fwd.strict, [10, 11]);
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const block = md.split('## Matched call edges by verdict')[1].split('\n## ')[0];
+    assert.match(block, /\| subject \| repo \| matched \| ok \| ok-overload-set \| ok-undefined-class \|/);
+    assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| 10 \\| 5 \\| 2 \\| 3 \\|$`, 'm'));
+    const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag) \|/.test(l));
+    assert.equal(lines.length, json.subjects.codegraph.rows.length + json.subjects['code-graph-rag'].rows.length);
+    for (const l of lines) { const c = l.split('|').slice(3, 7).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3], l); }
+  });
   check('unaligned call edges are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
     fabricate(work);
     const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));

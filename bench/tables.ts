@@ -45,7 +45,7 @@ import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
 import { SUBJECT_NAMES, TAG, parseSubjects, CANONICAL_SUBJECTS, NOISE_SUBJECTS, SITE_LINES, runDir, halfFinishedNote } from '../lib/subjects/names.ts';
 import { recordedAdapterHash } from '../lib/provenance.ts';
-import { forward, forwardTiers, missing, pairs, sliceScores, SLICES, UNALIGNED_REASONS } from '../lib/scores.ts';
+import { forward, forwardTiers, missing, pairs, sliceScores, SLICES, MATCH_VERDICTS, UNALIGNED_REASONS } from '../lib/scores.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { DIAGNOSTIC_FLOOR, MIN_STRATUM_LABELS, MIN_STRATUM_WEIGHT, noiseGate } from '../labels/score.ts';
 import { stratumCounts, type StratumCount } from '../labels/strata.ts';
@@ -592,6 +592,14 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
     const scored = f.strict[1];
     md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${x.language}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${scored + f.unaligned + f.skipped} | ${guessed} / ${f.skipped - guessed} | ${f.unaligned} | ${scored} | ${x.siteLines === false ? 'n/a' : pct(ratio(f.strict))} | ${x.miss.total} | ${x.siteLines === false ? 'n/a' : pct(ratio(x.miss.strict))} | ${x.miss.guessOnly} | ${x.miss.decl[1] ? `${x.miss.decl[0]}/${x.miss.decl[1]}` : '-'} | ${x.miss.decorators ? `${x.miss.decorators[0]}/${x.miss.decorators[1]}` : 'unknown (legacy)'} | ${x.indexSeconds ?? '-'} | ${x.peakMB ?? '-'} |`);
   }
+}
+// SPEC §7 (v11.1, #262): the per-repo strict matches split by §5 verdict, every row and every verdict (zeros shown), so
+// what a rule adds to the matches is visible.
+md.push('', '## Matched call edges by verdict', '',
+  'SPEC §7: the strict matches of each repo, by §5 verdict. `ok-overload-set` and `ok-undefined-class` are matches by a rule. Every row and verdict is shown, zeros included.', '',
+  `| subject | repo | matched | ${MATCH_VERDICTS.join(' | ')} |`, `|${'---|'.repeat(3 + MATCH_VERDICTS.length)}`);
+for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
+  for (const x of rows) md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${x.fwd.match} | ${MATCH_VERDICTS.map((r) => x.fwd.matchedBy[r]).join(' | ')} |`);
 }
 // SPEC §7 (v8.5, #241): the per-repo unaligned call edges split by §5 reason, every row and every reason (zeros
 // shown), so a reason that starts firing on a repository is visible. The split sums to the unaligned column above.

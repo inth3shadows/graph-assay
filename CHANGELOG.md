@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **The tables show how many matches a rule adds** (SPEC v11.1, #262): "Matched call edges by verdict" splits each repository's strict
+  matches into plain ones, those by the overload rule and those by `ok-undefined-class`. The SPEC also says now when a repository on the
+  discovery side of a drawn corpus may prompt a rule. No score changes.
 - **CodeGraphContext is a subject** (`--subject codegraphcontext`, #373), outside the canonical set: no table, reproduction or published
   number changes. Its adapter runs the tool and the reader of its store in the sandbox, and refuses to run without one. It exports
   the tool's call edges, with the ones it marks as guesses marked so, and its inheritance links as `extends`. SPEC v10.2 (minor) names the tool in the Terms. The reproduction
