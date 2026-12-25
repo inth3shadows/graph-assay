@@ -342,7 +342,8 @@ is reported in its own tables and never combined with them.
   does not mean dead code.
   - The measures above cover the called group only. For the "nobody" group, "what does F call" is asked and not scored.
   - Each reply to "who calls F" has one outcome, the first that fits:
-    1. *Failed*: a failure as above (an empty reply is no response), or a reported total above 0 with no row that could be read. The last kind is also counted apart.
+    1. *Failed*: a failure as above, an empty reply, or a reported total above 0 with no row that could be read. The last kind is also counted apart. The
+       counts of *Failures* above do not change for the last two: there the question stays answered, with recall 0 for a called function.
     2. *Names a caller*: at least one row that is not set aside as guessed, guessed by name or not a call. An unmapped or skipped row
        counts: it still claims a caller.
     3. *Guess only*: rows, all set aside for those three reasons.

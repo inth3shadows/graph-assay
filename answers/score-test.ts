@@ -291,6 +291,8 @@ assert.deepEqual(outcomeTable(apart).slice(2), [
 ]);
 assert.deepEqual(outcomeTable(apart).slice(10).map((l) => l.split(' | ').slice(0, 3).join(' | ')), ['| python | called | 46', '| python | nobody | 0', '| python | nobody, shared name | 0', '| python | nobody, own name | 0',
   '| typescript | called | 0', '| typescript | nobody | 0', '| typescript | nobody, shared name | 0', '| typescript | nobody, own name | 0']);
+assert.equal(outcomeTable(apart)[1], `|${'---|'.repeat(13)}`, 'one cell for each of the 13 columns, or it is no table');
+assert.equal(outcomeTable(apart)[0].split(' | ').length, 13);
 assert.equal(outcomeTable(apart)[0], '| Slice | Group | Questions | Answered | Names a caller | Guess only | Nobody | Declined | Target not shown | Failed (unread) | False "nobody" | Right "nobody" | Invented caller |');
 
 // Run the new entry point against a known decoded SCIP index and the snapshot that supplies the answer nodes.
