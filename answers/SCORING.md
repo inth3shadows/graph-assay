@@ -37,6 +37,11 @@ complete, and a dev run's tables of this SPEC major. It writes only under `<run>
   other builds than the canonical held-out run's, and stops when its own draw differs from that sample. `--recorded <dir>`, a directory of
   `<subject>.json` captures, counts the questions answered otherwise than there (the preregistration's entry of 2026-12-22, #334).
   The reproduction does not pass it, and the stage does not run again over its `answers/`: compare those captures with `differentAnswers` (`answers/stage.ts`).
+- `--questions v5` asks a dev run the next corpus's kind of questions (`answers/PREREGISTRATION-v5.md`, #224) instead of corpus v4's.
+  `answers/sample-v5.ts` draws them over the run's Python and Go rows, with the code of the tree the stage runs from; there are no
+  `dumps/`, and `stage.json` has `questions: "v5"`. Such answers are exploratory. The list of declining texts is completed from them.
+  Any held-out run is refused: no held-out question is asked before the preregistration holds that list and the rule for a canonical run (#334).
+  The draw needs a checkout of each repository from a subject other than codegraph, which every full run has.
 
 The scorer prints one table (each cell is the mean over its questions, then the pooled rate), a second one for a sample with groups (below), and writes the per-question
 rows, the counts and the hashes. The stored baseline covers the full sample even if `ASK_REPOS` limits which questions

@@ -3,11 +3,13 @@
 // score (answers/SCORING.md), over one finished reproduction run directory. It adds no scoring rule and writes only under
 // <run>/answers/.
 //
-// Usage: node answers/stage.ts <run dir> <subject>... [--recorded <dir of <subject>.json captures>]
+// Usage: node answers/stage.ts <run dir> <subject>... [--questions v4|v5] [--recorded <dir of <subject>.json captures>]
 //   <run dir> is a finished `tools/repro.ts --corpus v4` output: repos/, scip/, work/, corpus-v4.txt, manifest.json, tables.json.
 // A dev run asks its own draw and scores the answers, which are exploratory. A held-out run asks the committed sample
 // (answers/heldout-v4-sample.json) after checking that its own draw equals it in every field but `oracle`, and scores nothing:
 // with --recorded it counts the questions answered otherwise than in those captures (PREREGISTRATION.md, 2026-12-22, #334).
+// --questions v5 asks a dev run the next corpus's kind of questions instead (answers/PREREGISTRATION-v5.md, #224), drawn by its own
+// sampler over the run's Python and Go rows. It refuses every held-out run until that file says how one is asked.
 // It refuses a run with only some of the held-out rows, or with other tool builds than the canonical held-out run's.
 // Every subject must be the build the run measured, isolated by `unshare` (SPEC §11). A subject that did not index every sampled
 // repository is not asked; stage.json names it and the repositories. That is a result of the subject only when the run recorded the
@@ -35,6 +37,9 @@ export const BUILDS: Record<string, { key: string; version: string }> = {
   'codebase-memory-mcp': { key: 'cbm', version: '0.12.1' }, 'code-review-graph': { key: 'crg', version: '2.4.0' },
 };
 const HELDOUT_GO = 'go version go1.27.2 ';
+/** Whose sampling rule the questions follow: corpus v4's (PREREGISTRATION.md) or the next corpus's (PREREGISTRATION-v5.md). */
+const QUESTIONS = ['v4', 'v5'] as const;
+type Questions = typeof QUESTIONS[number];
 export const STAGE_SCHEMA = 'graph-assay/answer-stage@1';
 
 export type Step = { label: string; cmd: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; log: string; stdout?: string };
@@ -104,7 +109,9 @@ export function stepEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(Object.entries(base).filter(([k]) => !drop(k))), CODEGRAPH_KERNEL: '0', GRAPH_ASSAY_ISOLATION: 'unshare' };
 }
 
-export function stage(run: string, subjects: string[], exec: Exec = spawnStep, base: NodeJS.ProcessEnv = process.env, { recorded = null, corpusFile = CORPUS, frozenFile = FROZEN }: { recorded?: string | null; corpusFile?: string; frozenFile?: string } = {}) {
+export function stage(run: string, subjects: string[], exec: Exec = spawnStep, base: NodeJS.ProcessEnv = process.env, { recorded = null, corpusFile = CORPUS, frozenFile = FROZEN, questions = 'v4' }: { recorded?: string | null; corpusFile?: string; frozenFile?: string; questions?: Questions } = {}) {
+  if (!QUESTIONS.includes(questions)) throw new Error(`--questions must be ${QUESTIONS.join(' or ')}, not ${questions}`);
+  const next = questions === 'v5';
   const unknown = subjects.filter((s) => !CANONICAL_SUBJECTS.includes(s));
   if (!subjects.length || unknown.length || new Set(subjects).size !== subjects.length) throw new Error(`subjects must be one or more of ${CANONICAL_SUBJECTS.join(', ')}, each once; got: ${subjects.join(', ') || '(none)'}`);
   const rows = readRepos(path.join(run, 'corpus-v4.txt'));
@@ -117,6 +124,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
   const { status: runStatus, versions = {}, goModuleDownloadFailures: known = [] }: { status?: string; versions?: Record<string, string | null>; goModuleDownloadFailures?: { repo: string; module: string }[] } = json(path.join(run, 'manifest.json'));
   if (runStatus !== 'complete') throw new Error(`the run is not complete (manifest.json status: ${runStatus ?? '(none)'})`);
   const isHeldout = tables.split === 'heldout';
+  if (next && isHeldout) throw new Error('no held-out question is asked with this sample before answers/PREREGISTRATION-v5.md holds the complete list of declining texts and the rule for a canonical run (#334)');
   const askCgr = subjects.includes('code-graph-rag');
   const goFrontend = base.CGQA_CGR_GO_FRONTEND || null;
   if (askCgr && goFrontend !== (versions.cgrGoFrontendEnv || null)) throw new Error(`CGQA_CGR_GO_FRONTEND is ${goFrontend ?? 'unset'} here and was ${versions.cgrGoFrontendEnv || 'unset'} in the run`);
@@ -132,10 +140,10 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     if (versions.cgrGoFrontendEnv) other.push(`cgrGoFrontendEnv ${versions.cgrGoFrontendEnv}, not unset`);
     if (other.length) throw new Error(`other builds than the canonical held-out run's (${other.join('; ')}): no held-out question is asked (answers/PREREGISTRATION.md, Deviations)`);
     // Read before anything is asked: a bad file found afterwards would cost the whole collection.
-    const questions = (json(frozenFile).items as { id: string }[]).flatMap((q) => [`${q.id} callers`, `${q.id} callees`]).sort();
+    const all = (json(frozenFile).items as { id: string }[]).flatMap((q) => [`${q.id} callers`, `${q.id} callees`]).sort();
     if (recorded) for (const s of subjects) {
       const file = path.join(recorded, `${s}.json`); const c = json(file);
-      if (c.tool !== s || c.capture?.sampleSha256 !== sha256(frozenFile) || !isDeepStrictEqual((c.results as Answer[] | undefined)?.map(question).sort(), questions)) throw new Error(`${file} is not ${s}'s capture of the whole committed sample`);
+      if (c.tool !== s || c.capture?.sampleSha256 !== sha256(frozenFile) || !isDeepStrictEqual((c.results as Answer[] | undefined)?.map(question).sort(), all)) throw new Error(`${file} is not ${s}'s capture of the whole committed sample`);
       before.set(s, c.results);
     }
   }
@@ -146,7 +154,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
   const at = (...x: string[]) => path.join(out, ...x);
   for (const d of ['logs', 'dumps', 'scratch', 'captures', 'scores']) fs.mkdirSync(at(d));
   const record = {
-    schema: STAGE_SCHEMA, status: 'running', error: undefined as string | undefined, split: tables.split as string, repositories: rows.map((r) => r.name),
+    schema: STAGE_SCHEMA, status: 'running', error: undefined as string | undefined, split: tables.split as string, ...(next ? { questions } : {}), repositories: rows.map((r) => r.name),
     sample: null as null | { file: string; sha256: string; frozen: boolean; drawnSha256: string },
     dumpedFrom: {} as Record<string, string>, goModulesMissing: [] as typeof known,
     subjects: Object.fromEntries(subjects.map((s) => [s, { status: 'pending' }])) as Record<string, SubjectResult>,
@@ -170,7 +178,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
   try {
     // As tools/repro.ts: without it three tools would index with network access, and code-graph-rag's refusal would read as its failure.
     must(step('namespace-check', 'unshare', ['-rn', 'true']));
-    must(step('frozen-files', node, [script('sample-test.ts')]));
+    must(step('frozen-files', node, [script(next ? 'sample-v5-test.ts' : 'sample-test.ts')]));
 
     // code-graph-rag falls back to tree-sitter without failing when a Go module is missing, so look before anything is indexed.
     const go = askCgr && goFrontend !== 'treesitter' ? rows.filter((r) => r.language === 'go') : [];
@@ -202,9 +210,13 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     const failedInRun = (r: Row, s: string) => { try { return Boolean(json(path.join(work(r, s), 'out-missing.json')).subjectFailed); } catch { return null; } };
     const usable = (r: Row, s: string) => failedInRun(r, s) === false && fs.existsSync(path.join(work(r, s), 'snapshot.json'));
     const sources = ['code-graph-rag', ...CANONICAL_SUBJECTS.filter((s) => s !== 'codegraph' && s !== 'code-graph-rag')];
+    const drawn = at('drawn-sample.json');
+    // The new sample is drawn over the run's own copy of its corpus rows, which its tables name too.
+    const corpus = next ? path.join(run, 'corpus-v4.txt') : corpusFile;
     // By name: the sample lists its inputs in the order the dumps are given.
     const byName = [...rows].sort((a, b) => (a.name < b.name ? -1 : 1));
-    for (const r of byName) {
+    // The new sampler reads the oracle itself.
+    for (const r of next ? [] : byName) {
       const from = sources.find((s) => usable(r, s));
       if (!from) throw new Error(`${r.name}: no snapshot to read the oracle pairs with (every non-codegraph subject failed it)`);
       const w = work(r, from);
@@ -212,8 +224,8 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
       must(step(`dump-${r.name}`, node, [script('oracle-dump.ts'), path.join(w, 'repo'), scipPath(path.join(run, 'scip'), r.name, r.sha),
         ['typescript', 'javascript'].includes(r.language) ? 'ts' : r.language, path.join(w, 'snapshot.json'), at('dumps', `${r.name}.json`)], { env: { ORACLE_EXCLUDE: r.exclude.join(',') } }));
     }
-    const drawn = at('drawn-sample.json');
-    must(step('sample', node, [script('sample.ts'), corpusFile, DESCRIPTION, drawn, ...byName.map((r) => at('dumps', `${r.name}.json`))]));
+    must(step('sample', node, next ? [script('sample-v5.ts'), corpus, tables.split, path.join(run, 'scip'), path.join(run, 'work'), drawn]
+      : [script('sample.ts'), corpus, DESCRIPTION, drawn, ...byName.map((r) => at('dumps', `${r.name}.json`))]));
     let sample = drawn;
     if (isHeldout) {
       const field = sampleDifference(json(drawn), json(frozenFile));
@@ -225,6 +237,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
     save();
     const asked = new Set((json(sample).items as { repo: string }[]).map((q) => q.repo));
     const sampled = rows.filter((r) => asked.has(r.name));
+    if (!sampled.length) throw new Error('the sample holds no question');
 
     // Why a subject's index of one repository is unusable, or null. `tool`: a result of the subject (SPEC §8), only when the run
     // recorded the same subject failing on the same repository, with the same build, and nothing was killed here. Any other failure
@@ -252,7 +265,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
       }
       if (notIndexed.length) return { status: 'not-indexed', notIndexed };
       const file = at('captures', `${s}.json`); const score = at('scores', `${s}.json`);
-      const uncaptured = step(`capture-${s}`, node, [script('capture.ts'), s, sample, at('scratch'), path.join(run, 'scip'), corpusFile, file]);
+      const uncaptured = step(`capture-${s}`, node, [script('capture.ts'), s, sample, at('scratch'), path.join(run, 'scip'), corpus, file]);
       if (uncaptured) return { status: 'failed', error: uncaptured };
       const captured = { answers: sha256(file) };
       try {
@@ -260,7 +273,7 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
           const { results } = json(file);
           return { status: 'captured', ...captured, questions: results.length, ...(before.has(s) ? { differ: differentAnswers(results, before.get(s)) } : {}) };
         }
-        const unscored = step(`score-${s}`, node, [script('score.ts'), sample, file, at('scratch'), path.join(run, 'scip'), corpusFile, path.join(run, 'tables.json'), score], { stdout: at('scores', `${s}.md`) });
+        const unscored = step(`score-${s}`, node, [script('score.ts'), sample, file, at('scratch'), path.join(run, 'scip'), corpus, path.join(run, 'tables.json'), score], { stdout: at('scores', `${s}.md`) });
         return unscored ? { status: 'failed', ...captured, error: unscored } : { status: 'scored', ...captured, score: sha256(score) };
       } catch (e) { return { status: 'failed', ...captured, error: `${s}: ${(e as Error).message}` }; }
     };
@@ -279,10 +292,10 @@ export function stage(run: string, subjects: string[], exec: Exec = spawnStep, b
 }
 
 if (isMain(import.meta.url)) {
-  const { values, positionals: [run, ...subjects] } = parseArgs({ allowPositionals: true, options: { recorded: { type: 'string' } } });
-  if (!run) { console.error('usage: node answers/stage.ts <run dir> <subject>... [--recorded <captures dir>]'); process.exit(2); }
+  const { values, positionals: [run, ...subjects] } = parseArgs({ allowPositionals: true, options: { recorded: { type: 'string' }, questions: { type: 'string' } } });
+  if (!run) { console.error('usage: node answers/stage.ts <run dir> <subject>... [--questions v4|v5] [--recorded <captures dir>]'); process.exit(2); }
   try {
-    const r = stage(path.resolve(run), subjects, spawnStep, process.env, { recorded: values.recorded ? path.resolve(values.recorded) : null });
+    const r = stage(path.resolve(run), subjects, spawnStep, process.env, { recorded: values.recorded ? path.resolve(values.recorded) : null, questions: values.questions as Questions });
     for (const [s, x] of Object.entries(r.subjects)) console.log(`answers: ${s}: ${x.status}${x.notIndexed ? ` (${x.notIndexed.join(', ')})` : ''}${x.differ ? `, ${x.differ.length} of ${x.questions} answers differ` : ''}`);
     if (r.status !== 'complete') { console.error(`answers: FAILED: ${r.error}`); process.exitCode = 1; }
   } catch (e) { console.error(`answers: ${(e as Error).message}`); process.exitCode = 2; }
