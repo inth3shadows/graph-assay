@@ -59,13 +59,13 @@ const STORE: Record<string, (dir: string, snap: Snapshot) => [string, number, nu
     return [['nodes', kept.size, snap.nodes.length], ['edges', rels, snap.edges.length], ['files', files, snap.files.length]];
   },
   // lib/subjects/codegraphcontext.ts keeps every node with a path in the repo but Repository and Directory nodes (a made-up
-  // `<module>` function becomes the file node), and every call edge between two kept nodes. The counts are the
+  // `<module>` function becomes the file node), and every call and inheritance edge between two kept nodes. The counts are the
   // store's own count(*) per table, not the number of rows read.
   codegraphcontext: (dir, snap) => {
     const g = JSON.parse(fs.readFileSync(sandbox.confined(dir, path.join(dir, '.graph-assay/cgc.json')), 'utf8'));
-    const { CALLS, HEURISTIC_CALLS, ...tables } = g.counts as Record<string, number>;
+    const { CALLS, HEURISTIC_CALLS, INHERITS, ...tables } = g.counts as Record<string, number>;
     const nodes = Object.values(tables).reduce((a, b) => a + b, 0) - g.left.folders - g.left.modules - g.left.noPath;
-    return [['nodes', nodes, snap.nodes.length], ['edges', CALLS + HEURISTIC_CALLS - g.left.edges, snap.edges.length], ['files', tables.File, snap.files.length]];
+    return [['nodes', nodes, snap.nodes.length], ['edges', CALLS + HEURISTIC_CALLS + INHERITS - g.left.edges - g.left.extends, snap.edges.length], ['files', tables.File, snap.files.length]];
   },
 };
 

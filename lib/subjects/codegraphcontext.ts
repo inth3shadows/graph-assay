@@ -1,6 +1,7 @@
 // The CodeGraphContext subject (`cgc`, https://github.com/CodeGraphContext/CodeGraphContext, MIT; #373): index a
 // directory offline in a sandboxed HOME, read the tool's Kuzu store with its own Python in a second sandboxed step, keep the
-// nodes and call edges (paths made relative to the repo) as JSON inside the indexed dir, and map that to a snapshot v1.
+// nodes, call edges and inheritance (paths made relative to the repo) as JSON inside the indexed dir, and map that to a
+// snapshot v1.
 // This is the only place in graph-assay that knows cgc's storage schema. Install: tools/setup.sh --cgc (PyPI 0.6.16,
 // hash-locked by docker/cgc-requirements.lock, with its tree-sitter parsers in <venv>/parsers).
 import { spawnSync } from 'node:child_process';
@@ -25,8 +26,8 @@ const IGNORE = '.cgcignore';
 
 export const defaultBuild = () => path.join(config.subjects, 'codegraphcontext', 'venv', 'bin', 'cgc');
 
-/** Reads the store read-only and writes its nodes, call edges and a count of every table as JSON. The rows are the tool's
- * own; extract() maps them. Only the columns named here: a node also holds its source text. */
+/** Reads the store read-only and writes its nodes, call and inheritance edges and a count of every table as JSON. The rows
+ * are the tool's own; extract() maps them. Only the columns named here: a node also holds its source text. */
 export const READER = `
 import json, sys, kuzu
 store, out = sys.argv[1:3]
@@ -39,6 +40,7 @@ def key(i):
     return f"{i['table']}:{i['offset']}"
 KEEP = ['name', 'path', 'line_number', 'end_line', 'occurrence_index', 'function_line_number', 'class_context', 'language', 'lang']
 CALL = ['line_number', 'full_call_name', 'resolution_tier', 'source']
+EDGES = {'CALLS': CALL, 'HEURISTIC_CALLS': CALL, 'INHERITS': []}
 res = con.execute('CALL show_tables() RETURN name, type')
 tables = []
 while res.has_next():
@@ -52,10 +54,10 @@ for name, kind in sorted(tables):
     cols = [c for c in KEEP if c in have]
     for r in rows(f'MATCH (n:\`{name}\`) RETURN id(n)' + ''.join(f', n.\`{c}\`' for c in cols)):
         nodes.append({'key': key(r[0]), 'label': name, **dict(zip(cols, r[1:]))})
-for name in ('CALLS', 'HEURISTIC_CALLS'):
+for name, cols in EDGES.items():
     counts[name] = next(rows(f'MATCH ()-[e:{name}]->() RETURN count(*)'))[0]
-    for r in rows(f'MATCH (a)-[e:{name}]->(b) RETURN id(a), id(b)' + ''.join(f', e.{c}' for c in CALL)):
-        edges.append({'table': name, 'src': key(r[0]), 'dst': key(r[1]), **dict(zip(CALL, r[2:]))})
+    for r in rows(f'MATCH (a)-[e:{name}]->(b) RETURN id(a), id(b)' + ''.join(f', e.{c}' for c in cols)):
+        edges.append({'table': name, 'src': key(r[0]), 'dst': key(r[1]), **dict(zip(cols, r[2:]))})
 with open(out, 'x', encoding='utf-8') as f:
     json.dump({'counts': counts, 'nodes': nodes, 'edges': edges}, f)
 `;
@@ -106,6 +108,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
       // a run refused for want of isolation leaves the repo as it was
       if (sandbox.isolated()) {
         sandbox.remove(out); // or the tool would index the last graph
+        if (fs.lstatSync(out, { throwIfNoEntry: false })) return done({}, false, `[graph-assay] cannot remove ${out}, which an earlier run left`);
         const put = ignoreFile(ignore); made = put.made;
         if (put.error) return done({}, false, put.error);
       }
@@ -144,7 +147,7 @@ type RawEdge = { table: string; src: string; dst: string; line_number?: number |
 export type Raw = { counts: Record<string, number>; nodes: RawNode[]; edges: RawEdge[] };
 /** What index() keeps: the snapshot's nodes and edges, the store's own counts, and what was left out of the snapshot and why. */
 export type Graph = { counts: Record<string, number>; nodes: SnapshotNode[]; edges: SnapshotEdge[];
-  left: { folders: number; modules: number; noPath: number; edges: number }; unread: string[] };
+  left: { folders: number; modules: number; noPath: number; edges: number; extends: number }; unread: string[] };
 
 /** Sources of the languages SPEC scores, for the count of files the tool did not read. */
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|pyi?|go)$/i;
@@ -174,7 +177,7 @@ export function extract(raw: Raw, root: string): Graph {
     const f = path.join(root, p);
     try { return sandbox.within(root, f) && fs.statSync(f).isFile() ? Math.max(1, fs.readFileSync(f, 'utf8').split('\n').length) : 1; } catch { return 1; }
   };
-  const left = { folders: 0, modules: 0, noPath: 0, edges: 0 }; const read = new Set<string>();
+  const left = { folders: 0, modules: 0, noPath: 0, edges: 0, extends: 0 }; const read = new Set<string>();
   const ids = new Map<string, string>(); const labels = new Map<string, string>(); // by the store's own key
   const nodes: SnapshotNode[] = []; const owner = new Map<SnapshotNode, string>(); const files = new Map<string, string>();
   const ends = new Map<string, number>(); // the last line of the function(s) that start on a line, for their parameters
@@ -212,13 +215,15 @@ export function extract(raw: Raw, root: string): Graph {
     // its optional pass over a SCIP index would score our reference against itself; it is switched off
     if (e.source === 'scip') throw new Error('an edge comes from a SCIP index (SCIP_INDEXER is on)');
     const src = ids.get(e.src); const dst = ids.get(e.dst);
-    if (!src || !dst) { left.edges++; continue; }
+    const inherits = e.table === 'INHERITS';
+    if (!src || !dst) { left[inherits ? 'extends' : 'edges']++; continue; } // most often a base class outside the repository
+    if (inherits) { edges.push({ kind: 'extends', src, dst, line: null, col: null, ref: null, resolvedBy: null, provenance: null }); continue; }
     // A call through a parameter ends at the parameter: claimed, and tagged so that a table by tier shows it apart.
     edges.push({ kind: 'calls', src, dst, line: line(e.line_number), col: null, ref: e.full_call_name ?? null,
       resolvedBy: labels.get(e.dst) === 'Parameter' ? 'parameter' : e.resolution_tier == null ? null : `tier ${e.resolution_tier}`,
       provenance: e.table === 'HEURISTIC_CALLS' ? 'heuristic' : null });
   }
-  const order = new Map(edges.map((e) => [e, JSON.stringify([e.src, e.dst, e.line, e.ref, e.resolvedBy, e.provenance])]));
+  const order = new Map(edges.map((e) => [e, JSON.stringify([e.src, e.dst, e.line, e.ref, e.resolvedBy, e.provenance, e.kind])]));
   edges.sort((a, b) => byText(order.get(a)!, order.get(b)!));
   return { counts: raw.counts, nodes, edges, left, unread: sources(root).filter((f) => !read.has(f)).sort(byText) };
 }
@@ -245,7 +250,11 @@ function qualify(nodes: SnapshotNode[], owner: Map<SnapshotNode, string>) {
 export function versionInfo(build = defaultBuild()): VersionInfo {
   // on the host: from an empty HOME of its own, so no settings of the caller's directory or of a shared one are read
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
-  try { return versionOf(spawnSync(path.resolve(build), ['--version'], { encoding: 'utf8', cwd: h, env: fixedEnv(h, parsersOf(build)) }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/); }
+  try {
+    const r = spawnSync(path.resolve(build), ['--version'], { encoding: 'utf8', cwd: h, env: fixedEnv(h, parsersOf(build)) });
+    // the tool prints its version to stderr
+    return versionOf({ ...r, stdout: r.stdout?.trim() ? r.stdout : r.stderr }, `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
+  }
   finally { sandbox.remove(h); }
 }
 export const version = (build = defaultBuild()) => versionInfo(build).version;
@@ -258,7 +267,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
   return {
     schema: SNAPSHOT_SCHEMA,
     subject: { name, adapterSha256: adapterHash(name), version: build ? version(build) : null,
-      config: { database: 'kuzudb', scipIndexer: false, sourceFilesNotInGraph: g.unread.length, callEdgesOutsideRepo: g.left.edges } },
+      config: { database: 'kuzudb', scipIndexer: false, sourceFilesNotInGraph: g.unread.length, callEdgesOutsideRepo: g.left.edges, basesOutsideRepo: g.left.extends } },
     capabilities: {
       // one edge per caller, callee, line and argument text: `f(1); f(1)` on one line is one edge; no columns
       siteLines: true, siteColumns: false, columnEncoding: null, unresolved: false, provenance: true,

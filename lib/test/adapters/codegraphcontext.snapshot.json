@@ -8,7 +8,8 @@
    "database": "kuzudb",
    "scipIndexer": false,
    "sourceFilesNotInGraph": 0,
-   "callEdgesOutsideRepo": 0
+   "callEdgesOutsideRepo": 0,
+   "basesOutsideRepo": 0
   }
  },
  "capabilities": {
@@ -18,7 +19,8 @@
   "unresolved": false,
   "provenance": true,
   "edgeKinds": [
-   "calls"
+   "calls",
+   "extends"
   ]
  },
  "files": [
@@ -36,7 +38,7 @@
    "file": "app.py",
    "language": "python",
    "start": 1,
-   "end": 24
+   "end": 31
   },
   {
    "id": "[\"Function\",\"app.py\",\"echo\",1,0]",
@@ -177,9 +179,49 @@
    "language": "python",
    "start": 21,
    "end": 23
+  },
+  {
+   "id": "[\"Class\",\"app.py\",\"Loud\",26,0]",
+   "kind": "class",
+   "name": "Loud",
+   "qname": "Loud",
+   "file": "app.py",
+   "language": "python",
+   "start": 26,
+   "end": 27
   }
  ],
  "edges": [
+  {
+   "kind": "extends",
+   "src": "[\"Class\",\"app.py\",\"Loud\",26,0]",
+   "dst": "[\"Class\",\"app.py\",\"Greeter\",5,0]",
+   "line": null,
+   "col": null,
+   "ref": null,
+   "resolvedBy": null,
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"File\",\"app.py\"]",
+   "dst": "[\"Class\",\"app.py\",\"Loud\",26,0]",
+   "line": 30,
+   "col": null,
+   "ref": "Loud",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
+  {
+   "kind": "calls",
+   "src": "[\"File\",\"app.py\"]",
+   "dst": "[\"Function\",\"app.py\",\"greet\",6,0]",
+   "line": 30,
+   "col": null,
+   "ref": "Loud().greet",
+   "resolvedBy": "tier 2",
+   "provenance": null
+  },
   {
    "kind": "calls",
    "src": "[\"Function\",\"app.py\",\"callback\",15,0]",

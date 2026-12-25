@@ -71,8 +71,10 @@ Design decisions:
   unnested.
   `lib/subjects/codegraphcontext.ts` does the same for CodeGraphContext 0.6.16 (`cgc index`, Kuzu store, its SCIP pass off, run from
   the sandbox HOME, never without isolation; #373). A second sandboxed step reads the store with the venv's own Python (the
-  script is text in the adapter, so `adapterSha256` covers it), and the host keeps the mapped nodes and call edges, with paths
-  relative to the repo, in `.graph-assay/cgc.json`. Only `CALLS` and `HEURISTIC_CALLS` become edges; the second table is guessed.
+  script is text in the adapter, so `adapterSha256` covers it), and the host keeps the mapped nodes and edges, with paths
+  relative to the repo, in `.graph-assay/cgc.json`. `CALLS` and `HEURISTIC_CALLS` become call edges, the second one guessed.
+  `INHERITS` becomes `extends`, with no line: the PyCG benchmark needs it to credit a call to a class whose constructor is inherited. No
+  call-site or recall track reads it. A base class outside the repository has no node; `subject.config.basesOutsideRepo` counts those.
   `resolvedBy` is the tool's tier (`tier 2`), or `parameter` for a call it links to a function's parameter. The function
   `<module>` it makes up for a Python file's own code becomes the file node. The tool wants to write a default `.cgcignore`
   into the repository, and where it cannot, it silently drops its ignore rules, `.gitignore` included: so the adapter puts an empty

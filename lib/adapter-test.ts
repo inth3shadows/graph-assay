@@ -367,7 +367,7 @@ const crgStore = (file: string, nodes: unknown[][], edges: unknown[][]) => {
 };
 
 /** A stand-in CodeGraphContext install: `bin/cgc` records what it sees and runs `body`, `bin/python` writes `graph` where the reader would. */
-const cgcVenv = (tmp: string, { body = '', graph = { counts: { File: 0, CALLS: 0, HEURISTIC_CALLS: 0 }, nodes: [], edges: [] } as unknown, python = '' } = {}) => {
+const cgcVenv = (tmp: string, { body = '', graph = { counts: { File: 0, CALLS: 0, HEURISTIC_CALLS: 0, INHERITS: 0 }, nodes: [], edges: [] } as unknown, python = '' } = {}) => {
   const bin = path.join(tmp, 'venv', 'bin'); fs.mkdirSync(bin, { recursive: true });
   for (const d of ['parsers', 'lib/python3.12/site-packages']) fs.mkdirSync(path.join(tmp, 'venv', d), { recursive: true });
   const seen = (file: string) => `#!${process.execPath}
@@ -447,7 +447,7 @@ check('codegraphcontext extract: files, parameters, repeated names, guesses and 
   inTmp((_tmp, work) => {
     for (const [f, t] of [['a.py', 'import os\n\ndef run(fn):\n    fn()\n\nrun(1)\n'], ['s.css', 'tfoot th, tfoot td {}\n'], ['m.go', 'package m\n'], ['skipped.ts', '']]) fs.writeFileSync(path.join(work, f), t);
     const at = (f: string) => path.join(work, f);
-    const raw: cgc.Raw = { counts: { Repository: 1, File: 3, Module: 1, Function: 4, Parameter: 1, Class: 3, CALLS: 5, HEURISTIC_CALLS: 1 }, nodes: [
+    const raw: cgc.Raw = { counts: { Repository: 1, File: 3, Module: 1, Function: 4, Parameter: 1, Class: 4, ExternalClass: 1, CALLS: 5, HEURISTIC_CALLS: 1, INHERITS: 2 }, nodes: [
       { key: '0:0', label: 'Repository', name: 'repo', path: work },
       { key: '1:0', label: 'File', name: 'a.py', path: at('a.py'), language: 'python' }, { key: '1:1', label: 'File', name: 's.css', path: at('s.css'), language: 'css' }, { key: '1:2', label: 'File', name: 'm.go', path: at('m.go'), language: 'go' },
       { key: '3:0', label: 'Module', name: 'os', lang: 'python' },
@@ -457,19 +457,22 @@ check('codegraphcontext extract: files, parameters, repeated names, guesses and 
       { key: '4:3', label: 'Function', name: 'far', path: '/elsewhere/x.py', line_number: 1, end_line: 2, lang: 'python' },
       { key: '17:0', label: 'Parameter', name: 'fn', path: at('a.py'), function_line_number: 3 },
       { key: '5:0', label: 'Class', name: 'tfoot', path: at('s.css'), line_number: 1, end_line: 1, occurrence_index: 0 }, { key: '5:1', label: 'Class', name: 'tfoot', path: at('s.css'), line_number: 1, end_line: 1, occurrence_index: 1 },
-      { key: '5:2', label: 'Class', name: 'Router', path: at('m.go'), line_number: 3, end_line: 5, lang: 'go' }], edges: [
+      { key: '5:2', label: 'Class', name: 'Router', path: at('m.go'), line_number: 3, end_line: 5, lang: 'go' },
+      { key: '5:3', label: 'Class', name: 'Sub', path: at('a.py'), line_number: 5, end_line: 5, lang: 'python' }, { key: '9:0', label: 'ExternalClass', name: 'Base' }], edges: [
+      { table: 'INHERITS', src: '5:3', dst: '5:2' }, { table: 'INHERITS', src: '5:3', dst: '9:0' },
       { table: 'CALLS', src: '4:0', dst: '4:1', line_number: 6, full_call_name: 'run', resolution_tier: 2 },
       { table: 'CALLS', src: '4:1', dst: '17:0', line_number: 4, full_call_name: 'fn', resolution_tier: 2 },
       { table: 'CALLS', src: '4:1', dst: '4:3', line_number: 4, resolution_tier: 4 }, { table: 'CALLS', src: '4:1', dst: '3:0', line_number: 4 },
       { table: 'CALLS', src: '4:2', dst: '5:2', line_number: 0, full_call_name: 'Router' },
       { table: 'HEURISTIC_CALLS', src: '4:2', dst: '4:1', line_number: 9, full_call_name: 'run', resolution_tier: 8 }] };
     const g = cgc.extract(raw, work); const node = (n: string) => g.nodes.filter((x) => x.name === n);
-    assert.deepEqual(g.left, { folders: 1, modules: 1, noPath: 2, edges: 2 }); assert.deepEqual(g.unread, ['skipped.ts']);
+    assert.deepEqual(g.left, { folders: 1, modules: 1, noPath: 3, edges: 2, extends: 1 }); assert.deepEqual(g.unread, ['skipped.ts']);
     assert.deepEqual(node('fn').map((n) => [n.kind, n.qname, n.start, n.end]), [['parameter', 'run::fn', 3, 4]], 'a parameter spans its function');
     assert.equal(new Set(node('tfoot').map((n) => n.id)).size, 2, 'two of one name on a line keep separate nodes');
     assert.deepEqual(node('Get').map((n) => [n.qname, n.start, n.end]), [['Router::Get', 9, 9]]); assert.deepEqual(node('a.py').map((n) => [n.kind, n.start, n.end]), [['file', 1, 7]]);
     const name = new Map(g.nodes.map((n) => [n.id, n.qname])); const text = (x: unknown) => JSON.stringify(x);
-    assert.deepEqual(g.edges.map((e) => text([name.get(e.src), name.get(e.dst), e.line, e.ref, e.resolvedBy, e.provenance])).sort(), [
+    assert.deepEqual(g.edges.filter((e) => e.kind === 'extends').map((e) => [name.get(e.src), name.get(e.dst), e.line, e.provenance]), [['Sub', 'Router', null, null]], 'a class outside the repository is counted, not linked');
+    assert.deepEqual(g.edges.filter((e) => e.kind === 'calls').map((e) => text([name.get(e.src), name.get(e.dst), e.line, e.ref, e.resolvedBy, e.provenance])).sort(), [
       ['Router::Get', 'Router', null, 'Router', null, null], ['Router::Get', 'run', 9, 'run', 'tier 8', 'heuristic'], ['a.py', 'run', 6, 'run', 'tier 2', null], ['run', 'run::fn', 4, 'fn', 'parameter', null]].map(text).sort());
     const other = cgc.extract({ counts: raw.counts, nodes: [...raw.nodes].reverse(), edges: [...raw.edges].reverse() }, work); assert.deepEqual(other, g);
     assert.throws(() => cgc.extract({ ...raw, edges: [{ ...raw.edges[0], source: 'scip' }] }, work), /SCIP/);
@@ -492,13 +495,17 @@ check('codegraphcontext extract: a function on line 1 keeps its parameters; a fi
 check('codegraphcontext: the version is read from a private HOME and directory; a locked output directory of an earlier run is replaced (#373)', () => {
   inTmp((tmp, work) => {
     const build = path.join(tmp, 'cgc'); const log = path.join(tmp, 'log.json');
-    fs.writeFileSync(build, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), env: process.env })); console.log('CodeGraphContext 9.8.7');\n`, { mode: 0o755 });
+    fs.writeFileSync(build, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), env: process.env })); console.error('CodeGraphContext 9.8.7');\n`, { mode: 0o755 }); // the tool prints it to stderr
     withEnv({ GRAPH_ASSAY_TEST_SECRET: 'x' }, () => assert.equal(cgc.version(build), '9.8.7'));
     const seen = JSON.parse(fs.readFileSync(log, 'utf8')); assert.equal(seen.cwd, seen.env.HOME); assert.notEqual(seen.env.HOME, os.tmpdir()); assert(!fs.existsSync(seen.env.HOME), 'its HOME is removed');
     assert.equal(seen.env.CGC_IGNORE_PROJECT_ENV, '1'); assert(!('GRAPH_ASSAY_TEST_SECRET' in seen.env));
     if (noIsolation('a locked output directory')) return;
     const locked = path.join(work, '.graph-assay', 'locked'); fs.mkdirSync(locked, { recursive: true }); fs.writeFileSync(path.join(locked, 'f'), ''); fs.chmodSync(locked, 0o500);
     try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, true, r.output); assert(!fs.existsSync(locked), 'the old output is still there'); } finally { if (fs.existsSync(locked)) fs.chmodSync(locked, 0o700); }
+    // output that cannot be deleted would be indexed as source (root can delete anything)
+    if (process.getuid?.() === 0) return;
+    const old = path.join(work, '.graph-assay'); fs.writeFileSync(path.join(old, 'x.py'), 'def stale(): pass\n'); fs.writeFileSync(path.join(work, '.cgcignore'), ''); fs.chmodSync(work, 0o500);
+    try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, false, 'an index beside old output that is still there'); assert.match(r.output, /cannot remove .*\.graph-assay/); } finally { fs.chmodSync(work, 0o700); }
   });
 });
 
@@ -510,11 +517,12 @@ check('codegraphcontext (real, where installed): ignored sources stay out and re
       sandbox.resetBackend();
       if (sandbox.run(['/usr/bin/true'], { cwd: work, env: { PATH: '/usr/bin:/bin' }, timeoutMs: 30_000, rw: [], ro: [work] }).status !== 0) { console.log(`note: ${how} does not work here`); return; }
       spawnSync('git', ['init', '-q', work]);
-      for (const [f, t] of [['.gitignore', 'gen/\n'], ['gen/g.py', 'def g(): pass\n'], ['a.py', 'def f(): pass\nf()\n'], ['s.css', 'tfoot th, tfoot td {}\n'], ['x.js', 'const o = { a: { x() {} }, b: { x() {} } };\n']]) {
+      for (const [f, t] of [['.gitignore', 'gen/\n'], ['gen/g.py', 'def g(): pass\n'], ['a.py', 'def f(): pass\nf()\nclass A(Exception):\n    def __init__(self): pass\nclass B(A): pass\nB()\n'], ['s.css', 'tfoot th, tfoot td {}\n'], ['x.js', 'const o = { a: { x() {} }, b: { x() {} } };\n']]) {
         fs.mkdirSync(path.dirname(path.join(work, f)), { recursive: true }); fs.writeFileSync(path.join(work, f), t);
       }
       const r = cgc.index(work); assert.equal(r.ok, true, r.output); const s = cgc.snapshot(work); assert.deepEqual(validateSnapshot(s), []);
       assert.deepEqual(s.files.map((f) => f.path), ['.gitignore', 'a.py', 's.css', 'x.js'], how); assert.equal(s.nodes.filter((n) => n.name === 'x').length, 2, `${how}: two functions of one name on a line`);
+      const q = new Map(s.nodes.map((n) => [n.id, n.name])); assert.deepEqual(s.edges.filter((e) => e.kind === 'extends').map((e) => [q.get(e.src), q.get(e.dst)]), [['B', 'A']], how); assert.equal(cgc.version(), '0.6.16');
       assert.equal(s.subject.config!.sourceFilesNotInGraph, 1); assert(!fs.existsSync(path.join(work, '.cgcignore'))); seen.push(JSON.stringify(s));
     });
   });

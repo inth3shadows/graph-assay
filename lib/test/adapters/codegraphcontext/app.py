@@ -21,3 +21,10 @@ def version_option(version):
 def main():
     Greeter().greet("x")
     version_option("1")(None)
+
+
+class Loud(Greeter):
+    pass
+
+
+Loud().greet("y")
