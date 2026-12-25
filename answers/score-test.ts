@@ -10,7 +10,7 @@ import { answersDigest, captureAnswers, codegraphRow, repoInputs } from './captu
 import type { CapturedAnswers } from './capture.ts';
 import type { CallerRule } from './score.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
-import { callerRule, checkGroups, diagnosticLanguages, loadProject, OUTCOMES, readReplies, scoreQuestion, scoreSample, summarize, summarizeAll, summarizeOutcomes } from './score.ts';
+import { callerRule, checkGroups, diagnosticLanguages, loadProject, OUTCOMES, outcomeTable, readReplies, scoreQuestion, scoreSample, summarize, summarizeAll, summarizeOutcomes } from './score.ts';
 
 const key = (a: string, b: string) => `${a}/${b}`;
 const pairs = (...rows: [string, string][]) => new Map(rows.map((pair) => [key(...pair), pair]));
@@ -226,6 +226,9 @@ assert.equal(read({ raw: ['"summary": "callers can be missing here"'] }, 'code-r
 assert.equal(read({ raw: ['"summary": "Found 0. skipped 2 same-named test symbol(s)"'] }, 'code-review-graph'), 'nobody');
 assert.equal(read({ raw: ['"a": "x is a common builtin"\n"b": "skipped to avoid noise"'] }, 'code-review-graph'), 'nobody', 'both parts in one line');
 assert.equal(read({ targetNode: null }), 'target-not-shown');
+for (const raw of [[''], [' \n'], ['{"status":"ambiguous"}', '']]) assert.equal(read({ raw, total: null, targetNode: null }, 'codebase-memory-mcp'), 'failed', 'an empty reply is no response');
+assert.equal(read({ raw: ['', '{"result_count": 0}'] }), 'nobody', 'only the last call has to answer');
+assert.equal(read({ raw: [''], items: [node('from')] }), 'names-caller');
 assert.equal(read({}), 'nobody');
 assert.equal(read({ total: null }), 'nobody', 'no total reported');
 // The registration asks whether the reply shows its definition, so F by name, file and span is shown, mapped or not.
@@ -245,7 +248,7 @@ for (const [items, rule] of [[[question], 'SPEC v10'], [[calledF], 'SPEC v9'], [
 const nobodyProject = { ...project, oracle: pairs(['from', 'f'], ['f', 'one']) };
 const both = [calledF, nobodyF].map((q) => ({ ...q, sym: q === calledF ? 'g' : 'f', callers: q === calledF ? ['h'] : [] }));
 const pairedProject = { ...nobodyProject, oracle: pairs(['h', 'g'], ['f', 'one']) };
-const replies = both.flatMap((q) => (['callers', 'callees'] as const).map((dirn) => ({ ...row, id: q.id, dirn, raw: [''], total: 0, targetNode: null, items: [] })));
+const replies = both.flatMap((q) => (['callers', 'callees'] as const).map((dirn) => ({ ...row, id: q.id, dirn, raw: ['callers: 0'], total: 0, targetNode: null, items: [] })));
 const paired = readReplies(both, scoreSample(both, replies, () => pairedProject), replies, 'codegraph');
 assert.deepEqual(paired.map((x) => [x.id, x.dir, x.group, x.outcome ?? null]), [['q001', 'callers', 'called', 'target-not-shown'], ['q001', 'callees', 'called', null], ['q002', 'callers', 'nobody', 'target-not-shown']]);
 assert.throws(() => scoreSample([{ ...both[1], callees: [] }], [], () => pairedProject), /oracle pairs differ/);
@@ -273,6 +276,22 @@ assert.equal(rates.languages.python.called.falseNobody, 0.25);
 // SPEC §9: a diagnostic language is shown apart, and left out over all languages.
 const apart = summarizeOutcomes(replied, ['go']);
 assert.deepEqual([apart.all.nobody.questions, apart.all.called.questions, apart.languages.go.diagnostic, apart.languages.go.nobody.questions, apart.languages.python.diagnostic], [0, 46, true, 24, false]);
+
+// Every column holds another number here, so no two can be swapped unseen.
+assert.deepEqual(outcomeTable(apart).slice(2), [
+  '| all | called | 46 | 32 (69.6%) | 20 | 4 | 8 | 5 | 6 | 3 (1) | 25.0% |  |  |',
+  '| all | nobody | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) |  | – | – |',
+  '| all | nobody, shared name | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) |  |  |  |',
+  '| all | nobody, own name | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) |  |  |  |',
+  '| go (diagnostic) | called | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) | – |  |  |',
+  '| go (diagnostic) | nobody | 24 | 14 (58.3%) | 3 | 3 | 8 | 4 | 5 | 1 (0) |  | 33.3% | 21.4% |',
+  '| go (diagnostic) | nobody, shared name | 3 | 3 (100.0%) | 1 | 0 | 2 | 0 | 0 | 0 (0) |  |  |  |',
+  '| go (diagnostic) | nobody, own name | 21 | 11 (52.4%) | 2 | 3 | 6 | 4 | 5 | 1 (0) |  |  |  |',
+  ...outcomeTable(apart).slice(10),
+]);
+assert.deepEqual(outcomeTable(apart).slice(10).map((l) => l.split(' | ').slice(0, 3).join(' | ')), ['| python | called | 46', '| python | nobody | 0', '| python | nobody, shared name | 0', '| python | nobody, own name | 0',
+  '| typescript | called | 0', '| typescript | nobody | 0', '| typescript | nobody, shared name | 0', '| typescript | nobody, own name | 0']);
+assert.equal(outcomeTable(apart)[0], '| Slice | Group | Questions | Answered | Names a caller | Guess only | Nobody | Declined | Target not shown | Failed (unread) | False "nobody" | Right "nobody" | Invented caller |');
 
 // Run the new entry point against a known decoded SCIP index and the snapshot that supplies the answer nodes.
 const root = path.resolve(import.meta.dirname, '..');
@@ -370,7 +389,7 @@ try {
   fs.writeFileSync(at('corpus.txt'), `sig https://example.invalid/sig ${'1'.repeat(40)} python MIT dev fixture - -\n`);
   fs.copyFileSync(path.join(from, 'index.scip.json'), at('run/scip', `sig-${'1'.repeat(12)}-test.scip.json`));
   fs.writeFileSync(at('run/tables.json'), JSON.stringify({ corpus: 'corpus.txt', repos: ['sig'], spec: SPEC_VERSION, split: 'dev', noiseGate: { python: {} }, diagnostic: {} }));
-  const run = (rule: string, drawnBy: CallerRule, extra: [string, string][] = [], { tool = snap.subject.name, raw = [''], group = true } = {}) => {
+  const run = (rule: string, drawnBy: CallerRule, extra: [string, string][] = [], { tool = snap.subject.name, raw = ['callers: 0'], group = true } = {}) => {
     const pairs = [...caseProject('py-pairs-signature', 'python', '', drawnBy).pairs.oracle.values()] as [string, string][];
     const items = [['main', 'g'], ...extra].map(([module, name], i) => {
       const sym = pairs.flat().find((end) => end.endsWith(` ${module}/${name}().`));
@@ -404,6 +423,15 @@ try {
   assert.deepEqual(score().summary, headline, 'the "nobody" group moves no average');
   assert.deepEqual(score().rows.map((r: { id: string; dir: string; outcome?: string }) => [r.id, r.dir, r.outcome ?? null]), [['q0', 'callers', 'target-not-shown'], ['q0', 'callees', null], ['q1', 'callers', 'target-not-shown']]);
   assert.deepEqual([score().outcomes.all.called.questions, score().outcomes.all.nobody.questions, score().outcomes.all.nobody.rightNobody], [1, 1, 0]);
+  // A language the tables hold diagnostic is left out of both tables' averages, and named so in both.
+  const gates = fs.readFileSync(at('run/tables.json'), 'utf8');
+  fs.writeFileSync(at('run/tables.json'), JSON.stringify({ ...JSON.parse(gates), diagnostic: { python: {} } }));
+  const set = run(nextRule, 'SPEC v10', [['broken', 'unclosed']]);
+  assert.equal(set.status, 0, set.stderr);
+  assert.deepEqual([score().summary.all.questions, score().outcomes.all.called.questions, score().outcomes.all.nobody.questions, score().outcomes.languages.python.diagnostic], [0, 0, 0, true]);
+  assert.match(set.stdout, /^\| python \(diagnostic\) callers \| /m);
+  assert.match(set.stdout, /^\| python \(diagnostic\) \| nobody \| 1 \| /m);
+  fs.writeFileSync(at('run/tables.json'), gates);
   const declined = run(nextRule, 'SPEC v10', [], { tool: 'code-review-graph', raw: [DECLINED] });
   assert.equal(declined.status, 0, declined.stderr);
   assert.equal(score().rows[0].outcome, 'declined', 'the declining texts are the scored tool\'s');

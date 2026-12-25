@@ -38,7 +38,7 @@ complete, and a dev run's tables of this SPEC major. It writes only under `<run>
   `<subject>.json` captures, counts the questions answered otherwise than there (the preregistration's entry of 2026-12-22, #334).
   The reproduction does not pass it, and the stage does not run again over its `answers/`: compare those captures with `differentAnswers` (`answers/stage.ts`).
 
-The scorer prints one table (each cell is the mean over its questions, then the pooled rate) and writes the per-question
+The scorer prints one table (each cell is the mean over its questions, then the pooled rate), a second one for a sample with groups (below), and writes the per-question
 rows, the counts and the hashes. The stored baseline covers the full sample even if `ASK_REPOS` limits which questions
 the collector asks.
 

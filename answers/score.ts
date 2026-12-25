@@ -175,7 +175,9 @@ function readReply(scored: ScoreRow, reply: Answer | undefined, tool: string): {
   // The tool reports callers and the collector could read none of them: the tool did not say "nobody".
   const unread = scored.status === 'answered' && scored.shown === 0 && reply.total > 0;
   const as = (outcome: Outcome) => ({ outcome, unread });
-  if (scored.status !== 'answered' || unread) return as('failed');
+  // An empty reply is no response. The frozen collector records it as an error for every tool but codebase-memory-mcp.
+  const silent = scored.shown === 0 && reply?.raw?.at(-1)?.trim() === '';
+  if (scored.status !== 'answered' || unread || silent) return as('failed');
   // Every row but a guess, a guess by name and one that is not a call claims a caller, also where §3 cannot judge it.
   const { tp, fp, unaligned } = scored.answer;
   if (tp + fp + unaligned + scored.unmapped + scored.skipped > 0) return as('names-caller');
@@ -230,6 +232,25 @@ export function summarizeOutcomes(rows: GroupedRow[], diagnostic: string[]) {
     languages: Object.fromEntries([...new Set(rows.map((row) => row.lang))].sort().map((lang) => (
       [lang, { diagnostic: diagnostic.includes(lang), ...slice(rows.filter((row) => row.lang === lang)) }]))),
   };
+}
+
+const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
+
+/** The second table: four lines for each slice. A cell that does not apply to the group is blank. */
+export function outcomeTable({ all, languages }: ReturnType<typeof summarizeOutcomes>) {
+  const line = (slice: string, group: string, c: ReturnType<typeof countOutcomes>, ...rates: string[]) => `| ${[slice, group, c.questions, `${c.answered} (${pct(c.answeredShare)})`,
+    c.outcomes['names-caller'], c.outcomes['guess-only'], c.outcomes.nobody, c.outcomes.declined, c.outcomes['target-not-shown'], `${c.outcomes.failed} (${c.unread})`, ...rates].join(' | ')} |`;
+  const slices = [['all', all] as const, ...Object.entries(languages).map(([lang, s]) => [`${lang}${s.diagnostic ? ' (diagnostic)' : ''}`, s] as const)];
+  return [
+    '| Slice | Group | Questions | Answered | Names a caller | Guess only | Nobody | Declined | Target not shown | Failed (unread) | False "nobody" | Right "nobody" | Invented caller |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+    ...slices.flatMap(([name, { called, nobody }]) => [
+      line(name, 'called', called, pct(called.falseNobody), '', ''),
+      line(name, 'nobody', nobody, '', pct(nobody.rightNobody), pct(nobody.inventedCaller)),
+      line(name, 'nobody, shared name', nobody.shared, '', '', ''),
+      line(name, 'nobody, own name', nobody.own, '', '', ''),
+    ]),
+  ];
 }
 
 type Tables = { corpus?: string; repos?: string[]; spec?: string; split?: string; canonical?: boolean; noiseGate?: Record<string, unknown>; diagnostic?: Record<string, unknown> };
@@ -403,7 +424,6 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
     sampleSha256, answersSha256: digest(answerBytes), inputs: Object.fromEntries(inputs), diagnostic,
     tables: { sha256: digest(tablesBytes), spec: tables.spec, split, canonical: tables.canonical ?? null }, rows, summary, ...(outcomes ? { outcomes } : {}),
   }, null, 2) + '\n');
-  const pct = (n: number | null) => n === null ? '–' : `${(100 * n).toFixed(1)}%`;
   const both = (headline: { mean: number | null; questions: number }, pooled: number | null) => `${pct(headline.mean)} (n=${headline.questions}) / ${pct(pooled)}`;
   console.log(`${SPEC_VERSION} (callers by ${rule}), answer track, \`${split}\` split, development result (not canonical, SPEC §10), ${answers.tool}. Each cell: mean over n questions (headline) / pooled.${diagnostic.length ? ` Diagnostic, left out of the first three rows: ${diagnostic.join(', ')}.` : ''}`);
   console.log('');
@@ -419,16 +439,7 @@ function main([sampleFile, answersFile, scratch, scipDir, corpusFile, tablesFile
   console.log('');
   console.log('Replies to "who calls F" (SPEC §3), for functions with a caller and for functions with no caller the compiler oracle resolves inside the repository. The first table covers the called group only. A blank cell does not apply to the group.');
   console.log('');
-  console.log('| Slice | Group | Questions | Answered | Names a caller | Guess only | Nobody | Declined | Target not shown | Failed (unread) | False "nobody" | Right "nobody" | Invented caller |');
-  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
-  const line = (slice: string, group: string, c: ReturnType<typeof countOutcomes>, ...cells: string[]) => console.log(`| ${[slice, group, c.questions, `${c.answered} (${pct(c.answeredShare)})`,
-    c.outcomes['names-caller'], c.outcomes['guess-only'], c.outcomes.nobody, c.outcomes.declined, c.outcomes['target-not-shown'], `${c.outcomes.failed} (${c.unread})`, ...cells].join(' | ')} |`);
-  for (const [name, s] of [['all', outcomes.all] as const, ...Object.entries(outcomes.languages).map(([lang, l]) => [`${lang}${l.diagnostic ? ' (diagnostic)' : ''}`, l] as const)]) {
-    line(name, 'called', s.called, pct(s.called.falseNobody), '', '');
-    line(name, 'nobody', s.nobody, '', pct(s.nobody.rightNobody), pct(s.nobody.inventedCaller));
-    line(name, 'nobody, shared name', s.nobody.shared, '', '', '');
-    line(name, 'nobody, own name', s.nobody.own, '', '', '');
-  }
+  console.log(outcomeTable(outcomes).join('\n'));
 }
 
 if (isMain(import.meta.url)) {
