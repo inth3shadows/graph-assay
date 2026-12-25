@@ -145,7 +145,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     const names = new Set([name(d), tname]);
     const where = c.startsWith('file:') ? [{ file: c.slice(5), s: 1, e: Number.POSITIVE_INFINITY }] : rangesOf.get(c) ?? [];
     return where.some((w) => (refNames.get(w.file) ?? []).some((r) => r.line >= w.s && r.line <= w.e && names.has(r.name)
-      // SPEC §5 `scip-module-called`, `ok-undefined-class`: a call that names this very callee is no answer against it.
+      // SPEC §5 `ok-undefined-class`: a call that names this very callee is no answer against it.
       && !namesUndefined(w.file, r.line, r.ref, d)));
   };
   const voiced = new Set();

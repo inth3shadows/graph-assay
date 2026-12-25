@@ -180,16 +180,16 @@ try {
     fs.writeFileSync(f, JSON.stringify(j));
     const { json, md } = tables(work);
     assert.deepEqual(json.subjects.codegraph.rows.find((x) => x.repo === repos[0]).fwd.unalignedBy,
-      { 'no-scip-ref': 4, 'outside-scip': 0, 'scip-local-undefined': 2, 'scip-name-mismatch': 3, 'scip-module-called': 0 });
+      { 'no-scip-ref': 4, 'outside-scip': 0, 'scip-local-undefined': 2, 'scip-name-mismatch': 3 });
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.match(md, /## Unaligned call edges by reason/);
-    assert.match(md, /\| subject \| repo \| unaligned \| no-scip-ref \| outside-scip \| scip-local-undefined \| scip-name-mismatch \| scip-module-called \|/);
-    assert.match(md, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| 9 \\| 4 \\| 0 \\| 2 \\| 3 \\| 0 \\|$`, 'm'));
-    assert.match(md, new RegExp(`^\\| code-graph-rag \\| ${esc(repos[0])} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
+    assert.match(md, /\| subject \| repo \| unaligned \| no-scip-ref \| outside-scip \| scip-local-undefined \| scip-name-mismatch \|/);
+    assert.match(md, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| 9 \\| 4 \\| 0 \\| 2 \\| 3 \\|$`, 'm'));
+    assert.match(md, new RegExp(`^\\| code-graph-rag \\| ${esc(repos[0])} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
     const block = md.split('## Unaligned call edges by reason')[1].split('\n## ')[0];
     const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag) \|/.test(l));
     assert.equal(lines.length, json.subjects.codegraph.rows.length + json.subjects['code-graph-rag'].rows.length);
-    for (const l of lines) { const c = l.split('|').slice(3, 9).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4] + c[5], l); }
+    for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
     // The per-repo table's unaligned column is the same number.
     const perRepo = md.split('## Per repo, with the coverage waterfall')[1].split('\n## ')[0];
     assert.match(perRepo, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| [^|]+ \\| 19 \\| 0 / 0 \\| 9 \\| 10 \\|`, 'm'));
@@ -672,7 +672,7 @@ try {
     // N2: a failed row has the per-repo table's label.
     const failed = `${repos[0]} (FAILED: scored as misses)`;
     assert.match(perRepo, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(failed)} \\|`, 'm'));
-    assert.match(block, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(failed)} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
+    assert.match(block, new RegExp(`^\\| codebase-memory-mcp \\| ${esc(failed)} \\| 0 \\| 0 \\| 0 \\| 0 \\| 0 \\|$`, 'm'));
     // N1: a repo in a diagnostic language is marked, as in the tier table.
     const go = json.subjects.codegraph.rows.find((x) => x.language === 'go').repo;
     assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(go)} \\(diagnostic\\) \\|`, 'm'));
@@ -681,7 +681,7 @@ try {
     const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag|codebase-memory-mcp) \|/.test(l));
     assert.equal(lines.length, Object.values<any>(json.subjects).reduce((a, v) => a + v.rows.length, 0));
     assert.equal(lines.filter((l) => l.startsWith('| codebase-memory-mcp |')).length, repos.length);
-    for (const l of lines) { const c = l.split('|').slice(3, 9).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4] + c[5], l); }
+    for (const l of lines) { const c = l.split('|').slice(3, 8).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3] + c[4], l); }
   });
   check('forward skipped edges are shown by reason, guessed and other apart, summing to the per-repo cell (SPEC §7, #247)', () => {
     fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp`, sites: true });

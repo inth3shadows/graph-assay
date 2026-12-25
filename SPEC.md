@@ -148,13 +148,13 @@ v10.3 (§3, #224): on the answer track, a sample may also hold functions that no
 calls" says how a reply to "who calls F" is read for them, and gives three rates. No existing sample holds such functions and no answer score
 moves, so this is a minor step (§12). §3 "Unit" now says that the sample decides the caller rule, not the corpus.
 
-v11.0 (§3, §5, §9, #262): two Python calls where scip-python 0.6.8 names something its index cannot stand behind, and a correct edge was
-scored wrong. A name that arrives through `from m import *` gets the symbol of the module `m`, which cannot be called: an edge to `m`'s own
-definition of the name is now unaligned (`scip-module-called`). A project class named like a builtin (requests' `ConnectionError`) gets the
-right symbol, but the index holds no definition of it: an edge to that very class now matches (`ok-undefined-class`). Both rules read where
-the edge goes, and an edge to anything else keeps its verdict. Call-site precision can only rise by them; on the dev corpus it does on
-requests, by 0.3 to 0.7 points for the three subjects with site lines, and nowhere else. Recall, the oracle's and the matched function
-pairs and the oracle-noise strata (§9) do not change. It is a major step because it moves published precision numbers (§12).
+v11.0 (§3, §5, §9, #262): scip-python 0.6.8 gives a project class named like a builtin (requests' `ConnectionError`) the right symbol, but
+its index holds no definition of it, so a correct edge to the class was scored wrong. An edge to that very class now matches
+(`ok-undefined-class`); an edge to anything else keeps its verdict. Precision can only rise by it, on the function-pair track because a pair
+of such a class is unaligned where it was wrong. On the dev corpus call-site precision rises on requests, by 0.3 to 0.7 points for the three
+subjects with site lines, and nothing else moves. Recall, the oracle's and the matched function pairs and the oracle-noise strata (§9) do
+not change. It is a major step because it moves published precision numbers (§12). A second case stays as it was: a name from
+`from m import *` gets the symbol of a module, and a correct edge there stays `wrong-target` (#262).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -318,7 +318,7 @@ is reported in its own tables and never combined with them.
   definition are one unit.
 - **Verdicts.** A returned definition in the oracle answer is correct. Any other is wrong when the oracle answers for
   the pair, and unaligned when it does not, by the function-pair rule. For the sample drawn for corpus v4, whose pairs the frozen code
-  makes, that is the rule without `scip-module-called` and `ok-undefined-class` (§5, v11.0); a sample drawn by the next preregistration takes both. A pair only decorator sites carry is unaligned.
+  makes, that is the rule without `ok-undefined-class` (§5, v11.0); a sample drawn by the next preregistration takes it. A pair only decorator sites carry is unaligned.
 - **Set aside.** A returned definition is always scored when its pair is a subject pair of the function-pair track that
   the track does not skip. Otherwise the first of these that applies sets it aside: it earns no credit, is not wrong,
   is counted by reason, and its rows still use up the rows a limit leaves. Guesses are counted as definitions, the
@@ -398,7 +398,7 @@ tables is in error, and must fail the run rather than leave the unit out.
   `scip-local-undefined` or `scip-name-mismatch` is
   then refined by the first that applies of `ok-other-column` (or `wrong-value-use` when every other occurrence of
   the callee on the line is a value use), `ok-overload-set`, the noise rules
-  in table order, `cross-file-unimported`, and last `scip-module-called` (of a `wrong-target`) or `ok-undefined-class` (of an `external`).
+  in table order, `cross-file-unimported`, and last `ok-undefined-class` (of an `external`).
 - Missing: `found`, `found-heuristic-only`, `found-other-line`, `receiver-fallback`,
   `wrong-edge`, `file-not-indexed`, `target-file-not-indexed`, `target-not-a-node`,
   `unresolved-ref`, `no-ref`. A guessed edge on the site's own line therefore makes the unit
@@ -418,7 +418,7 @@ tables is in error, and must fail the run rather than leave the unit out.
 | `receiver-fallback` | the edge links the receiver, not the member | non-match | non-match |
 | `wrong-value-use` | the edge holds the oracle's callee, but the name there is a value, not a call | non-match | non-match |
 | `noise:<rule>` | a documented oracle artifact (rule table below) | non-match | excluded |
-| `no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch`, `scip-module-called` | no oracle answer at the site | unaligned | unaligned |
+| `no-scip-ref`, `outside-scip`, `scip-local-undefined`, `scip-name-mismatch` | no oracle answer at the site | unaligned | unaligned |
 
 Headline precision = match ÷ (match + non-match). Unaligned units, guessed edges and `skipped` edges are never
 in either count, but are always shown.
@@ -460,8 +460,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `wrong-value-use` | forward | an `ok` edge whose name is plainly a value is `wrong-value-use`. The test reads the site's raw line and fires only when all hold: the name is outside strings, comments, f-strings and template literals; after an optional dotted chain, the text before it ends with `(` `[` `{` `,` `:`, an assignment `=`, `return` or `yield`, or is empty; it is not `new (X)`; after it, past any `)`s and comments (outside Python, also a block comment that runs over lines), come only `,` `]` `}` `;`, a comment or the line's end (so `if isinstance(x, C):` keeps its verdict); when nothing but those `)`s, spaces or a comment follow, the next line that holds code (blank and comment-only lines are passed over) does not start with `(`, `.`, `?.`, `<` or a backtick (after any `)`s); and the target is not a TS/JS getter (`get name(`). With no column (§2), every reference to the target on the line must pass. An edge that would be `ok-other-column` is `wrong-value-use` when every other reference to its target on the line passes. Anything else keeps its verdict |
 | `corpus-exclude` | both | a unit from or to a path the corpus entry excludes (§1) is skipped |
 | `scip-name-mismatch` | both, Python | the oracle's symbol for a function, method or class the project defines names another definition than the identifier it sits on, and no `import A as B` rename (directly or through a chain of them) explains it: the oracle has no answer there. Forward, the verdict is unaligned; missing, the site is skipped; on the function-pair track the reference does not count as an oracle answer for the pair |
-| `scip-module-called` | forward and function-pair, Python | the oracle's symbol at a called bare name (`(` follows it, no `.` stands before it) is a module `M` the project defines, so the oracle has no answer there. It fires only when the caller's file has a star import and does nothing with the bare name but call it (every occurrence outside strings and comments is followed by `(` on its line and is no `def` or `class`), and only for an edge to the unindented `def` or `class` of that name in the file of `M`. On the function-pair track the reference is no answer against the pair whose callee is `M`'s own definition of the name, and stays one against every other pair. Known limits: where two star-imported modules define the name, or `M` binds it twice, the oracle can name the one Python does not use, and an edge to that one is unaligned; a name the file also binds or passes on, and one that `M` only re-exports, keep `wrong-target` |
-| `ok-undefined-class` | forward and function-pair, Python | the oracle's symbol at a called name is a class `N` of a module `M` that the index defines, and the index defines no `N`: an edge to the unindented `class N` in the file of `M` (or to its `__init__`, by `ctor-init`) holds the oracle's callee. An edge to anything else stays `external`: scip-python also files library classes under the project's package (`asyncio.locks/Event#`), whose module the index does not define. On the function-pair track the oracle has no such pair, and a call that names the class is no answer against a pair with it. Known limits: a class inside `if` or `try` stays `external`; where the file binds the name twice, the oracle names the first and an edge to it matches, as for every other class; a function that also names the class without a call still answers against its pair |
+| `ok-undefined-class` | forward and function-pair, Python | the oracle's symbol at a called name is a class `N` of a module `M` that the index defines, and the index defines no `N`: an edge to the unindented `class N` in the file of `M` (or to its `__init__`, by `ctor-init`) holds the oracle's callee. An edge to anything else stays `external`: scip-python also files library classes under the project's package (`asyncio.locks/Event#`), whose module the index does not define. On the function-pair track the oracle has no such pair, and a call that names the class is no answer against a pair with it. Known limits: a class inside `if` or `try` stays `external`; where the caller's file, or `M` itself, binds the name twice, the oracle can name the class Python does not use, and an edge to it matches, as for every other class; a function that also names the class without a call still answers against its pair |
 | `noise:scip-shorthand-property` | forward | the oracle defines the name at an object literal's shorthand property |
 | `noise:scip-builtin-shadowed` | forward, Python | the oracle says builtin, but the caller's own file defines the name at module level |
 | `noise:pytest-fixture-param` | forward, Python | the oracle sees a parameter, and the subject links the `@pytest.fixture` it receives |
@@ -608,7 +607,7 @@ folders, is indexed through an extra project that extends that config and lists 
   shown and marked, and left out of the T2 averages. The rule is mechanical, per tabled language:
   - The sample's quotas over-represent some strata by design, so its pooled rate is never the gate.
     Each stratum where the oracle answers (agree, disagree, oracle-only) is weighted by its share of
-    the tabled run's sites where the oracle answers. A `wrong-value-use` edge counts as the `ok` it refines (v9.0), and a `scip-module-called` or
+    the tabled run's sites where the oracle answers. A `wrong-value-use` edge counts as the `ok` it refines (v9.0), and an
     `ok-undefined-class` edge as the disagreement it was before v11.0, so no site changes stratum. The strata are counted as the sample drew them:
     over codegraph's and code-graph-rag's per-site results (the subjects the sample was drawn from), whatever
     subjects a table shows and however many subjects are canonical, over the averaged repositories. Where one of them failed on a repository, that repository's strata come from the

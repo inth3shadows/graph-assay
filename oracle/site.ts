@@ -50,7 +50,6 @@ export const MEANING = {
   'no-scip-ref': 'SCIP has no reference at this call (unaligned, not scored)',
   'outside-scip': 'the file is outside the SCIP index (unaligned, not scored)',
   'scip-local-undefined': 'SCIP names a local it never defines: no answer (unaligned, not scored)',
-  'scip-module-called': 'SCIP names the module a star import reads (Python `from m import *`), which cannot be called; the subject\'s target is that module\'s own definition of the name: no answer (unaligned, not scored)',
   'scip-name-mismatch': 'SCIP\'s symbol for a project function, method or class names another definition than the identifier, with no `as` rename to explain it: no answer (unaligned, not scored)',
   noise: 'a known SCIP quirk (the rule is in the key), counted as mismatch in strict and left out in tolerant',
   found: 'missing-edge mode: the subject has a located edge to SCIP\'s definition here',

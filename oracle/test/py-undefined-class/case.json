@@ -1,7 +1,7 @@
 {
  "lang": "python",
  "mode": "forward",
- "note": "scip-python 0.6.8 names a project class that is called like a Python builtin (`ConnectionError`) or library class rightly, but defines it nowhere in the index. An edge to exactly that class, or to its `__init__`, agrees with the oracle (rule ok-undefined-class). An edge to the same name in another module stays external, and so does `asyncio.Event()`, whose symbol scip-python files under the project's own package, linked to the project's `Event`; a class passed as a value is not called. twice.py: a name bound twice gets the first class, as every class does (known limit).",
+ "note": "scip-python 0.6.8 names a project class that is called like a Python builtin (`ConnectionError`) or library class rightly, but defines it nowhere in the index. An edge to exactly that class, or to its `__init__`, agrees with the oracle (rule ok-undefined-class). An edge to the same name in another module stays external, and so does `asyncio.Event()`, whose symbol scip-python files under the project's own package, linked to the project's `Event`; a class passed as a value is not called. twice.py: a name bound twice gets the first class, as every class does (known limit). attr.py: a class attribute of that name above the class is not the class, though the class follows it.",
  "patch": [
   {
    "op": "retarget",
@@ -41,6 +41,26 @@
     "file": "errs.py"
    },
    "line": 9
+  },
+  {
+   "op": "span",
+   "node": {
+    "name": "Registry",
+    "file": "attr.py"
+   },
+   "name": "ConnectionError",
+   "kind": "variable",
+   "start": 7,
+   "end": 7
+  },
+  {
+   "op": "retarget",
+   "at": "uses_attr.py:5",
+   "to": {
+    "name": "ConnectionError",
+    "file": "attr.py",
+    "start": 7
+   }
   }
  ],
  "expect": [
@@ -73,6 +93,11 @@
    "at": "twice.py:6",
    "name": "ConnectionError",
    "key": "ok-undefined-class|instantiates"
+  },
+  {
+   "at": "uses_attr.py:5",
+   "name": "ConnectionError",
+   "key": "external"
   }
  ]
 }
