@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373), ahead of an adapter for it.
+  Python packages come from a hash lock, and the parser file, which the tool would download on first use, is checked by sha256.
+  Nothing is installed without the flag, and no score, subject or reproduction pin changes.
 - **A screen for held-out candidates the tools' makers or users may have worked with** (`tools/corpus-screen.ts`, #108). It looks for
   each candidate's name in the four tools' code, commits, issues, pull requests and comments, in the earlier corpora and in the
   maintainer's own list, and writes what it dropped and why. It runs once, before the held-out order is drawn, and has not run yet.

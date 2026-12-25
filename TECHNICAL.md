@@ -402,7 +402,7 @@ None. Everything runs locally; every subject indexes isolated where it can (`lib
 | `ORACLE_TARGETS` | `differential/shadow.ts` | Targets file for repo names in `questions.json` | `oracle/targets.txt` (git-ignored; see `oracle/targets.example.txt`) |
 | `GRAPH_ASSAY_ISOLATION` | `lib/sandbox.ts` | How subjects index: `unshare`, `docker` or `none` | the first that works, in that order |
 | `GRAPH_ASSAY_SANDBOX_RO` | `lib/sandbox.ts` | Extra read-only mounts (`:`-separated) for the docker backend, e.g. the prefix of a venv's Python | none |
-| `GRAPH_ASSAY_SETUP_PYTHON` | `tools/setup.sh` | The Python the code-graph-rag and code-review-graph venvs are made from (the test uses a stand-in) | `/usr/bin/python3.12` if present, else `python3` |
+| `GRAPH_ASSAY_SETUP_PYTHON` | `tools/setup.sh` | The Python the code-graph-rag, code-review-graph and CodeGraphContext venvs are made from (the test uses a stand-in) | `/usr/bin/python3.12` if present, else `python3` |
 | `GRAPH_ASSAY_LABEL_SANDBOX=1` | `labels/run.ts` | Declares that labellers run in a container or VM; needed only where bubblewrap does not work: without it (or `--unsafe-host`) the run then refuses to start (SECURITY.md) | unset |
 | `GRAPH_ASSAY_LABEL_ISOLATION` | `labels/labellers.ts` | `bwrap` or `none` forces the labellers' isolation; unset, bubblewrap is used where it works | unset |
 | `CGQA_HARNESS` | `labels/labellers.ts` | Checkout of the harness runtime the `kimi-k3` / `glm-5.3` labellers run in; only labelling needs it | unset |
@@ -443,6 +443,14 @@ labelled sample is all dev repos, so a held-out run's `tables.md`, manifest and 
 | Bootstrap | seed `1`, 2000 resamples | Existing `bench/tables.ts` defaults; the runner passes the seed explicitly. |
 
 The values above are set in `pins.env`, the one place to change them; this table records where each came from.
+
+CodeGraphContext (#373) is not in the table: it is no subject yet and not part of the reproduction, so `pins.env` does not
+name it. `tools/setup.sh --cgc` installs version 0.6.16 ([PyPI release](https://pypi.org/project/codegraphcontext/0.6.16/), MIT)
+from `docker/cgc-requirements.lock` into `$subjects/codegraphcontext/venv-<hash>`, with `venv` linking to it as for
+code-review-graph. It needs Python 3.12 on Linux x86_64 and the `zstd` program. The tool would download its tree-sitter
+parsers on first use, so setup fetches that release file, checks it against `docker/cgc-parsers.sha256` (the value that the
+package's own manifest lists) and unpacks its 371 libraries into `<venv>/parsers`. The install takes 721 MB. The download's
+version is read from the lock, so a new lock with the old checksum fails.
 codebase-memory-mcp's image build uses its portable linux-amd64 asset (`CBM_PORTABLE_SHA256`), since the image's glibc is 2.36; `tools/setup.sh` uses the plain one (`CBM_SHA256`).
 
 All three image digests were resolved from Docker Hub on 2026-11-06. Immutable

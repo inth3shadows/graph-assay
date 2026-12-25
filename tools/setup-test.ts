@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Hermetic check that tools/setup.sh gives code-graph-rag one venv per lock (#125): a changed lock gets a
 // fresh venv-<hash> (earlier ones are removed once it is linked), the same lock reuses a venv whose python
-// runs, a failed install keeps the working one, and `venv` links to the current one. Stand-ins for python (it only makes the venv directory) and uname; nothing is installed.
+// runs, a failed install keeps the working one, and `venv` links to the current one; and that --cgc does the same for
+// CodeGraphContext with its parsers, checked by sha256 (#373). Stand-ins for python (it only makes the venv directory) and uname; nothing is installed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -25,8 +27,8 @@ case "$1" in
   -c) echo 3.12;;
   -V) echo Python 3.12.0;;
   -m) d=$3; mkdir -p "$d/bin"
-    printf '#!/bin/sh\\necho "$0" >> ${installs}\\nl=$(for a; do l=$a; done; echo $l)\\n! grep -q FAIL "$l" || exit 1\\ncp "$l" "$(dirname "$0")/../lock"\\n' > "$d/bin/pip"
-    printf '#!/bin/sh\\n' > "$d/bin/cgr"; printf '#!/bin/sh\\nexit 0\\n' > "$d/bin/python"; chmod +x "$d/bin/pip" "$d/bin/cgr" "$d/bin/python";;
+    printf '#!/bin/sh\\necho "$0" >> ${installs}\\necho "$*" > "$(dirname "$0")/../args"\\nl=$(for a; do l=$a; done; echo $l)\\n! grep -q FAIL "$l" || exit 1\\ncp "$l" "$(dirname "$0")/../lock"\\n' > "$d/bin/pip"
+    printf '#!/bin/sh\\n' > "$d/bin/cgr"; cp "$d/bin/cgr" "$d/bin/cgc"; printf '#!/bin/sh\\nexit 0\\n' > "$d/bin/python"; chmod +x "$d/bin/pip" "$d/bin/cgr" "$d/bin/cgc" "$d/bin/python";;
 esac
 `, 0o755);
   put('bin/uname', '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 || echo Linux\n', 0o755);
@@ -88,5 +90,89 @@ esac
   lock('c==1 --hash=sha256:cc\n');
   setup();
   assert(fs.lstatSync(path.join(cgr, 'venv')).isSymbolicLink()); assert(!fs.existsSync(path.join(cgr, 'venv/old-marker')));
+
+  // --cgc (#373): CodeGraphContext and its parsers, only when asked for. The stand-in curl copies a prepared archive and logs
+  // the address; the stand-in zstd passes a plain tar through.
+  const cgc = path.join(subjects, 'codegraphcontext');
+  assert(!fs.existsSync(cgc), 'nothing of CodeGraphContext is installed without --cgc');
+  put('parsers/libtree_sitter_x.so', 'one');
+  const archive = path.join(tmp, 'parsers.tar.zst'), curls = path.join(tmp, 'curls');
+  const pack = () => { assert.equal(spawnSync('tar', ['cf', archive, '-C', path.join(tmp, 'parsers'), '.']).status, 0); return createHash('sha256').update(fs.readFileSync(archive)).digest('hex'); };
+  const sum = (hex: string) => put('qa/docker/cgc-parsers.sha256', `${hex}  parsers-linux-x86_64.tar.zst\n`);
+  const cgcLock = (extra = '') => put('qa/docker/cgc-requirements.lock', `codegraphcontext==0.0.1 \\\n    --hash=sha256:aa\ntree-sitter-language-pack==9.8.7 \\\n    --hash=sha256:bb\n${extra}`);
+  put('bin/curl', `#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in -o) out=$2; shift;; https:*) echo "$1" >> ${curls};; esac; shift; done\ncp ${archive} "$out"\n`, 0o755);
+  const zstd = put('bin/zstd', '#!/bin/sh\nfor a; do f=$a; done\ncat "$f"\n[ -z "$ZSTD_FAILS" ]\n', 0o755);
+  const tmpdir = path.join(tmp, 'tmpdir'); fs.mkdirSync(tmpdir);
+  const setupCgc = (e: Record<string, string> = {}, ...more: string[]) => spawnSync('bash', [path.join(tmp, 'qa/tools/setup.sh'), '--cgc', '--no-codegraph', '--no-cgr', '--no-cbm', '--no-crg', '--no-scip', '--no-sandbox', ...more], { encoding: 'utf8', env: { ...env, TMPDIR: tmpdir, ...e } });
+  const cgcVenvs = () => fs.readdirSync(cgc).filter((n) => n !== 'venv').sort();
+  const works = (r: ReturnType<typeof setupCgc>) => { assert.equal(r.status, 0, r.stderr + r.stdout); return r.stdout; };
+
+  // a wrong checksum stops it before anything is linked, and leaves nothing behind
+  const good = pack();
+  sum('0'.repeat(64)); cgcLock();
+  let bad = setupCgc();
+  assert.equal(bad.status, 1, bad.stdout); assert.match(bad.stderr, /parsers checksum mismatch: got [0-9a-f]{64}/);
+  assert(!fs.existsSync(path.join(cgc, 'venv')), 'a wrong parser checksum links a venv');
+
+  sum(good); works(setupCgc());
+  const c1 = fs.readlinkSync(path.join(cgc, 'venv'));
+  assert.match(c1, /^venv-[0-9a-f]{12}$/); assert.deepEqual(cgcVenvs(), [c1]);
+  assert.equal(fs.readFileSync(path.join(cgc, 'venv/parsers/libtree_sitter_x.so'), 'utf8'), 'one');
+  // the parsers' version comes from the lock, so the two cannot disagree
+  assert.match(fs.readFileSync(curls, 'utf8').trim().split('\n').pop()!, /\/tree-sitter-language-pack\/releases\/download\/v9\.8\.7\/parsers-linux-x86_64\.tar\.zst$/);
+  assert.match(fs.readFileSync(path.join(cgc, 'venv/args'), 'utf8'), /--no-deps --only-binary=:all: --require-hashes/);
+  const downloads = () => fs.readFileSync(curls, 'utf8').trim().split('\n').length;
+  const before = downloads();
+  assert.match(works(setupCgc()), /already installed from this lock/); assert.equal(downloads(), before, 'the same pins download again');
+
+  // a failed install or a wrong checksum keeps the working one; new parsers alone give a new venv
+  cgcLock('FAIL\n'); assert.notEqual(setupCgc().status, 0); assert.equal(fs.readlinkSync(path.join(cgc, 'venv')), c1);
+  cgcLock(); put('parsers/libtree_sitter_x.so', 'two');
+  const next = pack();
+  sum('1'.repeat(64)); bad = setupCgc(); assert.equal(bad.status, 1); assert.equal(fs.readlinkSync(path.join(cgc, 'venv')), c1);
+  assert(fs.existsSync(path.join(cgc, 'venv/bin/cgc')), 'a failed install removed the working venv');
+  sum(next); works(setupCgc());
+  const c2 = fs.readlinkSync(path.join(cgc, 'venv'));
+  assert.notEqual(c2, c1); assert.deepEqual(cgcVenvs(), [c2], 'earlier and failed venvs are removed');
+  assert.equal(fs.readFileSync(path.join(cgc, 'venv/parsers/libtree_sitter_x.so'), 'utf8'), 'two');
+
+  // review of c7109c5: a linked install that lost a part is rebuilt, and is not linked until it is whole, so a rebuild that
+  // fails (here zstd, after writing everything) is not taken for an install by the next run
+  const link = path.join(cgc, 'venv'), linked = () => fs.lstatSync(link, { throwIfNoEntry: false }) !== undefined;
+  const damage: [string, () => void][] = [['parsers', () => fs.rmSync(path.join(link, 'parsers'), { recursive: true })],
+    ['bin/cgc', () => fs.rmSync(path.join(link, 'bin/cgc'))], ['a python that runs', () => fs.writeFileSync(path.join(link, 'bin/python'), '#!/bin/sh\nexit 1\n')]];
+  for (const [what, lose] of damage) {
+    lose();
+    const dry = works(setupCgc({}, '--dry-run')); assert.match(dry, /would run: install /); assert.equal(fs.readlinkSync(link), c2, '--dry-run changed the link');
+    assert.notEqual(setupCgc({ ZSTD_FAILS: '1' }).status, 0, 'a failed unpack passes'); assert(!linked(), `without ${what}: a failed rebuild is linked`);
+    fs.writeFileSync(path.join(cgc, c2, 'stray'), 'left by the failed run');
+    assert.doesNotMatch(works(setupCgc()), /already installed/, `without ${what}: taken for an install`);
+    assert.equal(fs.readlinkSync(link), c2); assert(fs.existsSync(path.join(link, 'parsers/libtree_sitter_x.so')));
+    assert(!fs.existsSync(path.join(link, 'stray')), 'a rebuild keeps files of the failed one');
+  }
+  assert.deepEqual(fs.readdirSync(tmpdir), [], 'temporary folders are left behind');
+  // a `tmp` in the caller's environment is not ours to delete
+  const mine = path.join(tmp, 'mine'); put('mine/file', 'x'); fs.rmSync(link);
+  works(setupCgc({ tmp: mine })); assert(fs.existsSync(path.join(mine, 'file')), "the caller's $tmp was deleted");
+  // a plain directory in the link's place is replaced
+  fs.rmSync(link); put('subjects/codegraphcontext/venv/old', 'x');
+  works(setupCgc()); assert(fs.lstatSync(link).isSymbolicLink(), 'a plain venv directory is kept'); assert.equal(fs.readlinkSync(link), c2);
+  // another interpreter gets a venv of its own
+  const py2 = put('bin2/python3.12', fs.readFileSync(py, 'utf8'), 0o755);
+  works(setupCgc({ GRAPH_ASSAY_SETUP_PYTHON: py2 })); assert.notEqual(fs.readlinkSync(link), c2);
+
+  // its gates run before the first install: the platform, Python 3.12, and zstd
+  const py13 = put('bin3/python3', fs.readFileSync(py, 'utf8').replace('echo 3.12;;', 'echo 3.13;;'), 0o755);
+  bad = setupCgc({ GRAPH_ASSAY_SETUP_PYTHON: py13 }); assert.equal(bad.status, 1); assert.match(bad.stderr, /CodeGraphContext .*Python 3\.12 on Linux x86_64/);
+  put('bin/uname', '#!/bin/sh\n[ "$1" = -m ] && echo aarch64 || echo Linux\n', 0o755);
+  bad = setupCgc(); assert.equal(bad.status, 1); assert.match(bad.stderr, /CodeGraphContext .*Python 3\.12 on Linux x86_64/);
+  put('bin/uname', '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 || echo Linux\n', 0o755);
+  fs.rmSync(zstd);
+  // a PATH with every tool but zstd
+  const only = path.join(tmp, 'only'); fs.mkdirSync(only);
+  for (const d of (env.PATH ?? '').split(':').reverse()) for (const n of fs.existsSync(d) ? fs.readdirSync(d) : [])
+    if (n !== 'zstd') { fs.rmSync(path.join(only, n), { force: true }); fs.symlinkSync(path.join(d, n), path.join(only, n)); }
+  const n0 = downloads();
+  bad = setupCgc({ PATH: only }); assert.equal(bad.status, 1, bad.stdout); assert.match(bad.stderr, /needs the zstd program/); assert.equal(downloads(), n0);
   console.log('setup-test: ok');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
