@@ -498,6 +498,23 @@ sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'
     try { process.chdir(out); for (let i = 0; i < 40; i++) { fs.mkdirSync('d'.repeat(200)); process.chdir('d'.repeat(200)); } fs.mkdirSync('x/y', { recursive: true }); fs.chmodSync('x', 0); fs.chmodSync('.', 0o500); } finally { process.chdir(cwd); }
     sandbox.remove(out); assert.equal(fs.existsSync(out), false, 'deep and locked');
   });
+  check('remove() unlocks the path it deletes: `..` through a link, relative, starting with -', () => {
+    if (process.getuid?.() === 0) return;
+    const at = path.join(tmp, 'rm-dots'); fs.mkdirSync(path.join(at, 'far/sub'), { recursive: true }); fs.symlinkSync('far/sub', path.join(at, 'ln')); fs.mkdirSync(path.join(at, 'x'), { mode: 0o500 });
+    const cwd = process.cwd(); process.chdir(at);
+    try {
+      for (const [p, real] of [['ln/../x', 'far/x'], ['-R', '-R'], [path.join(at, 'far/y'), 'far/y']]) {
+        fs.mkdirSync(`./${real}/a/b`, { recursive: true }); fs.chmodSync(`./${real}/a`, 0); fs.chmodSync(`./${real}`, 0);
+        sandbox.remove(p); assert(!fs.existsSync(`./${real}`), p);
+      }
+      assert.equal(fs.statSync('x').mode & 0o777, 0o500, 'the directory `..` as text would name');
+      // to the system, a link with a trailing slash is the directory it leads to
+      fs.mkdirSync('host/d', { recursive: true }); fs.chmodSync('host/d', 0o500); fs.symlinkSync('../host', 'far/link'); fs.chmodSync('far', 0o500);
+      const error = console.error; console.error = () => {}; try { sandbox.remove('far/link/'); } finally { console.error = error; fs.chmodSync('far', 0o700); }
+      assert.equal(fs.statSync('host/d').mode & 0o777, 0o500, 'a link with a trailing slash');
+      sandbox.remove('far/link/'); assert(!fs.existsSync('far/link')); assert(fs.existsSync('host/d'), 'the link goes, not what it leads to');
+    } finally { process.chdir(cwd); }
+  });
 
   check('within: a missing path whose .. steps back through a link out of the root is outside (#52 F5)', () => {
     const root = path.join(tmp, 'f5'); fs.mkdirSync(root); fs.symlinkSync(tmp, path.join(root, 'out-link'));

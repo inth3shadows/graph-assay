@@ -25,7 +25,8 @@ case ${TMPDIR:-} in /*) if t=$(cd "$TMPDIR" 2>/dev/null && pwd -P); then tmp=$t;
 case "$tmp/" in /run/*|/var/run/*|/proc/*|/dev/*|/sys/*) tmp=/tmp ;; esac
 work=$(mktemp -d -p "$tmp" scip-py.XXXXXX)
 box=$(mktemp -d -p "$tmp" scip-py-box.XXXXXX)
-trap 'chmod -R u+rwx "${box:?}" 2>/dev/null; rm -rf "${work:?}" "${box:?}"' EXIT
+# the indexer can lock a dir in $box: dirs only get the owner bits back, as a file there can be a hard link to one elsewhere
+trap 'PATH=/usr/bin:/bin find "${box:?}" -type d ! -perm -700 -execdir chmod u+rwx -- {} \; 2>/dev/null || true; rm -rf "${work:?}" "${box:?}"' EXIT
 mkdir "$box/out"
 node_bin=$(readlink -f "$(command -v node)")
 # what scip-python reads besides the copy: the venv, the directories its path files name, and the first pip3

@@ -303,15 +303,19 @@ export const vetAll = (...trees: string[]) => trees.map(vet).find(Boolean) ?? nu
  * unreadable (mode 000), which rmSync cannot descend. Such dirs get their owner bits back, then it
  * retries. This changes nothing outside `p`: no link is followed, `p` itself included, and only
  * directories change mode. A file needs no mode of its own to be deleted, and it can be a hard link to one elsewhere.
+ * The run must be over: a process still writing in `p` could put a link where find has just seen a directory.
  */
 export function remove(p: string) {
-  try { fs.rmSync(p, { recursive: true, force: true }); return; } catch { /* below */ }
+  // with a trailing slash, a link would be the directory it leads to
+  const at = p.replace(/(?<=[^/])\/+$/, '');
+  try { fs.rmSync(at, { recursive: true, force: true }); return; } catch { /* below */ }
   // `find -execdir` changes each dir before it enters it and, like `rm -rf`, descends by directory handle, so a tree
   // too deep for one path (ENAMETOOLONG) goes too. -execdir refuses a PATH with relative parts, so it gets a fixed one.
-  spawnSync('find', [path.resolve(p), '-type', 'd', '!', '-perm', '-700', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } });
-  spawnSync('rm', ['-rf', '--', p], { stdio: 'ignore' });
+  // The path is not normalized: `..` after a link is the parent of the link's target, for find as for rm.
+  spawnSync('find', [at.startsWith('/') ? at : `./${at}`, '-type', 'd', '!', '-perm', '-700', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } });
+  spawnSync('rm', ['-rf', '--', at], { stdio: 'ignore' });
   // cleanup never replaces the caller's result: what is left is reported, not thrown
-  if (fs.lstatSync(p, { throwIfNoEntry: false })) console.error(`[graph-assay] could not remove ${p}`);
+  if (fs.lstatSync(at, { throwIfNoEntry: false })) console.error(`[graph-assay] could not remove ${p}`);
 }
 
 /**
