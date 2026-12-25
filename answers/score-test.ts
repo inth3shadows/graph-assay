@@ -8,8 +8,9 @@ import * as path from 'node:path';
 import type { Snapshot } from '../lib/types.ts';
 import { answersDigest, captureAnswers, codegraphRow, repoInputs } from './capture.ts';
 import type { CapturedAnswers } from './capture.ts';
+import type { CallerRule } from './score.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
-import { diagnosticLanguages, loadProject, scoreQuestion, scoreSample, summarize, summarizeAll } from './score.ts';
+import { callerRule, diagnosticLanguages, loadProject, scoreQuestion, scoreSample, summarize, summarizeAll } from './score.ts';
 
 const key = (a: string, b: string) => `${a}/${b}`;
 const pairs = (...rows: [string, string][]) => new Map(rows.map((pair) => [key(...pair), pair]));
@@ -188,9 +189,9 @@ assert.throws(() => scoreQuestion({ ...question, callees: ['one', 'different'] }
 // Run the new entry point against a known decoded SCIP index and the snapshot that supplies the answer nodes.
 const root = path.resolve(import.meta.dirname, '..');
 // The stored track's skips and the corpus row's exclusions hold for answers too.
-const caseProject = (name: string, lang: string, exclude = '') => {
+const caseProject = (name: string, lang: string, exclude = '', rule: CallerRule = 'SPEC v9') => {
   const dir = path.join(root, 'oracle/test', name);
-  return loadProject(dir, path.join(dir, 'index.scip.json'), lang, path.join(dir, 'snapshot.json'), exclude);
+  return loadProject(dir, path.join(dir, 'index.scip.json'), lang, path.join(dir, 'snapshot.json'), exclude, rule);
 };
 const callees = ({ snapshot, pairs: project }: ReturnType<typeof caseProject>, name: string, items: Snapshot['nodes']) => {
   const targetNode = snapshot.nodes.find((n) => n.name === name);
@@ -219,7 +220,7 @@ const alsoGuessed = (name: string, lang: string | undefined, caller: string, cal
     return [[held, { ...held, provenance: 'heuristic' }], [{ ...held, provenance: 'heuristic' }, held], [{ ...held, provenance: 'heuristic' }]].map((edges) => {
       const file = path.join(work, 'snapshot.json');
       fs.writeFileSync(file, JSON.stringify({ ...snap, edges: [...snap.edges.filter((e) => e !== held), ...edges] }));
-      const loaded = loadProject(dir, path.join(dir, 'index.scip.json'), lang, file, '');
+      const loaded = loadProject(dir, path.join(dir, 'index.scip.json'), lang, file, '', 'SPEC v9');
       const scored = callees(loaded, caller, [loaded.snapshot.nodes.find((n) => n.name === callee)]);
       return [scored.skipped, scored.guessed.total];
     });
@@ -238,6 +239,67 @@ assert.deepEqual([outside.answer.tp, outside.answer.fp], [0, 0]);
 // Without the exclusion the pair counts again: this index holds no edge for it, only the unresolved call by its name.
 const inside = callees(caseProject('py-exclude', 'python'), 'run', [vendored]);
 assert.deepEqual([inside.skipped, inside.guessed, inside.answer.tp], [0, { total: 1, found: 1, byName: 1 }, 0]);
+
+// SPEC §3: each sample is scored by the caller rule it was drawn with. `g()` in a default value of `inline` is called by
+// `inline` for corpus v4's sample, and by the file for the next one's.
+const committed = JSON.parse(fs.readFileSync(path.join(root, 'answers/heldout-v4-sample.json'), 'utf8')) as { rule: string };
+const nextRule = 'answers/PREREGISTRATION-v5.md';
+assert.equal(callerRule(committed), 'SPEC v9');
+assert.equal(callerRule({ rule: nextRule }), 'SPEC v10');
+for (const [file, rule] of [['sample.ts', committed.rule], ['sample-v5.ts', nextRule]]) {
+  assert.ok(fs.readFileSync(path.join(root, 'answers', file), 'utf8').includes(`rule: '${rule}'`), `${file} writes the rule the scorer knows`);
+}
+for (const rule of [undefined, '', 'toString', `${nextRule} `]) assert.throws(() => callerRule({ rule }), /no known sampling rule/);
+const callersOf = (rule: CallerRule, name: string) => {
+  const { pairs } = caseProject('py-pairs-signature', 'python', '', rule);
+  return [...pairs.oracle.values()].filter(([, callee]) => callee.endsWith(` main/${name}().`)).map(([caller]) => caller.split(' main/').at(-1)).sort();
+};
+assert.ok(callersOf('SPEC v9', 'g').includes('inline().') && !callersOf('SPEC v9', 'g').includes('file:main.py'));
+assert.ok(callersOf('SPEC v10', 'g').includes('file:main.py') && !callersOf('SPEC v10', 'g').includes('inline().'));
+// Where no call is in a signature, both rules give one project: the same pairs, guesses, skips and mapping.
+const covered = new Set<string>();
+for (const [name, lang] of [['go-pairs', 'go'], ['js-pairs', undefined], ['js-missing', undefined], ['py-star-import', 'python'], ['py-pairs', 'python'], ['ts-missing', undefined]]) {
+  const [v9, v10] = (['SPEC v9', 'SPEC v10'] as const).map((rule) => {
+    const { snapshot, pairs: p } = caseProject(name, lang, '', rule);
+    const ends = snapshot.nodes.map((n) => [p.mapCaller({ sfile: n.file, ssimple: n.name, skind: n.kind, sstart: n.start, send: n.end }),
+      p.mapTarget({ tfile: n.file, tname: n.name, tstart: n.start, tend: n.end })]);
+    const known = [...p.oracle.values(), ...p.subject.values()] as [string, string][];
+    const names = known.map(([, callee]) => p.name(callee));
+    const answers = known.flatMap(([caller]) => known.map(([, callee]) => p.answers(caller, callee, p.name(callee)))).filter(Boolean);
+    return { names, answers, oracle: [...p.oracle], decoratorOnly: [...p.decoratorOnly], subject: [...p.subject], voiced: [...p.voiced], guessed: [...p.guessed], skipped: [...p.skipped], ends };
+  });
+  assert.deepEqual(v10, v9, name);
+  for (const [part, list] of Object.entries(v9)) if (list.length) covered.add(part);
+}
+assert.deepEqual([...covered].sort(), ['answers', 'decoratorOnly', 'ends', 'guessed', 'names', 'oracle', 'skipped', 'subject', 'voiced'], 'the fixtures reach every part');
+
+// The command line scores by the sample's rule too: the callers it was drawn with are accepted, the other rule's refused.
+const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-score-rule-'));
+try {
+  const from = path.join(root, 'oracle/test/py-pairs-signature'), at = (...p: string[]) => path.join(runDir, ...p);
+  const snap = JSON.parse(fs.readFileSync(path.join(from, 'snapshot.json'), 'utf8')) as Snapshot;
+  fs.mkdirSync(at(snap.subject.name, 'sig'), { recursive: true }); fs.mkdirSync(at('run/scip'), { recursive: true });
+  fs.cpSync(from, at(snap.subject.name, 'sig/repo'), { recursive: true });
+  fs.copyFileSync(path.join(from, 'snapshot.json'), at(snap.subject.name, 'sig/snapshot.json'));
+  fs.writeFileSync(at('corpus.txt'), `sig https://example.invalid/sig ${'1'.repeat(40)} python MIT dev fixture - -\n`);
+  fs.copyFileSync(path.join(from, 'index.scip.json'), at('run/scip', `sig-${'1'.repeat(12)}-test.scip.json`));
+  fs.writeFileSync(at('run/tables.json'), JSON.stringify({ corpus: 'corpus.txt', repos: ['sig'], spec: SPEC_VERSION, split: 'dev', noiseGate: { python: {} }, diagnostic: {} }));
+  const run = (rule: string, drawnBy: CallerRule) => {
+    const pairs = [...caseProject('py-pairs-signature', 'python', '', drawnBy).pairs.oracle.values()] as [string, string][];
+    const sym = pairs.find(([, callee]) => callee.endsWith(' main/g().'))[1];
+    const def = snap.nodes.find((n) => n.file === 'main.py' && n.name === 'g');
+    fs.writeFileSync(at('sample.json'), JSON.stringify({ corpus: 'corpus.txt', rule, items: [{ ...question, repo: 'sig', lang: 'python', sym, name: 'g', file: 'main.py', line: def.start,
+      callers: pairs.filter(([, callee]) => callee === sym).map(([caller]) => caller), callees: pairs.filter(([caller]) => caller === sym).map(([, callee]) => callee) }] }));
+    fs.writeFileSync(at('answers.json'), JSON.stringify(captureAnswers(snap.subject.name, at('sample.json'), runDir, at('run/scip'), at('corpus.txt'), () => ({
+      tool: snap.subject.name, version: snap.subject.version ?? null, sample: 'sample.json',
+      results: (['callers', 'callees'] as const).map((dirn) => ({ ...row, repo: 'sig', dirn, targetNode: null, items: [] })) }))));
+    return spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), ...['sample.json', 'answers.json', '.', 'run/scip', 'corpus.txt', 'run/tables.json', 'out.json'].map((p) => at(p))], { encoding: 'utf8' });
+  };
+  for (const [rule, by, other] of [[committed.rule, 'SPEC v9', 'SPEC v10'], [nextRule, 'SPEC v10', 'SPEC v9']] as const) {
+    const right = run(rule, by); assert.equal(right.status, 0, right.stderr);
+    const wrong = run(rule, other); assert.equal(wrong.status, 2); assert.match(wrong.stderr, /oracle pairs differ/);
+  }
+} finally { fs.rmSync(runDir, { recursive: true, force: true }); }
 
 const fixture = path.join(root, 'oracle/test/ts-missing');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-score-answers-'));
@@ -258,7 +320,7 @@ try {
   const selfGuess = path.join(tmp, 'self-guess.json');
   fs.writeFileSync(selfGuess, JSON.stringify({ ...snap, edges: [...snap.edges,
     { kind: 'calls', src: via.id, dst: via.id, line: via.start, col: 0, provenance: 'heuristic' }] }));
-  const self = loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, selfGuess, '');
+  const self = loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, selfGuess, '', 'SPEC v9');
   const viaSelf = callees(self, 'viaIface', [via]);
   assert.deepEqual([viaSelf.skipped, viaSelf.answer.tp, viaSelf.answer.fp, viaSelf.guessed.total], [1, 0, 0, 0]);
   // The index keeps the call it could not resolve instead of an edge: the CLI's answer is a name match. Only a call
@@ -268,7 +330,7 @@ try {
     const bare = path.join(tmp, 'name-only.json');
     fs.writeFileSync(bare, JSON.stringify({ ...snap, edges: snap.edges.filter((e) => e !== held),
       unresolved: [{ src: via.id, file: via.file, line: held.line, name: 'shape.run', kind: 'calls', ...ref }] }));
-    const scored = callees(loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, bare, ''), 'viaIface', [run]);
+    const scored = callees(loadProject(fixture, path.join(fixture, 'index.scip.json'), undefined, bare, '', 'SPEC v9'), 'viaIface', [run]);
     return [scored.guessed.byName, scored.answer.tp];
   };
   assert.deepEqual(nameOnly({}), [1, 0]);
@@ -294,7 +356,7 @@ try {
   const out = path.join(tmp, 'score.json');
   const sym = (name: string) => 'scip-typescript npm . . `shapes.ts`/' + name + '().';
   const q = { ...question, sym: sym('viaIface'), name: 'viaIface', callers: [sym('direct')], callees: [sym('Iface#run')] };
-  const qSample = { corpus: path.basename(corpus), items: [q] };
+  const qSample = { corpus: path.basename(corpus), rule: committed.rule, items: [q] };
   const sampleBytes = JSON.stringify(qSample);
   fs.writeFileSync(sample, sampleBytes);
   const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
@@ -326,7 +388,7 @@ try {
   assert.equal(good.status, 0, good.stderr);
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(result.spec, SPEC_VERSION);
-  // SPEC §3 (v10.0): the frozen pair code has no `py-signature-scope`, and the result and its table say so.
+  // SPEC §3 (v10.0): corpus v4's sample is scored by the frozen pair code, without `py-signature-scope`, and the result and its table say so.
   assert.equal(result.callerRule, 'SPEC v9'); assert.match(good.stdout, /^SPEC v10\.\d+ \(callers by SPEC v9\), answer track, /);
   assert.equal(result.development, true);
   assert.equal(result.split, 'dev');
@@ -485,6 +547,16 @@ try {
   fs.writeFileSync(sample, JSON.stringify({ ...qSample, corpus: 'other.txt' }));
   response();
   rejects(/different corpus file/);
+  // A sample of the next corpus is scored by the new caller rule and says so; one that names no known rule is refused.
+  fs.writeFileSync(sample, JSON.stringify({ ...qSample, rule: nextRule }));
+  response();
+  const next = cli();
+  assert.equal(next.status, 0, next.stderr);
+  assert.match(next.stdout, /^SPEC v10\.\d+ \(callers by SPEC v10\), answer track, /);
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).callerRule, 'SPEC v10');
+  fs.writeFileSync(sample, JSON.stringify({ ...qSample, rule: 'another rule' }));
+  response();
+  rejects(/no known sampling rule/);
   fs.writeFileSync(sample, sampleBytes);
   assert.throws(() => capture(() => ({ ...rawResponse(), tool: 'other' })), /different subject or sample/);
   assert.throws(() => capture(() => ({ ...rawResponse(), sample: 'other.json' })), /different subject or sample/);

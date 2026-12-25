@@ -242,6 +242,7 @@ try {
   const counts = (p: any) => [p.oracle, p.subject, p.matched, p.subjectOnly.oracleDisagrees, p.subjectOnly.oracleSilent];
   const sums = (p: any) => counts(p).every((v, i) => v === counts(p.slices.test)[i] + counts(p.slices.nonTest)[i]);
   const plain = pairsOf('plain', 'main.py'); const moved = pairsOf('moved', 'tests/main.py');
+  check('the pairs handed to the answer scorer are in no result', !('maps' in plain) && plain.oracle > 0);
   check('pair slices: with no test file every pair is non-test', sums(plain) && counts(plain.slices.test).every((v) => v === 0));
   check('pair slices: moving the callers under tests/ changes no count', JSON.stringify(counts(moved)) === JSON.stringify(counts(plain)));
   check('pair slices: the caller\'s file decides, the file-level caller\'s too', sums(moved) && moved.slices.nonTest.oracle === 2 && moved.slices.nonTest.matched === 2 && moved.slices.test.oracle === moved.oracle - 2);
