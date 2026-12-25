@@ -10,7 +10,7 @@ import { answersDigest, captureAnswers, codegraphRow, repoInputs } from './captu
 import type { CapturedAnswers } from './capture.ts';
 import type { CallerRule } from './score.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
-import { callerRule, diagnosticLanguages, loadProject, scoreQuestion, scoreSample, summarize, summarizeAll } from './score.ts';
+import { callerRule, checkGroups, diagnosticLanguages, loadProject, OUTCOMES, outcomeTable, readReplies, scoreQuestion, scoreSample, summarize, summarizeAll, summarizeOutcomes } from './score.ts';
 
 const key = (a: string, b: string) => `${a}/${b}`;
 const pairs = (...rows: [string, string][]) => new Map(rows.map((pair) => [key(...pair), pair]));
@@ -186,6 +186,115 @@ assert.throws(() => scoreSample([question], [{ ...row, repo: 'other' }], () => p
 assert.throws(() => scoreSample([question], [{ ...row, dirn: 'inbound' as never }], () => project), /unexpected/);
 assert.throws(() => scoreQuestion({ ...question, callees: ['one', 'different'] }, 'callees', project, row), /oracle pairs differ/);
 
+// SPEC §3 "Functions nobody calls" (#224): what a reply to "who calls F" says, by the first outcome that fits.
+type Reply = { items?: (ReturnType<typeof node> | null)[]; total?: number | null; raw?: string[]; error?: string | null; targetNode?: ReturnType<typeof node> | null; relations?: string[] };
+const asksCallers = { ...project, oracle: pairs(['from', 'f']), subject: pairs(['from', 'f']), guessed: new Set([key('guess', 'f')]), skipped: new Set([key('literal', 'f')]),
+  mapCaller: ({ ssimple }) => (ssimple === 'gone' ? null : ssimple), excluded: (file: string) => file === 'vendor.ts', unresolvedCall: (caller: string) => caller === 'by-name' };
+const calledF = { ...question, callees: [], group: 'called' as const, bin: '1' };
+const read = (reply: Reply | null, tool = 'codegraph', q: typeof calledF = calledF, p: typeof asksCallers = asksCallers) => {
+  const { items = [], relations, ...rest } = reply ?? {};
+  const answer = { ...row, dirn: 'callers' as const, raw: ['no callers'], total: items.length, items: items.map((n) => ({ node: n, ...(relations ? { relations } : {}) })), ...rest };
+  const [one] = readReplies([q], scoreSample([q], reply ? [answer] : [], () => p), reply ? [answer] : [], tool).filter((x) => x.dir === 'callers');
+  return `${one.outcome}${one.unread ? ', unread' : ''}`;
+};
+const DECLINED = '{\n  "status": "ok",\n  "summary": "\'get\' is a common builtin \\u2014 callers_of skipped to avoid noise.",\n  "result_count": 0\n}\n';
+assert.equal(read(null), 'failed', 'no response');
+assert.equal(read({ error: 'not found' }), 'failed');
+assert.equal(read({ error: 'not found', total: 3 }), 'failed', 'an error is not counted as unread');
+assert.equal(read({ targetNode: { ...node('other') } }), 'failed', 'about another definition');
+assert.equal(read({ targetNode: { ...node('other') }, items: [node('from')] }), 'failed');
+assert.equal(read({ total: 2 }), 'failed, unread', 'callers reported, none readable');
+assert.equal(read({ total: 2, raw: [DECLINED] }, 'code-review-graph'), 'failed, unread', 'failed comes before declined');
+assert.equal(read({ items: [node('from')] }), 'names-caller', 'a right one');
+assert.equal(read({ items: [node('stranger')] }), 'names-caller', 'one the oracle does not judge');
+assert.equal(read({ items: [node('stranger')] }, 'codegraph', calledF, { ...asksCallers, answers: () => true }), 'names-caller', 'one the oracle calls wrong');
+assert.equal(read({ items: [null] }), 'names-caller', 'a row without a node still claims a caller');
+assert.equal(read({ items: [node('gone')] }), 'names-caller', 'so does a node with no definition');
+assert.equal(read({ items: [{ ...node('x'), file: 'vendor.ts' }] }), 'names-caller', 'an excluded file is no guess');
+assert.equal(read({ items: [node('literal')] }), 'names-caller', 'nor is a skipped pair');
+assert.equal(read({ items: [node('from')], targetNode: null }), 'names-caller', 'rows decide before the target does');
+assert.equal(read({ items: [node('from')], raw: [DECLINED] }, 'code-review-graph'), 'names-caller', 'and before a declining text');
+assert.equal(read({ items: [node('guess')] }), 'guess-only');
+assert.equal(read({ items: [node('by-name')] }), 'guess-only', 'guessed by name');
+assert.equal(read({ items: [node('ref')], relations: ['references'] }), 'guess-only', 'not a call');
+assert.equal(read({ items: [node('guess'), node('by-name'), node('from')] }), 'names-caller', 'one row that is no guess is enough');
+assert.equal(read({ raw: [DECLINED], targetNode: null }, 'code-review-graph'), 'declined');
+assert.equal(read({ raw: ['{"status": "ambiguous"}', DECLINED] }, 'code-review-graph'), 'declined', 'the last call answers, whatever it shows');
+assert.equal(read({ raw: [DECLINED, '{"result_count": 0}'] }, 'code-review-graph'), 'nobody', 'an earlier call does not');
+assert.equal(read({ raw: [DECLINED] }, 'codegraph'), 'nobody', 'the text is code-review-graph\'s');
+assert.equal(read({ raw: ['"summary": "callers can be missing here"'] }, 'code-review-graph'), 'nobody', 'a warning after a lookup');
+assert.equal(read({ raw: ['"summary": "Found 0. skipped 2 same-named test symbol(s)"'] }, 'code-review-graph'), 'nobody');
+assert.equal(read({ raw: ['"a": "x is a common builtin"\n"b": "skipped to avoid noise"'] }, 'code-review-graph'), 'nobody', 'both parts in one line');
+assert.equal(read({ targetNode: null }), 'target-not-shown');
+for (const raw of [[''], [' \n'], ['{"status":"ambiguous"}', '']]) assert.equal(read({ raw, total: null, targetNode: null }, 'codebase-memory-mcp'), 'failed', 'an empty reply is no response');
+assert.equal(read({ raw: ['', '{"result_count": 0}'] }), 'nobody', 'only the last call has to answer');
+assert.equal(read({ raw: [''], items: [node('from')] }), 'names-caller');
+assert.equal(read({}), 'nobody');
+assert.equal(read({ total: null }), 'nobody', 'no total reported');
+// The registration asks whether the reply shows its definition, so F by name, file and span is shown, mapped or not.
+assert.equal(read({}, 'codegraph', calledF, { ...asksCallers, mapTarget: () => null }), 'nobody');
+assert.throws(() => read({ raw: undefined }), /no reply text/);
+
+// The groups are the sample's own. One that does not match its callers, or only some questions of a sample, is refused.
+const nobodyF = { ...calledF, id: 'q002', group: 'nobody' as const, bin: 'nobody-own', callers: [], callees: ['one'] };
+assert.equal(checkGroups([calledF, nobodyF], 'SPEC v10'), true);
+assert.equal(checkGroups([question], 'SPEC v9'), false);
+for (const [items, rule] of [[[question], 'SPEC v10'], [[calledF], 'SPEC v9'], [[calledF, question], 'SPEC v10'], [[{ ...nobodyF, group: 'other' }], 'SPEC v10'],
+  [[{ ...nobodyF, callers: ['x'] }], 'SPEC v10'], [[{ ...calledF, callers: [] }], 'SPEC v10'], [[{ ...nobodyF, bin: '1' }], 'SPEC v10'], [[{ ...calledF, bin: 'nobody-own' }], 'SPEC v10']] as const) {
+  assert.throws(() => checkGroups(items as never, rule), /group/, JSON.stringify([items, rule]));
+}
+
+// "What does F call" of the "nobody" group is asked, checked against the sample and then left out. Its callers row has an outcome.
+const nobodyProject = { ...project, oracle: pairs(['from', 'f'], ['f', 'one']) };
+const both = [calledF, nobodyF].map((q) => ({ ...q, sym: q === calledF ? 'g' : 'f', callers: q === calledF ? ['h'] : [] }));
+const pairedProject = { ...nobodyProject, oracle: pairs(['h', 'g'], ['f', 'one']) };
+const replies = both.flatMap((q) => (['callers', 'callees'] as const).map((dirn) => ({ ...row, id: q.id, dirn, raw: ['callers: 0'], total: 0, targetNode: null, items: [] })));
+const paired = readReplies(both, scoreSample(both, replies, () => pairedProject), replies, 'codegraph');
+assert.deepEqual(paired.map((x) => [x.id, x.dir, x.group, x.outcome ?? null]), [['q001', 'callers', 'called', 'target-not-shown'], ['q001', 'callees', 'called', null], ['q002', 'callers', 'nobody', 'target-not-shown']]);
+assert.throws(() => scoreSample([{ ...both[1], callees: [] }], [], () => pairedProject), /oracle pairs differ/);
+
+// The rates, on counts that differ in every outcome so that no two can be swapped unseen.
+type Read = ReturnType<typeof readReplies>[number];
+const many = (group: 'called' | 'nobody', bin: string, lang: string, counts: Partial<Record<typeof OUTCOMES[number] | 'unread', number>>) => Object.entries(counts).flatMap(([name, n]) => (
+  Array.from({ length: n }, () => ({ dir: 'callers', group, bin, lang, outcome: name === 'unread' ? 'failed' : name, unread: name === 'unread' }) as unknown as Read)));
+const replied = [
+  ...many('called', '1', 'python', { failed: 2, unread: 1, 'names-caller': 20, 'guess-only': 4, declined: 5, 'target-not-shown': 6, nobody: 8 }),
+  { ...paired[1] },
+  ...many('nobody', 'nobody-shared', 'go', { 'names-caller': 1, nobody: 2 }),
+  ...many('nobody', 'nobody-own', 'go', { failed: 1, 'names-caller': 2, 'guess-only': 3, declined: 4, 'target-not-shown': 5, nobody: 6 }),
+];
+const rates = summarizeOutcomes(replied, []);
+assert.deepEqual(rates.all.called, { questions: 46, answered: 32, answeredShare: 32 / 46, unread: 1, falseNobody: 8 / 32,
+  outcomes: { failed: 3, 'names-caller': 20, 'guess-only': 4, declined: 5, 'target-not-shown': 6, nobody: 8 } });
+const { shared, own, ...nobodyRates } = rates.all.nobody;
+assert.deepEqual(nobodyRates, { questions: 24, answered: 14, answeredShare: 14 / 24, unread: 0, rightNobody: 8 / 24, inventedCaller: 3 / 14,
+  outcomes: { failed: 1, 'names-caller': 3, 'guess-only': 3, declined: 4, 'target-not-shown': 5, nobody: 8 } });
+assert.deepEqual([shared.questions, shared.outcomes.nobody, own.questions, own.outcomes.nobody], [3, 2, 21, 6]);
+assert.deepEqual(Object.keys(rates.languages), ['go', 'python', 'typescript']);
+assert.deepEqual([rates.languages.go.called.falseNobody, rates.languages.go.called.answeredShare, rates.languages.python.nobody.rightNobody, rates.languages.python.nobody.inventedCaller], [null, null, null, null], 'nothing to divide by is blank, not 0');
+assert.equal(rates.languages.python.called.falseNobody, 0.25);
+// SPEC §9: a diagnostic language is shown apart, and left out over all languages.
+const apart = summarizeOutcomes(replied, ['go']);
+assert.deepEqual([apart.all.nobody.questions, apart.all.called.questions, apart.languages.go.diagnostic, apart.languages.go.nobody.questions, apart.languages.python.diagnostic], [0, 46, true, 24, false]);
+
+// Every column holds another number here, so no two can be swapped unseen.
+assert.deepEqual(outcomeTable(apart).slice(2), [
+  '| all | called | 46 | 32 (69.6%) | 20 | 4 | 8 | 5 | 6 | 3 (1) | 25.0% |  |  |',
+  '| all | nobody | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) |  | – | – |',
+  '| all | nobody, shared name | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) |  |  |  |',
+  '| all | nobody, own name | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) |  |  |  |',
+  '| go (diagnostic) | called | 0 | 0 (–) | 0 | 0 | 0 | 0 | 0 | 0 (0) | – |  |  |',
+  '| go (diagnostic) | nobody | 24 | 14 (58.3%) | 3 | 3 | 8 | 4 | 5 | 1 (0) |  | 33.3% | 21.4% |',
+  '| go (diagnostic) | nobody, shared name | 3 | 3 (100.0%) | 1 | 0 | 2 | 0 | 0 | 0 (0) |  |  |  |',
+  '| go (diagnostic) | nobody, own name | 21 | 11 (52.4%) | 2 | 3 | 6 | 4 | 5 | 1 (0) |  |  |  |',
+  ...outcomeTable(apart).slice(10),
+]);
+assert.deepEqual(outcomeTable(apart).slice(10).map((l) => l.split(' | ').slice(0, 3).join(' | ')), ['| python | called | 46', '| python | nobody | 0', '| python | nobody, shared name | 0', '| python | nobody, own name | 0',
+  '| typescript | called | 0', '| typescript | nobody | 0', '| typescript | nobody, shared name | 0', '| typescript | nobody, own name | 0']);
+assert.equal(outcomeTable(apart)[1], `|${'---|'.repeat(13)}`, 'one cell for each of the 13 columns, or it is no table');
+assert.equal(outcomeTable(apart)[0].split(' | ').length, 13);
+assert.equal(outcomeTable(apart)[0], '| Slice | Group | Questions | Answered | Names a caller | Guess only | Nobody | Declined | Target not shown | Failed (unread) | False "nobody" | Right "nobody" | Invented caller |');
+
 // Run the new entry point against a known decoded SCIP index and the snapshot that supplies the answer nodes.
 const root = path.resolve(import.meta.dirname, '..');
 // The stored track's skips and the corpus row's exclusions hold for answers too.
@@ -278,27 +387,60 @@ const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-score-rule-'));
 try {
   const from = path.join(root, 'oracle/test/py-pairs-signature'), at = (...p: string[]) => path.join(runDir, ...p);
   const snap = JSON.parse(fs.readFileSync(path.join(from, 'snapshot.json'), 'utf8')) as Snapshot;
-  fs.mkdirSync(at(snap.subject.name, 'sig'), { recursive: true }); fs.mkdirSync(at('run/scip'), { recursive: true });
-  fs.cpSync(from, at(snap.subject.name, 'sig/repo'), { recursive: true });
-  fs.copyFileSync(path.join(from, 'snapshot.json'), at(snap.subject.name, 'sig/snapshot.json'));
+  fs.mkdirSync(at('run/scip'), { recursive: true });
   fs.writeFileSync(at('corpus.txt'), `sig https://example.invalid/sig ${'1'.repeat(40)} python MIT dev fixture - -\n`);
   fs.copyFileSync(path.join(from, 'index.scip.json'), at('run/scip', `sig-${'1'.repeat(12)}-test.scip.json`));
   fs.writeFileSync(at('run/tables.json'), JSON.stringify({ corpus: 'corpus.txt', repos: ['sig'], spec: SPEC_VERSION, split: 'dev', noiseGate: { python: {} }, diagnostic: {} }));
-  const run = (rule: string, drawnBy: CallerRule) => {
+  const run = (rule: string, drawnBy: CallerRule, extra: [string, string][] = [], { tool = snap.subject.name, raw = ['callers: 0'], group = true } = {}) => {
     const pairs = [...caseProject('py-pairs-signature', 'python', '', drawnBy).pairs.oracle.values()] as [string, string][];
-    const sym = pairs.find(([, callee]) => callee.endsWith(' main/g().'))[1];
-    const def = snap.nodes.find((n) => n.file === 'main.py' && n.name === 'g');
-    fs.writeFileSync(at('sample.json'), JSON.stringify({ corpus: 'corpus.txt', rule, items: [{ ...question, repo: 'sig', lang: 'python', sym, name: 'g', file: 'main.py', line: def.start,
-      callers: pairs.filter(([, callee]) => callee === sym).map(([caller]) => caller), callees: pairs.filter(([caller]) => caller === sym).map(([, callee]) => callee) }] }));
-    fs.writeFileSync(at('answers.json'), JSON.stringify(captureAnswers(snap.subject.name, at('sample.json'), runDir, at('run/scip'), at('corpus.txt'), () => ({
-      tool: snap.subject.name, version: snap.subject.version ?? null, sample: 'sample.json',
-      results: (['callers', 'callees'] as const).map((dirn) => ({ ...row, repo: 'sig', dirn, targetNode: null, items: [] })) }))));
+    const items = [['main', 'g'], ...extra].map(([module, name], i) => {
+      const sym = pairs.flat().find((end) => end.endsWith(` ${module}/${name}().`));
+      const callers = pairs.filter(([, callee]) => callee === sym).map(([caller]) => caller);
+      return { ...question, id: `q${i}`, repo: 'sig', lang: 'python', sym, name, file: `${module}.py`, line: snap.nodes.find((n) => n.file === `${module}.py` && n.name === name).start,
+        callers, callees: pairs.filter(([caller]) => caller === sym).map(([, callee]) => callee),
+        ...(rule === nextRule && group ? callers.length ? { group: 'called', bin: '1' } : { group: 'nobody', bin: 'nobody-own' } : {}) };
+    });
+    fs.writeFileSync(at('sample.json'), JSON.stringify({ corpus: 'corpus.txt', rule, items }));
+    fs.cpSync(from, at(tool, 'sig/repo'), { recursive: true });
+    fs.writeFileSync(at(tool, 'sig/snapshot.json'), JSON.stringify({ ...snap, subject: { ...snap.subject, name: tool } }));
+    fs.writeFileSync(at('answers.json'), JSON.stringify(captureAnswers(tool, at('sample.json'), runDir, at('run/scip'), at('corpus.txt'), () => ({
+      tool, version: snap.subject.version ?? null, sample: 'sample.json',
+      results: items.flatMap(({ id }) => (['callers', 'callees'] as const).map((dirn) => ({ ...row, id, repo: 'sig', dirn, raw, total: 0, targetNode: null, items: [] }))) }))));
     return spawnSync(process.execPath, [path.join(root, 'answers/score.ts'), ...['sample.json', 'answers.json', '.', 'run/scip', 'corpus.txt', 'run/tables.json', 'out.json'].map((p) => at(p))], { encoding: 'utf8' });
   };
   for (const [rule, by, other] of [[committed.rule, 'SPEC v9', 'SPEC v10'], [nextRule, 'SPEC v10', 'SPEC v9']] as const) {
     const right = run(rule, by); assert.equal(right.status, 0, right.stderr);
     const wrong = run(rule, other); assert.equal(wrong.status, 2); assert.match(wrong.stderr, /oracle pairs differ/);
   }
+  const score = () => JSON.parse(fs.readFileSync(at('out.json'), 'utf8'));
+  // Corpus v4's result keeps its fields: no group, no outcome, no second table.
+  const first = run(committed.rule, 'SPEC v9');
+  assert.equal(first.status, 0, first.stderr);
+  assert.doesNotMatch(first.stdout, /nobody/i);
+  assert.ok(!('outcomes' in score()) && score().rows.every((r: object) => !('group' in r) && !('outcome' in r) && !('unread' in r)));
+  const alone = run(nextRule, 'SPEC v10'), headline = score().summary;
+  assert.equal(alone.status, 0, alone.stderr);
+  const withNobody = run(nextRule, 'SPEC v10', [['broken', 'unclosed']]);
+  assert.equal(withNobody.status, 0, withNobody.stderr);
+  assert.deepEqual(score().summary, headline, 'the "nobody" group moves no average');
+  assert.deepEqual(score().rows.map((r: { id: string; dir: string; outcome?: string }) => [r.id, r.dir, r.outcome ?? null]), [['q0', 'callers', 'target-not-shown'], ['q0', 'callees', null], ['q1', 'callers', 'target-not-shown']]);
+  assert.deepEqual([score().outcomes.all.called.questions, score().outcomes.all.nobody.questions, score().outcomes.all.nobody.rightNobody], [1, 1, 0]);
+  // A language the tables hold diagnostic is left out of both tables' averages, and named so in both.
+  const gates = fs.readFileSync(at('run/tables.json'), 'utf8');
+  fs.writeFileSync(at('run/tables.json'), JSON.stringify({ ...JSON.parse(gates), diagnostic: { python: {} } }));
+  const set = run(nextRule, 'SPEC v10', [['broken', 'unclosed']]);
+  assert.equal(set.status, 0, set.stderr);
+  assert.deepEqual([score().summary.all.questions, score().outcomes.all.called.questions, score().outcomes.all.nobody.questions, score().outcomes.languages.python.diagnostic], [0, 0, 0, true]);
+  assert.match(set.stdout, /^\| python \(diagnostic\) callers \| /m);
+  assert.match(set.stdout, /^\| python \(diagnostic\) \| nobody \| 1 \| /m);
+  fs.writeFileSync(at('run/tables.json'), gates);
+  const declined = run(nextRule, 'SPEC v10', [], { tool: 'code-review-graph', raw: [DECLINED] });
+  assert.equal(declined.status, 0, declined.stderr);
+  assert.equal(score().rows[0].outcome, 'declined', 'the declining texts are the scored tool\'s');
+  const ungrouped = run(nextRule, 'SPEC v10', [], { group: false });
+  assert.equal(ungrouped.status, 2); assert.match(ungrouped.stderr, /group \(none\) does not fit/);
+  assert.match(withNobody.stdout, /^\| all \| nobody \| 1 \| 0 \(0\.0%\) \| 0 \| 0 \| 0 \| 0 \| 1 \| 0 \(0\) \|  \| 0\.0% \| – \|$/m);
+  assert.match(withNobody.stdout, /^\| python \| called \| 1 \| 0 \(0\.0%\) \| 0 \| 0 \| 0 \| 0 \| 1 \| 0 \(0\) \| – \|  \|  \|$/m);
 } finally { fs.rmSync(runDir, { recursive: true, force: true }); }
 
 const fixture = path.join(root, 'oracle/test/ts-missing');
@@ -548,7 +690,7 @@ try {
   response();
   rejects(/different corpus file/);
   // A sample of the next corpus is scored by the new caller rule and says so; one that names no known rule is refused.
-  fs.writeFileSync(sample, JSON.stringify({ ...qSample, rule: nextRule }));
+  fs.writeFileSync(sample, JSON.stringify({ ...qSample, rule: nextRule, items: [{ ...q, group: 'called' }] }));
   response();
   const next = cli();
   assert.equal(next.status, 0, next.stderr);

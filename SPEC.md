@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v10.2)
+# Code-graph accuracy: scoring semantics (SPEC v10.3)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-24. Results produced under it record `SPEC v10.2`. Results
-produced under SPEC v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-25. Results produced under it record `SPEC v10.3`. Results
+produced under SPEC v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -143,6 +143,10 @@ clone, ahead of an adapter for that tool. It is no subject in this version. No e
 
 v10.2 (Terms, #373): CodeGraphContext is a subject. It is not a canonical one, so no canonical run or table changes and no existing
 number moves: a minor step (§12). "Canonical subjects" now names its four.
+
+v10.3 (§3, #224): on the answer track, a sample may also hold functions that nobody in the repository calls. §3 "Functions nobody
+calls" says how a reply to "who calls F" is read for them, and gives three rates. No existing sample holds such functions and no answer score
+moves, so this is a minor step (§12). §3 "Unit" now says that the sample decides the caller rule, not the corpus.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -297,11 +301,11 @@ is reported in its own tables and never combined with them.
 
 - **Questions.** There are two for each sampled function `F`: its direct callers and its direct callees. The sample, the
   command per subject and how an ambiguous name is settled are preregistered for each corpus
-  (`answers/PREREGISTRATION.md`). Each CLI is asked with its defaults, except depth 1 where its default is transitive.
+  (`answers/PREREGISTRATION.md`; `answers/PREREGISTRATION-v5.md` for the next one). Each CLI is asked with its defaults, except depth 1 where its default is transitive.
   A default row limit, or a default that leaves out test code, is part of the answer and is never corrected for.
-- **Unit.** A question's oracle answer is the set of definitions on the other end of `F`'s oracle function pairs. On corpus
-  v4 those pairs are made without `py-signature-scope` (§2, v10.0), by the frozen code that drew the sample, and every
-  result scored from v10.0 on says so (`callerRule`); the next corpus takes the rule. The
+- **Unit.** A question's oracle answer is the set of definitions on the other end of `F`'s oracle function pairs. For
+  the sample drawn for corpus v4 those pairs are made without `py-signature-scope` (§2, v10.0), by the frozen code that drew it. A
+  sample drawn by the next preregistration takes the rule, whichever corpus it is drawn from. Every result scored from v10.0 on names its rule (`callerRule`). The
   subject's answer is the set of definitions its rows map to, by the function-pair mapping. Several rows for one
   definition are one unit.
 - **Verdicts.** A returned definition in the oracle answer is correct. Any other is wrong when the oracle answers for
@@ -333,6 +337,24 @@ is reported in its own tables and never combined with them.
   - The same precision and recall are shown for the pairs the snapshot asserts, over the same questions. The gap
     between the two recalls is what the CLI adds or loses. The two precision means can cover different questions, as
     their numbers of questions show, so their gap is not.
+- **Functions nobody calls** (v10.3). A sample may have two groups: functions with an oracle caller (*called*) and functions with none
+  (*nobody*), chosen as its preregistration says. "Nobody" means no caller the compiler oracle resolves inside the repository. It
+  does not mean dead code.
+  - The measures above cover the called group only. For the "nobody" group, "what does F call" is asked and not scored.
+  - Each reply to "who calls F" has one outcome, the first that fits:
+    1. *Failed*: a failure as above, an empty reply, or a reported total above 0 with no row that could be read. The last kind is also counted apart. The
+       counts of *Failures* above do not change for the last two: there the question stays answered, with recall 0 for a called function.
+    2. *Names a caller*: at least one row that is not set aside as guessed, guessed by name or not a call. An unmapped or skipped row
+       counts: it still claims a caller.
+    3. *Guess only*: rows, all set aside for those three reasons.
+    4. *Declined*: no rows, and the reply says the lookup was not done. The preregistration lists the texts that say so.
+    5. *Target not shown*: no rows, and the reply does not show which definition it is about.
+    6. *Nobody*: no rows, about `F`.
+  - A question is *answered* when its outcome is 2, 3 or 6. The **false "nobody" rate** is outcome 6 among the answered questions of the called group. The
+    **right "nobody" rate** is outcome 6 among all questions of the "nobody" group. The **invented caller rate** is outcome 2 among that group's
+    answered questions. A rate with nothing to divide by is blank, never 0.
+  - The tables must show the rates per language and over all languages, a diagnostic language left out of the latter. Beside them stand each
+    group's number of questions, its answered share and all six counts, in the "nobody" group also for shared and own names apart. No rate is ever a rank.
 - **Reporting.** Scores are given over both directions, per direction, and per language and direction. A diagnostic
   language (§9), as the tables of the same corpus run decide it, is shown and left out of the averages over languages.
   The sample takes the same number of functions from each stratum of language and caller count, where a stratum has

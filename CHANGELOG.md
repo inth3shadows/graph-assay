@@ -32,6 +32,10 @@ All notable changes to this project are recorded here. The format follows
 - **The answer scorer takes the caller rule from the sample** (`answers/score.ts`, #224). Corpus v4's sample keeps the rule of SPEC v9
   and its scores are byte-identical; the next corpus's sample is scored by the rule of SPEC v10, as SPEC §3 says. `callerRule` in the
   result names the one used, and a sample that records neither sampling rule is refused.
+- **SPEC v10.3** (minor, §3, #224): how the answer track reads a reply such as "no callers". For a sample with functions nobody calls,
+  `answers/score.ts` gives each reply to "who calls F" one of six outcomes, and a second table shows three rates: how often a tool
+  says "nobody" of a function that has a caller, how often it is right to, and how often it names a caller where there is none. Those
+  functions stay out of the precision and recall averages. Corpus v4's scores and tables do not change.
 - **`tools/setup.sh --cgc` installs CodeGraphContext 0.6.16 and its parsers at fixed checksums** (#373).
   Python packages come from a hash lock, and the parser file, which the tool would download on first use, is checked by sha256.
   Nothing is installed without the flag, and no score, subject or reproduction pin changes.

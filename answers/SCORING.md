@@ -38,7 +38,7 @@ complete, and a dev run's tables of this SPEC major. It writes only under `<run>
   `<subject>.json` captures, counts the questions answered otherwise than there (the preregistration's entry of 2026-12-22, #334).
   The reproduction does not pass it, and the stage does not run again over its `answers/`: compare those captures with `differentAnswers` (`answers/stage.ts`).
 
-The scorer prints one table (each cell is the mean over its questions, then the pooled rate) and writes the per-question
+The scorer prints one table (each cell is the mean over its questions, then the pooled rate), a second one for a sample with groups (below), and writes the per-question
 rows, the counts and the hashes. The stored baseline covers the full sample even if `ASK_REPOS` limits which questions
 the collector asks.
 
@@ -53,6 +53,13 @@ version makes one canonical (SPEC §3, §10), and corpus v4 gets no canonical an
 - **Caller rule:** the sample decides it, by the `rule` it records. A sample of `answers/sample.ts` (corpus v4) is scored with the
   frozen `answers/pairs-full.ts`, the rule of SPEC v9; one of `answers/sample-v5.ts` with the pairs of `oracle/pairs.ts`, the rule of
   SPEC v10. A sample that names neither is refused. The result's `callerRule` and the table's first line name the rule used.
+- **Groups and outcomes** (SPEC §3, v10.3): a sample of `answers/sample-v5.ts` marks each question `called` or `nobody`. Every row then names its
+  `group`, and each "who calls F" row its `outcome`; `unread` marks a failure where the tool reported callers and no row could be read. The
+  JSON's `outcomes` and the second table hold the counts and rates. "What does F call" of the "nobody" group is checked against the
+  sample and left out of the rows. A result of corpus v4's sample has none of these fields.
+- **Declined** is read from the last reply only, by the texts `answers/PREREGISTRATION-v5.md` lists for that tool (`DECLINES` in `answers/score.ts`).
+- **Target not shown** means the reply gave no node for its target. One that maps to no oracle definition but has F's name, file and
+  line does show it, though it also counts as an unknown target.
 - A wrong pair needs an oracle reference named like the callee in the caller. A pair only decorators carry is unaligned.
 - **Skipped** covers a Go composite literal, a read of a Python property, a framework edge at its target's declaration,
   a pair only skipped oracle sites carry (a Go conversion `T(x)`, a JavaScript alias of a required module's member), and
@@ -72,6 +79,7 @@ version makes one canonical (SPEC §3, §10), and corpus v4 gets no canonical an
 ## What the scorer refuses
 
 - A sample whose oracle pairs differ from the pinned SCIP indexes.
+- A question whose group is missing, unknown or does not match its callers or stratum, and a corpus v4 sample with groups.
 - Any changed input. Capture records hashes of the corpus file, the sample, and each repository's snapshot, SCIP index
   and source files (tracked files and every file the index or snapshot names inside the repository; a name outside it,
   or a link that leads out, hashes as missing, as the oracle reads it as empty: #325), and checks the sample and the repository
