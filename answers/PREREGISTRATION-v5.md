@@ -116,7 +116,15 @@ is also a method of `Router`, and each of its calls is on a `Router`.
 
 ## Deviations and additions
 
-None yet.
+- **2026-12-25, the commit the draw runs from (#224).** `88f6345a10eac0b0d2ea42dc227fd99065483f31` on `main`. The sample is drawn with
+  the command above from a clean checkout of that commit, whatever `main` holds by then. The corpus file did not exist yet at that commit;
+  it is passed by path. The commit fixes everything the sampler imports, above all `oracle/`, `lib/` and the reader of the
+  corpus file. Its `answers/score.ts` already scores this sample by the caller rule of SPEC v10.
+  - It does not fix the run the sample is drawn over: the tool versions, the compiler indexes and the repositories' files are
+    those of the run whose results are published.
+  - Checked: a clean checkout of the commit draws the 26 dev functions described above again.
+  - Until the second random value of #108, only another entry here that gives the reason replaces the commit. After that value, any
+    other code for the draw is a departure from this file: an entry says what stopped the named commit, and merges before the draw.
 
 ## Frozen files (sha256)
 
