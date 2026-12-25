@@ -123,6 +123,6 @@ None yet.
 `answers/sample-v5-test.ts` checks each line below against the file. The code these files import keeps changing on `main`; the commit
 named above pins it for the draw.
 
-32251e05f4383dab21c14fa3ab1801b72e36eab16bb53be1154a39ab2b26c15f  answers/sample-v5.ts
+4a93771518c2b03c9d2afab43c8fde24580dc1816d5105a1a29d7e5587627bc8  answers/sample-v5.ts
 9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts

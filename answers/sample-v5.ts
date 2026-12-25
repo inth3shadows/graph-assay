@@ -103,7 +103,7 @@ function repoFiles(repo: string, indexed: Set<string>): Map<string, Buffer> {
   const root = Buffer.from(`${fs.realpathSync(repo)}/`); const files = new Map<string, Buffer>();
   for (const bytes of new Set([...r.stdout.split('\0'), ...[...indexed].map((f) => Buffer.from(f).toString('latin1'))])) {
     const name = Buffer.from(bytes, 'latin1').toString(); const at = Buffer.concat([root, Buffer.from(bytes, 'latin1')]);
-    if (bytes && fs.lstatSync(at, { throwIfNoEntry: false })?.isFile() && fs.realpathSync.native(at, { encoding: 'buffer' }).equals(at)) files.set(name.includes('\uFFFD') ? bytes : name, at);
+    if (bytes && fs.lstatSync(at, { throwIfNoEntry: false })?.isFile() && fs.realpathSync.native(at, { encoding: 'buffer' }).equals(at)) files.set(name.includes('\uFFFD') ? `\0${bytes}` : name, at); // no file name holds \0
   }
   return files;
 }

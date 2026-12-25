@@ -184,6 +184,11 @@ try {
     nobody(goCase('type U struct{}\nfunc (U) Put(v int) int { return v }\nvar x = U{}.Put(1)\n', [['a.go', 8, 'Put', U]], { defs: [['a.go', 7, 'Put', U]] }), 'go'), SHARED('Put')));
   check('go: another definition of the name alone leaves it an own name', () => assert.deepEqual(
     nobody(goCase('', [], { files: { 'b_windows.go': 'package t\n\nfunc (W) Put(v int) int { return v }\n' } }), 'go'), OWN('Put')));
+  check('a file named in UTF-8 is read beside one whose Latin-1 name looks the same', () => {
+    const { repo, scip } = build(lone({ files: { 'caf\u00e9.py': 'import m\nm.lone(1)\n' } }), 'python');
+    fs.writeFileSync(Buffer.concat([Buffer.from(`${repo}/caf`), Buffer.from([0xe9]), Buffer.from('.py')]), 'x = 1\n'); git(repo, 'add', '-A');
+    assert.deepEqual(names(population(repo, scip, 'python', []), ...NOBODY), []);
+  });
   check('go: a use the index has in a linked file is a use', () => {
     const { repo, scip } = build(goCase('', [['x/b.go', 3, 'Put', T]], { files: { 'x/b.go': 'package t\n\nvar f = reg(Put)\n' } }), 'go');
     fs.rmSync(path.join(repo, 'x/b.go')); fs.symlinkSync('../a.go', path.join(repo, 'x/b.go')); git(repo, 'add', '-A');
