@@ -57,6 +57,7 @@
 !answers/*.ts
 !answers/package.json
 !answers/PREREGISTRATION.md
+!answers/PREREGISTRATION-v5.md
 !answers/SCORING.md
 !answers/heldout-v4-sample.json
 !SPEC.md

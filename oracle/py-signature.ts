@@ -25,7 +25,7 @@ export function pythonCode(t: string): string[] {
 const lineEnd = (t: string, i: number) => { const e = t.indexOf('\n', i); return e < 0 ? t.length : e; };
 
 /** The index after the string literal whose opening quote is at `i`; the end of the text when nothing closes it. */
-function stringEnd(t: string, i: number, depth = 0): number {
+export function stringEnd(t: string, i: number, depth = 0): number {
   const quote = t.startsWith(t[i].repeat(3), i) ? t[i].repeat(3) : t[i];
   const prefix = /(?<![a-z])(?:[ft]r?|r[ft])$/i.exec(t.slice(Math.max(0, i - 3), i))?.[0]; // f"", rt""; not the keyword in `if""`
   return literalEnd(t, i + quote.length, { quote, fields: !!prefix, raw: prefix?.length === 2, depth }, false);
