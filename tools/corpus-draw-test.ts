@@ -224,6 +224,8 @@ await check('a value that drand did not sign is refused, however many relays giv
     assert.deepEqual(checkBeacon(b, 1000), b); // the hash alone does not tell
     await assert.rejects(agreedBeacon(1000, answers(b, b, b, b)), /round 1000: .*not signed by drand/);
   }
+  const forged = signed(1000, 'made up');
+  await assert.rejects(agreedBeacon(1000, answers(forged, new Error('timed out'), forged)), /from relay0, relay2 is not signed by drand\n  relay1: timed out/);
   assert.deepEqual((await agreedBeacon(DRAWN.round, answers(DRAWN, DRAWN))).value, DRAWN);
 });
 await check('a signature counts for its own round and the chain\'s own key only', () => {
@@ -335,10 +337,11 @@ try {
     }
     const code = `import { agreedBeacon } from './tools/corpus-draw.ts'; const get = async () => { console.log('asked'); return {}; };
       await agreedBeacon(1000, [{ name: 'a', get }, { name: 'b', get }]).catch((e) => console.log(e.message));`;
-    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', cwd: bare });
+    const env = { ...process.env, NODE_PATH: '' }; // the caller's own could hold the package
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', cwd: bare, env });
     assert.match(r.stdout, /^cannot check drand's signature.*npm ci --ignore-scripts/, r.stderr);
     assert.doesNotMatch(r.stdout, /asked/);
-    const read = spawnSync(process.execPath, ['tools/corpus-draw.ts', 'order', '--root', at('bare-read', draw())], { encoding: 'utf8', cwd: bare });
+    const read = spawnSync(process.execPath, ['tools/corpus-draw.ts', 'order', '--root', at('bare-read', draw())], { encoding: 'utf8', cwd: bare, env });
     assert.equal(read.status, 0, read.stderr);
   });
   // A bare origin and a clone of it. Dates are set, so a round is known; a merge in the future stops `sides` before the beacon.
