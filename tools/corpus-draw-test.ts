@@ -2,13 +2,14 @@
 // tools/corpus-draw.ts: the candidate list, the two sides and the drawn order (#108). No network.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CHAIN, LIST, DRAW, agreedBeacon, buildList, candidateOf, checkBeacon, checkHistory, firstRound, formatList, gitEnv, loadDraw, order, parseList, queryFor, relaysFor, roundTime,
-  sha256, sideOf, sixMonthsBefore, type Beacon, type Candidate, type Page, type Node,
+  sha256, sideOf, signedByChain, sixMonthsBefore, type Beacon, type Candidate, type Page, type Node,
 } from './corpus-draw.ts';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'corpus-draw.ts');
@@ -32,6 +33,13 @@ const R1000: Beacon = {
   round: 1000, randomness: 'fe290beca10872ef2fb164d2aa4442de4566183ec51c56ff3cd603d930e54fdd',
   signature: 'b44679b9a59af2ec876b1a6b1ad52ea9b1615fc3982b19576350f93447cb1125e342b73a8dd2bacbe47e4b6b63ed5e39',
 };
+/** The value the sides were drawn with, and a commit time that leads to its round. */
+const DRAWN: Beacon = {
+  round: 35085909, randomness: '58e7368c191191ab4d5f9bd835be88092940b8b8e220d2c5589f808c9d7eb8df',
+  signature: 'aedbb26196dfa73249e8bb86a1fc9e25b7263b8768769d57ee8d453b2f896fa9e54518d090f425d47f7102a044647272',
+};
+const DRAWN_MERGED = '2026-12-22T21:24:50Z';
+/** A value with the right hash that drand did not sign. */
 const signed = (round: number, salt: string): Beacon => {
   const signature = sha256(salt).repeat(2).slice(0, 96);
   return { round, signature, randomness: sha256(Buffer.from(signature, 'hex')) };
@@ -210,6 +218,40 @@ await check('one valid answer is not enough, whatever is wrong with the others',
   await assert.rejects(agreedBeacon(1000, answers(R1000, { ...R1000, randomness: V1 })), /1 of 2 gave one[^]*relay1: .*signature/);
   await assert.rejects(agreedBeacon(1000, answers(R1000, signed(1001, 'next'))), /1 of 2 gave one[^]*relay1: .*round 1001/);
 });
+await check('a value that drand did not sign is refused, however many relays give it', async () => {
+  const zeros = '00'.repeat(48), made = { round: 1000, signature: zeros, randomness: sha256(Buffer.from(zeros, 'hex')) };
+  for (const b of [signed(1000, 'made up'), made, { ...DRAWN, round: 1000 }]) {
+    assert.deepEqual(checkBeacon(b, 1000), b); // the hash alone does not tell
+    await assert.rejects(agreedBeacon(1000, answers(b, b, b, b)), /round 1000: .*not signed by drand/);
+  }
+  assert.deepEqual((await agreedBeacon(DRAWN.round, answers(DRAWN, DRAWN))).value, DRAWN);
+});
+await check('a signature counts for its own round and the chain\'s own key only', () => {
+  assert.equal(signedByChain(DRAWN), true);
+  assert.equal(signedByChain(R1000), true);
+  assert.equal(signedByChain({ ...DRAWN, round: DRAWN.round + 1 }), false);
+  // A valid key that is not the chain's: the curve's own base point, so the refusal comes from the pairing, not from a malformed key.
+  const { bls12_381 }: typeof import('@noble/curves/bls12-381.js') = createRequire(import.meta.url)('@noble/curves/bls12-381.js');
+  assert.equal(signedByChain(DRAWN, bls12_381.G2.Point.BASE.toHex(true)), false);
+});
+await check('the public key is the chain\'s: the chain hash is made from it', () => {
+  const period = Buffer.alloc(4), genesis = Buffer.alloc(8);
+  period.writeUInt32BE(CHAIN.period);
+  genesis.writeBigInt64BE(BigInt(CHAIN.genesis));
+  assert.equal(sha256(Buffer.concat([period, genesis, Buffer.from(CHAIN.publicKey, 'hex'), Buffer.from(CHAIN.groupHash, 'hex'), Buffer.from(CHAIN.name)])), CHAIN.hash);
+});
+/** Refuses a draw.json in which any value is not drand's: `sides`, and `heldout` once it is drawn. */
+const allSigned = (raw: Record<string, unknown>) => {
+  assert.ok(raw.sides && 'heldout' in raw);
+  for (const [name, v] of Object.entries(raw)) if (v !== null && typeof v === 'object') assert.ok(signedByChain(checkBeacon(v as Beacon, (v as Beacon).round)), `${DRAW}: ${name} was not signed by drand`);
+};
+await check('every value in the committed draw was signed by drand', () => {
+  const raw = JSON.parse(fs.readFileSync(path.join(root, DRAW), 'utf8'));
+  allSigned(raw);
+  allSigned({ ...raw, heldout: R1000 });
+  assert.throws(() => allSigned({ ...raw, heldout: signed(35100000, 'forged') }), /heldout was not signed/);
+  assert.throws(() => allSigned({ ...raw, sides: signed(DRAWN.round, 'forged') }), /sides was not signed/);
+});
 await check('two valid answers that differ are refused, also when most relays agree', async () => {
   await assert.rejects(agreedBeacon(1000, answers(R1000, signed(1000, 'other'))), /disagree/);
   await assert.rejects(agreedBeacon(1000, answers(R1000, R1000, R1000, signed(1000, 'other'))), /disagree/);
@@ -285,6 +327,20 @@ try {
     assert.equal(run(dir, 'heldout').status, 1);
     assert.match(run(dir, 'heldout').stderr, /second random value/);
   });
+  await check('without the signature package a draw stops before any relay is asked; a committed draw is still read', () => {
+    const bare = path.join(tmp, 'no-packages');
+    for (const f of ['tools/corpus-draw.ts', 'tools/package.json', 'lib/main.ts']) {
+      fs.mkdirSync(path.dirname(path.join(bare, f)), { recursive: true });
+      fs.copyFileSync(path.join(root, f), path.join(bare, f));
+    }
+    const code = `import { agreedBeacon } from './tools/corpus-draw.ts'; const get = async () => { console.log('asked'); return {}; };
+      await agreedBeacon(1000, [{ name: 'a', get }, { name: 'b', get }]).catch((e) => console.log(e.message));`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', cwd: bare });
+    assert.match(r.stdout, /^cannot check drand's signature.*npm ci --ignore-scripts/, r.stderr);
+    assert.doesNotMatch(r.stdout, /asked/);
+    const read = spawnSync(process.execPath, ['tools/corpus-draw.ts', 'order', '--root', at('bare-read', draw())], { encoding: 'utf8', cwd: bare });
+    assert.equal(read.status, 0, read.stderr);
+  });
   // A bare origin and a clone of it. Dates are set, so a round is known; a merge in the future stops `sides` before the beacon.
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z' };
   const start = Math.floor(Date.now() / 1000) * 1000; // read once: a round lasts three seconds
@@ -334,9 +390,10 @@ try {
     assert.match(sides(dir), early(hours(5)));
   });
   await check('sides writes the value two relays agree on, says who gave it and names the others; a failure writes nothing', () => {
-    const when = '2026-12-22T01:00:00Z', round = firstRound(Date.parse(when)); // a day later is past, so the beacon is read
+    const when = DRAWN_MERGED, round = firstRound(Date.parse(when)); // a day later is past, so the beacon is read
+    assert.equal(round, DRAWN.round);
     const { dir } = repo('drawn', when);
-    const good = signed(round, 'good');
+    const good = DRAWN;
     const file = path.join(dir, DRAW);
     const drawn = (...bodies: string[]) => {
       const stub = `const b = ${JSON.stringify(bodies)}; let i = 0; globalThis.fetch = async () => new Response(b[i++]);`;
@@ -346,6 +403,10 @@ try {
     const none = drawn(body, '', '', '');
     assert.equal(none.status, 1);
     assert.match(none.stderr, /1 of 4 gave one/);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(LIST)]);
+    const forged = JSON.stringify(signed(round, 'forged')), no = drawn(forged, forged, forged, forged);
+    assert.equal(no.status, 1);
+    assert.match(no.stderr, /not signed by drand/);
     assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(LIST)]);
     const r = drawn('', body, body, 'busy');
     assert.equal(r.status, 0, r.stderr);

@@ -239,6 +239,10 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **The corpus draw refuses a random value that drand did not sign** (#389). It checked only that the value was the hash of its signature
+  and that two relays gave the same one, so a made-up value from two relays was accepted. It now verifies the signature against the
+  chain's public key, which the chain hash in the code vouches for, with a new development dependency (`@noble/curves`). The value the
+  sides were drawn with on 2026-12-23 is genuine: nothing in the draw changes.
 - **The fixture `issue-3686` expects a call in a Python default on the file, not on the function** (#322). Python runs a default in
   the scope around the `def`, and the upstream report (colbymchenry/codegraph#3686) asks for that. The default now calls a function
   nothing else calls, so no other call can satisfy it. The report's other half, a call in `Annotated[...]`, moved to a fixture of its
