@@ -340,6 +340,7 @@ elif [ "$lang" = go ]; then
   rm -rf "$w/go-git"; git clone -q --no-hardlinks --no-checkout "$src" "$w/go-git"
   go_git() { own_git --git-dir="$w/go-git/.git" --work-tree="$w/repo" "$@"; }
   go_git read-tree "$sha"
+  node "$qa/oracle/mask.ts" "$w/go-git" > /dev/null # what was taken out of the checkout stays out
   while IFS= read -r -d '' f; do go_git checkout -q -- "$f"; done < <(go_git diff --name-only -z -- "${gofiles[@]}")
   while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(go_git ls-files -o -z -- "${gofiles[@]}")
   rm -rf "$w/go-git"

@@ -133,16 +133,17 @@ try {
     assert.deepEqual(maskRepo(d), ['codegraph.json']); assert.ok(!ran(), 'the script ran in maskRepo');
   });
   check('run.sh runs no filter, file monitor or hook that the tool named in the checkout, and puts the Go files back', () => {
-    put('gosrc/go.mod', 'module example.com/x\n\ngo 1.20\n'); put('gosrc/a.go', 'package x\n'); git('gosrc', 'init', '-q'); git('gosrc', 'add', '.'); git('gosrc', 'commit', '-qm', 'x');
+    put('gosrc/go.mod', 'module example.com/x\n\ngo 1.20\n'); put('gosrc/a.go', 'package x\n'); put('gosrc/sub/go.mod', 'module example.com/x/sub\n'); put('gosrc/.codebase-memory/m/go.mod', 'module example.com/x/m\n'); git('gosrc', 'init', '-q'); git('gosrc', 'add', '.'); git('gosrc', 'commit', '-qm', 'x');
     const filter = put('filter.sh', `#!/bin/sh\necho ran > '${marker}'\ncat\n`, 0o755); put('bin/go', `#!/bin/sh\n[ "$1" != env ] || echo '${tmp}'\n`, 0o755);
     // what scip-go is given: the go files as they are then
-    put('tools/scip-go', `#!/bin/sh\n[ "$1" = --version ] && { echo 0; exit 0; }\nls go.* > '${at('seen')}'; cat go.mod >> '${at('seen')}'\necho index > "$2"\n`, 0o755);
+    put('tools/scip-go', `#!/bin/sh\n[ "$1" = --version ] && { echo 0; exit 0; }\nfind . -name 'go.*' | sort > '${at('seen')}'; cat go.mod >> '${at('seen')}'\necho index > "$2"\n`, 0o755);
     const tool = put('planting.js', `const fs=require('node:fs');fs.appendFileSync('.git/config','[filter "z"]\\n\\tclean = ${filter}\\n\\tsmudge = ${filter}\\n[core]\\n\\tfsmonitor = ${script}\\n');
 fs.mkdirSync('.git/hooks',{recursive:true});for(const h of ['post-checkout','post-index-change'])fs.writeFileSync('.git/hooks/'+h,'#!/bin/sh\\necho ran > ${marker}\\n',{mode:0o755});
-fs.mkdirSync('.git/info',{recursive:true});fs.writeFileSync('.git/info/attributes','go.mod filter=z\\n');fs.appendFileSync('go.mod','// changed\\n');fs.writeFileSync('go.sum','new\\n');process.exit(1);\n`);
+fs.mkdirSync('.git/info',{recursive:true});fs.writeFileSync('.git/info/attributes','go.mod filter=z\\n');fs.appendFileSync('go.mod','// changed\\n');fs.writeFileSync('go.sum','new\\n');fs.rmSync('sub/go.mod');process.exit(1);\n`);
     const r = spawnSync('bash', [path.join(here, 'run.sh'), 'go', at('gosrc'), 'go'], { encoding: 'utf8', env: { ...env, CODEGRAPH_BUILD: tool, GRAPH_ASSAY_ISOLATION: 'none', ORACLE_GOMODCACHE: at('gomod') } });
     assert.equal(r.status, 0, r.stdout + r.stderr); assert.ok(!ran(), 'something it named ran');
-    assert.equal(fs.readFileSync(at('seen'), 'utf8'), 'go.mod\nmodule example.com/x\n\ngo 1.20\n');
+    assert.equal(fs.readFileSync(at('seen'), 'utf8'), './go.mod\n./sub/go.mod\nmodule example.com/x\n\ngo 1.20\n');
+    assert.ok(fs.existsSync(at('work/w-go/repo')) && !fs.existsSync(at('work/w-go/go-git')), 'the second clone is removed');
   });
   check('the scripts give git the same settings as the TypeScript', () => {
     for (const f of ['run.sh', 'scip-python.sh']) assert.ok(fs.readFileSync(path.join(here, f), 'utf8').includes(`git ${SAFE_GIT.join(' ')} `), f);
