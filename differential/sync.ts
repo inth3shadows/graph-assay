@@ -183,7 +183,7 @@ function git(dir: string, gitHome: string, args: string[]) {
     GIT_AUTHOR_NAME: 'graph-assay', GIT_AUTHOR_EMAIL: 'sync@graph-assay.invalid', GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z',
     GIT_COMMITTER_NAME: 'graph-assay', GIT_COMMITTER_EMAIL: 'sync@graph-assay.invalid', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
   };
-  const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { cwd: dir, env, encoding: 'utf8' });
+  const r = spawnSync('git', [...sandbox.SAFE_GIT, ...args], { cwd: dir, env, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout || r.error?.message || `status ${r.status}`).trim().split('\n')[0]}`);
   return r.stdout;
 }

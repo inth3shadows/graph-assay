@@ -104,8 +104,10 @@ export function runBounded(argv: string[], o: ProcessOptions): ProcessResult {
  * newer) refuses such a directory, before it reads the config, with this setting, and takes the setting only from
  * places the directory does not control: SAFE_GIT is for a git command this repository starts on a directory it
  * did not make, prepareHome() for the git commands a measured tool starts.
+ * A directory with a .git of its own names programs too, and an indexer or tool that ran there may have written them (#388):
+ * a file monitor and hooks are turned off here.
  */
-export const SAFE_GIT = ['-c', 'safe.bareRepository=explicit'];
+export const SAFE_GIT = ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
 const HOME_GITCONFIG = '[safe]\n\tbareRepository = explicit\n';
 
 /**

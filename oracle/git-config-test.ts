@@ -11,6 +11,8 @@ import * as path from 'node:path';
 import { fetchRepos } from '../differential/builds.ts';
 import { plan, runBoth } from '../differential/scored-builds.ts';
 import { lockTree } from '../lib/npm-tree.ts';
+import { SAFE_GIT } from '../lib/sandbox.ts';
+import { excludedPaths } from '../lib/vendored.ts';
 import { repoFiles } from './context.ts';
 import { maskRepo } from './mask.ts';
 import { coverTsconfig } from './ts-cover.ts';
@@ -114,6 +116,26 @@ try {
     assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(fs.readFileSync(at('work/w-h/masked.txt'), 'utf8'), all.map((f) => `${JSON.stringify(f)}\n`).join(''));
     assert.equal(git('work/w-h/repo', 'remote').trim(), 'mine', 'a setting the caller gives git is kept');
     assert.ok(!fs.existsSync(at('hook-index'))); assert.equal(git('hooked', 'status', '--porcelain'), before);
+  });
+
+  // A checkout with a .git of its own, whose settings something that ran in it could have written (#388).
+  const real2 = (dir: string) => {
+    put(`${dir}/a.ts`, 'export const a = 1;\n'); put(`${dir}/tsconfig.json`, '{}'); put(`${dir}/sub/b.py`, 'x = 1\n'); put(`${dir}/codegraph.json`, '{}');
+    git(dir, 'init', '-q'); git(dir, 'add', '.'); git(dir, 'commit', '-qm', 'x'); return at(dir);
+  };
+  const readers: [string, (dir: string) => void][] = [['repoFiles', (d) => assert.ok(repoFiles(d).includes('a.ts'))], ['coverTsconfig', (d) => assert.equal(coverTsconfig(d).files.length, 1)],
+    ['excludedPaths', (d) => assert.deepEqual(excludedPaths(d, 'python'), [])],
+    ['scip-python.sh', (d) => { const r = spawnSync('bash', [path.join(here, 'scip-python.sh'), d, at('real.scip')], { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stdout + r.stderr); }]];
+  check('a checkout\'s own settings start no file monitor and no hook in our git', () => {
+    const d = real2('monitored'); git('monitored', 'config', 'core.fsmonitor', script); put('monitored/.git/hooks/post-index-change', `#!/bin/sh\necho ran > '${marker}'\n`, 0o755);
+    git('monitored', 'ls-files'); assert.ok(ran(), 'control: the file monitor is active');
+    for (const [name, read] of readers) { read(d); assert.ok(!ran(), `the script ran in ${name}`); }
+    assert.deepEqual(maskRepo(d), ['codegraph.json']); assert.ok(!ran(), 'the script ran in maskRepo');
+  });
+  check('the scripts give git the same settings as the TypeScript', () => {
+    for (const f of ['run.sh', 'scip-python.sh']) assert.ok(fs.readFileSync(path.join(here, f), 'utf8').includes(`git ${SAFE_GIT.join(' ')} `), f);
+    // every git call of run.sh on its clone goes through own_git
+    const bare = fs.readFileSync(path.join(here, 'run.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l) && /(^|[^\w.$/_-])git (-|ls-|diff|checkout|read-tree|status|show|cat-file|rev-parse HEAD)/.test(l) && !l.startsWith('own_git()')); assert.deepEqual(bare, []);
   });
   console.log(`${n} checks of git in the oracle's host steps`);
 } finally {

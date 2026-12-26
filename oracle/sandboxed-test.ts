@@ -206,7 +206,7 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
   assert.ok(lines.some((l) => /rm -f "\$\{inferred\[@\]\}"/.test(l)), 'and is removed after indexing');
   assert.ok(!lines.some((l) => /infer-tsconfig"?\s|\$\{infer\[@\]|overlay=\(|--overlay/.test(l.replace(/^\s*#.*/, ''))), 'no scip-typescript inference, no overlay');
   // under pipefail, the go-link check reads all of git's output (stopping early SIGPIPEs git; set -e then ends the run)
-  const linked = lines.filter((l) => /^\s*linked=\$\(git ls-files/.test(l));
+  const linked = lines.filter((l) => /^\s*linked=\$\(own_git ls-files/.test(l));
   assert.equal(linked.length, 1); assert.ok(!/\|\s*head\b|\bexit\b/.test(linked[0]), linked[0]);
   assert.ok(!lines.some((l) => /--rw "\$w\/repo"/.test(l)), 'the copy is never writable on the host');
   // what node_modules links and path files name goes through --ro-extra; the interpreter probe runs no site code

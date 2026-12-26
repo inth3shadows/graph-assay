@@ -142,7 +142,7 @@ function requireControl(run: Run, row: Row): void {
   const lang = LANG[row.language];
   const name = `control-${lang}-${++controls}`; const dir = path.join(run.out, 'control', name); fs.mkdirSync(dir, { recursive: true });
   // the user's own git settings may sign commits or run hooks
-  const git = (...a: string[]) => execFileSync('git', [...SAFE_GIT, '-c', 'user.name=graph-assay', '-c', 'user.email=control@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...a], { cwd: dir, stdio: 'pipe' });
+  const git = (...a: string[]) => execFileSync('git', [...SAFE_GIT, '-c', 'user.name=graph-assay', '-c', 'user.email=control@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, stdio: 'pipe' });
   git('init', '-q');
   for (const [f, text] of Object.entries(CONTROL[lang](controls))) { fs.writeFileSync(path.join(dir, f), text); git('add', f); }
   git('commit', '-q', '-m', 'control');
