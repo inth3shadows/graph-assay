@@ -44,6 +44,9 @@ set -euo pipefail
 # a git hook's variables (GIT_INDEX_FILE, GIT_DIR) name the hook's repository: the git here works on its own clone.
 # Settings given through the environment (GIT_CONFIG_COUNT and the like) are the caller's own, and stay.
 git_vars=$(git rev-parse --local-env-vars | grep -v '^GIT_CONFIG'); unset $git_vars
+# git on the clone, once something else may have written its settings: no file monitor and no hook it
+# names (SAFE_GIT, lib/sandbox.ts; oracle/git-config-test.ts holds the two together)
+own_git() { git -c safe.bareRepository=explicit -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 name=$1 src=$(cd "$2" && pwd) lang=$3; shift 3
 qa=$(cd "$(dirname "$0")/.." && pwd)
 cfg() { node "$qa/lib/config.ts" "$1"; }
@@ -98,7 +101,7 @@ if [ "$step" = score ]; then
 else rm -rf "$w"; fi
 mkdir -p "$w/home" "$scip_cache"
 git clone -q --no-hardlinks "$src" "$w/repo"
-sha=$(git -C "$w/repo" rev-parse HEAD)
+sha=$(own_git -C "$w/repo" rev-parse HEAD)
 if [ "$step" = score ] && [ "$(head -c 100 "$w/indexed-commit")" != "$sha" ]; then
   echo "$name: the graph in $w is not of this commit (${sha:0:12}): index again" >&2; exit 1
 fi
@@ -202,7 +205,7 @@ venv_untracked() {
   # the commit's files under $2, listed from the commit (ls-tree HEAD), not the clone: a file oracle/mask.ts removed is
   # the commit's, not one it lacks, even where masking emptied the directory (#169). The whole commit, filtered by the
   # prefix: a submodule's gitlink at $2 has no files under it, so all its files count as ones the commit lacks.
-  git -C "$w/repo" -c core.quotePath=false ls-tree -r --name-only HEAD 2>/dev/null \
+  own_git -C "$w/repo" -c core.quotePath=false ls-tree -r --name-only HEAD 2>/dev/null \
     | awk -v p="${2:+$2/}" 'p == "" || index($0, p) == 1 { print "./" substr($0, length(p) + 1) }' > "$w/venv-tracked.txt" \
     || { venv_warn "$1"; return 0; } # pipefail: a git failure fails the pipeline
   (cd "$1" && find . \( -name .venv -o -name venv -o -name .git -o -name node_modules -o -name __pycache__ -o -name site-packages \
@@ -232,7 +235,7 @@ venv_listing() {
           rel=${p#"$root"}; rel=${rel#/}
           # scip-python.sh does not remap a path holding `"` or `\`: pyright reads all of it from the checkout (B5)
           case $rel in *'"'*|*'\'*) ;; *)
-            if [ -n "$(git -C "$w/repo" ls-tree -r --name-only HEAD -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
+            if [ -n "$(own_git -C "$w/repo" ls-tree -r --name-only HEAD -- "${rel:-.}" 2>/dev/null | head -1)" ]; then
               echo "path-file directory $p (files the commit lacks)"; venv_untracked "$p" "$rel"; continue
             fi ;;
           esac ;;
@@ -289,7 +292,7 @@ elif [ "$lang" = ts ]; then
   while IFS= read -r -d '' l; do
     t=$(readlink -f "$l") || continue
     case "$t/" in "$real_src/"*) continue ;; esac
-    in_commit=$(git -C "$w/repo" --literal-pathspecs ls-tree --name-only HEAD -- "${l#"$real_src"/}") \
+    in_commit=$(own_git -C "$w/repo" --literal-pathspecs ls-tree --name-only HEAD -- "${l#"$real_src"/}") \
       || { echo "$name: git could not say whether a node_modules link is tracked"; exit 1; }
     [ -z "$in_commit" ] || continue
     links+=(--ro-extra "$l")
@@ -310,7 +313,7 @@ elif [ "$lang" = go ]; then
   gomod=$(cfg goModCache); mkdir -p "$gomod" "$w/scip-out"
   gofiles=(':(glob)**/go.mod' ':(glob)**/go.sum' ':(glob)**/go.work' ':(glob)**/go.work.sum')
   # awk reads all of git's output (exiting early would SIGPIPE git and fail the pipeline under pipefail)
-  linked=$(git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000" && !s { s = $0 } END { print s }')
+  linked=$(own_git ls-files -s -- "${gofiles[@]}" | awk '$1 == "120000" && !s { s = $0 } END { print s }')
   # a go.work `use` or a local `replace` outside the copy would be read (and its modules fetched) on the
   # host too; read as text (oracle/go-outside.ts), no go command run, and only when no go file is a link
   outside=; [ -n "$linked" ] || outside=$(node "$qa/oracle/go-outside.ts" .) || { echo "$name: checking go.work and replace paths FAILED"; exit 1; }
@@ -333,8 +336,8 @@ elif [ "$lang" = go ]; then
     fi
   fi
   [ "$modules" != fetch ] || exit 0
-  while IFS= read -r -d '' f; do git checkout -q -- "$f"; done < <(git diff --name-only -z -- "${gofiles[@]}")
-  while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(git ls-files -o -z -- "${gofiles[@]}")
+  while IFS= read -r -d '' f; do own_git checkout -q -- "$f"; done < <(own_git diff --name-only -z -- "${gofiles[@]}")
+  while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(own_git ls-files -o -z -- "${gofiles[@]}")
   "${sandboxed[@]}" --ro "$goroot" --ro "$gomod" \
     --env "PATH=$goroot/bin:$PATH" --env "GOMODCACHE=$gomod" \
     --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= --env "GOWORK=$gowork" -- \
