@@ -719,6 +719,11 @@ try{
   assert.deepEqual(ref.rows.map(x=>[x.name,x.outcome]),dev.map(d=>[d,'passed']));assert.equal(m.status,'complete');assert.equal(m.canonical,true);
   assert.equal(m.reference.sha256,createHash('sha256').update(fs.readFileSync(path.join(tmp,'ref-first','reference.json'))).digest('hex'));
  });
+ check('#392: a corpus with reserves still runs without --publish, and no reserve is among its rows',()=>{
+  const ctx=path.join(tmp,'context-reserves-ref');fs.cpSync(context,ctx,{recursive:true});fs.appendFileSync(path.join(ctx,'corpus','v4.txt'),`\nspare https://github.com/o/spare.git ${'a'.repeat(40)} go MIT reserve http-client - -\n`);
+  const {r,ref,runs}=refRun('ref-reserves',['--split','heldout','--corpus','v4','--reference-only'],{},ctx);assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.equal(ref.rows.length,9);assert(![...ref.rows.map(x=>x.name),...runs.map(x=>x.repo)].includes('spare'));
+ });
  check('#108: --reference-only runs no tool, asks for no tool\'s version and makes no table; a held-out split needs no --publish for it',()=>{
   // CGQA_TEST_VERSIONS_FAIL would stop the run at the tools' versions
   const {r,out,m,ref,runs}=refRun('ref-only',['--split','heldout','--corpus','v4','--reference-only'],{CGQA_TEST_REFERENCE:JSON.stringify({falcon:'fail',echo:250})});

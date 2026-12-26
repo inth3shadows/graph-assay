@@ -490,7 +490,8 @@ try {
     assert.deepEqual(names('reserve'), ['r2', 'r1'], 'in the order of the file, which is the order of use');
     for (const [rows, why] of [[[line('d', 'dev'), line('x', 'reserved')], /x: unknown split reserved/], [[line('x', 'dev'), 'short https://github.com/o/s.git'], /short: unknown split undefined/],
       [[line('x', 'heldout'), line('x', 'reserve', 'https://github.com/o/y.git')], /x is listed twice/],
-      [[line('x', 'heldout'), line('y', 'reserve', 'https://github.com/O/X')], /y: https:\/\/github\.com\/O\/X is listed twice/]] as [string[], RegExp][]) {
+      [[line('x', 'heldout'), line('y', 'reserve', 'https://github.com/O/X')], /y: https:\/\/github\.com\/O\/X is listed twice/],
+      [[line('x', 'heldout'), line('y', 'reserve', 'https://github.com/o/x/')], /y: https:\/\/github\.com\/o\/x\/ is listed twice/]] as [string[], RegExp][]) {
       fs.writeFileSync(f, rows.join('\n')); for (const split of [undefined, 'dev', 'reserve']) assert.throws(() => readRepos(f, split), why);
     }
   });
@@ -527,7 +528,7 @@ try {
     for (const lang of ['python', 'go', 'javascript']) assert.deepEqual(v4.filter((r) => r.split === 'heldout' && r.language === lang).map((r) => r.category).sort(), ROLES[lang], lang);
     for (const l of rowLines('corpus/v4.txt')) assert.equal(l.split(/\s+/).length, 9, l);
   });
-  check('corpus/errata.json: every row is a preregistered corpus row or reserve (any corpus but v2, which repeats v1) at its pinned commit (#124, #149, #392)', () => {
+  check('corpus/errata.json: every row is a preregistered corpus row or reserve (any corpus but v2, which only adds regression rows to v1) at its pinned commit (#124, #149, #392)', () => {
     const files = fs.readdirSync(path.join(qa, 'corpus')).filter((f) => /^v\d+\.txt$/.test(f) && f !== 'v2.txt'); assert(files.length >= 3);
     const rows = files.flatMap((f) => [undefined, 'reserve'].flatMap((split) => readRepos(path.join(qa, 'corpus', f), split)));
     const doc = JSON.parse(fs.readFileSync(path.join(qa, 'corpus/errata.json'), 'utf8'));
