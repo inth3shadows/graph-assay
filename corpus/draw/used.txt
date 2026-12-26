@@ -11,11 +11,13 @@
 # Not listed: repositories that this corpus's own work took from the discovery side, which cannot be on the held-out side; names that a
 # session about the draw gives only after it first mentions the draw; and names that only a listing of a package manager's whole
 # catalogue holds. On the maintainer's second machine group 2 was searched for in sessions, plans and installed packages, not in experiment
-# records, and a repository that is named there under a former owner, without a GitHub address, can be missing.
+# records. A repository that is named there without a GitHub address can be missing when it was renamed or moved since, or has fewer than 200 stars.
 1Panel-dev/1Panel
 3stoneBrother/code-audit
 567-labs/instructor
 abetlen/llama-cpp-python
+aboutcode-org/scancode-toolkit
+aboutcode-org/scancode.io
 ace-agent/ace
 ACE-Music/ACE-Step-1.5
 ace-trump-tech/Paper-Harness
@@ -55,6 +57,7 @@ akkadotnet/akka.net
 Alamofire/Alamofire
 albertas/deadcode
 albumentations-team/AlbumentationsX
+alecthomas/chroma
 AlexxIT/go2rtc
 algorand/go-algorand
 algorithmicsuperintelligence/openevolve
@@ -68,6 +71,8 @@ amir20/dozzle
 AnalogJ/scrutiny
 anchore/grype
 andrewyng/aisuite
+AndyTheFactory/newspaper4k
+angr/angr
 angular/angular
 annotated-types/annotated-types
 ansible-collections/community.general
@@ -156,6 +161,7 @@ bgts-ai-org/bgts-context-engine
 blampe/rreading-glasses
 blarApp/blarify
 blazickjp/arxiv-mcp-server
+bluesky-social/indigo
 bogdanfinn/tls-client
 boshu2/agentops
 boto/boto3
@@ -177,6 +183,7 @@ BurntSushi/toml
 ByteDance-Seed/seed-oss
 caddy-dns/cloudflare
 camel-ai/camel
+camelot-dev/camelot
 canopy-network/canopy
 capitalone/datacompy
 carapace-sh/carapace-bin
@@ -196,6 +203,7 @@ charmbracelet/crush
 charmbracelet/vhs
 chaudron/cally
 cheggaaa/pb
+chezou/tabula-py
 chroma-core/chroma-mcp
 chroma-core/context-rot
 CITGuru/PyInquirer
@@ -208,8 +216,10 @@ cloudflare/circl
 cloudflare/cloudflared
 cloudposse/atmos
 cloudwego/eino
+coala/coala
 codefuse-ai/CodeFuse-CGM
 CodeGraphContext/CodeGraphContext
+codelucas/newspaper
 codespell-project/codespell
 colbymchenry/codegraph
 colinhacks/zod
@@ -217,6 +227,7 @@ collabora/WhisperLive
 commercialhaskell/stack
 ComposioHQ/awesome-claude-skills
 conda/conda
+containers/ramalama
 containrrr/watchtower
 contourpy/contourpy
 Corbell-AI/Corbell
@@ -237,8 +248,10 @@ crystal-lang/shards
 crystal-loot/exception_page
 crystaldba/postgres-mcp
 cs-au-dk/jelly
+ctypesgen/ctypesgen
 CycloneDX/cyclonedx-go
 CycloneDX/cyclonedx-gomod
+CycloneDX/cyclonedx-python
 cyphar/filepath-securejoin
 dagger/dagger
 dagster-io/dagster
@@ -246,12 +259,14 @@ daishuge/pcb-skill
 damusix/atomic-claude
 danielmeppiel/oracle-mcp-server
 danshapiro/trycycle
+danthedeckie/simpleeval
 danusha2345/codegraph
 Dao-AILab/flash-attention
 DarkNavySecurity/web3-skills
 darrenburns/posting
 Darwin-Agent/HarnessX
 dask/dask
+dask/distributed
 data-privacy-stack/presidio
 datalayer/jupyter-mcp-server
 dateutil/dateutil
@@ -280,6 +295,8 @@ distribution/distribution
 divar-ir/ai-doc-gen
 django-extensions/django-extensions
 django-oauth/django-oauth-toolkit
+django/asgiref
+django/channels
 django/daphne
 django/django
 djl11/ivy
@@ -292,14 +309,17 @@ docmancer/docmancer
 dogsheep/github-to-sqlite
 dokimasia/tree-sitter-typescript
 dokku/dokku
+dolthub/dolt
 dominikh/go-tools
 Donkie/SpoolmanDB
 doobidoo/mcp-memory-service
+dorianbrown/rank_bm25
 dotnet/efcore
 drupal/drupal
 duckdb/ducklake
 dustin/go-humanize
 dynaconf/dynaconf
+e10v/tea-tasting
 e2b-dev/E2B
 EbookFoundation/free-programming-books
 Effect-TS/effect
@@ -325,7 +345,9 @@ ewels/rich-click
 excalidraw/excalidraw
 executablebooks/markdown-it-py
 expressjs/express
+facebookresearch/nougat
 facelessuser/soupsieve
+fairlearn/fairlearn
 falconry/falcon
 FalkorDB/Auryn
 fastapi/fastapi
@@ -377,6 +399,8 @@ genai-io/san
 Gentleman-Programming/gentle-ai
 gersteinlab/LocAgent
 getsentry/sentry
+getsentry/sentry-python
+getsentry/skills
 getzep/graphiti
 giampaolo/psutil
 giancarloerra/SocratiCode
@@ -460,6 +484,7 @@ googlecolab/google-colab-cli
 gopherjs/gopherjs
 gorakhargosh/watchdog
 goreleaser/goreleaser
+gorilla/handlers
 gorilla/mux
 gorilla/securecookie
 gotenberg/gotenberg
@@ -469,6 +494,7 @@ gradio-app/gradio
 grafana/grafana
 grafana/pyroscope
 grantjenks/py-tree-sitter-languages
+grantjenks/python-sortedcontainers
 Graphicle-AI/graphicle
 Graphify-Labs/graphify
 groq/openbench
@@ -537,6 +563,7 @@ huggingface/sentence-transformers
 huggingface/speech-to-speech
 huggingface/transformers
 hughperkins/pytorch
+hukkin/tomli
 husnainpk/SymDex
 hyhmrright/logic-lens
 hynek/stamina
@@ -544,6 +571,7 @@ HypothesisWorks/hypothesis
 ibis-project/ibis
 IBM/mcp-context-forge
 IBM/sarama
+ifduyue/python-xxhash
 ihabunek/toot
 ijl/orjson
 Imbad0202/academic-research-skills
@@ -599,6 +627,9 @@ jgravelle/jcodemunch-mcp
 jhy/jsoup
 jindongwang/transferlearning
 jmespath/jmespath.py
+joblib/joblib
+joblib/threadpoolctl
+john-kurkowski/tldextract
 johnhldiver-beep/codegraph
 joke2k/django-environ
 joke2k/faker
@@ -608,6 +639,7 @@ jpadilla/django-dotenv
 jpadilla/pyjwt
 jpillora/chisel
 jquast/blessed
+jsvine/pdfplumber
 julienschmidt/httprouter
 JuliusBrussee/caveman
 jupyter-server/jupyter_server
@@ -640,9 +672,11 @@ Kludex/mangum
 Kludex/python-multipart
 Kludex/starlette
 Kludex/uvicorn
+Knetic/govaluate
 knight6669/knight-imagetopptx-skill
 koajs/koa
 koalaman/shellcheck
+koaning/scikit-lego
 kodaforge/fable5-mode
 kopia/kopia
 kornia/kornia
@@ -659,6 +693,7 @@ kubernetes/kubernetes
 kubescape/kubescape
 kubeshop/tracetest
 kuimono/openapi-schema-pydantic
+kurtmckee/feedparser
 kvcache-ai/ktransformers
 kythe/kythe
 labstack/echo
@@ -687,7 +722,9 @@ logabell/dewarr
 loov/goda
 luckyframework/lucky
 luislavena/radix
+lundberg/respx
 lwthiker/curl-impersonate
+lxml/lxml
 lysine-dev/okio
 m-bain/whisperX
 madhums/node-express-mongoose-demo
@@ -695,6 +732,7 @@ MagicStack/httptools
 magmax/python-inquirer
 majd/ipatool
 mampfes/hacs_waste_collection_schedule
+marimo-team/marimo
 marionebl/tree-sitter-typescript
 mark3labs/mcp-go
 markrussinovich/refchecker
@@ -705,6 +743,7 @@ matplotlib/matplotlib
 matrix-org/synapse
 Mats2208/MCP-Packet-Tracer
 matthewhand/mcp-openapi-proxy
+matthewwardrop/formulaic
 matthewwithanm/python-markdownify
 mattn/go-colorable
 mattn/go-isatty
@@ -740,6 +779,7 @@ mike-oakley/openapi-pydantic
 mikefarah/yq
 mikiarlo3/ai-copywriter
 MilkThink-Lab/Awesome-Routing-LLMs
+mindee/doctr
 minimaxir/big-list-of-naughty-strings
 minio/mc
 minio/minio
@@ -762,6 +802,7 @@ mosquito/aiofile
 motherduckdb/mcp-server-motherduck
 mpmath/mpmath
 mrkkrp/parser-combinators
+msgpack/msgpack-python
 mukul975/Anthropic-Cybersecurity-Skills
 multica-ai/andrej-karpathy-skills
 mumdark/nature-review-studio
@@ -769,6 +810,7 @@ muratcankoylan/Agent-Skills-for-Context-Engineering
 mushorg/conpot
 mwaskom/seaborn
 naorlivne/parse_it
+narwhals-dev/narwhals
 nateherkai/token-dashboard
 nautobot/nautobot
 nbedos/termtosvg
@@ -786,11 +828,13 @@ netbox-community/netbox
 Netflix/dispatch
 netty/netty
 networkx/networkx
+NeuroTechX/EEG-ExPy
 nflverse/nflreadpy
 nick8325/quickcheck
 nickstenning/honcho
 nicolargo/glances
 NiltonVolpato/python-progressbar
+Nixtla/hierarchicalforecast
 nlohmann/json
 nltk/nltk
 nodejs/node-gyp
@@ -799,12 +843,14 @@ notque/vexjoy-agent
 NousResearch/hermes-agent
 nuanced-dev/nuanced-py
 numpy/numpy
+NVIDIA-NeMo/Gym
 NVIDIA/cuda-rust
 nvm-sh/nvm
 oapi-codegen/oapi-codegen
 oaustegard/claude-skills
 oauthlib/oauthlib
 obra/superpowers
+ocrmypdf/OCRmyPDF
 odvcencio/gotreesitter
 oklog/ulid
 ollama/ollama
@@ -814,7 +860,9 @@ onnx/onnx
 onsi/ginkgo
 onsi/gomega
 open-gsd/gsd-core
+open-telemetry/opentelemetry-collector
 open-telemetry/opentelemetry-python
+open-telemetry/opentelemetry-python-contrib
 open-telemetry/semantic-conventions-genai
 Open-Wine-Components/umu-launcher
 openai/evals
@@ -847,6 +895,7 @@ ossf/scorecard-action
 oxsecurity/megalinter
 ozgurcd/gograph
 ozyyshr/RepoGraph
+package-url/purl-spec
 PaddlePaddle/Paddle
 PaddlePaddle/PaddleFormers
 pallets-eco/blinker
@@ -858,6 +907,7 @@ pallets/jinja
 pallets/markupsafe
 pallets/werkzeug
 pandas-dev/pandas
+panel-extensions/panel-graphic-walker
 paperless-ngx/paperless-ngx
 Parallels/rq-dashboard
 paramiko/paramiko
@@ -867,7 +917,9 @@ passteque/gluetun
 patrick-kidger/jaxtyping
 patrick-kidger/torchtyping
 pcapriotti/optparse-applicative
+pdfminer/pdfminer.six
 pdm-project/pdm
+pelletier/go-toml
 peterbrittain/asciimatics
 pgjones/hypercorn
 pion/webrtc
@@ -876,6 +928,8 @@ pkg/errors
 podman-container-tools/buildah
 pointfreeco/swift-composable-architecture
 PorunC/CodeWiki
+posit-dev/pointblank
+posit-dev/py-shiny
 PostgREST/postgrest
 PostHog/posthog
 potpie-ai/potpie
@@ -932,6 +986,8 @@ pyinvoke/invoke
 pylint-dev/pylint
 pymc-devs/pymc
 pymc-labs/pymc-marketing
+pymupdf/PyMuPDF
+pymupdf/pymupdf4llm
 PyMySQL/mysqlclient
 PyMySQL/PyMySQL
 pyodide/pyodide
@@ -941,23 +997,28 @@ pypa/gh-action-pypi-publish
 pypa/hatch
 pypa/packaging
 pypa/pip
+pypa/pip-audit
 pypa/pip-tools
 pypa/setuptools
 pypa/twine
 pypa/virtualenv
 pypa/wheel
 pyparsing/pyparsing
+pypdfium2-team/pypdfium2
 pypy/pypy
 pyro-ppl/numpyro
 pyscript/pyscript
 pytest-dev/pluggy
 pytest-dev/pytest
+pytest-dev/pytest-asyncio
+pytest-dev/pytest-timeout
 pytest-dev/pytest-xdist
 python-attrs/attrs
 python-babel/babel
 python-cffi/cffi
 python-cmd2/cmd2
 python-distro/distro
+python-gitlab/python-gitlab
 python-hyper/h11
 python-hyper/h2
 python-hyper/rfc3986
@@ -969,6 +1030,8 @@ python-openapi/openapi-schema-validator
 python-openapi/openapi-spec-validator
 python-pillow/Pillow
 python-poetry/poetry
+python-poetry/tomlkit
+python-semver/python-semver
 python-trio/sniffio
 python-trio/trio
 python-websockets/websockets
@@ -987,21 +1050,25 @@ pytorch/pytorch
 pyvista/pyvista
 PyYoshi/cChardet
 qcri/codebadger
+qdrant/fastembed
 qdrant/mcp-server-qdrant
 Qiskit/qiskit
 Qix-/better-exceptions
 QuantGeekDev/docker-mcp
+quantopian/zipline
 quic-go/quic-go
 QwenLM/Qwen-Agent
 R-O-C-K-E-T/Factorio-SAT
 radiantone/entangle
 rails/rails
 ramonhagenaars/nptyping
+ranahaani/GNews
 rapidfuzz/RapidFuzz
 rbenv/ruby-build
 react/react
 ReactiveX/RxPY
 reading-plus-ai/mcp-server-data-exploration
+Red5d/docker-autocompose
 redhat-et/ripwire
 redis/mcp-redis
 redis/redis-om-python
@@ -1017,7 +1084,10 @@ requests/requests-threads
 restify/node-restify
 revive-lint/revive
 rhysd/actionlint
+RichardAtCT/claude-code-openai-wrapper
+RikiyaT/lm_understand-logs
 Riley-Dorrington/job-board-aggregator
+rio-labs/rio
 rm-hull/sql_graphviz
 rmartin16/qbittorrent-api
 rocketride-org/rocketride-server
@@ -1057,6 +1127,7 @@ scip-code/scip
 scip-code/scip-go
 scipy/scipy
 scottrogowski/code2flow
+scrapinghub/article-extraction-benchmark
 scrapy/scrapy
 seandstewart/typical
 searxng/searxng
@@ -1108,6 +1179,7 @@ sourcebot-dev/sourcebot
 sourcegraph/lsif-go
 sourcegraph/scip-python
 sourcegraph/zoekt
+spaolacci/murmur3
 sparckles/Robyn
 sparfenyuk/mcp-proxy
 speaches-ai/speaches
@@ -1172,6 +1244,7 @@ ThePhaseless/Byparr
 theskumar/python-dotenv
 thinking-machines-lab/batch_invariant_ops
 thomasxm/CrowdSentinels-AI-MCP
+thoth-station/micropipenv
 tidwall/gjson
 tilt-dev/tilt
 tiran/defusedxml
@@ -1182,6 +1255,7 @@ tmbo/questionary
 tokio-rs/axum
 tokio-rs/tokio
 tomasvotava/fastapi-sso
+toml-lang/toml-test
 toon-format/toon-python
 topoteretes/cognee
 tornadoweb/tornado
@@ -1212,6 +1286,7 @@ uber-go/zap
 ubuntu/WSL
 ufal/whisper_streaming
 UiPath/coder_eval
+unit8co/darts
 Unpackerr/unpackerr
 unslothai/unsloth
 unslothai/unsloth-zoo
