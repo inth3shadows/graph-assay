@@ -36,10 +36,11 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   measured tools' git (through a `.gitconfig` in the sandbox HOME, which `lib/sandbox.ts` writes before every run) and
   graph-assay's own git on a given directory run with `safe.bareRepository=explicit`, so git refuses such a directory
   before it reads its settings. This needs git 2.38 or newer: an older git ignores the setting without a message (the
-  sandbox image has 2.43). `oracle/run.sh` runs git in its own clone only.
+  sandbox image has 2.43). `oracle/run.sh` runs git in its own clones only.
   Under `unshare`, or with no isolation, a tool or an indexer that a repository took over could write settings into the
   `.git` of the checkout it ran in, and the oracle's own git runs there afterwards (#388). So its git
-  starts no file monitor and no hook (`SAFE_GIT` in `lib/sandbox.ts`). This is no isolation: under `unshare` such a tool still
+  starts no file monitor and no hook (`SAFE_GIT` in `lib/sandbox.ts`), and `git diff` and `git checkout`, which run the
+  filters a `.git` names, get the `.git` of a clone that no tool had. This is no isolation: under `unshare` such a tool still
   has your file permissions.
   **A directory that arrives with its own `.git` is trusted, as git itself trusts it.** `git clone` copies none of
   the settings; unpacking an archive or copying a directory keeps them. So clone code you do not trust, and never run
