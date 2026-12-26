@@ -66,7 +66,7 @@ check('forward splits skipped edges into guessed, unjudgeable and out of scope, 
   assert.deepEqual(Object.keys(f).slice(0, 9), ['match', 'tol', 'mismatch', 'noise', 'unaligned', 'unalignedBy', 'skipped', 'skippedBy', 'strict']);
 });
 check('shared mapping preserves strict, tolerant, unaligned, noise and skipped counts', () => {
-  const f = forward({ buckets: { ok: 10, 'ok-overload-set|calls': 2, 'ok-other-column|calls': 3,
+  const f = forward({ buckets: { ok: 9, 'ok-undefined-class|calls': 1, 'ok-overload-set|calls': 2, 'ok-other-column|calls': 3,
     'local-module-alias|calls': 4, 'wrong-target|calls': 5, 'external|calls': 6, 'local-shadow|calls': 7,
     'cross-file-unimported|calls': 8, 'receiver-fallback|calls': 9, 'noise:scip|calls': 10,
     'no-scip-ref|calls': 11, 'outside-scip': 12, 'scip-local-undefined|calls': 13, 'scip-name-mismatch|calls': 14 }, skipped: { guessed: 15 } });

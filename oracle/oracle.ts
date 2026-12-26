@@ -30,6 +30,9 @@
 //                                (a .mjs / allowJs file outside the tsconfig)
 //   cross-file-unimported        Python: a bare-name call linked into another file the caller
 //                                never imports (no import names that module or a package of it)
+//   ok-overload-set              Python: the target is a definition of the `@overload` set SCIP names
+//   ok-undefined-class           Python: SCIP names this very class, which its index defines nowhere
+//                                (a project class named like a builtin)
 // Bucket keys are verdict|kind|resolvedBy, plus |target kind>SCIP symbol kind for a disagreement.
 // ORACLE_SHOW=N prints the top N groups (same codegraph target + same SCIP definition) per bucket.
 // ORACLE_REDACT=1 is for code that must not leave its machine: stdout and out.json carry only

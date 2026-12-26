@@ -38,6 +38,7 @@ export function siteRuns(target: string, work: string): { runs: Run[]; halfFinis
 export const MEANING = {
   ok: "the subject's target is SCIP's definition",
   'ok-other-column': "another SCIP reference on the line resolves to the subject's target",
+  'ok-undefined-class': 'SCIP names this very class, which its index defines nowhere (a Python project class named like a builtin); the subject\'s target is that class in the file of the module SCIP names',
   'ok-overload-set': "SCIP defines the function at an `@overload` stub; the subject's target is a later stub or the implementation (SPEC §4)",
   'receiver-fallback': 'the subject linked the call to its receiver object (codegraph convention for an unresolved member)',
   'local-module-alias': 'SCIP stops at a local alias bound from import()/require(); the subject followed it',
@@ -86,7 +87,7 @@ export function explainSite({ subject, site, name, records, source, edges, defs,
     if (r.target) out.push(`            subject target: ${r.target}`);
     if (r.scip) out.push(`            SCIP symbol: ${r.scip}`);
   }
-  if (defs) out.push(defs.length ? `   SCIP definition: ${defs.map((d) => `${d.file}:${d.line}  ${d.text ?? ''}`.trim()).join('\n                    ')}` : '   SCIP definition: none in the index (external, or a local it never defines)');
+  if (defs) out.push(defs.length ? `   SCIP definition: ${defs.map((d) => `${d.file}:${d.line}  ${d.text ?? ''}`.trim()).join('\n                    ')}` : '   SCIP definition: none in the index (external, a local it never defines, or a class it leaves out: ok-undefined-class)');
   out.push(edges.length ? `   ${subject} edges on this line: ${edges.map((e) => `${e.kind} ${e.tqname} ${e.tfile}:${e.tstart}${e.prov ? ` [${e.prov}]` : ''}`).join('\n                              ')}` : `   ${subject} edges on this line: none`);
   return out;
 }

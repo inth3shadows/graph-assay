@@ -15,6 +15,9 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+/** One reference of the oracle on a line: its columns and symbol. */
+export interface OracleRef { start: number; end: number; symbol: string }
+
 export interface Options {
   repo: string;
   scipFile: string;
@@ -104,7 +107,7 @@ export function createContext(opts: Options) {
 
   // symbol -> definition sites, and file:line -> references on that line
   const defs = new Map<string, { file: string; line: number }[]>();
-  const refsAt = new Map<string, { start: number; end: number; symbol: string }[]>();
+  const refsAt = new Map<string, OracleRef[]>();
   // a local's or an object literal property's (`count0:`) name, read at its definition
   const localNames = new Map<string, string>();
   // a local's definition sites with the name's column, for the syntax tree (`ts-ast.ts`)
@@ -420,6 +423,25 @@ export function createContext(opts: Options) {
     return !!n && n !== token && !aliased(n, token);
   };
 
+  // SPEC §5 `ok-undefined-class`: the oracle's symbol names a class the index does not define.
+  const calledAt = (file: string, line: number, r: OracleRef) => /^\s*\(/.test(lineOf(file, line).slice(r.end));
+  /** Whether the first definition within the target's own lines (a node can start at its decorators) is an unindented class `name`. */
+  const topLevelClass = (t, name: string) => {
+    for (let l = t.tstart; l <= t.tend; l++) {
+      if (/^\s*(class|def|async\s+def)\b/.test(lineOf(t.tfile, l))) return new RegExp(`^class\\s+${reLit(name)}(?![\\p{L}\\p{N}_])`, 'u').test(lineOf(t.tfile, l));
+    }
+    return false;
+  };
+  /** `ok-undefined-class`: the oracle names class N of a module it defines, but defines no N; target `t` is the top-level N of that module's file. */
+  const undefinedClass = (file: string, line: number, r: OracleRef, t) => {
+    const m = /^(scip-python (?:\S+ ){3}(?:`[^`]+`|[^\s/`]+)\/)`?([\p{L}\p{N}_]+)`?#$/u.exec(r.symbol);
+    if (!on('ok-undefined-class') || !PY || !m || defs.has(r.symbol) || t.tname !== m[2] || !calledAt(file, line, r)) return false;
+    const token = lineOf(file, line).slice(r.start, r.end);
+    return (token === m[2] || aliased(m[2], token)) && !!defs.get(`${m[1]}__init__:`)?.some((d) => d.file === t.tfile) && topLevelClass(t, m[2]);
+  };
+  /** The rule on the pair track: the call at `r` names `callee` itself, a class without a definition. */
+  const namesUndefined = (file: string, line: number, r: OracleRef, callee: string) =>
+    on('ok-undefined-class') && PY && r.symbol === callee && callee.endsWith('#') && !defs.has(callee) && calledAt(file, line, r);
   // SPEC §1 `nested-callable`: a function nested in another (scip-typescript `local N`) or an object
   // literal's function property (`count0:`) is a definition in the project. Its name when every
   // definition line of the symbol defines a callable of that name (a function, class or method
@@ -620,7 +642,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }
 

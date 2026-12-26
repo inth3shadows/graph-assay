@@ -28,7 +28,7 @@ export interface Unit { file: string; line: number; start: number; sym: string; 
 export type PairMaps = ReturnType<typeof pairTrack>['maps'];
 
 export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
-  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
+  const { on, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, namesUndefined, compositeLiteral, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const name = (sym) => {
     // a nested callable's name is its source token (`sha256` for `sha2560:`), never the symbol's with digits cut
@@ -137,14 +137,16 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     const i = k.lastIndexOf(':'); const file = k.slice(0, i); const line = Number(k.slice(i + 1)); const text = lineOf(file, line);
     // A local the oracle never defines is no answer (forward `scip-local-undefined`, SPEC §5), nor is a
     // symbol named otherwise than its token (`scip-name-mismatch`).
-    for (const r of list) if ((!r.symbol.includes('#local ') || defs.has(r.symbol)) && !nameMismatch(text.slice(r.start, r.end), r.symbol)) (refNames.get(file) ?? refNames.set(file, []).get(file)).push({ line, name: text.slice(r.start, r.end) });
+    for (const r of list) if ((!r.symbol.includes('#local ') || defs.has(r.symbol)) && !nameMismatch(text.slice(r.start, r.end), r.symbol)) (refNames.get(file) ?? refNames.set(file, []).get(file)).push({ line, name: text.slice(r.start, r.end), ref: r });
   }
   const rangesOf = new Map();
   for (const [file, list] of containers) for (const c of list) (rangesOf.get(c.sym) ?? rangesOf.set(c.sym, []).get(c.sym)).push({ file, s: c.s, e: c.e });
   const answers = (c, d, tname) => {
     const names = new Set([name(d), tname]);
     const where = c.startsWith('file:') ? [{ file: c.slice(5), s: 1, e: Number.POSITIVE_INFINITY }] : rangesOf.get(c) ?? [];
-    return where.some((w) => (refNames.get(w.file) ?? []).some((r) => r.line >= w.s && r.line <= w.e && names.has(r.name)));
+    const inside = where.flatMap((w) => (refNames.get(w.file) ?? []).filter((r) => r.line >= w.s && r.line <= w.e).map((r) => ({ ...r, file: w.file })));
+    // SPEC §5 `ok-undefined-class`: where C itself calls this very callee, the oracle has the call and lacks only the pair, so nothing here is an answer against it.
+    return inside.some((r) => names.has(r.name)) && !inside.some((r) => namesUndefined(r.file, r.line, r.ref, d) && callerAt(r.file, r.line, r.ref.start) === c);
   };
   const voiced = new Set();
   const skippedEdges = {};

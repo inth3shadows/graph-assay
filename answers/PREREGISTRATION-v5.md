@@ -132,6 +132,12 @@ is also a method of `Router`, and each of its calls is on a `Router`.
     value, other code is a departure from this file, allowed only where the named commit cannot run or ends with an error. An entry merged
     before the new draw quotes the error, changes only what removes it, and gives the sha256 of any sample already drawn.
 
+- **2026-12-25, which returned definitions are unaligned (#262, SPEC v11.0).** The scorer judges a returned definition by the function-pair
+  rule of the SPEC in force, and v11.0 adds a Python case where the oracle has no answer against a pair: a call that names a class the
+  index does not define (SPEC §5, `ok-undefined-class`). Such a definition is unaligned
+  where it was wrong. The oracle's own pairs do not change, so the draw, its commit above and the truth sets stay as they are. No
+  sample had been drawn when this was written.
+
 ## Frozen files (sha256)
 
 `answers/sample-v5-test.ts` checks each line below against the file. The code these files import keeps changing on `main`; the commit

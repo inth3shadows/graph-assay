@@ -1,6 +1,6 @@
 // Shared T2 bucket mapping for benchmark tables and build-vs-build effect-size gating.
 import { isTestFile } from './test-path.ts';
-const STRICT_OK = /^(ok|ok-overload-set)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
+const STRICT_OK = /^(ok|ok-overload-set|ok-undefined-class)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
 /** The forward verdicts that are a non-match in both variants (SPEC §5); triage reads the same set (bench/triage.ts, tools/triage/tag-fixtures.ts). */
 export const FORWARD_MISMATCH = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback|wrong-value-use)\|/;
 const MISMATCH = FORWARD_MISMATCH;
