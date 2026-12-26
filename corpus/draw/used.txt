@@ -10,7 +10,8 @@
 # known repository on the held-out side, and an extra one costs one candidate.
 # Not listed: repositories that this corpus's own work took from the discovery side, which cannot be on the held-out side; names that a
 # session about the draw gives only after it first mentions the draw; and names that only a listing of a package manager's whole
-# catalogue holds. On the maintainer's second machine, sessions, plans and installed packages were searched for group 2, not experiment records.
+# catalogue holds. On the maintainer's second machine group 2 was searched for in sessions, plans and installed packages, not in experiment
+# records, and a repository that is named there under a former owner, without a GitHub address, can be missing.
 1Panel-dev/1Panel
 3stoneBrother/code-audit
 567-labs/instructor
@@ -97,11 +98,14 @@ apache/superset
 apache/tvm
 App-vNext/Polly
 apple-aiml-research/ml-diffucoder
+aquasecurity/trivy
+aquasecurity/trivy-db
 arc53/DocsGPT
 Arcadia-1/analog-agents
 ArchiveBox/ArchiveBox
 argoproj/argo-workflows
 aristocratos/bpytop
+Ascend/pytorch
 asdf-vm/asdf
 asgeirtj/system_prompts_leaks
 asottile/pyupgrade
@@ -115,6 +119,7 @@ asweigart/pyperclip
 AsyncFuncAI/deepwiki-open
 Ataraxy-Labs/inspect
 athola/night-market-flow
+aTrainTranscription/aTrain
 authlib/authlib
 authlib/joserfc
 autobrr/upbrr
@@ -138,6 +143,7 @@ bastibe/python-soundfile
 batrachianai/toad
 bats-core/bats-core
 bazel-contrib/target-determinator
+BBC-Esq/Faster-Whisper-Transcriber
 beartype/beartype
 beetbox/beets
 benbjohnson/litestream
@@ -207,6 +213,7 @@ CodeGraphContext/CodeGraphContext
 codespell-project/codespell
 colbymchenry/codegraph
 colinhacks/zod
+collabora/WhisperLive
 commercialhaskell/stack
 ComposioHQ/awesome-claude-skills
 conda/conda
@@ -267,6 +274,7 @@ dgtlmoon/changedetection.io
 Dicklesworthstone/beads_viewer
 diegosouzapw/awesome-omni-skills
 DietrichGebert/ponytail
+dinglebear-ai/unraid
 directus/directus
 distribution/distribution
 divar-ir/ai-doc-gen
@@ -331,6 +339,7 @@ fatih/gomodifytags
 fe3dback/go-arch-lint
 figma/mcp-server-guide
 firebase/firebase-admin-python
+firebase/firebase-functions-python
 fish2018/pansou
 fishball0703/empiricalwiki
 fivetran/great_expectations
@@ -363,6 +372,7 @@ gak/pycallgraph
 GaloisInc/MATE
 gastownhall/beads
 gazpachoking/jsonref
+geekodour/wscribe
 genai-io/san
 Gentleman-Programming/gentle-ai
 gersteinlab/LocAgent
@@ -383,6 +393,7 @@ go-chi/chi
 go-enry/go-license-detector
 go-git/go-git
 go-resty/resty
+go-sql-driver/mysql
 go-task/task
 gofiber/fiber
 gofrs/uuid
@@ -477,6 +488,7 @@ harshkedia177/axon
 harveyai/harvey-labs
 hashicorp/golang-lru
 hashicorp/terraform
+hashicorp/terraform-provider-google
 haskell-hvr/regex-base
 haskell-hvr/regex-tdfa
 haskell-prettyprinter/prettyprinter
@@ -498,6 +510,7 @@ haskell/vector
 haskellari/splitmix
 HBNetwork/python-decouple
 headroomlabs-ai/headroom
+hedrergudene/asr-sd-pipeline
 heroiclabs/nakama
 hesreallyhim/awesome-claude-code
 hindsightai/hindsight
@@ -676,10 +689,12 @@ luckyframework/lucky
 luislavena/radix
 lwthiker/curl-impersonate
 lysine-dev/okio
+m-bain/whisperX
 madhums/node-express-mongoose-demo
 MagicStack/httptools
 magmax/python-inquirer
 majd/ipatool
+mampfes/hacs_waste_collection_schedule
 marionebl/tree-sitter-typescript
 mark3labs/mcp-go
 markrussinovich/refchecker
@@ -760,6 +775,7 @@ nbedos/termtosvg
 NCBI-Hackathons/FAIR_apps
 ndmitchell/hlint
 nearai/ironclaw
+nektos/act
 neo4j-contrib/mcp-neo4j
 neo4j-examples/movies-python-bolt
 neo4j/neo4j-python-driver
@@ -813,6 +829,7 @@ openai/whisper
 OpenBMB/RepoAgent
 openbq-org/OpenBB
 OpenByteInc/QuantDinger
+opencivicdata/scrapers-us-municipal
 opencode-ai/opencode
 openfga/openfga
 openimsdk/open-im-server
@@ -843,6 +860,7 @@ pallets/werkzeug
 pandas-dev/pandas
 paperless-ngx/paperless-ngx
 Parallels/rq-dashboard
+paramiko/paramiko
 Parquery/icontract
 ParzivalHack/PySpector
 passteque/gluetun
@@ -887,6 +905,7 @@ psycopg/psycopg
 py-pdf/pdfly
 py-pdf/pypdf
 pybind/pybind11
+pyca/bcrypt
 pyca/cryptography
 pyca/pyopenssl
 pyca/service-identity
@@ -909,9 +928,11 @@ PyFilesystem/pyfilesystem
 PyFilesystem/pyfilesystem2
 pygments/pygments
 pyinstaller/pyinstaller
+pyinvoke/invoke
 pylint-dev/pylint
 pymc-devs/pymc
 pymc-labs/pymc-marketing
+PyMySQL/mysqlclient
 PyMySQL/PyMySQL
 pyodide/pyodide
 pypa/build
@@ -1080,6 +1101,8 @@ smart-mcp-proxy/mcpproxy-go
 snakers4/silero-vad
 Snowflake-Labs/mcp
 snowflakedb/snowflake-cli
+Softcatala/open-dubbing
+Softcatala/whisper-ctranslate2
 sosy-lab/benchexec
 sourcebot-dev/sourcebot
 sourcegraph/lsif-go
@@ -1087,6 +1110,7 @@ sourcegraph/scip-python
 sourcegraph/zoekt
 sparckles/Robyn
 sparfenyuk/mcp-proxy
+speaches-ai/speaches
 specstoryai/getspecstory
 speedyapply/JobSpy
 spf13/cast
@@ -1129,6 +1153,7 @@ SYSTRAN/faster-whisper
 TanStack/query
 tarpas/pytest-testmon
 tartley/colorama
+taylorwilsdon/google_workspace_mcp
 tbxark/mcp-proxy
 tcltk/tcl
 tcltk/tcllib
@@ -1185,6 +1210,7 @@ typeddjango/django-stubs
 typeorm/typeorm
 uber-go/zap
 ubuntu/WSL
+ufal/whisper_streaming
 UiPath/coder_eval
 Unpackerr/unpackerr
 unslothai/unsloth
@@ -1246,6 +1272,7 @@ zai-org/GLM-4.5
 zauberzeug/nicegui
 zenml-io/zenml
 zeromq/pyzmq
+zh-plus/openlrc
 Zhen-Bo/smell-check
 zizmorcore/zizmor-action
 zlxlabs/VideoTranscriptAPI
