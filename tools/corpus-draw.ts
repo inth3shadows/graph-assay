@@ -18,11 +18,14 @@
 // "graph-assay/order@1\n<value>\n<repository id>" (ascending). The label keeps the two apart.
 // The beacon is drand's quicknet chain. Its value is the sha256 of the round's signature, which is checked here. Every relay
 // is asked: at least two must give that value, and none a different valid one. A relay that is down or answers with nothing
-// is named and left out. The signature itself is not checked against the chain's public key: Node has no BLS12-381.
+// is named and left out. A value is taken only if its signature is valid under the chain's public key. Node has no BLS12-381,
+// so that check needs a development dependency (@noble/curves). Reading a committed draw does not make it, since the
+// reproduction image has no npm packages: tools/corpus-draw-test.ts makes it for every value in draw.json.
 // Exit 0 when done, 1 when something is missing, refused or too early, 2 on a usage error.
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -31,8 +34,13 @@ import { isMain } from '../lib/main.ts';
 export const LIST = 'corpus/draw/candidates.tsv';
 export const DRAW = 'corpus/draw/draw.json';
 const SCHEMA = 'graph-assay/corpus-draw@1';
-/** drand quicknet: https://api.drand.sh/<hash>/info. `genesis` in seconds; round 1 is at genesis. */
-export const CHAIN = { hash: '52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971', genesis: 1692803367, period: 3 };
+/** drand quicknet: https://api.drand.sh/<hash>/info. `genesis` in seconds; round 1 is at genesis. The hash is made from the
+ * other fields, so it vouches for the public key (tools/corpus-draw-test.ts). */
+export const CHAIN = {
+  hash: '52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971', genesis: 1692803367, period: 3, name: 'quicknet',
+  publicKey: '83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a',
+  groupHash: 'f477d5c89f21a17c863a7f937c6a6d15859414d2be09cd448d4279af331c5d3e',
+};
 const RELAYS = ['https://api.drand.sh', 'https://api2.drand.sh', 'https://api3.drand.sh', 'https://drand.cloudflare.com'];
 const WAIT_MS = 24 * 3600 * 1000;
 
@@ -225,6 +233,21 @@ export function checkBeacon(b: Beacon, round: number): Beacon {
   if (typeof b.signature !== 'string' || !/^[0-9a-f]{96}$/.test(b.signature) || sha256(Buffer.from(b.signature, 'hex')) !== b.randomness) throw new Error(`round ${round}: the value is not the hash of its signature`);
   return { round, randomness: b.randomness, signature: b.signature };
 }
+/** Loaded on first use: a development dependency, which the reproduction image does not have. */
+function curve(): typeof import('@noble/curves/bls12-381.js').bls12_381 {
+  try { return (createRequire(import.meta.url)('@noble/curves/bls12-381.js') as typeof import('@noble/curves/bls12-381.js')).bls12_381; } catch (e) {
+    throw new Error(`cannot check drand's signature without @noble/curves: run \`npm ci --ignore-scripts\` (${(e as Error).message.split('\n')[0]})`);
+  }
+}
+/** Whether the chain signed this round: drand's scheme bls-unchained-g1-rfc9380, whose message is the sha256 of the round as
+ * eight bytes, big-endian. */
+export function signedByChain({ round, signature }: Beacon, publicKey: string = CHAIN.publicKey): boolean {
+  const { shortSignatures } = curve();
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(BigInt(round));
+  const point = shortSignatures.hash(createHash('sha256').update(message).digest(), 'BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_');
+  return shortSignatures.verify(Buffer.from(signature, 'hex'), point, Buffer.from(publicKey, 'hex'));
+}
 function checkValue(v: Value): void {
   const merged = Date.parse(v?.merged);
   if (!Number.isFinite(merged) || !/^[0-9a-f]{40}$/.test(v.commit ?? '')) throw new Error(`${DRAW}: merged or commit is missing or malformed`);
@@ -235,8 +258,9 @@ function checkValue(v: Value): void {
 const plain = (s: string) => s.slice(0, 200).replace(/[^\x20-\x7e]/g, '?');
 export interface Relay { name: string; get: () => Promise<Beacon> }
 /** The value for a round once at least two relays gave it, and who gave it. A relay without a valid answer only counts as
- * missing; two valid answers that differ are refused, however many agree. */
+ * missing; two valid answers that differ are refused, however many agree. What they agree on must be signed by the chain. */
 export async function agreedBeacon(round: number, relays: Relay[]): Promise<{ value: Beacon; from: string[]; failed: string[] }> {
+  curve(); // without it no answer could be used, so nobody is asked
   const asked = await Promise.all(relays.map(async ({ name, get }) => {
     try { return { name, value: checkBeacon(await get(), round) }; } catch (e) { return { name, error: plain((e as Error).message) }; }
   }));
@@ -245,6 +269,7 @@ export async function agreedBeacon(round: number, relays: Relay[]): Promise<{ va
   const missing = failed.map((f) => `\n  ${f}`).join('');
   if (given.some((g) => g.value.signature !== given[0].value.signature)) throw new Error(`round ${round}: the relays disagree (${given.map((g) => `${g.name} ${g.value.signature.slice(0, 12)}`).join(', ')})${missing}`);
   if (given.length < 2) throw new Error(`round ${round}: two relays must agree on a value, and ${given.length} of ${relays.length} gave one. Try again later: the value stays the same.${missing}`);
+  if (!signedByChain(given[0].value)) throw new Error(`round ${round}: the value from ${given.map((g) => g.name).join(', ')} is not signed by drand${missing}`);
   return { value: given[0].value, from: given.map((g) => g.name), failed };
 }
 /** The relays, asked for one round of the chain. */
