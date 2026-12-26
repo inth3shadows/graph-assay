@@ -96,7 +96,7 @@ All notable changes to this project are recorded here. The format follows
   reference failed before any tool ran, and the tables name both. A held-out repository may be used as development evidence
   once every tool's results on it are published, and each use is marked. No registered corpus has reserves yet, so no score
   or table changes. The runner does not apply the reserve rule yet.
-- **The repositories the maintainer may have used a measured tool on** (`corpus/draw/used.txt`, #108): 1,223 public ones, 769 of
+- **The repositories the maintainer may have used a measured tool on** (`corpus/draw/used.txt`, #108): 1,243 public ones, 789 of
   them Python and 270 Go. A Python or Go repository with 100 stars or more is listed when the maintainer's work with the tools names it,
   so most were never measured; the file says what is left out. The name screen drops them from the held-out side. The screen itself has not run.
 - **The two sides of the next corpus are drawn** (`corpus/draw/draw.json`, #108), by drand quicknet round 35085909. Held-out: 3,776

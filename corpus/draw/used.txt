@@ -10,7 +10,7 @@
 # known repository on the held-out side, and an extra one costs one candidate.
 # Not listed: repositories that this corpus's own work took from the discovery side, which cannot be on the held-out side; names that a
 # session about the draw gives only after it first mentions the draw; and names that only a listing of a package manager's whole
-# catalogue holds. On the maintainer's second machine only group 1 was searched for.
+# catalogue holds. On the maintainer's second machine, sessions, plans and installed packages were searched for group 2, not experiment records.
 1Panel-dev/1Panel
 3stoneBrother/code-audit
 567-labs/instructor
@@ -440,7 +440,10 @@ googleapis/google-auth-library-python
 googleapis/google-cloud-python
 googleapis/mcp-toolbox
 googleapis/oauth2client
+googleapis/python-bigquery
+googleapis/python-bigquery-sqlalchemy
 googleapis/python-genai
+googleapis/python-storage
 GoogleCloudPlatform/microservices-demo
 googlecolab/google-colab-cli
 gopherjs/gopherjs
@@ -512,6 +515,7 @@ hspec/HUnit
 httpie/cli
 httplib2/httplib2
 Huanshere/VideoLingo
+HubSpot/hubspot-api-python
 hugapi/hug
 huggingface/datasets
 huggingface/diffusers
@@ -531,6 +535,7 @@ ihabunek/toot
 ijl/orjson
 Imbad0202/academic-research-skills
 IMNMV/ClaudeR
+ina-foss/inaSpeechSegmenter
 inclusionAI/Ling-V2
 inconshreveable/mousetrap
 infiniflow/ragflow
@@ -573,6 +578,7 @@ jd/tenacity
 jeessy2/ddns-go
 jendrikseipp/vulture
 jetify-com/devbox
+jfhbrook/pyee
 jgm/pandoc
 jgm/pandoc-types
 jgm/pandocfilters
@@ -599,6 +605,7 @@ jupyter/nbconvert
 jupyter/nbformat
 juyterman1000/entroly
 jwadow/kiro-gateway
+jxlil/scrapy-impersonate
 K-Dense-AI/scientific-agent-skills
 k0kubun/pp
 kajogo777/the-agent-sandbox-taxonomy
@@ -653,6 +660,8 @@ lepture/flask-oauthlib
 lepture/mistune
 letta-ai/skills
 leviathan0992/Pylsy
+lexiforest/curl-impersonate
+lexiforest/curl_cffi
 libdns/libdns
 Lightricks/LTX-Video
 litl/backoff
@@ -665,6 +674,7 @@ logabell/dewarr
 loov/goda
 luckyframework/lucky
 luislavena/radix
+lwthiker/curl-impersonate
 lysine-dev/okio
 madhums/node-express-mongoose-demo
 MagicStack/httptools
@@ -799,6 +809,7 @@ openai/openai-cookbook
 openai/openai-python
 openai/privacy-filter
 openai/tiktoken
+openai/whisper
 OpenBMB/RepoAgent
 openbq-org/OpenBB
 OpenByteInc/QuantDinger
@@ -821,12 +832,14 @@ ozgurcd/gograph
 ozyyshr/RepoGraph
 PaddlePaddle/Paddle
 PaddlePaddle/PaddleFormers
+pallets-eco/blinker
 pallets-eco/croniter
 pallets/click
 pallets/flask
 pallets/itsdangerous
 pallets/jinja
 pallets/markupsafe
+pallets/werkzeug
 pandas-dev/pandas
 paperless-ngx/paperless-ngx
 Parallels/rq-dashboard
@@ -899,6 +912,7 @@ pyinstaller/pyinstaller
 pylint-dev/pylint
 pymc-devs/pymc
 pymc-labs/pymc-marketing
+PyMySQL/PyMySQL
 pyodide/pyodide
 pypa/build
 pypa/cibuildwheel
@@ -941,6 +955,7 @@ python/cpython
 python/devguide
 python/importlib_metadata
 python/mypy
+python/mypy_extensions
 python/typeshed
 python/typing
 python/typing_extensions
@@ -961,6 +976,7 @@ R-O-C-K-E-T/Factorio-SAT
 radiantone/entangle
 rails/rails
 ramonhagenaars/nptyping
+rapidfuzz/RapidFuzz
 rbenv/ruby-build
 react/react
 ReactiveX/RxPY
@@ -1061,6 +1077,7 @@ slackhq/nebula
 sloria/environs
 smallnest/goal-workflow
 smart-mcp-proxy/mcpproxy-go
+snakers4/silero-vad
 Snowflake-Labs/mcp
 snowflakedb/snowflake-cli
 sosy-lab/benchexec
@@ -1108,6 +1125,7 @@ symfony/form
 sympy/sympy
 synfinatic/udp-proxy-2020
 sysid/sse-starlette
+SYSTRAN/faster-whisper
 TanStack/query
 tarpas/pytest-testmon
 tartley/colorama
@@ -1162,6 +1180,7 @@ TrySita/AutoDocs
 tsinghua-fib-lab/AgentSociety
 tushar1245/pipeshub-codegraph-benchmarks
 TwiN/gatus
+tylertreat/BigQuery-Python
 typeddjango/django-stubs
 typeorm/typeorm
 uber-go/zap
@@ -1195,6 +1214,7 @@ w3tecch/express-typescript-boilerplate
 waltstephen/ArgusBot
 WeblateOrg/weblate
 webpack/webpack
+websocket-client/websocket-client
 wemake-services/dump-env
 withmartian/code-review-benchmark
 wntrblm/nox
