@@ -5,7 +5,7 @@ failures count, and how scores are aggregated and versioned. Every scorer must f
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-25. Results produced under it record `SPEC v11.1`. Results
+**Status: in force** from 2026-12-26. Results produced under it record `SPEC v11.1`. Results
 produced under SPEC v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
@@ -156,7 +156,8 @@ subjects with site lines, and nothing else moves. Recall, the oracle's and the m
 not change. It is a major step because it moves published precision numbers (§12). A second case stays as it was: a name from
 `from m import *` gets the symbol of a module, and a correct edge there stays `wrong-target` (#262).
 
-v11.1 (§7, §9, #262): the tables show each repository's strict matches by §5 verdict, so the matches that a rule adds can be counted. §9 now
+v11.1 (§7, §9, #262): the tables show each repository's strict matches by §5 verdict, so the matches of a rule with a verdict of its own
+(`ok-overload-set`, `ok-undefined-class`) can be counted; every other match is `ok`. §9 now
 says that a repository on the discovery side of a drawn corpus may prompt a rule, and what the change must then say. No verdict and no
 number moves, so this is a minor step (§12).
 
@@ -505,7 +506,7 @@ language` → `indexed by the subject` → `indexed by the oracle` → `units al
 Each step must also be published:
 - Forward: call edges, `skipped` by reason (`guessed:<provenance>`, `no-site-line`,
   `corpus-exclude`, each `skip-*` rule) and unaligned edges by §5 reason, every reason shown, zeros included. The strict matches
-  by §5 verdict (v11.1), every verdict shown, zeros included.
+  by §5 verdict (v11.1), every verdict shown, zeros included, and `n/a` for a subject without site lines (§3).
   The subject's call edges fall into four classes: judged (match or non-match), **unjudgeable** (in scope with no oracle
   answer: unaligned, or `no-site-line`), out of scope by a rule (`corpus-exclude`, each `skip-*`) and guessed (§4).
   The **judged share** is judged ÷ (judged + unjudgeable), per repository and averaged like headline precision (§9:
@@ -726,7 +727,7 @@ folders, is indexed through an extra project that extends that config and lists 
 - It must list each repository's vendored and generated path exclusions.
 - A rule change prompted by a held-out result is re-validated on dev.
 - **Discovery repositories as evidence** (v11.1). A drawn corpus has a held-out side and a discovery side, and no repository on the
-  discovery side is ever held out. One of those may prompt a rule too. The rule is re-validated on dev, and every part of it has a
+  discovery side is held out in the same draw. One of those may prompt a rule too. The rule is re-validated on dev, and every part of it has a
   self-test. The change must say which part moves no dev record, and which evidence is not public.
 - **A drawn corpus has a preregistration** (v9.3): a file on `main` that fixes, before the public random value that orders
   the held-out candidates exists, what a person could otherwise choose after seeing an order, a check or a result:
