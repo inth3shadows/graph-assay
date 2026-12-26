@@ -26,9 +26,10 @@ const fs=require('node:fs');const a=process.argv;fs.appendFileSync(${JSON.string
     occurrences: [{ ...occ(0, 4, 5, F, 1), enclosing_range: [0, 0, 1, 8] }, { ...occ(3, 4, 5, G, 1), enclosing_range: [3, 0, 4, 14] }, occ(4, 11, 12, F),
       { ...occ(6, 4, 5, H, 1), enclosing_range: [6, 0, 7, 14] }, occ(7, 11, 12, F)] }] }));
   const scip = put('scip', `#!/bin/sh\ncat ${at('index.json')}\n`, 0o755);
-  // HOW: ok; fail exits 1; invalid leaves an edge to a node there is not; plant and plant-fail leave links where the index step writes
+  // HOW: ok; fail exits 1; invalid leaves an edge to a node there is not; plant and plant-fail leave links where the index step
+  // writes; lock leaves a locked directory there
   const build = put('codegraph/codegraph.js', `const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');
-const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
+const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how==='lock'){fs.mkdirSync('../snapshot.json/x',{recursive:true});fs.chmodSync('../snapshot.json',0o500);}if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
 fs.mkdirSync('.codegraph',{recursive:true});const db=new DatabaseSync('.codegraph/codegraph.db');
 db.exec(\`CREATE TABLE nodes (id,kind,name,qualified_name,file_path,language,start_line,end_line);CREATE TABLE edges (kind,source,target,line,col,provenance,metadata);
 CREATE TABLE unresolved_refs (from_node_id,file_path,line,col,reference_name,reference_kind);
@@ -63,8 +64,10 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
   });
   check('index, then score: the results of a run in one go, with the tool run once', () => {
     put('how', 'ok'); good(run('whole')); const [fwd, miss] = results('whole'); const before = [count('tool-ran'), count('indexer-ran')];
+    assert(!['snapshot.json', 'indexed-commit', 'subject-failed'].some((f) => fs.existsSync(W('whole', f))), 'a run in one go writes none of the split\'s files');
     assert.equal(fwd.sites.length, 1, 'the call the tool found'); assert.deepEqual(cause(miss), ['a.py:5 found', 'a.py:8 no-ref']);
-    good(score('split')); assert.deepEqual(results('split'), [fwd, miss]); assert.deepEqual([count('tool-ran'), count('indexer-ran')], before);
+    fs.writeFileSync(W('split', 'index.time'), '1.5 2048\n'); // as GNU time writes it
+    good(score('split')); assert.equal(fs.readFileSync(W('split', 'index.time'), 'utf8'), '1.5 2048\n', 'kept for the tables'); assert.deepEqual(results('split'), [fwd, miss]); assert.deepEqual([count('tool-ran'), count('indexer-ran')], before);
     good(score('split')); assert.deepEqual(results('split'), [fwd, miss], 'and again, from the same graph');
   });
   check('what the tool left beside its graph is not scored on: its checkout, a link where a result goes', () => {
@@ -80,6 +83,18 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     if (how === 'fail') { good(run('whole-fail')); assert.deepEqual(results('whole-fail'), [fwd, miss]); }
     // the mark decides, not the graph beside it
     fs.copyFileSync(W('split', 'snapshot.json'), W(how, 'snapshot.json')); good(score(how)); assert.deepEqual(results(how), [fwd, miss]);
+    // a hard link in the graph's place is not written through; the index's log is not needed
+    const host = put('host', 'host'); fs.rmSync(W(how, 'snapshot.json')); fs.linkSync(host, W(how, 'snapshot.json')); fs.rmSync(W(how, 'init.log'));
+    good(score(how)); assert.equal(fs.readFileSync(host, 'utf8'), 'host'); assert.deepEqual(results(how), [fwd, miss]);
+  });
+  check('the reason a tool failed is cut to plain text of 200 characters, and never empty', () => {
+    index('reason', 'fail');
+    for (const [text, want] of [['\u001b[31m' + 'x'.repeat(300), '[31m' + 'x'.repeat(195)], ['', 'no reason given']]) { fs.writeFileSync(W('reason', 'subject-failed'), text); good(score('reason')); assert.equal(results('reason')[0].subjectFailed, want); }
+  });
+  check('a locked directory the tool left where the index step writes does not stop it', () => {
+    if (process.getuid?.() === 0) { console.log('note: running as root; modes not checked'); return; }
+    try { index('lock', 'lock'); good(score('lock')); assert.deepEqual(results('lock'), results('whole')); }
+    finally { const left = W('lock', 'snapshot.json'); if (fs.existsSync(left)) fs.chmodSync(left, 0o700); }
   });
   check('a link the tool left where the index step writes is not written through', () => {
     for (const how of ['plant', 'plant-fail']) {
@@ -90,6 +105,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
   check('the score step refuses a directory no index step finished, and leaves what is there', () => {
     const none = /no finished index step/; const kept = fs.readFileSync(W('whole', 'out.json'), 'utf8');
     refused(score('whole'), 1, none); assert.equal(fs.readFileSync(W('whole', 'out.json'), 'utf8'), kept); refused(score('nowhere'), 1, none);
+    index('unfinished'); fs.rmSync(W('unfinished', 'indexed-commit')); refused(score('unfinished'), 1, none); assert(fs.existsSync(W('unfinished', 'init.log')) && fs.existsSync(W('unfinished', 'home')));
     index('link'); fs.renameSync(W('link', 'snapshot.json'), at('elsewhere.json')); refused(score('link'), 1, none);
     fs.symlinkSync(at('elsewhere.json'), W('link', 'snapshot.json')); refused(score('link'), 1, none);
     fs.symlinkSync(W('split'), (fs.mkdirSync(at('dirlink')), W('dirlink'))); refused(score('dirlink'), 1, none);

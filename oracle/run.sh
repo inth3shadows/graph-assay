@@ -85,12 +85,13 @@ logtail() { if [ "${ORACLE_REDACT:-}" = 1 ]; then echo "  (log withheld: $1)"; e
 
 # a tool may have left a dir it made unreadable in its output dir: give the owner bits back first. Dirs only, and no link
 # followed: a file there can be a hard link to one elsewhere (as lib/sandbox.ts remove())
-if [ -e "$w" ]; then PATH=/usr/bin:/bin find "$w" -type d ! -perm -700 -execdir chmod u+rwx -- {} \; 2>/dev/null || true; fi
+unlock() { if [ -e "$w" ]; then PATH=/usr/bin:/bin find "$w" -type d ! -perm -700 -execdir chmod u+rwx -- {} \; 2>/dev/null || true; fi; }
+unlock
 if [ "$step" = score ]; then
-  # what the index step left, and nothing else in that directory: plain files only, no link followed. Refused before
-  # anything is removed, so the results of a run in one go stay.
+  # what the index step left, and nothing else in that directory: plain files only, no link followed. An unfinished
+  # index step is refused before anything is removed, so the results of a run in one go stay.
   plain() { [ -f "$w/$1" ] && [ ! -L "$w/$1" ]; }
-  { [ ! -L "$w" ] && plain indexed-commit && { plain snapshot.json || plain subject-failed; }; } \
+  { [ ! -L "$w" ] && plain indexed-commit && plain snapshot.json; } \
     || { echo "$name: no finished index step in $w (ORACLE_STEP=index)" >&2; exit 1; }
   find "$w" -mindepth 1 -maxdepth 1 ! \( -type f \( -name indexed-commit -o -name snapshot.json -o -name subject-failed \
     -o -name index.time -o -name init.log -o -name snapshot.log \) \) -exec rm -rf -- {} +
@@ -121,11 +122,12 @@ timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M
 # `subjectFailed`. Only an oracle (SCIP) failure stops the run.
 failed=""
 if [ "$step" = score ]; then
-  if [ -e "$w/subject-failed" ]; then failed=$(head -c 200 "$w/subject-failed" | tr -d '\000-\037'); failed=${failed:-no reason given}; fi
+  # the empty graph a failed tool gets below is a new file: a hard link in its place is not written through
+  if [ -e "$w/subject-failed" ]; then rm -f "$w/snapshot.json"; failed=$(head -c 200 "$w/subject-failed" | tr -d '\000-\037'); failed=${failed:-no reason given}; fi
 elif [ "$subject" != none ]; then
   CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
   # what is written below is a new file, never through a link the tool left there
-  [ "$step" != index ] || rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"
+  if [ "$step" = index ]; then unlock; rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
 fi
 # The oracle exports codegraph's store itself; any other subject, and codegraph when it is scored elsewhere, hands it a
 # snapshot (writeSnapshot refuses an invalid one).
