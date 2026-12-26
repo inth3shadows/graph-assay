@@ -30,7 +30,7 @@ export const LANG = { python: 'python', go: 'go', typescript: 'ts', javascript: 
 export const lockOf = (name: string, root = qa) => path.join(root, 'docker', `${name}-package-lock.json`);
 // Oracle switches never inherited from the caller: each could change the verdicts or select a stale snapshot (tools/repro.ts).
 // ORACLE_SUBJECT_FAILED is set by run.sh itself; one left in the caller's shell would mark every run failed.
-export const DROP = ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED'];
+export const DROP = ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED', 'ORACLE_STEP'];
 /** A clone's HEAD, or why git could not say (named in the refusal). */
 const gitHead = (dir: string) => {
   const r = spawnSync('git', [...SAFE_GIT, 'rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });

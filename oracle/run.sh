@@ -19,6 +19,11 @@
 #                      snapshot, so every call the reference knows is a miss; work dir w-<name>-reference
 #   CODEGRAPH_BUILD    codegraph.js to test   (default: lib/config.ts codegraphBuild)
 #   CGQA_BUILD         a non-codegraph subject's build (default: the subject's own)
+#   ORACLE_STEP        half of a run, for a tool that indexes in one container and is scored in another (#388). `index` runs the
+#                      tool and leaves in its work dir snapshot.json, subject-failed (why, when it failed) and, last,
+#                      indexed-commit; the reference is not looked at. `score` runs no tool and no indexer: it keeps only those
+#                      files and the index's logs, clones the repository again, and needs the reference's index in the cache.
+#                      Unset: both, in one go. Not with CGQA_SUBJECT=none
 #   ORACLE_WORK        work dirs, w-<name>/   (default ${XDG_CACHE_HOME:-~/.cache}/graph-assay/oracle/work)
 #   ORACLE_SCIP_CACHE  cached .scip files     (default ${XDG_CACHE_HOME:-~/.cache}/graph-assay/oracle/scip)
 #   ORACLE_TOOLS       scip-typescript/python/go install (default: lib/config.ts tools); scip-typescript, scip-python
@@ -43,6 +48,9 @@ name=$1 src=$(cd "$2" && pwd) lang=$3; shift 3
 qa=$(cd "$(dirname "$0")/.." && pwd)
 cfg() { node "$qa/lib/config.ts" "$1"; }
 subject=${CGQA_SUBJECT:-codegraph}
+step=${ORACLE_STEP:-}
+case $step in ''|index|score) ;; *) echo "$name: ORACLE_STEP must be index or score" >&2; exit 2;; esac
+[ -z "$step" ] || [ "$subject" != none ] || { echo "$name: ORACLE_STEP needs a tool: CGQA_SUBJECT=none runs none" >&2; exit 2; }
 modules=; [ "$subject" != none ] || modules=${CGQA_GO_MODULES:-}
 if [ "$subject" = none ]; then build=; w=$(cfg work)/w-$name-reference
 elif [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w-$name
@@ -67,7 +75,7 @@ take_scip() {
   { [ -f "$2" ] && [ ! -L "$2" ]; } || reference_failed "$1 wrote no SCIP index (or not a plain file):"
   mv "$2" "$scip.tmp"; mv "$scip.tmp" "$scip"
 }
-[ "$subject" = none ] || [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
+[ "$subject" = none ] || [ "$step" = score ] || [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
 case $lang in ts|python|go|jvm) ;; *) echo "$name: language must be ts, python, go or jvm" >&2; exit 2;; esac
 case $lang in ts|python) [ -d "$npm_tools" ] || { echo "$name: no oracle tools for this checkout's docker/package-lock.json at $npm_tools: run tools/setup-oracle-tools.sh" >&2; exit 1; };; esac
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
@@ -77,10 +85,23 @@ logtail() { if [ "${ORACLE_REDACT:-}" = 1 ]; then echo "  (log withheld: $1)"; e
 
 # a tool may have left a dir it made unreadable in its output dir: give the owner bits back first. Dirs only, and no link
 # followed: a file there can be a hard link to one elsewhere (as lib/sandbox.ts remove())
-if [ -e "$w" ]; then PATH=/usr/bin:/bin find "$w" -type d ! -perm -700 -execdir chmod u+rwx -- {} \; 2>/dev/null || true; fi
-rm -rf "$w"; mkdir -p "$w/home" "$scip_cache"
+unlock() { if [ -e "$w" ]; then PATH=/usr/bin:/bin find "$w" -type d ! -perm -700 -execdir chmod u+rwx -- {} \; 2>/dev/null || true; fi; }
+unlock
+if [ "$step" = score ]; then
+  # what the index step left, and nothing else in that directory: plain files only, no link followed. An unfinished
+  # index step is refused before anything is removed, so the results of a run in one go stay.
+  plain() { [ -f "$w/$1" ] && [ ! -L "$w/$1" ]; }
+  { [ ! -L "$w" ] && plain indexed-commit && plain snapshot.json; } \
+    || { echo "$name: no finished index step in $w (ORACLE_STEP=index)" >&2; exit 1; }
+  find "$w" -mindepth 1 -maxdepth 1 ! \( -type f \( -name indexed-commit -o -name snapshot.json -o -name subject-failed \
+    -o -name index.time -o -name init.log -o -name snapshot.log \) \) -exec rm -rf -- {} +
+else rm -rf "$w"; fi
+mkdir -p "$w/home" "$scip_cache"
 git clone -q --no-hardlinks "$src" "$w/repo"
 sha=$(git -C "$w/repo" rev-parse HEAD)
+if [ "$step" = score ] && [ "$(head -c 100 "$w/indexed-commit")" != "$sha" ]; then
+  echo "$name: the graph in $w is not of this commit (${sha:0:12}): index again" >&2; exit 1
+fi
 # SPEC §11 (#169): every tool's private config files leave the clone before anything indexes it (all subjects
 # alike; HEAD unchanged); the removed paths go to masked.txt (a JSON string per line), which tools/repro.ts records in the manifest
 node "$qa/oracle/mask.ts" "$w/repo" > "$w/masked.txt"
@@ -100,16 +121,21 @@ timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M
 # so every SCIP call site is a miss with the oracle's own denominator, and both outputs record
 # `subjectFailed`. Only an oracle (SCIP) failure stops the run.
 failed=""
-if [ "$subject" != none ]; then
+if [ "$step" = score ]; then
+  # the empty graph a failed tool gets below is a new file: a hard link in its place is not written through
+  if [ -e "$w/subject-failed" ]; then rm -f "$w/snapshot.json"; failed=$(head -c 200 "$w/subject-failed" | tr -d '\000-\037'); failed=${failed:-no reason given}; fi
+elif [ "$subject" != none ]; then
   CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
+  # what is written below is a new file, never through a link the tool left there
+  if [ "$step" = index ]; then unlock; rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
 fi
-# The oracle exports codegraph's store itself; any other subject hands it a snapshot
-# (writeSnapshot refuses an invalid one).
-if [ -z "$failed" ] && [ "$subject" != codegraph ] && [ "$subject" != none ]; then
+# The oracle exports codegraph's store itself; any other subject, and codegraph when it is scored elsewhere, hands it a
+# snapshot (writeSnapshot refuses an invalid one).
+if [ -z "$failed" ] && [ "$step" != score ] && [ "$subject" != none ] && [ "$subject$step" != codegraph ]; then
   node "$qa/lib/subjects/index.ts" "$subject" snapshot . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || failed="snapshot failed"
 fi
 if [ -n "$failed" ]; then
-  echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; logtail "$w/init.log"
+  echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; [ "$step" = score ] || logtail "$w/init.log"
   export ORACLE_SUBJECT_FAILED=$failed
 fi
 if [ -n "$failed" ] || [ "$subject" = none ]; then
@@ -118,7 +144,13 @@ if [ -n "$failed" ] || [ "$subject" = none ]; then
       capabilities: { siteLines: true, siteColumns: false, unresolved: true, provenance: true }, files: [], nodes: [], edges: [], unresolved: [] });" \
     "$w/snapshot.json" "$subject"
 fi
-if [ -n "$failed" ] || [ "$subject" != codegraph ]; then export ORACLE_SNAPSHOT=$w/snapshot.json; fi
+if [ -n "$failed" ] || [ "$subject$step" != codegraph ]; then export ORACLE_SNAPSHOT=$w/snapshot.json; fi
+if [ "$step" = index ]; then
+  [ -z "$failed" ] || printf '%s\n' "$failed" > "$w/subject-failed"
+  # last: without it the score step takes the directory for unfinished
+  printf '%s\n' "$sha" > "$w/indexed-commit"
+  echo "$name: indexed with $subject (${sha:0:12}), not scored; graph in $w/snapshot.json"; exit 0
+fi
 
 case $lang in
   ts) tool_ver=$(node -p "require('$npm_tools/node_modules/@sourcegraph/scip-typescript/package.json').version");;
@@ -234,6 +266,8 @@ scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
   [ "$modules" != fetch ] || exit 0
+elif [ "$step" = score ]; then
+  echo "$name: the reference's index is not in $scip_cache (${sha:0:12}, $lang $tool_ver): run it first (CGQA_SUBJECT=none)" >&2; exit 1
 elif [ "$lang" = ts ]; then
   # A project with no tsconfig / jsconfig (e.g. express) gets the tsconfig.json scip-typescript's
   # --infer-tsconfig would write, except that oracle/ts-infer.ts always allows JS: the inferred one is `{}` as
