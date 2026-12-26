@@ -207,7 +207,7 @@ All notable changes to this project are recorded here. The format follows
   strict tables still refuse such a run.
 
 ### Security
-- **The oracle's own git starts no file monitor or hook that an indexed checkout's `.git` names** (#388). A tool that a repository took over could,
+- **The oracle's own git starts no file monitor, hook or filter that an indexed checkout's `.git` names** (#388). A tool that a repository took over could,
   under `unshare`, write settings there that the scorer's git then obeyed. No repository is known to do this. No score changes.
 - **Clearing old output changes no file's permissions outside it.** To delete a folder a tool had locked, graph-assay ran
   `chmod -R u+rwx` on it. Where that output was a link or held a hard link, the command could give the owner's read, write and run

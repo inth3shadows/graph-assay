@@ -336,8 +336,13 @@ elif [ "$lang" = go ]; then
     fi
   fi
   [ "$modules" != fetch ] || exit 0
-  while IFS= read -r -d '' f; do own_git checkout -q -- "$f"; done < <(own_git diff --name-only -z -- "${gofiles[@]}")
-  while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(own_git ls-files -o -z -- "${gofiles[@]}")
+  # diff and checkout run the filters a .git names, and the tool had this checkout's: they get a .git no tool has seen
+  rm -rf "$w/go-git"; git clone -q --no-hardlinks --no-checkout "$src" "$w/go-git"
+  go_git() { own_git --git-dir="$w/go-git/.git" --work-tree="$w/repo" "$@"; }
+  go_git read-tree "$sha"
+  while IFS= read -r -d '' f; do go_git checkout -q -- "$f"; done < <(go_git diff --name-only -z -- "${gofiles[@]}")
+  while IFS= read -r -d '' f; do rm -f -- "$f"; done < <(go_git ls-files -o -z -- "${gofiles[@]}")
+  rm -rf "$w/go-git"
   "${sandboxed[@]}" --ro "$goroot" --ro "$gomod" \
     --env "PATH=$goroot/bin:$PATH" --env "GOMODCACHE=$gomod" \
     --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS= --env "GOWORK=$gowork" -- \

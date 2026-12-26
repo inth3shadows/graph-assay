@@ -105,7 +105,8 @@ export function runBounded(argv: string[], o: ProcessOptions): ProcessResult {
  * places the directory does not control: SAFE_GIT is for a git command this repository starts on a directory it
  * did not make, prepareHome() for the git commands a measured tool starts.
  * A directory with a .git of its own names programs too, and an indexer or tool that ran there may have written them (#388):
- * a file monitor and hooks are turned off here.
+ * a file monitor and hooks are turned off here. No setting turns off the filters it can name, so diff, checkout, add and rm
+ * are not for a checkout that something else could write.
  */
 export const SAFE_GIT = ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
 const HOME_GITCONFIG = '[safe]\n\tbareRepository = explicit\n';

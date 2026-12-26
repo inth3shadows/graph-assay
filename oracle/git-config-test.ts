@@ -132,10 +132,22 @@ try {
     for (const [name, read] of readers) { read(d); assert.ok(!ran(), `the script ran in ${name}`); }
     assert.deepEqual(maskRepo(d), ['codegraph.json']); assert.ok(!ran(), 'the script ran in maskRepo');
   });
+  check('run.sh runs no filter, file monitor or hook that the tool named in the checkout, and puts the Go files back', () => {
+    put('gosrc/go.mod', 'module example.com/x\n\ngo 1.20\n'); put('gosrc/a.go', 'package x\n'); git('gosrc', 'init', '-q'); git('gosrc', 'add', '.'); git('gosrc', 'commit', '-qm', 'x');
+    const filter = put('filter.sh', `#!/bin/sh\necho ran > '${marker}'\ncat\n`, 0o755); put('bin/go', `#!/bin/sh\n[ "$1" != env ] || echo '${tmp}'\n`, 0o755);
+    // what scip-go is given: the go files as they are then
+    put('tools/scip-go', `#!/bin/sh\n[ "$1" = --version ] && { echo 0; exit 0; }\nls go.* > '${at('seen')}'; cat go.mod >> '${at('seen')}'\necho index > "$2"\n`, 0o755);
+    const tool = put('planting.js', `const fs=require('node:fs');fs.appendFileSync('.git/config','[filter "z"]\\n\\tclean = ${filter}\\n\\tsmudge = ${filter}\\n[core]\\n\\tfsmonitor = ${script}\\n');
+fs.mkdirSync('.git/hooks',{recursive:true});for(const h of ['post-checkout','post-index-change'])fs.writeFileSync('.git/hooks/'+h,'#!/bin/sh\\necho ran > ${marker}\\n',{mode:0o755});
+fs.mkdirSync('.git/info',{recursive:true});fs.writeFileSync('.git/info/attributes','go.mod filter=z\\n');fs.appendFileSync('go.mod','// changed\\n');fs.writeFileSync('go.sum','new\\n');process.exit(1);\n`);
+    const r = spawnSync('bash', [path.join(here, 'run.sh'), 'go', at('gosrc'), 'go'], { encoding: 'utf8', env: { ...env, CODEGRAPH_BUILD: tool, GRAPH_ASSAY_ISOLATION: 'none', ORACLE_GOMODCACHE: at('gomod') } });
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.ok(!ran(), 'something it named ran');
+    assert.equal(fs.readFileSync(at('seen'), 'utf8'), 'go.mod\nmodule example.com/x\n\ngo 1.20\n');
+  });
   check('the scripts give git the same settings as the TypeScript', () => {
     for (const f of ['run.sh', 'scip-python.sh']) assert.ok(fs.readFileSync(path.join(here, f), 'utf8').includes(`git ${SAFE_GIT.join(' ')} `), f);
     // every git call of run.sh on its clone goes through own_git
-    const bare = fs.readFileSync(path.join(here, 'run.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l) && /(^|[^\w.$/_-])git (-|ls-|diff|checkout|read-tree|status|show|cat-file|rev-parse HEAD)/.test(l) && !l.startsWith('own_git()')); assert.deepEqual(bare, []);
+    const bare = fs.readFileSync(path.join(here, 'run.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l) && /(^|[\s(|&;`])git (?!clone |rev-parse --local-env-vars)[a-z-]/.test(l.replace(/\becho "[^"]*"/g, '').replace(/\s#.*/, '')) && !l.startsWith('own_git()')); assert.deepEqual(bare, []);
   });
   console.log(`${n} checks of git in the oracle's host steps`);
 } finally {
