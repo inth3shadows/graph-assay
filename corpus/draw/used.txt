@@ -11,7 +11,9 @@
 # Not listed: repositories that this corpus's own work took from the discovery side, which cannot be on the held-out side; names that a
 # session about the draw gives only after it first mentions the draw; and names that only a listing of a package manager's whole
 # catalogue holds. On the maintainer's second machine group 2 was searched for in sessions, plans and installed packages, not in experiment
-# records. A repository that is named there without a GitHub address can be missing when it was renamed or moved since, or has fewer than 200 stars.
+# records. The search ended on 2026-12-26, and some names can be missing, on either machine: a repository renamed or moved since, or with fewer
+# than 200 stars, that only a session which asked a tool from the command line or through Codex names, or that only the second machine names;
+# and one from a session whose questions to a tool were inside code that Codex ran.
 1Panel-dev/1Panel
 3stoneBrother/code-audit
 567-labs/instructor
