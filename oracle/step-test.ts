@@ -87,6 +87,20 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     const host = put('host', 'host'); fs.rmSync(W(how, 'snapshot.json')); fs.linkSync(host, W(how, 'snapshot.json')); fs.rmSync(W(how, 'init.log'));
     good(score(how)); assert.equal(fs.readFileSync(host, 'utf8'), 'host'); assert.deepEqual(results(how), [fwd, miss]);
   });
+  check('a graph the scorer fails on, though not on an empty one, is that tool\'s failure; a reference it cannot read, and a scorer that was killed, are not', () => {
+    index('unread'); fs.writeFileSync(W('unread', 'snapshot.json'), '{"schema":'); const r = good(score('unread')); assert.match(r.stdout, /codegraph FAILED \(the oracle failed on its graph\)/);
+    const [fwd, miss] = results('unread'); assert.equal(fwd.subjectFailed, 'the oracle failed on its graph'); assert.equal(miss.subjectFailed, fwd.subjectFailed);
+    assert.equal(fwd.sites.length, 0); assert.deepEqual(cause(miss), ['a.py:5 file-not-indexed', 'a.py:8 file-not-indexed']);
+    // a stand-in for node that ends the oracle as KILL_ORACLE says, on the inverse check alone with ONLY=missing
+    const bin = put('bin/node', `#!/bin/sh\ncase "$1" in */oracle/oracle.ts) if [ -n "$KILL_ORACLE" ] && [ "$ONLY" = "$ORACLE_MODE" ]; then [ "$KILL_ORACLE" = exit ] && [ -z "$ORACLE_SUBJECT_FAILED" ] && exit 1; [ "$KILL_ORACLE" = exit ] || kill -"$KILL_ORACLE" $$; fi;; esac\nexec '${process.execPath}' "$@"\n`, 0o755);
+    const PATH = `${path.dirname(bin)}:${process.env.PATH}`; index('killed');
+    for (const sig of ['KILL', 'TERM', 'INT']) { const k = score('killed', { PATH, KILL_ORACLE: sig }); assert.equal(k.status, 1, sig + k.stdout + k.stderr); assert.match(k.stderr, /was killed/); assert(!fs.existsSync(W('killed', 'out.json'))); }
+    good(score('killed', { PATH, KILL_ORACLE: 'exit', ONLY: 'missing' })); assert.deepEqual(results('killed').map((x) => x.subjectFailed), ['the oracle\'s inverse check failed on its graph', 'the oracle\'s inverse check failed on its graph']);
+    // in one go too
+    put('how', 'ok'); good(run('killed-whole', { PATH, KILL_ORACLE: 'exit' })); assert.equal(results('killed-whole')[0].subjectFailed, 'the oracle failed on its graph'); assert.equal(results('killed-whole')[0].sites.length, 0);
+    const bad = put('bad-scip', '#!/bin/sh\nexit 1\n', 0o755); const none = score('split', { SCIP_BIN: bad }); assert.equal(none.status, 3, none.stdout + none.stderr); assert.match(none.stdout, /the oracle FAILED/);
+    good(score('split'));
+  });
   check('the reason a tool failed is cut to plain text of 200 characters, and never empty', () => {
     index('reason', 'fail');
     for (const [text, want] of [['\u001b[31m' + 'x'.repeat(300), '[31m' + 'x'.repeat(195)], ['', 'no reason given']]) { fs.writeFileSync(W('reason', 'subject-failed'), text); good(score('reason')); assert.equal(results('reason')[0].subjectFailed, want); }

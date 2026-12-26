@@ -37,8 +37,8 @@
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
-# Exit: 0 done (a subject that failed is scored as misses, SPEC §8); 3 the reference failed on this repository (its indexer or
-# the oracle); 2 usage; anything else is no result about the repository.
+# Exit: 0 done (a subject that failed is scored as misses, SPEC §8); 3 the reference failed on this repository (its indexer, or
+# the oracle on an empty graph too); 2 usage; anything else is no result about the repository.
 set -euo pipefail
 [ $# -ge 3 ] || { sed -n '2,3p' "$0"; exit 2; }
 # a git hook's variables (GIT_INDEX_FILE, GIT_DIR) name the hook's repository: the git here works on its own clone.
@@ -122,7 +122,8 @@ timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M
 # SPEC §8: a subject that times out, crashes, exits non-zero or writes an invalid snapshot fails this
 # repository. That is a result, not a harness error: the oracle still runs, against an empty snapshot,
 # so every SCIP call site is a miss with the oracle's own denominator, and both outputs record
-# `subjectFailed`. Only an oracle (SCIP) failure stops the run.
+# `subjectFailed`. Only an oracle (SCIP) failure stops the run. A graph the oracle fails on is a failure of the
+# subject too, when it finishes on the empty one (below).
 failed=""
 if [ "$step" = score ]; then
   # the empty graph a failed tool gets below is a new file: a hard link in its place is not written through
@@ -141,12 +142,15 @@ if [ -n "$failed" ]; then
   echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; [ "$step" = score ] || logtail "$w/init.log"
   export ORACLE_SUBJECT_FAILED=$failed
 fi
-if [ -n "$failed" ] || [ "$subject" = none ]; then
+# an empty graph, for a tool that failed (every call is then a miss) and for no tool
+empty_graph() {
+  rm -rf "$w/snapshot.json"
   node --input-type=module -e "import { writeSnapshot, SNAPSHOT_SCHEMA } from '$qa/lib/snapshot.ts';
     writeSnapshot(process.argv[1], { schema: SNAPSHOT_SCHEMA, subject: { name: process.argv[2] },
       capabilities: { siteLines: true, siteColumns: false, unresolved: true, provenance: true }, files: [], nodes: [], edges: [], unresolved: [] });" \
     "$w/snapshot.json" "$subject"
-fi
+}
+if [ -n "$failed" ] || [ "$subject" = none ]; then empty_graph; fi
 if [ -n "$failed" ] || [ "$subject$step" != codegraph ]; then export ORACLE_SNAPSHOT=$w/snapshot.json; fi
 if [ "$step" = index ]; then
   [ -z "$failed" ] || printf '%s\n' "$failed" > "$w/subject-failed"
@@ -369,7 +373,25 @@ if [ -f "$w/scip.log" ] && l=$(grep -m1 '^\[graph-assay\] indexer isolation' "$w
 [ ${#inferred[@]} -eq 0 ] || rm -f "${inferred[@]}"
 
 case $lang in python|go|jvm) export ORACLE_LANG=$lang;; esac
-ORACLE_ALLSITES=1 ORACLE_SHOW=${ORACLE_SHOW:-3} node "$qa/oracle/oracle.ts" "$w/repo" "$scip" "$w/out.json" || reference_failed "the oracle"
-# The inverse check, quietly: its buckets go to out-missing.json (and into baselines).
-ORACLE_ALLSITES=1 ORACLE_MODE=missing ORACLE_SHOW=0 node "$qa/oracle/oracle.ts" "$w/repo" "$scip" "$w/out-missing.json" > "$w/missing.txt" || reference_failed "the oracle's inverse check" "$w/missing.txt"
+# One half of the scoring: what it is called, its log (none: the terminal), then the oracle's arguments. A killed one says nothing
+# about the graph or the reference, so the run stops there.
+oracle() {
+  local what=$1 log=$2 status=0; shift 2
+  if [ -n "$log" ]; then node "$qa/oracle/oracle.ts" "$@" > "$log" || status=$?; else node "$qa/oracle/oracle.ts" "$@" || status=$?; fi
+  case $status in 0) return 0;; 130|137|143) echo "$name: $what was killed (exit $status): no result" >&2; exit 1;; esac
+  unscored=$what unscored_log=$log; return 1
+}
+# The second is the inverse check, quietly: its buckets go to out-missing.json (and into baselines).
+score() {
+  rm -rf "$w/out.json" "$w/out-missing.json"; export ORACLE_ALLSITES=1
+  ORACLE_SHOW=${ORACLE_SHOW:-3} oracle "the oracle" "" "$w/repo" "$scip" "$w/out.json" \
+    && ORACLE_MODE=missing ORACLE_SHOW=0 oracle "the oracle's inverse check" "$w/missing.txt" "$w/repo" "$scip" "$w/out-missing.json"
+}
+if ! score; then
+  # SPEC §8: whose failure it is, an empty graph with the same reference tells
+  if [ "$subject" = none ] || [ -n "$failed" ]; then reference_failed "$unscored" "$unscored_log"; fi
+  failed="$unscored failed on its graph"; export ORACLE_SUBJECT_FAILED=$failed ORACLE_SNAPSHOT=$w/snapshot.json; empty_graph
+  score || reference_failed "$unscored" "$unscored_log"
+  echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"
+fi
 echo "$name: full results in $w/out.json, missing-edge buckets in $w/out-missing.json"

@@ -20,7 +20,14 @@ All notable changes to this project are recorded here. The format follows
   scoring rules where they apply (#316): a function passed as a value can count as a correct call on the call-site track,
   and a call in a Python signature is credited to the function. No rule changes here.
 
+### Changed
+- **A graph that the scorer fails on is a failure of that tool** (SPEC v11.2, §8, #388), when the scorer finishes on an empty graph with
+  the same reference: the repository's calls are then misses, with the reason. Before, the run stopped there and blamed the reference.
+  A scorer that was killed gives no result. No published number moves.
+
 ### Added
+- **A record for what one container of a run leaves** (`lib/part.ts`, #388), with one outcome for every way a container can end. Nothing
+  starts such containers yet.
 - **`oracle/run.sh` can index and score in two calls** (`ORACLE_STEP=index` and `score`, #388), so that a tool can run in one
   container and be scored in another, on a fresh clone. The first step towards a published run in which no repository's code can
   reach another result. Nothing uses it yet, and a run without `ORACLE_STEP` is as before: no score changes.
