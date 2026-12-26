@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **`oracle/run.sh` can index and score in two calls** (`ORACLE_STEP=index` and `score`, #388), so that a tool can run in one
+  container and be scored in another, on a fresh clone. The first step towards a published run in which no repository's code can
+  reach another result. Nothing uses it yet, and a run without `ORACLE_STEP` is as before: no score changes.
 - **The tables show how many matches a rule adds** (SPEC v11.1, #262): "Matched call edges by verdict" splits each repository's strict
   matches into `ok`, those by the overload rule and those by `ok-undefined-class`. The SPEC also says now when a repository on the
   discovery side of a drawn corpus may prompt a rule. No score changes.

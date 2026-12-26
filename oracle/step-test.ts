@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// Hermetic check of oracle/run.sh's two halves (ORACLE_STEP, #388): a tool indexed by one call and scored by another gets the
+// results of a run in one go, whatever it left behind; and the second half refuses what the first did not finish.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { lockTree } from '../lib/npm-tree.ts';
+
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-step-')));
+const at = (...p: string[]) => path.join(tmp, ...p);
+let n = 0;
+const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    ${name}`); };
+try {
+  const put = (f: string, t = '', mode = 0o644) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), t, { mode }); return at(f); };
+  const tree = `tools/${lockTree()}/node_modules`;
+  put(`${tree}/@sourcegraph/scip-python/package.json`, '{"version":"0.0.0"}');
+  put(`${tree}/.bin/scip-python`, `#!/usr/bin/env node
+const fs=require('node:fs');const a=process.argv;fs.appendFileSync(${JSON.stringify(at('indexer-ran'))},'x');fs.writeFileSync(a[a.indexOf('--output')+1],'index');
+`, 0o755);
+  // two calls of a.f, at lines 5 and 8; the stand-in tool finds the first alone
+  const occ = (line: number, a: number, b: number, symbol: string, roles = 0) => ({ range: [line, a, b], symbol, symbol_roles: roles });
+  const [F, G, H] = ['f', 'g', 'h'].map((x) => `scip-python python t 0 a/${x}().`);
+  put('index.json', JSON.stringify({ documents: [{ relative_path: 'a.py', language: 'python', symbols: [F, G, H].map((symbol) => ({ symbol })),
+    occurrences: [{ ...occ(0, 4, 5, F, 1), enclosing_range: [0, 0, 1, 8] }, { ...occ(3, 4, 5, G, 1), enclosing_range: [3, 0, 4, 14] }, occ(4, 11, 12, F),
+      { ...occ(6, 4, 5, H, 1), enclosing_range: [6, 0, 7, 14] }, occ(7, 11, 12, F)] }] }));
+  const scip = put('scip', `#!/bin/sh\ncat ${at('index.json')}\n`, 0o755);
+  // HOW: ok; fail exits 1; invalid leaves an edge to a node there is not; plant and plant-fail leave links where the index step writes
+  const build = put('codegraph/codegraph.js', `const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');
+const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
+fs.mkdirSync('.codegraph',{recursive:true});const db=new DatabaseSync('.codegraph/codegraph.db');
+db.exec(\`CREATE TABLE nodes (id,kind,name,qualified_name,file_path,language,start_line,end_line);CREATE TABLE edges (kind,source,target,line,col,provenance,metadata);
+CREATE TABLE unresolved_refs (from_node_id,file_path,line,col,reference_name,reference_kind);
+INSERT INTO nodes VALUES ('file','file','a.py','a.py','a.py','python',1,8),('f','function','f','f','a.py','python',1,2),('g','function','g','g','a.py','python',4,5),('h','function','h','h','a.py','python',7,8);
+INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL,'{"refName":"f"}');\`);db.close();
+`);
+  const src = at('src');
+  put('src/a.py', 'def f():\n    pass\n\ndef g():\n    return f()\n\ndef h():\n    return f()\n');
+  const git = (...a: string[]) => assert.equal(spawnSync('git', ['-C', src, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).status, 0, `git ${a.join(' ')}`);
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'x');
+  const run = (work: string, extra: Record<string, string> = {}) => spawnSync('bash', [path.join(import.meta.dirname, 'run.sh'), 't', src, 'python'], { encoding: 'utf8',
+    env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', GRAPH_ASSAY_ISOLATION: 'none', CGQA_SUBJECT: 'codegraph', CODEGRAPH_BUILD: build, ORACLE_WORK: at(work),
+      ORACLE_SCIP_CACHE: at('scip-cache'), ORACLE_TOOLS: at('tools'), SCIP_BIN: scip, ORACLE_REDACT: '', ORACLE_SHOW: '0', ORACLE_STEP: '', ORACLE_SNAPSHOT: '', ORACLE_SUBJECT_FAILED: '', ...extra } });
+  const good = (r: ReturnType<typeof run>) => { assert.equal(r.status, 0, r.stdout + r.stderr); return r; };
+  const refused = (r: ReturnType<typeof run>, status: number, says: RegExp) => { assert.equal(r.status, status, r.stdout + r.stderr); assert.match(r.stderr, says); };
+  const index = (work: string, how = 'ok') => { put('how', how); return good(run(work, { ORACLE_STEP: 'index' })); };
+  // the scoring half gets no build: it must not need the tool
+  const score = (work: string, extra = {}) => run(work, { ORACLE_STEP: 'score', CODEGRAPH_BUILD: '/nonexistent/codegraph.js', ...extra });
+  const W = (work: string, ...p: string[]) => at(work, 'w-t', ...p);
+  const cause = (x: any) => x.sites.map((v: any) => `${v.site} ${v.key.split('|')[1]}`);
+  /** Both result files, without the one field that names the work dir. */
+  const results = (work: string) => ['out.json', 'out-missing.json'].map((f) => { const { repo, ...o } = JSON.parse(fs.readFileSync(W(work, f), 'utf8')); assert.equal(repo, W(work, 'repo')); return o; });
+  const count = (f: string) => (fs.existsSync(at(f)) ? fs.readFileSync(at(f), 'utf8').length : 0);
+
+  check('the index step runs the tool alone: no reference is looked at, nothing is scored', () => {
+    index('split'); assert.equal(count('tool-ran'), 1); assert.equal(count('indexer-ran'), 0); assert.deepEqual(fs.readdirSync(at('scip-cache')), []);
+    assert(fs.existsSync(W('split', 'snapshot.json')) && !fs.existsSync(W('split', 'out.json')) && !fs.existsSync(W('split', 'subject-failed')));
+    assert.equal(fs.readFileSync(W('split', 'indexed-commit'), 'utf8').trim(), spawnSync('git', ['-C', src, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim());
+  });
+  check('the score step starts no indexer: without the reference\'s index in the cache it stops, not as a failed reference', () => {
+    refused(score('split'), 1, /the reference's index is not in/); assert.equal(count('indexer-ran'), 0); assert(!fs.existsSync(W('split', 'out.json')));
+  });
+  check('index, then score: the results of a run in one go, with the tool run once', () => {
+    put('how', 'ok'); good(run('whole')); const [fwd, miss] = results('whole'); const before = [count('tool-ran'), count('indexer-ran')];
+    assert.equal(fwd.sites.length, 1, 'the call the tool found'); assert.deepEqual(cause(miss), ['a.py:5 found', 'a.py:8 no-ref']);
+    good(score('split')); assert.deepEqual(results('split'), [fwd, miss]); assert.deepEqual([count('tool-ran'), count('indexer-ran')], before);
+    good(score('split')); assert.deepEqual(results('split'), [fwd, miss], 'and again, from the same graph');
+  });
+  check('what the tool left beside its graph is not scored on: its checkout, a link where a result goes', () => {
+    index('left'); const host = put('host', 'host');
+    fs.writeFileSync(W('left', 'repo/a.py'), 'changed\n'); fs.writeFileSync(W('left', 'repo/.git/config'), 'broken');
+    for (const f of ['out.json', 'masked.txt', 'index.time', 'missing.txt']) { fs.rmSync(W('left', f), { force: true }); fs.symlinkSync(host, W('left', f)); }
+    good(score('left')); assert.deepEqual(results('left'), results('whole')); assert.equal(fs.readFileSync(host, 'utf8'), 'host');
+    assert(!fs.existsSync(W('left', 'index.time')), 'a link is not taken for the index time');
+  });
+  for (const [how, why] of [['fail', 'index exited 1'], ['invalid', 'snapshot failed']]) check(`a tool that failed (${how}) is scored as misses, with the reason`, () => {
+    index(how, how); good(score(how)); const [fwd, miss] = results(how);
+    assert.equal(fwd.subjectFailed, why); assert.equal(miss.subjectFailed, why); assert.equal(fwd.sites.length, 0); assert.deepEqual(cause(miss), ['a.py:5 file-not-indexed', 'a.py:8 file-not-indexed']);
+    if (how === 'fail') { good(run('whole-fail')); assert.deepEqual(results('whole-fail'), [fwd, miss]); }
+    // the mark decides, not the graph beside it
+    fs.copyFileSync(W('split', 'snapshot.json'), W(how, 'snapshot.json')); good(score(how)); assert.deepEqual(results(how), [fwd, miss]);
+  });
+  check('a link the tool left where the index step writes is not written through', () => {
+    for (const how of ['plant', 'plant-fail']) {
+      const host = put('host', 'host'); index(how, how); assert.equal(fs.readFileSync(host, 'utf8'), 'host', how);
+      good(score(how)); assert.deepEqual(results(how), results(how === 'plant' ? 'whole' : 'fail'));
+    }
+  });
+  check('the score step refuses a directory no index step finished, and leaves what is there', () => {
+    const none = /no finished index step/; const kept = fs.readFileSync(W('whole', 'out.json'), 'utf8');
+    refused(score('whole'), 1, none); assert.equal(fs.readFileSync(W('whole', 'out.json'), 'utf8'), kept); refused(score('nowhere'), 1, none);
+    index('link'); fs.renameSync(W('link', 'snapshot.json'), at('elsewhere.json')); refused(score('link'), 1, none);
+    fs.symlinkSync(at('elsewhere.json'), W('link', 'snapshot.json')); refused(score('link'), 1, none);
+    fs.symlinkSync(W('split'), (fs.mkdirSync(at('dirlink')), W('dirlink'))); refused(score('dirlink'), 1, none);
+  });
+  check('the score step refuses a graph of another commit', () => {
+    index('old'); put('src/b.py', ''); git('add', '-A'); git('commit', '-qm', 'y'); refused(score('old'), 1, /not of this commit/);
+  });
+  check('an unknown step, and a step with no tool, are usage errors', () => {
+    refused(run('usage', { ORACLE_STEP: 'both' }), 2, /must be index or score/); refused(run('usage', { ORACLE_STEP: 'index', CGQA_SUBJECT: 'none' }), 2, /needs a tool/); assert(!fs.existsSync(at('usage')));
+  });
+} finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+console.log(`${n}/${n} step checks`);

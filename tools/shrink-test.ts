@@ -222,7 +222,7 @@ try {
   fs.writeFileSync(answers, '{}'); assert.equal(main(['--check', dir, answers, 'ts', '--build', build], runners, () => {}), 2);
   assert.ok(!fs.existsSync(path.join(dir, 'compiler-output')), 'original candidate is unchanged');
   const env = oracleEnv(root, build);
-  for (const key of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED', 'ORACLE_EXCLUDE']) assert.ok(!(key in env));
+  for (const key of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'CGQA_BUILD', 'CGQA_SUBJECT', 'ORACLE_SUBJECT_FAILED', 'ORACLE_EXCLUDE', 'ORACLE_STEP']) assert.ok(!(key in env));
   assert.equal(env.CODEGRAPH_BUILD, build); assert.equal(env.ORACLE_SCIP_CACHE, path.join(root, 'scip'));
   fs.chmodSync(build, 0o755); assert.equal(executable('codegraph.js', root), build);
   assert.throws(() => executable('missing-compiler', root), /not found on PATH/);

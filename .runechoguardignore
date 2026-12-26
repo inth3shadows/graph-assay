@@ -44,3 +44,8 @@ keep
 AbortSignal
 # tools/py-signature-odd.py: `def \` with its name on the next line
 continued
+# SQL of the stand-in codegraph store: table names and a keyword before a parenthesis, no calls (oracle/step-test.ts, #388).
+nodes
+edges
+unresolved_refs
+VALUES

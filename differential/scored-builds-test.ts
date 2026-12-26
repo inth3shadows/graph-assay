@@ -95,7 +95,7 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     assert.match(fs.readFileSync(log, 'utf8'), /scored-builds: bash exited 3/);
     assert.equal(run('/nonexistent/npm', [], log), 'failed to run (ENOENT)');
     assert.equal(run('bash', ['-c', 'kill -TERM $$'], log), 'killed by SIGTERM');
-    assert.ok(DROP.includes('ORACLE_SUBJECT_FAILED'));
+    assert.ok(DROP.includes('ORACLE_SUBJECT_FAILED') && DROP.includes('ORACLE_STEP'));
     // an npm row with a stand-in npm: the lock and node_modules it adds to the shared clone are gone afterwards,
     // a file the clone already had stays
     const repos = path.join(tmp, 'npm-repos'); fs.mkdirSync(path.join(repos, 'ky'), { recursive: true });

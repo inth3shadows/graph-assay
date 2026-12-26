@@ -114,7 +114,7 @@ const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_C
   PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
 // Never inherit oracle switches that could change the scores or select a stale snapshot. CGQA_BUILD would make oracle/run.sh
 // index another build than the default one the versions step, T1 and T3 read, and one value for every non-codegraph subject (#162).
-for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'ORACLE_EXCLUDE_FILE', 'CGQA_BUILD']) delete env[k];
+for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'ORACLE_EXCLUDE_FILE', 'ORACLE_STEP', 'CGQA_BUILD']) delete env[k];
 if (process.env.CGQA_BUILD) console.error(`repro: warning: CGQA_BUILD (${process.env.CGQA_BUILD}) is ignored: a reproduction run measures each subject's default build`);
 
 // With stdout set, the step's stdout goes to that file alone and its log holds stderr, so a warning cannot corrupt output that is parsed (#162).
