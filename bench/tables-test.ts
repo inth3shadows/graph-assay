@@ -173,6 +173,29 @@ try {
     fabricate(work);
     assert.doesNotMatch(tables(work).md, /resolution tier/);
   });
+  check('matched call edges are shown by verdict, zeros included, and each row sums to its strict matches (SPEC §7, v11.1, #262)', () => {
+    fabricate(work);
+    const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    j.buckets = { 'ok|calls': 5, 'ok-overload-set|calls': 2, 'ok-undefined-class|calls|-|class>type': 3, 'external|calls': 1 };
+    fs.writeFileSync(f, JSON.stringify(j));
+    const { json, md } = tables(work); const row = json.subjects.codegraph.rows.find((x) => x.repo === repos[0]);
+    assert.deepEqual(row.fwd.matchedBy, { ok: 5, 'ok-overload-set': 2, 'ok-undefined-class': 3 }); assert.deepEqual(row.fwd.strict, [10, 11]);
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const block = md.split('## Matched call edges by verdict')[1].split('\n## ')[0];
+    assert.match(block, /\| subject \| repo \| matched \| ok \| ok-overload-set \| ok-undefined-class \|/);
+    assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(repos[0])} \\| 10 \\| 5 \\| 2 \\| 3 \\|$`, 'm'));
+    const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag) \|/.test(l));
+    assert.equal(lines.length, json.subjects.codegraph.rows.length + json.subjects['code-graph-rag'].rows.length);
+    for (const l of lines) { const c = l.split('|').slice(3, 7).map((x) => Number(x.trim())); assert.equal(c[0], c[1] + c[2] + c[3], l); }
+  });
+  check('matched call edges: a subject without site lines shows n/a on every row, a failed one too, never 0 (SPEC §3, #262)', () => {
+    fabricate(work, { sfxs: ['', '-code-graph-rag', '-codebase-memory-mcp'], noLines: CBM, failed: `${repos[0]}-codebase-memory-mcp` });
+    const { status, stderr, md } = tables(work); assert.equal(status, 0, stderr);
+    const block = md.split('## Matched call edges by verdict')[1].split('\n## ')[0];
+    const cells = (s) => block.split('\n').filter((l) => l.startsWith(`| ${s} |`)).map((l) => l.split('|').slice(3, -1).map((x) => x.trim()));
+    assert.equal(cells('codebase-memory-mcp').length, repos.length);
+    for (const c of cells('codebase-memory-mcp')) assert.deepEqual(c, ['n/a: records no site lines (SPEC §3)', 'n/a', 'n/a', 'n/a']);
+    assert.ok(cells('codegraph').length && cells('codegraph').flat().every((x) => /^\d+$/.test(x)), 'a subject with site lines keeps its counts');
+  });
   check('unaligned call edges are shown by reason, zeros included, and each row sums to the per-repo column (SPEC §7, v8.5, #241)', () => {
     fabricate(work);
     const f = path.join(work, `w-pub-${repos[0]}`, 'out.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -677,6 +700,10 @@ try {
     const go = json.subjects.codegraph.rows.find((x) => x.language === 'go').repo;
     assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(go)} \\(diagnostic\\) \\|`, 'm'));
     assert.match(block, new RegExp(`^\\| codegraph \\| ${esc(repos.find((r) => r !== go))} \\|`, 'm'));
+    // The matched-by-verdict table carries the same two labels (#262).
+    const matched = md.split('## Matched call edges by verdict')[1].split('\n## ')[0];
+    assert.ok(matched.includes(`\n| codebase-memory-mcp | ${failed} | n/a: `), 'failed label');
+    assert.ok(matched.includes(`\n| codegraph | ${go} (diagnostic) | `), 'diagnostic label');
     // G1: every row of every subject is listed, codebase-memory-mcp (no site lines) included, and sums.
     const lines = block.split('\n').filter((l) => /^\| (codegraph|code-graph-rag|codebase-memory-mcp) \|/.test(l));
     assert.equal(lines.length, Object.values<any>(json.subjects).reduce((a, v) => a + v.rows.length, 0));

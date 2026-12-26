@@ -45,7 +45,7 @@ import { config } from '../lib/config.ts';
 import { summarizeRobustness, compareAll, robustnessMarkdown } from './robustness.ts';
 import { SUBJECT_NAMES, TAG, parseSubjects, CANONICAL_SUBJECTS, NOISE_SUBJECTS, SITE_LINES, runDir, halfFinishedNote } from '../lib/subjects/names.ts';
 import { recordedAdapterHash } from '../lib/provenance.ts';
-import { forward, forwardTiers, missing, pairs, sliceScores, SLICES, UNALIGNED_REASONS } from '../lib/scores.ts';
+import { forward, forwardTiers, missing, pairs, sliceScores, SLICES, MATCH_VERDICTS, UNALIGNED_REASONS } from '../lib/scores.ts';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { DIAGNOSTIC_FLOOR, MIN_STRATUM_LABELS, MIN_STRATUM_WEIGHT, noiseGate } from '../labels/score.ts';
 import { stratumCounts, type StratumCount } from '../labels/strata.ts';
@@ -593,6 +593,14 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
     md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''} | ${x.language}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${scored + f.unaligned + f.skipped} | ${guessed} / ${f.skipped - guessed} | ${f.unaligned} | ${scored} | ${x.siteLines === false ? 'n/a' : pct(ratio(f.strict))} | ${x.miss.total} | ${x.siteLines === false ? 'n/a' : pct(ratio(x.miss.strict))} | ${x.miss.guessOnly} | ${x.miss.decl[1] ? `${x.miss.decl[0]}/${x.miss.decl[1]}` : '-'} | ${x.miss.decorators ? `${x.miss.decorators[0]}/${x.miss.decorators[1]}` : 'unknown (legacy)'} | ${x.indexSeconds ?? '-'} | ${x.peakMB ?? '-'} |`);
   }
 }
+// SPEC §7 (v11.1, #262): the per-repo strict matches split by §5 verdict, every row and every verdict (zeros shown), so
+// what a rule adds to the matches is visible.
+md.push('', '## Matched call edges by verdict', '',
+  'SPEC §7: the strict matches of each repo, by §5 verdict. `ok-overload-set` and `ok-undefined-class` are matches by a rule. Every row and verdict is shown, zeros included.', '',
+  `| subject | repo | matched | ${MATCH_VERDICTS.join(' | ')} |`, `|${'---|'.repeat(3 + MATCH_VERDICTS.length)}`);
+for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
+  for (const x of rows) md.push(`| ${s} | ${x.repo}${x.failed ? ' (FAILED: scored as misses)' : ''}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${(x.siteLines === false ? [`n/a: ${NO_SITES}`, ...MATCH_VERDICTS.map(() => 'n/a')] : [x.fwd.match, ...MATCH_VERDICTS.map((r) => x.fwd.matchedBy[r])]).join(' | ')} |`);
+}
 // SPEC §7 (v8.5, #241): the per-repo unaligned call edges split by §5 reason, every row and every reason (zeros
 // shown), so a reason that starts firing on a repository is visible. The split sums to the unaligned column above.
 md.push('', '## Unaligned call edges by reason', '',
@@ -626,7 +634,7 @@ for (const [s, { rows }] of Object.entries<any>(result.subjects)) {
   const tierRows = Object.entries<any>(result.subjects).flatMap(([s, { rows }]) => rows.filter((x) => x.tiers).flatMap((x) =>
     Object.entries<any>(x.tiers).sort(([a], [b]) => a.localeCompare(b)).map(([tier, c]) => `| ${s} | ${x.repo}${diagnostic.has(x.language) ? ' (diagnostic)' : ''} | ${tier === '-' ? '(none recorded)' : String(tier).replace(/\|/g, '\\|')} | ${c.scored} | ${c.ok} | ${c.wrong} | ${pct(c.scored ? c.ok / c.scored : NaN)} |`)));
   if (tierRows.length) md.push('', '## Call-site precision by resolution tier', '',
-    'Reported only, for subjects whose snapshot edges record a tier (`resolvedBy`); no average, score or skipped-edge rule uses it. Scored, ok and precision are strict (SPEC §3-§5), so a repo\'s tiers sum to its scored count above; wrong counts mismatches, and the rest of scored is tolerant matches and noise verdicts.', '',
+    'Reported only, for subjects whose snapshot edges record a tier (`resolvedBy`); no average, score or skipped-edge rule uses it. Scored, ok and precision are strict (SPEC §3-§5), so a repo\'s tiers sum to its scored count above; wrong counts mismatches, and the rest of scored is tolerant matches and noise verdicts. Here ok counts every matching verdict, not only the §5 verdict `ok`.', '',
     '| subject | repo | tier | scored | ok | wrong | precision strict |', '|---|---|---|---|---|---|---|', ...tierRows);
 }
 // SPEC §7 file steps (files in corpus after exclusions -> supported language -> indexed by the subject

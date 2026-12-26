@@ -1,6 +1,8 @@
 // Shared T2 bucket mapping for benchmark tables and build-vs-build effect-size gating.
 import { isTestFile } from './test-path.ts';
-const STRICT_OK = /^(ok|ok-overload-set|ok-undefined-class)\|/; const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
+/** The §5 verdicts that are a strict match, in SPEC order; the tables show each (SPEC §7, v11.1). */
+export const MATCH_VERDICTS = ['ok', 'ok-overload-set', 'ok-undefined-class'] as const;
+const STRICT_OK = new RegExp(`^(${MATCH_VERDICTS.join('|')})\\|`); const TOL_OK = /^(ok-other-column|local-module-alias)\|/;
 /** The forward verdicts that are a non-match in both variants (SPEC §5); triage reads the same set (bench/triage.ts, tools/triage/tag-fixtures.ts). */
 export const FORWARD_MISMATCH = /^(wrong-target|external|local-shadow|cross-file-unimported|receiver-fallback|wrong-value-use)\|/;
 const MISMATCH = FORWARD_MISMATCH;
@@ -18,8 +20,11 @@ export function forward(j: ForwardResult) {
   const c = { match: 0, tol: 0, mismatch: 0, noise: 0, unaligned: 0 };
   // unalignedBy: the unaligned count split by §5 reason, every reason present (0 included), summing to unaligned.
   const unalignedBy = Object.fromEntries(UNALIGNED_REASONS.map((r) => [r, 0])) as Record<typeof UNALIGNED_REASONS[number], number>;
+  // matchedBy: the strict matches split by §5 verdict the same way, so what a rule adds to them is visible.
+  const matchedBy = Object.fromEntries(MATCH_VERDICTS.map((r) => [r, 0])) as Record<typeof MATCH_VERDICTS[number], number>;
   for (const [k, v] of Object.entries(j.buckets)) {
     const cls = forwardClass(k); c[cls] += v;
+    if (cls === 'match') matchedBy[k.split('|')[0]] += v;
     if (cls === 'unaligned') unalignedBy[k.split('|')[0]] += v;
   }
   const skippedBy = j.skipped ?? {};
@@ -41,7 +46,7 @@ export function forward(j: ForwardResult) {
   const inScope = strict[1] + unjudgeable;
   return { ...c, unalignedBy, skipped, skippedBy, strict, tolerant: [c.match + c.tol, c.match + c.tol + c.mismatch],
     guessed, unjudgeable, outOfScope,
-    judgedShare: [strict[1], inScope], worst: [c.match, inScope], best: [c.match + unjudgeable, inScope] };
+    judgedShare: [strict[1], inScope], worst: [c.match, inScope], best: [c.match + unjudgeable, inScope], matchedBy };
 }
 /** One forward verdict key's class, the one mapping forward() and differential/scored.ts count by (SPEC §5): match is a strict match, tol a tolerant-only
  * match, mismatch a non-match in both variants, noise a documented oracle artifact, unaligned no oracle answer.

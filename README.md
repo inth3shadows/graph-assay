@@ -210,7 +210,7 @@ not trust.
 
 ## Project status
 
-SPEC v11.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
+SPEC v11.1 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
 function-pair scores of Python repositories. v11.0 no longer scores a correct link to a class named like a Python
 builtin as wrong, so it can raise their precision. The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
 repros (145 name the upstream issue or PR they reproduce, 128 distinct), plus 5 for code-graph-rag.
