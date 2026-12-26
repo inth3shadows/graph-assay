@@ -75,6 +75,9 @@ check('shared mapping preserves strict, tolerant, unaligned, noise and skipped c
   // SPEC §7 (v8.5, #241): the unaligned count split by §5 reason, every reason present, summing to it.
   assert.deepEqual(f.unalignedBy, { 'no-scip-ref': 11, 'outside-scip': 12, 'scip-local-undefined': 13, 'scip-name-mismatch': 14 });
   assert.deepEqual(forward({ buckets: { 'ok|calls': 1 } }).unalignedBy, { 'no-scip-ref': 0, 'outside-scip': 0, 'scip-local-undefined': 0, 'scip-name-mismatch': 0 });
+  // SPEC §7 (v11.1, #262): the strict matches split by §5 verdict, every verdict present, summing to them.
+  assert.deepEqual(f.matchedBy, { ok: 9, 'ok-overload-set': 2, 'ok-undefined-class': 1 });
+  assert.deepEqual(forward({ buckets: { 'wrong-target|calls': 1 } }).matchedBy, { ok: 0, 'ok-overload-set': 0, 'ok-undefined-class': 0 });
   assert.throws(() => forward({ buckets: { 'unknown|calls': 1 } }), /unknown forward verdict/);
   assert.throws(() => missing({ buckets: { 'missing|mystery|ts': 1 } }), /unknown missing-edge verdict/);
   const cols = missing({ buckets: { 'missing|found|ts|method@decl>method': 2, 'missing|no-ref|ts|method@decl': 1, 'missing|found|ts|method': 5 },
