@@ -22,6 +22,7 @@ try {
     const repos = path.join(tmp, 'repos'); for (const r of ['a', 'b', 'c', 'd']) clone(repos, r);
     assert.deepEqual(plan([row('a'), row('b', 'go'), row('c', 'javascript')], repos, undefined, atPin).map((r) => r.lang), ['python', 'go', 'ts']);
     assert.throws(() => plan([row('zz')], repos, undefined, atPin), (e) => e instanceof Refused && /no clone/.test(e.message));
+    assert.throws(() => plan([{ ...row('a'), split: 'reserve' }], repos, undefined, atPin), (e) => e instanceof Refused && /a: a reserve is closed/.test(e.message)); // #392
     assert.throws(() => plan([row('a', 'cobol')], repos, undefined, atPin), (e) => e instanceof Refused && /no oracle runner/.test(e.message));
     // review C10: a name every object inherits is no language
     assert.throws(() => plan([row('a', 'constructor')], repos, undefined, atPin), (e) => e instanceof Refused && /no oracle runner/.test(e.message));

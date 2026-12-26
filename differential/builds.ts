@@ -22,13 +22,25 @@ import { isMain } from '../lib/main.ts';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export const CORPUS = path.join(here, '..', 'corpus', 'v1.txt');
+/** What the split column of a corpus file can say; `discovery` is in the copy of a drawn corpus that tools/repro.ts writes. */
+const SPLITS = ['dev', 'heldout', 'regression', 'discovery', 'reserve'];
 /** The corpus file's repos: {name, url, sha, language, license, split, category, setup, exclude}, optionally
- * one split. `exclude` is the list of vendored/generated path prefixes (SPEC §1); a missing or `-` column is []. */
+ * one split. `exclude` is the list of vendored/generated path prefixes (SPEC §1); a missing or `-` column is [].
+ * A reserve (SPEC §8) is no row yet, and closed to the tools (§9): only `reserve` gives them, in their order of use; no split and `all` leave them out. */
 export function readRepos(file = CORPUS, split = null) {
-  return fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  const rows = fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     .map((l) => { const [name, url, sha, language, license, sp, category, setup, ex] = l.split(/\s+/);
-      return { name, url, sha, language, license, split: sp, category, setup, exclude: !ex || ex === '-' ? [] : ex.split(',').filter(Boolean) }; })
-    .filter((r) => !split || split === 'all' || r.split === split);
+      return { name, url, sha, language, license, split: sp, category, setup, exclude: !ex || ex === '-' ? [] : ex.split(',').filter(Boolean) }; });
+  const seen = new Set();
+  for (const r of rows) {
+    if (!SPLITS.includes(r.split)) throw new Error(`${file}: ${r.name}: unknown split ${r.split} (${SPLITS.join(', ')})`);
+    // GitHub takes an address in any case, with or without .git
+    for (const [what, key] of [[r.name, `name ${r.name}`], [r.url, `url ${r.url.toLowerCase().replace(/\/?(\.git)?\/?$/, '')}`]]) {
+      if (seen.has(key)) throw new Error(`${file}: ${r.name}: ${what} is listed twice`);
+      seen.add(key);
+    }
+  }
+  return rows.filter((r) => (!split || split === 'all' ? r.split !== 'reserve' : r.split === split));
 }
 
 function git(args, cwd) {

@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Added
+- **A corpus file can register reserves** (split `reserve`, SPEC §8, #392): repositories that may take the place of a held-out row whose
+  compiler reference fails. Nothing replaces a row yet, so a held-out run of such a corpus is refused, and no corpus registers any. A corpus
+  file with an unknown split, or with a repository listed twice, is refused. No score changes.
 - **`oracle/run.sh` can index and score in two calls** (`ORACLE_STEP=index` and `score`, #388), so that a tool can run in one
   container and be scored in another, on a fresh clone. The first step towards a published run in which no repository's code can
   reach another result. Nothing uses it yet, and a run without `ORACLE_STEP` is as before: no score changes.

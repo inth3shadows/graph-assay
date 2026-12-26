@@ -482,6 +482,18 @@ try {
   const ROLES: Record<string, string[]> = { python: ['cli-framework', 'http-client', 'web-framework'], go: ['cli-framework', 'http-client', 'web-framework'], javascript: ['http-client', 'router', 'web-framework'] };
   // Row lines as readRepos reads them: trimmed, blank and comment lines dropped.
   const rowLines = (f: string) => fs.readFileSync(path.join(qa, f), 'utf8').split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('#'));
+  check('a corpus file can register reserves, which a reader gets only when it asks for them, and an unknown split or a repeated repository is refused (#392)', () => {
+    const line = (name: string, split: string, url = `https://github.com/o/${name}.git`) => `${name} ${url} ${'a'.repeat(40)} go MIT ${split} http-client - -`;
+    const f = path.join(tmp, 'reserves.txt'); const names = (split?: string) => readRepos(f, split).map((r) => r.name);
+    fs.writeFileSync(f, ['# rows', line('d', 'dev'), line('r2', 'reserve'), line('h', 'heldout'), line('r1', 'reserve'), line('g', 'regression'), line('c', 'discovery')].join('\n'));
+    assert.deepEqual(names(), ['d', 'h', 'g', 'c']); assert.deepEqual(names('all'), ['d', 'h', 'g', 'c']); assert.deepEqual(names('heldout'), ['h']);
+    assert.deepEqual(names('reserve'), ['r2', 'r1'], 'in the order of the file, which is the order of use');
+    for (const [rows, why] of [[[line('d', 'dev'), line('x', 'reserved')], /x: unknown split reserved/], [[line('x', 'dev'), 'short https://github.com/o/s.git'], /short: unknown split undefined/],
+      [[line('x', 'heldout'), line('x', 'reserve', 'https://github.com/o/y.git')], /x is listed twice/],
+      [[line('x', 'heldout'), line('y', 'reserve', 'https://github.com/O/X')], /y: https:\/\/github\.com\/O\/X is listed twice/]] as [string[], RegExp][]) {
+      fs.writeFileSync(f, rows.join('\n')); for (const split of [undefined, 'dev', 'reserve']) assert.throws(() => readRepos(f, split), why);
+    }
+  });
   check('corpus v3: v1\'s dev rows unchanged, nine new held-out repos, three per scored language and one per role (#108)', () => {
     const v1 = readRepos(path.join(qa, 'corpus/v1.txt')), v3 = readRepos(path.join(qa, 'corpus/v3.txt'));
     const key = (r: any) => [r.name, r.url, r.sha, r.language, r.license, r.split, r.category, r.setup, r.exclude.join()].join(' ');
@@ -515,8 +527,9 @@ try {
     for (const lang of ['python', 'go', 'javascript']) assert.deepEqual(v4.filter((r) => r.split === 'heldout' && r.language === lang).map((r) => r.category).sort(), ROLES[lang], lang);
     for (const l of rowLines('corpus/v4.txt')) assert.equal(l.split(/\s+/).length, 9, l);
   });
-  check('corpus/errata.json: every row is a preregistered corpus row (v1, v3 or v4) at its pinned commit (#124, #149)', () => {
-    const rows = ['v1', 'v3', 'v4'].flatMap((v) => readRepos(path.join(qa, `corpus/${v}.txt`)));
+  check('corpus/errata.json: every row is a preregistered corpus row or reserve (any corpus but v2, which repeats v1) at its pinned commit (#124, #149, #392)', () => {
+    const files = fs.readdirSync(path.join(qa, 'corpus')).filter((f) => /^v\d+\.txt$/.test(f) && f !== 'v2.txt'); assert(files.length >= 3);
+    const rows = files.flatMap((f) => [undefined, 'reserve'].flatMap((split) => readRepos(path.join(qa, 'corpus', f), split)));
     const doc = JSON.parse(fs.readFileSync(path.join(qa, 'corpus/errata.json'), 'utf8'));
     for (const e of doc.entries) for (const [n, c] of e.rows) assert(rows.some((r) => r.name === n && r.sha === c), `corpus/errata.json: ${n} ${c} is not a preregistered corpus row`);
     assert(doc.entries.some((e: any) => e.rows.some(([n]: string[]) => n === 'koa') && JSON.stringify(e.subjects) === '["codegraph"]'), 'koa\'s erratum (corpus/ERRATA.md, 2026-12-04) is missing');
