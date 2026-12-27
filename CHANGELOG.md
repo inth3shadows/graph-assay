@@ -175,6 +175,14 @@ All notable changes to this project are recorded here. The format follows
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
   fixtures/crg-candidates`. README's status counts them, and the canary check covers the set. Verdicts are added
   after the notice period ends on 2026-12-21.
+- **Sync seed `fx-js-dep`** (#296): a JavaScript file binds `setPrototypeOf` from `require('setprototypeof')` and calls
+  it; step 1 removes that package from `package.json` and changes no source file. On codegraph v1.6.7 (`1dd70eb`, the
+  pinned build) and on `f72c9d2` the update leaves the call unresolved where a fresh index links it to the binding
+  (DRIFT). On v1.6.7 a version bump of the same dependency (control seed `fx-js-dep-bump`) reads UNCHANGED and a new
+  unrelated file (`fx-js-dep-file`) SAME. code-review-graph 2.4.0 and code-graph-rag 0.7.180 read SAME on all three.
+  Found on `f72c9d2` by the 2026-12-15 `sync-fleet` dev run: express `8cb53ea` drops the `setprototypeof` polyfill, and
+  the file-by-file lane drifts at the step that applies only its `package.json` change, while `lib/application.js` still
+  binds and calls `setPrototypeOf`.
 - **The sync differential on several tools at once** (`graph-assay sync-fleet`, #289). It runs `sync-history` for
   each tool side by side, as many as fit in memory, and refuses when none fits. Every container it starts is capped
   at `--mem` with no swap, so an index that grows too large is killed in its container rather than the machine. Each

@@ -49,3 +49,5 @@ nodes
 edges
 unresolved_refs
 VALUES
+# A named function expression in a sync seed, not a call (differential/sync-seeds/fx-js-dep, #296).
+mount
