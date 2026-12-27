@@ -68,7 +68,7 @@ const refused = (why: RegExp, edit: (m: Model) => void, w: Partial<Want> = {}) =
 const json = (b: Buffer) => JSON.parse(b.toString()); const change = (p: any, file: string, f: (v: any) => void) => { const v = json(p.data[file]); f(v); p.data[file] = text(v); };
 /** The tool's container failed; the scorer then says so in both files. */
 const miss = (m: Model, repo: string, tool: string) => {
-  const g = m.parts[`index ${repo} ${tool}`]; Object.assign(g, { outcome: 'miss', reason: 'out of memory', data: { 'init.log': Buffer.from('log') } }); Object.assign(g.container, { exit: 137, memory: true });
+  const g = m.parts[`index ${repo} ${tool}`]; Object.assign(g, { outcome: 'miss', reason: 'out of memory', data: { 'init.log': Buffer.from('log') } }); Object.assign(g.container, { exit: 1, memory: true });
   const c = m.parts[`score ${repo}`]; const names = scoreNames(tool); delete c.inputs[names.graph]; for (const f of [names.out, names.miss]) change(c, f, (v) => { v.subjectFailed = 'failed, and gave no reason that can be used'; v.graphSha256 = graphSha256(emptyGraph(tool)); });
 };
 /** The reference failed on a row, as the reference stage says it; `drop` takes away the parts such a row cannot have. */

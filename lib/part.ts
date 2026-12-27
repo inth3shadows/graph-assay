@@ -14,8 +14,9 @@ const TEXT_LIMIT = 20_000_000;
 export const STEPS = ['fetch', 'reference', 'versions', 'index', 'fixtures', 'score'] as const;
 export type Step = (typeof STEPS)[number];
 /** How a container ended, from Docker and from the host's own watch. `exit` is null when it never started. `memory`: Docker says that
- * something in it was ended for memory. `time`, `size`: the host stopped it for that limit. */
-export interface Ended { exit: number | null; memory: boolean; time: boolean; size: boolean }
+ * something in it was ended for memory, which need not be what ended it. `time`, `size`: it passed that limit, by its own clock or the host's
+ * watch. `unclear`: why the host cannot tell what this ending shows, whatever the rest says. */
+export interface Ended { exit: number | null; memory: boolean; time: boolean; size: boolean; unclear?: string }
 /** `done`: its files count. `miss`: the tool failed on this repository (SPEC §8). `reference failed`: the row has no result.
  * `stopped`: no outcome; the run stops, and nothing of this container is used. */
 export type Outcome = 'done' | 'miss' | 'reference failed' | 'stopped';
@@ -59,9 +60,10 @@ const NOT_BEGUN = [4, 125, 126, 127];
  * (the host script starts it so), and nothing else in the container can end it. */
 function unexplained(e: Ended): string | null {
   if (e.exit === null) return 'the container did not start';
+  if (e.unclear) return e.unclear;
   if (e.time || e.size) return null;
   if (NOT_BEGUN.includes(e.exit)) return `the container ended before its work began (exit ${e.exit})`;
-  return e.exit > 127 && !e.memory ? `the container was ended from outside (exit ${e.exit})` : null;
+  return e.exit > 127 ? `the container was ended from outside (exit ${e.exit})` : null;
 }
 /** Why a tool's container that was not ended from outside gave no graph, or null. */
 const limited = (e: Ended) => (e.size ? 'wrote more than its limit' : e.time ? 'out of time' : e.exit !== 0 ? (e.memory ? 'out of memory' : `exit ${e.exit}`) : null);
@@ -136,7 +138,7 @@ export function validatePart(p: any): string[] {
   need(!!p.run?.limits && typeof p.run.limits === 'object' && Object.values(p.run.limits).every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0), 'run.limits');
   need(Number.isInteger(p.attempt) && p.attempt > 0, 'attempt'); need(OUTCOMES.includes(p.outcome), 'outcome');
   need(isHashes(p.inputs), 'inputs'); need(isHashes(p.files), 'files');
-  const c = p.container; need(isStr(c?.id) && Number.isFinite(c?.seconds) && c.seconds >= 0 && (c.exit === null || (Number.isInteger(c.exit) && c.exit >= 0)) && ['memory', 'time', 'size'].every((k) => typeof c[k] === 'boolean'), 'container');
+  const c = p.container; need(isStr(c?.id) && Number.isFinite(c?.seconds) && c.seconds >= 0 && (c.exit === null || (Number.isInteger(c.exit) && c.exit >= 0)) && ['memory', 'time', 'size'].every((k) => typeof c[k] === 'boolean') && (c.unclear === undefined || isStr(c.unclear)), 'container');
   if (!STEPS.includes(p.step)) return [...bad, `unknown step ${JSON.stringify(p.step)}`];
   const n = NAMES[p.step as Step];
   need(n.subject ? isStr(p.subject) : p.subject === undefined, `subject of a ${p.step} part`);

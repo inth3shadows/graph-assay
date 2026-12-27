@@ -29,7 +29,7 @@ try {
     }
   });
   check('a tool that errs, runs out of time or memory, or leaves no graph, a link or too large a one misses the repository', () => {
-    miss(left(), end(1), 'exit 1'); miss(left(), end(137, { time: true }), 'out of time'); miss(left(), end(137, { memory: true }), 'out of memory');
+    miss(left(), end(1), 'exit 1'); miss(left(), end(137, { time: true }), 'out of time'); miss(left(), end(1, { memory: true }), 'out of memory');
     miss(left({ 'snapshot.json': null }), end(), /^left no snapshot\.json$/); miss(left({ 'indexed-commit': null }), end(), /did not finish/); miss(left({ 'indexed-commit': 'abd\n' }), end(), /^named another commit than the one it was given$/); for (const t of [' abc\n', 'abc \n', 'abc', 'abc\n\n', 'abc\u00a0\n']) miss(left({ 'indexed-commit': t }), end(), /^named another commit/); miss(path.join(left(), 'init.log'), end(), /did not finish/);
     assert.deepEqual(Object.keys(miss(left(), end(1), 'exit 1').files).sort(), ['index.time', 'init.log'], 'its logs are kept');
     const other = path.join(tmp, 'other'); fs.writeFileSync(other, 'secret');
@@ -73,8 +73,11 @@ try {
     assert.deepEqual(miss(left(), end(137, { size: true }), 'wrote more than its limit').files, {});
   });
   check('a container that did not start, or was ended from outside, gives no outcome: the run stops', () => {
-    for (const e of [end(null), end(137), end(143)]) {
-      const r = takeIndex(left(), e, 'abc'); assert.equal(r.outcome, 'stopped'); assert.deepEqual(r.files, {}); assert.match(r.reason!, /did not start|from outside/);
+    // Docker's word on memory is about any process in it, at any time; and what the host calls unclear is, whatever else is known
+    const unclear = 'left paused';
+    for (const e of [end(null), end(137), end(143), end(137, { memory: true }), end(255, { memory: true }), end(0, { unclear }), end(1, { unclear }), end(124, { time: true, unclear }), end(137, { size: true, unclear })]) {
+      const r = takeIndex(left(), e, 'abc'); assert.equal(r.outcome, 'stopped'); assert.deepEqual(r.files, {}); assert.match(r.reason!, e.unclear ? /^left paused$/ : /did not start|from outside/);
+      const p = good({ container: { id: 'x', seconds: 1, ...e }, outcome: 'stopped', reason: r.reason, files: {} }); assert.deepEqual(validatePart(p), []); assert.notDeepEqual(validatePart({ ...p, outcome: 'miss' }), []);
       for (const s of STEPS) if (s !== 'index') assert.equal(ending(s, e).outcome, 'stopped', s);
     }
   });

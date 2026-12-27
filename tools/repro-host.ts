@@ -37,8 +37,8 @@ const PROCESSES = 2048;
 /** Seconds and heap (MB) of one run of the scorer. */
 const SCORE_SECONDS = 1200;
 const SCORE_HEAP = 4096;
-/** How long one look at a running container's files may take, in ms. */
-const LOOK = Number(process.env.CGQA_HOST_LOOK_MS ?? 120_000);
+/** How long counting a running container's files may take at each look, in ms. */
+const LOOK = Number(process.env.CGQA_HOST_LOOK_MS ?? 10_000);
 /** How often the host looks at a running container, in ms. */
 const POLL = Number(process.env.CGQA_HOST_POLL_MS ?? 2000);
 class Stop extends Error {}
@@ -145,7 +145,7 @@ function main(): void {
    * write there: `still` sees to that. */
   function sizeOf(d: string, still: (look: () => void) => void, ms?: number): number | null {
     const du = () => spawnSync('du', ['-sk', '--', d], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: ms, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
-    let r = du(); if (/Permission denied/.test(r.stderr ?? '')) still(() => { spawnSync('find', [d, '-type', 'd', '!', '-perm', '-700', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } }); r = du(); });
+    let r = du(); if (/Permission denied/.test(r.stderr ?? '')) still(() => { spawnSync('find', [d, '-type', 'd', '!', '-perm', '-700', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], { stdio: 'ignore', timeout: ms, env: { PATH: '/usr/bin:/bin' } }); r = du(); });
     const n = Number.parseInt(r.stdout ?? '', 10); if (Number.isFinite(n)) return n * 1024;
     if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return null;
     throw new Stop(`the size of ${d} cannot be read (${r.error?.message ?? r.stderr.trim().slice(0, 200)})`);
@@ -178,25 +178,31 @@ function main(): void {
     // made, and the host was interrupted before it started it
     if (s?.Status === 'created') { docker(['start', name]); s = state(); }
     const began = s ? Date.parse(s.StartedAt) : 0;
-    const most = limit.diskGB * 1e9; let low = false;
+    const most = limit.diskGB * 1e9;
+    const low = () => (freeAt(root) < LOW ? `less than ${LOW / 1e9} GB free on this machine's disk` : '');
+    // its clock ran on while it stood still, for as long as no host was there
+    const stood = s?.Status === 'paused'; let unclear = stood ? 'a start that was killed left it paused' : '';
     // its directory is in `now/`, but for a fetch
     const size = (still: (look: () => void) => void, ms?: number) => (sizeOf(NOW, still, ms) ?? 0) + (job.into ? sizeOf(job.into, still, ms) ?? 0 : 0);
     const paused = (f: () => void) => { if (docker(['pause', name], true).status !== 0 && state()?.Running) return; try { f(); } finally { docker(['unpause', name], true); } };
-    // A tool misses by a limit only when it is seen here to have passed it: a wrong guess would be a wrong score. The rest stops the run.
+    // A tool misses by a limit only when that limit is known to have been passed: a wrong guess would be a wrong score. The rest stops the run.
     while (s && s.Status !== 'exited' && s.Status !== 'dead') {
-      if (s.Status === 'paused') docker(['unpause', name], true); // a host that was killed left it so
-      if (!why.time && !why.size && !low) {
-        // a tool can freeze the first process's clock, so this one runs behind it; a nearly full disk may be another program's doing
-        if (Date.now() - began > (seconds + GRACE) * 1000) why.time = true; else if (size(paused, LOOK) > most) why.size = true; else if (freeAt(root) < LOW) low = true;
-        if (low) console.log(`repro-host: ${key}: less than ${LOW / 1e9} GB free at ${root}, so its container is ended`);
+      if (s.Status === 'paused' && !unclear) docker(['unpause', name], true); // the last look could not
+      if (!why.time && !why.size && !unclear) {
+        // the free disk first: a tool can make its files slow to count, and another program may have filled the disk
+        unclear = low();
+        // a tool can freeze the first process's clock, so this one runs behind it
+        if (!unclear) { if (Date.now() - began > (seconds + GRACE) * 1000) why.time = true; else if (size(paused, LOOK) > most) why.size = true; }
       }
-      if (why.time || why.size || low) docker(['kill', name], true); // again at each look, until it has ended
+      if (why.time || why.size || unclear) docker(['kill', name], true); // again at each look, until it has ended
       pause(POLL); s = state();
     }
     // It may have filled the disk between two looks: its files are still there, and there is time to count them all. When it ended is no evidence: after a power cut, that is when Docker came back.
-    if (s) { if (s.ExitCode === 124) why.time = true; if (size((f) => f()) > most) why.size = true; }
+    if (s && !stood) { if (s.ExitCode === 124) why.time = true; if (size((f) => f()) > most) why.size = true; unclear = why.size ? '' : unclear || low(); }
+    // Nothing of it is used, and it may be what fills the disk, so it goes before anything is recorded. The container goes first: without it, a start that comes after an interruption here judges nothing.
+    if (s && (why.size || unclear)) { docker(['rm', '-f', name]); clear(NOW); clear(dir); for (const d of [dir, NONE]) fs.mkdirSync(d, { recursive: true }); }
     if (!s) return { ended: { exit: null, memory: false, ...why }, id: 'none', seconds: 0 };
-    return { ended: { exit: s.ExitCode, memory: s.OOMKilled, ...why }, id: s.Id ?? s.id, seconds: Math.max(0, Date.parse(s.FinishedAt) - began) / 1000 };
+    return { ended: { exit: s.ExitCode, memory: s.OOMKilled, ...why, ...(unclear ? { unclear } : {}) }, id: s.Id ?? s.id, seconds: Math.max(0, Date.parse(s.FinishedAt) - began) / 1000 };
   }
 
   /** Does a piece of work, unless a finished part has it already. */
@@ -220,7 +226,7 @@ function main(): void {
     for (const [f, d] of Object.entries(got.files)) fs.writeFileSync(path.join(tmp, 'files', f), d);
     write(path.join(tmp, 'part.json'), part); fs.renameSync(tmp, at('parts', name));
     const it = { dir: name, part }; parts.set(key, [...(parts.get(key) ?? []), it]);
-    const log = got.outcome === 'stopped' ? docker(['logs', '--tail', '15', container], true) : null;
+    const log = got.outcome === 'stopped' && !ended.size && !ended.unclear ? docker(['logs', '--tail', '15', container], true) : null;
     docker(['rm', '-f', container], true); fs.rmSync(RUNNING, { force: true }); clear(NOW);
     console.log(`repro-host: ${key}: ${got.outcome}${got.reason ? ` (${got.reason})` : ''}, ${Math.round(seconds)} s`);
     if (got.outcome === 'stopped') { if (job.into) clear(job.into); throw new Stop(`${key}: ${got.reason}${log ? `\n${`${log.stdout}\n${log.stderr}`.trim()}` : ''}`); }

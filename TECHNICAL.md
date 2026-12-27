@@ -575,9 +575,10 @@ A tool that fails, runs out of time or memory, fills the disk, or names another 
 reference fails is left out before any tool starts, and the run then ends with exit 1 and its tables, as an ordinary run does. Anything else that goes
 wrong stops the run with the reason. The next start keeps what is finished, makes only what is missing, and records every attempt. If the script itself was interrupted, its container
 goes on, and the next start takes it up again. One run at a time per machine; it takes dev repositories only so far. The free disk it asks for before each container
-is 10 GB. A tool can write more than the limit of 8 GB for the two seconds between two looks, and files it deleted while they are open are not counted.
+is 10 GB. The host looks every two seconds, first at the free disk and then at the size of what the container wrote. A tool can write more than the limit of 8 GB
+between two looks, and it can make its files slow to count: a count that takes over 10 seconds is given up until the container has ended. Files it deleted while they are open are not counted.
 When the machine's disk has less than 1.5 GB left, the container is ended and the run stops: that can be another program's doing, so it is no tool's miss.
-The same goes for a power cut. `DIR/host.pid` keeps two starts off one DIR.
+The same goes for a power cut, for a container that something else ended, and for one that a killed start left paused. `DIR/host.pid` keeps two starts off one DIR.
 
 `--corpus draw --split discovery --passes 10` takes the repositories from `corpus/draw/` instead of a corpus file: each language's
 candidates in drawn order, until ten pass. Start it with `--cpus 3 --memory 6g --memory-swap 6g`, the limits the check is defined under. The tables are
