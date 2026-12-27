@@ -138,7 +138,7 @@ if [ "$step" = score ]; then
   if [ -e "$w/subject-failed" ]; then
     rm -f "$w/snapshot.json"; failed=$(head -c 100 "$w/subject-failed" | tr -d '\000')
     # the rest are the host's own, for a tool whose container gave no graph (lib/part.ts, tools/repro-host.ts)
-    ours='^(index exited [0-9]{1,3}|snapshot failed|exit [0-9]{1,3}|out of time|out of memory|wrote more than its limit|did not finish its index step|failed, and gave no reason that can be used|left no snapshot\.json|left a link as snapshot\.json|left a snapshot\.json (that is no file|that cannot be read \([A-Z]+\)|of [0-9]+ bytes, over the limit of [0-9]+))$'
+    ours='^(index exited [0-9]{1,3}|snapshot failed|exit [0-9]{1,3}|out of time|out of memory|wrote more than its limit|did not finish its index step|named another commit than the one it was given|failed, and gave no reason that can be used|left no snapshot\.json|left a link as snapshot\.json|left a snapshot\.json (that is no file|that cannot be read \([A-Z]+\)|of [0-9]+ bytes, over the limit of [0-9]+))$'
     [[ $failed =~ $ours ]] || failed="failed, and gave no reason that can be used"
   fi
 elif [ "$subject" != none ]; then

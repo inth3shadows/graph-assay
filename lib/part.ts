@@ -74,8 +74,8 @@ export function takeFile(dir: string, name: string, limit: number): { data: Buff
   try { fd = fs.openSync(path.join(dir, name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     // anything else is this machine's fault (no file descriptor left, a bad disk), and no outcome
-    if (!['ENOENT', 'ELOOP', 'EACCES', 'EPERM', 'ENXIO'].includes(code ?? '')) throw e;
-    return { problem: code === 'ENOENT' ? `left no ${name}` : code === 'ELOOP' ? `left a link as ${name}` : `left a ${name} that cannot be read (${code})` };
+    if (!['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM', 'ENXIO'].includes(code ?? '')) throw e;
+    return { problem: code === 'ENOENT' || code === 'ENOTDIR' ? `left no ${name}` : code === 'ELOOP' ? `left a link as ${name}` : `left a ${name} that cannot be read (${code})` };
   }
   try {
     const s = fs.fstatSync(fd);
@@ -87,8 +87,8 @@ export function takeFile(dir: string, name: string, limit: number): { data: Buff
 }
 
 /** What the host takes from a tool's container (`oracle/run.sh` with ORACLE_STEP=index), and how that ending counts. The graph itself
- * is checked where it is scored, not on the host. */
-export function takeIndex(dir: string, ended: Ended): Ending & { files: Record<string, Buffer> } {
+ * is checked where it is scored, not on the host. `sha` is the commit it had to index: scoring refuses a graph of another. */
+export function takeIndex(dir: string, ended: Ended, sha: string): Ending & { files: Record<string, Buffer> } {
   const why = unexplained(ended); if (why) return { outcome: 'stopped', reason: why, files: {} };
   const files: Record<string, Buffer> = {};
   // the logs and the index time never decide; without them the run says so by their absence
@@ -96,6 +96,7 @@ export function takeIndex(dir: string, ended: Ended): Ending & { files: Record<s
   const miss = (reason: string) => ({ outcome: 'miss' as const, reason, files });
   const over = limited(ended); if (over) return miss(over);
   const mark = takeFile(dir, 'indexed-commit', 100); if ('problem' in mark) return miss('did not finish its index step');
+  if (mark.data.toString('latin1').trim() !== sha) return miss('named another commit than the one it was given');
   const failed = takeFile(dir, 'subject-failed', 100); const text = 'data' in failed ? failed.data.toString('latin1') : '';
   if ('data' in failed || failed.problem !== 'left no subject-failed') return miss(OURS.test(text) ? text.trim() : 'failed, and gave no reason that can be used');
   const graph = takeFile(dir, 'snapshot.json', GRAPH_LIMIT); if ('problem' in graph) return miss(graph.problem);

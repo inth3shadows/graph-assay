@@ -568,12 +568,15 @@ The order is: every fetch, every compiler reference, the tools' versions, each t
 of each repository, and the finish. The finished run is in `DIR/out`. A tool's container holds its own copy of one repository, with the fetched source
 read-only, and nothing of another tool, another repository or the compiler's index. Each graph is scored in a container where no tool ran. Every container
 starts from one image id, with a read-only root, no capabilities, no new privileges and the same limits; only a fetch has a network. The image
-has to hold the same `tools/repro-host.ts` as the checkout it is started from.
+has to hold the same `tools/repro-host.ts`, corpus file and `pins.env` as the checkout it is started from. The reference has the time limit of an
+ordinary run (`ORACLE_REFERENCE_TIMEOUT_S`), fixed when the run begins.
 
-A tool that fails, runs out of time or memory, or fills the disk misses that repository (SPEC §8). Anything else that goes wrong stops the run with
-the reason. The next start keeps what is finished, makes only what is missing, and records every attempt. If the script itself was interrupted, its container
+A tool that fails, runs out of time or memory, fills the disk, or names another commit than the one it was given misses that repository (SPEC §8). A repository whose
+reference fails is left out before any tool starts, and the run then ends with exit 1 and its tables, as an ordinary run does. Anything else that goes
+wrong stops the run with the reason. The next start keeps what is finished, makes only what is missing, and records every attempt. If the script itself was interrupted, its container
 goes on, and the next start takes it up again. One run at a time per machine; it takes dev repositories only so far. The free disk it asks for before each container
-is 10 GB. A tool can write more than the limit of 8 GB for the two seconds between two looks.
+is 10 GB. A tool can write more than the limit of 8 GB for the two seconds between two looks; a container is also ended when the machine's disk has
+less than 1.5 GB left. `DIR/host.pid` keeps two starts off one DIR.
 
 `--corpus draw --split discovery --passes 10` takes the repositories from `corpus/draw/` instead of a corpus file: each language's
 candidates in drawn order, until ten pass. Start it with `--cpus 3 --memory 6g --memory-swap 6g`, the limits the check is defined under. The tables are

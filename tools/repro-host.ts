@@ -6,15 +6,17 @@
 // tool's result are read-only to it or not there at all. DIR holds what `tools/repro.ts --parts` reads (tools/finish.ts says what), `now/` for the
 // container that is running, and `out/`, the finished run. A run that was interrupted leaves its container going, and the next start
 // takes it up again. Finished parts are never made again. Dev runs only so far.
-// Exit: 0 done; 1 the run stopped, with the reason (start it again to go on); 2 usage.
+// Exit: 0 done; 1 the run stopped, with the reason (start it again to go on), or finished without a repository whose reference failed; 2 usage.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { PART_SCHEMA, ending, hashes, takeFile, takeIndex, treeHash, validatePart, GRAPH_LIMIT, type Ended, type Ending, type Part, type Step } from '../lib/part.ts';
-import { readPins } from '../lib/pins.ts';
+import { PINS_FILE, readPins } from '../lib/pins.ts';
+import { remove } from '../lib/sandbox.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CANONICAL_SUBJECTS, NOISE_SUBJECTS, TAG, workSuffix } from '../lib/subjects/names.ts';
 import { RUN_SCHEMA, referenceText, scoreNames, type RunRecord } from './finish.ts';
@@ -22,10 +24,13 @@ import { LANG, excludeEnv, timeLimit, type Outcome, type Row } from './reference
 
 const qa = path.join(import.meta.dirname, '..'); const SELF = 'tools/repro-host.ts'; const LABEL = 'graph-assay.repro-host';
 const CODE = '/opt/graph-assay'; const OUT = '/results'; const FETCHED = '/fetched'; const CGR_MODULES = '/opt/subjects/cgr/gomod';
-/** Seconds that each kind of container gets. The tool, the reference and the scorer have shorter limits of their own inside. */
-const SECONDS: Record<Step, number> = { fetch: 7200, reference: 7200, versions: 600, index: 1800, fixtures: 14400, score: 7200 };
+/** Seconds that each kind of container gets. The tool has a shorter limit of its own inside. The reference gets its own limit on top for each of its
+ * two tries and the control repository, and scoring gets the sum of its scorers' limits. */
+const SECONDS: Record<Step, number> = { fetch: 7200, reference: 1800, versions: 600, index: 1800, fixtures: 14400, score: 1800 };
 /** GB on disk that a container may fill, its /tmp included. */
 const DISK = 8;
+/** The free disk, in bytes, at which a container is ended whatever it can be seen to hold. */
+const LOW = Number(process.env.CGQA_HOST_LOW_DISK ?? 1.5e9);
 const PROCESSES = 2048;
 /** Seconds and heap (MB) of one run of the scorer. */
 const SCORE_SECONDS = 1200;
@@ -33,14 +38,16 @@ const SCORE_HEAP = 4096;
 /** How often the host looks at a running container, in ms. */
 const POLL = Number(process.env.CGQA_HOST_POLL_MS ?? 2000);
 class Stop extends Error {}
+const HELP = 'node tools/repro-host.ts --image IMAGE --dir DIR [--corpus v1|v4] [--repo R] [--subjects a,b] [--cpus N] [--memory GB]\nnode tools/repro-host.ts --dir DIR   goes on with a run that stopped';
 const usage = (why: string): never => { console.error(`repro-host: ${why}`); process.exit(2); };
 const sha = (d: Buffer | string) => createHash('sha256').update(d).digest('hex');
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const json = (f: string) => JSON.parse(fs.readFileSync(f, 'utf8'));
 /** Written beside and renamed: a record is there whole or not at all. */
 const write = (f: string, v: unknown) => { fs.writeFileSync(`${f}.tmp`, typeof v === 'string' ? v : `${JSON.stringify(v, null, 1)}\n`); fs.renameSync(`${f}.tmp`, f); };
-/** Removes a directory that a container wrote, locked directories in it too. */
-const clear = (d: string) => { if (fs.existsSync(d)) { spawnSync('chmod', ['-R', 'u+rwX', '--', d], { stdio: 'ignore' }); fs.rmSync(d, { recursive: true, force: true }); } };
+/** Removes a directory that a container wrote, whatever is in it. What stayed would be there for the next container. */
+const clear = (d: string) => { remove(d); if (fs.lstatSync(d, { throwIfNoEntry: false })) throw new Stop(`${d} cannot be removed`); };
+const freeAt = (d: string) => { const s = fs.statfsSync(d); return s.bavail * s.bsize; };
 
 function docker(args: string[], allow = false): { status: number; stdout: string; stderr: string } {
   const r = spawnSync('docker', args, { encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -48,12 +55,16 @@ function docker(args: string[], allow = false): { status: number; stdout: string
   return { status: r.status ?? 1, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 }
 
+if (process.argv.includes('--help')) { console.log(HELP); process.exit(0); }
 let v: Record<string, string | undefined>;
 try {
   v = parseArgs({ options: Object.fromEntries(['image', 'dir', 'corpus', 'split', 'repo', 'subjects', 'cpus', 'memory'].map((k) => [k, { type: 'string' as const }])) }).values as typeof v;
 } catch (e) { usage((e as Error).message); }
 if (!v!.dir) usage('--dir DIR is required');
-const root = path.resolve(v!.dir!); const at = (...p: string[]) => path.join(root, ...p); const NOW = at('now'); const RUNNING = at('now.json');
+const root = path.resolve(v!.dir!); const at = (...p: string[]) => path.join(root, ...p); const NOW = at('now');
+/** An empty directory of the host's, which no container has. */
+const NONE = path.join(NOW, 'none');
+const RUNNING = at('now.json');
 // a mount is a comma-separated list, and `:` ends a path in a volume
 if (/[,":\n\r]/.test(root)) usage(`--dir ${JSON.stringify(root)}: no comma, quote, colon or line break`);
 const resumed = fs.existsSync(at('run.json'));
@@ -71,12 +82,15 @@ function begin(): RunRecord {
   const subjects = v!.subjects ? v!.subjects.split(',') : [...CANONICAL_SUBJECTS];
   if (new Set(subjects).size !== subjects.length || subjects.some((s) => !CANONICAL_SUBJECTS.includes(s))) usage(`--subjects: unknown or repeated (use ${CANONICAL_SUBJECTS.join(',')})`);
   const lacking = NOISE_SUBJECTS.filter((s) => !subjects.includes(s)); if (lacking.length) usage(`--subjects must include ${lacking.join(',')}: the tables' noise gate reads their runs`);
-  const number = (k: string, dflt: number) => { const n = Number(v![k] ?? dflt); if (!Number.isFinite(n) || n <= 0) usage(`--${k} takes a number`); return n; };
+  // what Docker would refuse at the first container is refused here, before the run is fixed
+  const number = (k: string, dflt: number, least: number, most: number) => { const n = Number(v![k] ?? dflt); if (!(n >= least && n <= most)) usage(`--${k} takes a number from ${least} to ${most} on this machine; got ${v![k] ?? dflt}`); return n; };
   const file = name === 'v1' ? CORPUS : path.join(path.dirname(CORPUS), `${name}.txt`);
-  const repos = readRepos(file, split).filter((r: Row) => !v!.repo || r.name === v!.repo).map((r: Row) => r.name); if (!repos.length) usage(`unknown ${split} repo: ${v!.repo}`);
+  const repos = readRepos(file, split).filter((r: Row) => v!.repo === undefined || r.name === v!.repo).map((r: Row) => r.name); if (!repos.length) usage(`unknown ${split} repo: ${v!.repo}`);
+  let tried = 0; try { tried = timeLimit(); } catch (e) { usage((e as Error).message); }
   const image = docker(['image', 'inspect', v!.image!, '--format', '{{.Id}}']).stdout;
-  const limits = { cpus: number('cpus', 3), memoryGB: number('memory', 6), diskGB: DISK, processes: PROCESSES, scorerSeconds: SCORE_SECONDS, scorerHeapMB: SCORE_HEAP, referenceSeconds: timeLimit(),
-    ...Object.fromEntries(Object.entries(SECONDS).map(([k, n]) => [`${k}Seconds`, n])) };
+  const limits = { cpus: number('cpus', 3, 0.1, os.cpus().length), memoryGB: number('memory', 6, 1, Math.floor(os.totalmem() / 2 ** 30)), diskGB: DISK, processes: PROCESSES, scorerSeconds: SCORE_SECONDS, scorerHeapMB: SCORE_HEAP, referenceTrySeconds: tried,
+    // each tool's graph has two halves, and each may be made again on an empty graph
+    ...Object.fromEntries(Object.entries(SECONDS).map(([k, n]) => [`${k}Seconds`, n + (k === 'score' ? subjects.length * 4 * SCORE_SECONDS : k === 'reference' ? 3 * tried : 0)])) };
   const started = new Date().toISOString();
   return { schema: RUN_SCHEMA, run: { id: `${started.slice(0, 19).replace(/\D/g, '')}-${randomBytes(4).toString('hex')}`, image, machine, hostScript, spec: SPEC_VERSION, limits },
     corpus: { file: path.relative(qa, file), sha256: sha(fs.readFileSync(file)) }, split, publish: false, subjects, repos, started };
@@ -87,16 +101,21 @@ function main(): void {
   const differs = (what: string, is: string, was: string) => { if (is !== was) throw new Stop(`this run began with another ${what} (${was.slice(0, 19)}, now ${is.slice(0, 19)}): one run has one`); };
   differs('machine', machine, run.machine); differs('host script', hostScript, run.hostScript); differs('SPEC', SPEC_VERSION, run.spec);
   const corpusFile = path.join(qa, record.corpus.file); differs('corpus', sha(fs.readFileSync(corpusFile)), record.corpus.sha256);
-  // the image's own code makes the parts: it has to hold this very script, and so this commit's
-  const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, `${CODE}/${SELF}`], true);
-  if (inside.stdout.split(' ')[0] !== hostScript) throw new Stop(`the image does not hold this ${SELF}: build it from this checkout`);
-  const others = docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Names}} {{.Label "${LABEL}"}}`]).stdout.split('\n').filter(Boolean).map((l) => l.split(' ')).filter(([name, id]) => {
-    // a finish that an interrupted start left: it is made again, and must not go on writing to `out/`
-    if (id === run.id && name.startsWith(`graph-assay-${id}-finish-`)) docker(['rm', '-f', name], true);
-    return id !== run.id;
-  });
+  // the image's own code makes the parts: it has to hold this very script, corpus and pins. The finish compares every other file.
+  const same = [SELF, record.corpus.file, path.relative(qa, PINS_FILE)];
+  const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, ...same.map((f) => `${CODE}/${f}`)], true);
+  if (inside.status > 1) throw new Stop(`the image ${run.image.slice(0, 19)} cannot be started: ${inside.stderr.split('\n').pop()}`);
+  for (const f of same) if (!inside.stdout.split('\n').includes(`${sha(fs.readFileSync(path.join(qa, f)))}  ${CODE}/${f}`)) throw new Stop(`the image does not hold this ${f}: build it from this checkout`);
+  const here = docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Names}} {{.Label "${LABEL}"}}`]).stdout.split('\n').filter(Boolean).map((l) => l.split(' '));
+  const others = here.filter(([, id]) => id !== run.id);
   if (others.length) throw new Stop(`a container of another run is on this machine (${others[0][0]}): one index at a time (SPEC §7)`);
   if (!resumed) { for (const d of ['parts', 'fetched']) fs.mkdirSync(at(d), { recursive: true }); write(at('run.json'), record); }
+  // two starts on one DIR would clear each other's container away; the file of a start that was killed names no process of ours
+  const lock = at('host.pid'); const pid = fs.existsSync(lock) ? fs.readFileSync(lock, 'utf8') : '';
+  if (/^\d+$/.test(pid) && Number(pid) !== process.pid && fs.existsSync(`/proc/${pid}/cmdline`) && fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('repro-host.ts')) throw new Stop(`another start (process ${pid}) is at work in ${root}`);
+  write(lock, String(process.pid)); process.on('exit', () => fs.rmSync(lock, { force: true }));
+  // a finish that an interrupted start left: it is made again, and must not go on writing to `out/`
+  for (const [name] of here) if (name.startsWith(`graph-assay-${run.id}-finish-`)) docker(['rm', '-f', name], true);
   const corpusName = path.basename(record.corpus.file, '.txt'); const rows: Row[] = record.repos.map((n) => readRepos(corpusFile, record.split).find((r: Row) => r.name === n));
 
   /** One piece of work. `mounts`: host path -> path inside, read-only. `take`: what the host takes once the container is gone. */
@@ -110,38 +129,55 @@ function main(): void {
     parts.set(keyOf(part), [...(parts.get(keyOf(part)) ?? []), { dir: d, part }]);
   }
   const finished = (key: string) => parts.get(key)?.find((p) => p.part.outcome !== 'stopped');
-  const sizeOf = (d: string) => Number(spawnSync('du', ['-sk', '--', d], { encoding: 'utf8', maxBuffer: 1 << 28 }).stdout?.split('\t')[0]) * 1024;
+  /** The bytes under a directory. A directory that its writer locked is opened first, while nothing can write there: `still` sees to that. */
+  function sizeOf(d: string, still: (look: () => void) => void): number {
+    const du = () => spawnSync('du', ['-sk', '--', d], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
+    let r = du(); if (/Permission denied/.test(r.stderr ?? '')) still(() => { spawnSync('find', [d, '-type', 'd', '!', '-perm', '-700', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } }); r = du(); });
+    const n = Number.parseInt(r.stdout ?? '', 10); if (Number.isFinite(n)) return n * 1024;
+    // so many files that they cannot be counted in time, or more messages than fit
+    if (['ETIMEDOUT', 'ENOBUFS'].includes((r.error as NodeJS.ErrnoException | undefined)?.code ?? '')) return Infinity;
+    throw new Stop(`the size of ${d} cannot be read (${r.error?.message ?? r.stderr.trim().slice(0, 200)})`);
+  }
 
   /** Starts a job's container, or finds the one that an interrupted run left, and waits until it is gone. */
   function contain(job: Job, key: string, attempt: number, dir: string): { ended: Ended; id: string; seconds: number } {
     const name = `graph-assay-${run.id}-${sha(key).slice(0, 12)}-${attempt}`; const old = fs.existsSync(RUNNING) ? json(RUNNING) : null;
-    const state = () => { const r = docker(['inspect', name, '--format', '{{.Id}} {{json .State}}'], true); if (r.status !== 0) return null; const i = r.stdout.indexOf(' '); return { id: r.stdout.slice(0, i), ...JSON.parse(r.stdout.slice(i + 1)) }; };
-    if (old?.name !== name) {
-      const free = fs.statfsSync(root); if (free.bavail * free.bsize < (limit.diskGB + 2) * 1e9) throw new Stop(`less than ${limit.diskGB + 2} GB free at ${root}`);
+    // only a container that is not there has no state: anything else is Docker's trouble, and the container stays for the next start
+    const state = () => { const r = docker(['inspect', name, '--format', '{{.Id}} {{json .State}}'], true); if (r.status !== 0) { if (/no such/i.test(r.stderr)) return null; throw new Stop(`docker inspect: ${r.stderr.split('\n').pop()}`); } const i = r.stdout.indexOf(' '); return { id: r.stdout.slice(0, i), ...JSON.parse(r.stdout.slice(i + 1)) }; };
+    // one that was never made did not begin, so it is no attempt
+    if (old?.name !== name || (!old.made && !state())) {
+      if (freeAt(root) < (limit.diskGB + 2) * 1e9) throw new Stop(`less than ${limit.diskGB + 2} GB free at ${root}`);
       const memory = Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync(process.env.CGQA_MEMINFO ?? '/proc/meminfo', 'utf8'))?.[1]) * 1024;
       if (memory < limit.memoryGB * 2 ** 30) throw new Stop(`less than ${limit.memoryGB} GB of memory available`);
-      clear(NOW); clear(dir); for (const d of [dir, path.join(NOW, 'tmp/home'), path.join(NOW, 'tmp/cache')]) fs.mkdirSync(d, { recursive: true });
+      clear(NOW); clear(dir); for (const d of [dir, NONE, path.join(NOW, 'tmp/home'), path.join(NOW, 'tmp/cache')]) fs.mkdirSync(d, { recursive: true });
       job.prepare?.(dir);
       write(RUNNING, { name });
       // The first process is ours, and nothing else in the container can end it: above 127 it would read as ended from outside (lib/part.ts).
       docker(['create', '--name', name, '--label', `${LABEL}=${run.id}`, '--user', `${process.getuid!()}:${process.getgid!()}`, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--security-opt', 'seccomp=unconfined',
         '--cpus', String(limit.cpus), '--memory', `${limit.memoryGB}g`, '--memory-swap', `${limit.memoryGB}g`, '--pids-limit', String(limit.processes), '--network', job.network ? 'bridge' : 'none',
         '-v', `${dir}:${OUT}`, '-v', `${path.join(NOW, 'tmp')}:/tmp`, ...(job.mounts ?? []).flatMap(([from, to]) => ['-v', `${from}:${to}:ro`]),
-        ...Object.entries({ ORACLE_REFERENCE_TIMEOUT_S: String(limit.referenceSeconds), ...job.env }).flatMap(([k, x]) => ['-e', `${k}=${x}`]),
+        ...Object.entries({ ORACLE_REFERENCE_TIMEOUT_S: String(limit.referenceTrySeconds), ...job.env }).flatMap(([k, x]) => ['-e', `${k}=${x}`]),
         '--entrypoint', 'bash', run.image, '-c', 'ulimit -c 0; "$@"; s=$?; [ $s -lt 128 ] || s=1; exit $s', 'host', ...job.command]);
-      docker(['start', name]);
+      write(RUNNING, { name, made: true }); docker(['start', name]);
     }
     const why = { time: false, size: false }; let s = state();
     // made, and the host was interrupted before it started it
     if (s?.Status === 'created') { docker(['start', name]); s = state(); }
     const began = s ? Date.parse(s.StartedAt) : 0;
-    const look = () => {
-      if (why.time || why.size) return;
-      if (Date.now() - began > limit[`${job.step}Seconds`] * 1000) why.time = true; else if (sizeOf(dir) + sizeOf(NOW) > limit.diskGB * 1e9) why.size = true;
-      if (why.time || why.size) docker(['kill', name], true);
-    };
-    while (s && s.Status !== 'exited' && s.Status !== 'dead') { look(); pause(POLL); s = state(); }
-    if (s && !why.time && sizeOf(dir) + sizeOf(NOW) > limit.diskGB * 1e9) why.size = true; // it filled the disk and ended between two looks
+    const most = limit.diskGB * 1e9; const seconds = limit[`${job.step}Seconds`]; let low: number | null = null;
+    // its directory is in `now/`, but for a fetch
+    const size = (still: (look: () => void) => void) => sizeOf(NOW, still) + (job.into ? sizeOf(job.into, still) : 0);
+    const paused = (f: () => void) => { if (docker(['pause', name], true).status !== 0 && state()?.Running) return; try { f(); } finally { docker(['unpause', name], true); } };
+    while (s && s.Status !== 'exited' && s.Status !== 'dead') {
+      if (!why.time && !why.size && low === null) {
+        // a file that was deleted while it is open has no name to count it by, but the disk is as full
+        if (Date.now() - began > seconds * 1000) why.time = true; else if (freeAt(root) < LOW) low = freeAt(root); else if (size(paused) > most) why.size = true;
+      }
+      if (why.time || why.size || low !== null) docker(['kill', name], true); // again at each look, until it has ended
+      pause(POLL); s = state();
+    }
+    // It may have passed a limit between two looks, or while no host was looking. What its end gave back to the disk was its own.
+    if (s) { if (Date.parse(s.FinishedAt) - began > seconds * 1000) why.time = true; const held = low === null ? 0 : Math.max(0, freeAt(root) - low); if (!why.time && size((f) => f()) + held > most) why.size = true; }
     if (!s) return { ended: { exit: null, memory: false, ...why }, id: 'none', seconds: 0 };
     return { ended: { exit: s.ExitCode, memory: s.OOMKilled, ...why }, id: s.Id ?? s.id, seconds: Math.max(0, Date.parse(s.FinishedAt) - began) / 1000 };
   }
@@ -151,16 +187,18 @@ function main(): void {
     const key = keyOf(job); const have = finished(key); if (have) return have;
     const attempt = (parts.get(key)?.length ?? 0) + 1; const dir = job.into ?? path.join(NOW, 'out'); const name = `${key.replaceAll(' ', '--')}--${attempt}`;
     const { ended, id, seconds } = contain(job, key, attempt, dir);
+    const stopped = (why: string) => ({ outcome: 'stopped' as const, reason: why.replace(/[^\x20-\x7e]+/g, ' ').slice(0, 200), files: {} });
     const container = `graph-assay-${run.id}-${sha(key).slice(0, 12)}-${attempt}`;
     // The container has ended, so nothing can write to its directory any more. One that ended well and left something out gave nothing.
     let got: ReturnType<Job['take']>;
     try { got = job.take(dir, ended); } catch (e) {
-      const why = (e as Error).message.replaceAll(`${dir}/`, '').replace(/[^\x20-\x7e]+/g, ' ').slice(0, 200); if (job.step === 'index') throw new Stop(`${key}: ${why}`);
-      got = { outcome: 'stopped', reason: why, files: {} };
+      const why = (e as Error).message.replaceAll(`${dir}/`, ''); if (job.step === 'index') throw new Stop(`${key}: ${why}`);
+      got = stopped(why);
     }
-    const part: Part = { schema: PART_SCHEMA, run, step: job.step, attempt, ...(job.subject ? { subject: job.subject } : {}), ...(job.repo ? { repo: { name: job.repo.name, sha: job.repo.sha } } : {}), ...(job.reference ? { reference: job.reference } : {}),
-      inputs: job.inputs, container: { ...ended, id, seconds }, outcome: got.outcome, ...(got.reason ? { reason: got.reason } : {}), files: hashes(got.files), ...(got.trees ? { trees: got.trees } : {}) };
-    const bad = validatePart(part); if (bad.length) throw new Stop(`${key}: its record is not valid (${bad.join('; ')})`);
+    const record = (): Part => ({ schema: PART_SCHEMA, run, step: job.step, attempt, ...(job.subject ? { subject: job.subject } : {}), ...(job.repo ? { repo: { name: job.repo.name, sha: job.repo.sha } } : {}), ...(job.reference ? { reference: job.reference } : {}),
+      inputs: job.inputs, container: { ...ended, id, seconds }, outcome: got.outcome, ...(got.reason ? { reason: got.reason } : {}), files: hashes(got.files), ...(got.trees ? { trees: got.trees } : {}) });
+    let part = record(); let bad = validatePart(part); if (bad.length && job.step !== 'index') { got = stopped(`left what cannot be recorded (${bad.join('; ')})`); part = record(); bad = validatePart(part); }
+    if (bad.length) throw new Stop(`${key}: its record is not valid (${bad.join('; ')})`);
     const tmp = at('parts', `${name}.tmp`); fs.mkdirSync(path.join(tmp, 'files'), { recursive: true });
     for (const [f, d] of Object.entries(got.files)) fs.writeFileSync(path.join(tmp, 'files', f), d);
     write(path.join(tmp, 'part.json'), part); fs.renameSync(tmp, at('parts', name));
@@ -232,9 +270,9 @@ function main(): void {
       mounts: [sourceAt(r), ...x.mounts, ...(modules ? [[at('fetched', r.name, 'modules/cgr'), CGR_MODULES] as [string, string]] : [])],
       env: { ...common, ...x.env, ORACLE_STEP: 'index', CGQA_SUBJECT: s, ORACLE_SCIP_CACHE: `${OUT}/scip` }, command: ['bash', 'oracle/run.sh', r.name, `${OUT}/repos/${r.name}`, LANG[r.language]],
       take: (dir, e) => {
-        // the tool could have put a link where its work directory was
+        // the tool could have put a link or a file where its work directory was: then an empty directory of the host's, which no container had
         const w = path.join(dir, 'work', `w-${r.name}${workSuffix(s)}`); let real = ''; try { real = fs.realpathSync(w); } catch { /* not there */ }
-        return takeIndex(real === path.join(fs.realpathSync(dir), 'work', path.basename(w)) ? w : path.join(NOW, 'tmp', 'nothing-here'), e);
+        return takeIndex(real === path.join(fs.realpathSync(dir), 'work', path.basename(w)) ? w : NONE, e, r.sha);
       } });
   }
 
@@ -265,9 +303,13 @@ function main(): void {
   const out = at('out'); clear(out); clear(NOW); for (const d of [out, path.join(NOW, 'tmp/home'), path.join(NOW, 'tmp/cache')]) fs.mkdirSync(d, { recursive: true });
   const finish = spawnSync('docker', ['run', '--rm', '--name', `graph-assay-${run.id}-finish-${randomBytes(3).toString('hex')}`, '--label', `${LABEL}=${run.id}`, '--user', `${process.getuid!()}:${process.getgid!()}`, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--security-opt', 'seccomp=unconfined',
     '--cpus', String(limit.cpus), '--memory', `${limit.memoryGB}g`, '--memory-swap', `${limit.memoryGB}g`, '--pids-limit', String(limit.processes), '--network', 'none', '-v', `${out}:${OUT}`, '-v', `${path.join(NOW, 'tmp')}:/tmp`,
-    ...['run.json', 'parts', 'fetched'].flatMap((f) => ['-v', `${at(f)}:/run-parts/${f}:ro`]), '-e', `ORACLE_REFERENCE_TIMEOUT_S=${limit.referenceSeconds}`, run.image,
+    ...['run.json', 'parts', 'fetched'].flatMap((f) => ['-v', `${at(f)}:/run-parts/${f}:ro`]), '-e', `ORACLE_REFERENCE_TIMEOUT_S=${limit.referenceTrySeconds}`, run.image,
     '--parts', '/run-parts', '--corpus', corpusName, '--split', record.split, '--subjects', record.subjects.join(','), ...(record.repos.length === 1 ? ['--repo', record.repos[0]] : []), '--out', OUT], { stdio: 'inherit' });
-  clear(NOW); if (finish.status !== 0) throw new Stop(`the finish ended with ${finish.status ?? finish.signal}: see ${out}/manifest.json`);
+  clear(NOW);
+  // as after an ordinary run: the tables are there, without the rows whose reference failed, and another start would change nothing
+  const failed = outcomes.filter((o) => o.outcome !== 'passed').map((o) => o.name);
+  if (failed.length && finish.status === 1 && json(path.join(out, 'manifest.json')).status === 'incomplete') { console.error(`repro-host: finished without ${failed.join(', ')}, where the reference failed — ${out}`); process.exitCode = 1; return; }
+  if (finish.status !== 0) throw new Stop(`the finish ended with ${finish.status ?? finish.signal}: see ${out}/manifest.json`);
   console.log(`repro-host: complete — ${out}`);
 }
 try { main(); } catch (e) { if (!(e instanceof Stop)) throw e; console.error(`repro-host: stopped: ${e.message}`); process.exitCode = 1; }
