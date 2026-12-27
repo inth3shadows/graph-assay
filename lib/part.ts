@@ -149,6 +149,12 @@ export function validatePart(p: any): string[] {
 
 export const hashes = (files: Record<string, Buffer>) => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, createHash('sha256').update(v).digest('hex')]));
 
+/** The sha256 of a file, read piece by piece: a source can hold one too large to read whole. */
+function fileHash(file: Buffer): string {
+  const h = createHash('sha256'); const piece = Buffer.alloc(1 << 20); const fd = fs.openSync(file, 'r');
+  try { for (let n; (n = fs.readSync(fd, piece, 0, piece.length, null)) > 0;) h.update(piece.subarray(0, n)); } finally { fs.closeSync(fd); }
+  return h.digest('hex');
+}
 /** The sha256 of a directory: every path in it with its kind, whether a file can be run, and a file's bytes or a link's target. No link
  * is followed. Throws on anything but files, directories and links. */
 export function treeHash(dir: string): string {
@@ -161,7 +167,7 @@ export function treeHash(dir: string): string {
       const p = rel.length ? Buffer.concat([rel, Buffer.from('/'), name]) : name; const s = fs.lstatSync(at(p)); const id = p.toString('latin1');
       if (s.isDirectory()) { add('d', id); walk(p); }
       else if (s.isSymbolicLink()) add('l', id, (fs.readlinkSync(at(p), { encoding: 'buffer' }) as unknown as Buffer).toString('latin1'));
-      else if (s.isFile()) add(s.mode & 0o111 ? 'x' : 'f', id, createHash('sha256').update(fs.readFileSync(at(p))).digest('hex'));
+      else if (s.isFile()) add(s.mode & 0o111 ? 'x' : 'f', id, fileHash(at(p)));
       else throw new Error(`${dir}: ${p.toString()} is no file, directory or link`);
     }
   };

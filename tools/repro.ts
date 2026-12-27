@@ -39,7 +39,7 @@ const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === 
 // SPEC §10 (v8.0): a canonical run indexes every canonical subject (names.ts); bench/tables.ts --canonical tables them.
 // A dev run of fewer subjects is a development run; the held-out split takes the canonical set only.
 const CANONICAL = CANONICAL_SUBJECTS;
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last, but not with --parts (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side
   --stage S: one part of a run on its own, for a run whose parts have a container each (#388); it makes no table.
     fetch and reference start no tool, so they take a held-out row without --publish
     fetch      --repo R | --repo pycg   the source without the tools' config files, its npm packages and Go modules; the only stage with a network
@@ -393,10 +393,10 @@ main: try {
     console.log(`repro: complete — stage ${stage} of ${opts['--repo'] ?? subjects[0]}; no table is made`);
     break main;
   }
-  let measured: Passed[]; const finished = parts ? finishRun(parts, { spec: SPEC_VERSION, corpus: manifest.corpus, split, publish, subjects, rows: repos, pycg: manifest.pycg, files: manifest.files }) : null;
+  let measured: Passed[]; const finished = parts ? finishRun(parts, { spec: SPEC_VERSION, corpus: manifest.corpus, split, publish, subjects, rows: repos, pycg: manifest.pycg, referenceTimeoutMs: manifest.referenceTimeoutMs, files: manifest.files }) : null;
   if (finished) {
-    outcomes.push(...finished.outcomes); const { versions, masked, goModuleDownloadFailures } = finished;
-    Object.assign(manifest, { versions, masked, ...(goModuleDownloadFailures.length ? { goModuleDownloadFailures } : {}), parts: { ...finished.run, made: finished.parts } });
+    outcomes.push(...finished.outcomes); const { versions, versionNotes, masked, goModuleDownloadFailures } = finished;
+    Object.assign(manifest, { versions, ...(Object.keys(versionNotes).length ? { versionNotes } : {}), masked, ...(goModuleDownloadFailures.length ? { goModuleDownloadFailures } : {}), parts: { ...finished.run, made: finished.parts } });
   }
   saveOutcomes();
   if (finished) {

@@ -65,7 +65,6 @@ try {
     'lib/conformance.ts': "conformance's own sources, not fixtures",
     'benchmarks/pycg.ts': 'PyCG snippets, not fixtures',
     'tools/repro.ts': 'Go modules, not fixtures',
-    'tools/finish.ts': 'a repository a run fetched, not a fixture',
     'oracle/test/run.ts': 'oracle self-test cases, not fixtures',
     'oracle/test/regen.ts': 'oracle self-test cases, not fixtures',
   };

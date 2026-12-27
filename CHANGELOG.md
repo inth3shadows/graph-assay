@@ -27,7 +27,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 - **`tools/repro.ts --parts` makes the tables of a run whose parts had a container each** (`tools/finish.ts`, #388). It starts no tool.
-  It refuses parts that are not one whole run, and names every reason: one that is missing or made twice, one of another run, image,
+  It refuses parts that are not one whole run, and names the reasons: one that is missing or made twice, one of another run, image,
   machine, host script, SPEC or limit, and one that was given another source, module cache, compiler index or graph than the others.
   Nothing makes such parts yet, held-out runs are refused, and a run without `--parts` is as before: no score changes.
 - **`tools/repro.ts --stage` runs one part of a reproduction on its own** (#388): `fetch` (one repository, the only part with a network),
