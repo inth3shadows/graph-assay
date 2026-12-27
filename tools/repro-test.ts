@@ -794,6 +794,15 @@ try{
   const t=good(stage('st-fixtures','fixtures',['--subjects','code-graph-rag','--fetched',p.out],{...offline,CGQA_TEST_PYCGLOG:path.join(tmp,'st-pycg.log')}));assert.equal(fs.readFileSync(path.join(tmp,'st-pycg.log'),'utf8'),path.join(p.out,'pycg'));assert.deepEqual(t.runs,[]);assert(!fs.existsSync(path.join(t.out,'pycg')));
   for(const x of ['t1/replay-cgr.json','t1/pycg-cgr.json','t3/meta-cgr.json'])assert.equal(fs.readFileSync(path.join(t.out,x),'utf8'),fs.readFileSync(path.join(whole.out,x),'utf8'),x);
   assert.deepEqual([...files(path.join(t.out,'t1')),...files(path.join(t.out,'t3'))],['pycg-cgr.json','replay-cgr.json','meta-cgr.json']);
+  // a root module nobody can have for code-graph-rag is recorded too, so the row still gets its reference; an outage is no answer
+  const top={CGQA_FETCH_WAIT_MS:'0',CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/top\n// FAIL\n'})};
+  const root=good(stage('st-root','fetch',['--repo','mux'],top));assert.deepEqual(root.m.goModuleDownloadFailures.map(x=>[x.repo,x.module]),[['mux','.']]);assert(!('modules' in root.m.fetched));
+  assert.equal(good(stage('st-ref-root','reference',['--repo','mux','--fetched',root.out])).ref.rows[0].outcome,'passed');
+  const down=stage('st-down','fetch',['--repo','mux'],{...top,CGQA_TEST_GONET:'down'});assert.equal(down.m.status,'failed');assert.match(down.m.error,/a Go module of our own cannot be downloaded either/);assert(!('fetched' in down.m));
+  // a module cache that is not there yet, as on a host, is an empty one
+  good(stage('st-nocache','fetch',['--repo','mux'],{CGQA_CGR_GOMODCACHE:path.join(tmp,'no-such-cache')}));
+  fs.symlinkSync(path.join(tmp,'baked'),path.join(tmp,'baked-link'));assert(fs.lstatSync(path.join(good(stage('st-link','fetch',['--repo','mux'],{CGQA_CGR_GOMODCACHE:path.join(tmp,'baked-link')})).out,'modules/cgr')).isDirectory(),'a copy, not the link');
+  assert.equal(good(stage('st-relative','reference',['--repo','mux','--fetched',path.relative(context,f.out)])).runs[0].modules,path.join(f.out,'modules/reference'));
   // held-out: the stages without a tool need no --publish, as --reference-only
   const held=good(stage('st-held','fetch',['--split','heldout','--corpus','v4','--repo','echo']));
   for(const x of [f,ref,v,p,t,held])for(const no of ['tables.md','noise.json','answers'])assert(!fs.existsSync(path.join(x.out,no)),no);
@@ -802,14 +811,14 @@ try{
   assert.equal(good(stage('st-ref-nomod','reference',['--repo','mux','--fetched',lack.out],{CGQA_TEST_REFERENCE:JSON.stringify({mux:150})})).ref.rows[0].modules,'incomplete');
   // what is not that repository's finished fetch, of this corpus, is refused before anything runs
   const edit=(name,change)=>{const d=path.join(tmp,name);fs.cpSync(f.out,d,{recursive:true});const m=read(path.join(d,'manifest.json'));change(m);write(path.join(d,'manifest.json'),JSON.stringify(m));return d;};
-  for(const [name,dir] of [['st-none',tmp],['st-other',held.out],['st-pycg-as-row',p.out],['st-not-fetch',ref.out],['st-half',edit('fetch-half',m=>{m.status='failed';})],['st-name',edit('fetch-name',m=>{m.fetched.name='click';})],['st-sha',edit('fetch-sha',m=>{m.fetched.sha='b'.repeat(40);})],['st-corpus',edit('fetch-corpus',m=>{m.corpus.sha256='b'.repeat(64);})],['st-spec',edit('fetch-spec',m=>{m.spec='SPEC v1.0';})]]){
+  for(const [name,dir] of [['st-none',bin],['st-other',held.out],['st-pycg-as-row',p.out],['st-not-fetch',ref.out],['st-half',edit('fetch-half',m=>{m.status='failed';})],['st-name',edit('fetch-name',m=>{m.fetched.name='click';})],['st-sha',edit('fetch-sha',m=>{m.fetched.sha='b'.repeat(40);})],['st-corpus',edit('fetch-corpus',m=>{m.corpus.sha256='b'.repeat(64);})],['st-spec',edit('fetch-spec',m=>{m.spec='SPEC v1.0';})]]){
    const x=stage(name,'reference',['--repo','mux','--fetched',dir]);assert.equal(x.r.status,1,name);assert.match(x.m.error,/not a finished fetch of mux/,name);assert.deepEqual(x.runs,[]);}
   assert.match(stage('st-fix-row','fixtures',['--subjects','codegraph','--fetched',f.out]).m.error,/not a finished fetch of pycg/);
   // a missing version ends the stage, also for one tool; a failed fixture stage is a failure
   const none=stage('st-noversion','versions',['--subjects','codegraph'],{CGQA_TEST_REAL_VERSIONS:'1',CGQA_TEST_GIT_FAIL:'fatal: not here'});assert.equal(none.r.status,1);assert.match(none.m.error,/no version for codegraph/);
   assert.equal(stage('st-t3','fixtures',['--subjects','codegraph','--fetched',p.out],{CGQA_T3_REPRO_STATUS:'2'}).m.status,'failed');
   for(const [argv,why] of [[['--stage','score'],/--stage: unknown score/],[['--stage','fetch'],/--stage fetch takes one repository/],[['--stage','reference','--repo','mux'],/--stage reference needs --fetched/],[['--stage','reference','--repo','pycg','--fetched',p.out],/Unknown dev repo: pycg/],
-   [['--stage','fetch','--repo','mux','--fetched',f.out],/--stage fetch takes no --fetched/],[['--fetched',f.out],/--fetched is for --stage/],[['--stage','fetch','--repo','mux','--subjects','codegraph'],/starts no tool: it takes no --subjects/],[['--stage','versions'],/--stage versions takes one tool/],[['--stage','fixtures','--subjects','codegraph,code-graph-rag','--fetched',p.out],/takes one tool/],
+   [['--stage','fetch','--repo','mux','--fetched',f.out],/--stage fetch takes no --fetched/],[['--fetched',f.out],/--fetched is for --stage/],[['--stage','fetch','--repo','pycg','--split','heldout'],/takes no --split/],[['--stage','reference','--repo','mux','--fetched',tmp],/--out is inside --fetched/],[['--stage','fetch','--repo','mux','--subjects','codegraph'],/starts no tool: it takes no --subjects/],[['--stage','versions'],/--stage versions takes one tool/],[['--stage','fixtures','--subjects','codegraph,code-graph-rag','--fetched',p.out],/takes one tool/],
    [['--stage','versions','--subjects','codegraph','--repo','mux'],/reads no repository/],[['--stage','versions','--subjects','codegraph','--split','heldout'],/reads no repository/],[['--stage','fetch','--repo','echo','--split','heldout','--corpus','v4','--publish'],/one stage of a run publishes nothing/],[['--stage','fetch','--repo','mux','--reference-only'],/--reference-only/],[['--stage','fetch','--corpus','draw','--split','discovery','--passes','1'],/--stage is for a registered corpus/]] as [string[],RegExp][]){
    const x=refRun('st-refused',argv);assert.notEqual(x.r.status,0,argv.join(' '));assert.match(x.r.stderr,why,argv.join(' '));assert.equal(x.m,null,'a refused run must not create its output');}
  });

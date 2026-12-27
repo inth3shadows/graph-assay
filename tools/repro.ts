@@ -39,7 +39,8 @@ const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === 
 // A dev run of fewer subjects is a development run; the held-out split takes the canonical set only.
 const CANONICAL = CANONICAL_SUBJECTS;
 const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side
-  --stage S: one part of a run on its own, for a run whose parts have a container each (#388); it makes no table
+  --stage S: one part of a run on its own, for a run whose parts have a container each (#388); it makes no table.
+    fetch and reference start no tool, so they take a held-out row without --publish
     fetch      --repo R | --repo pycg   the source without the tools' config files, its npm packages and Go modules; the only stage with a network
     reference  --repo R --fetched DIR   the compiler reference on what that fetch left in DIR, which it only reads
     versions   --subjects S             one tool's version
@@ -70,11 +71,13 @@ if (stage) {
   if (referenceOnly) throw new Error('--stage takes no --reference-only: use --stage reference');
   if (forTool && (given.has('--repo') || given.has('--split'))) throw new Error(`--stage ${stage} reads no repository of the corpus: it takes no --repo and no --split`);
   if (forTool && (!given.has('--subjects') || opts['--subjects'].includes(','))) throw new Error(`--stage ${stage} takes one tool: --subjects S`);
+  if (forPycg && given.has('--split')) throw new Error('--stage fetch --repo pycg takes no --split: PyCG is no row of the corpus');
   if (!forTool && given.has('--subjects')) throw new Error(`--stage ${stage} starts no tool: it takes no --subjects`);
   if (!forTool && !given.has('--repo')) throw new Error(`--stage ${stage} takes one repository: --repo R`);
   const reads = stage === 'reference' || stage === 'fixtures';
   if (reads && !given.has('--fetched')) throw new Error(`--stage ${stage} needs --fetched DIR, what --stage fetch left`);
   if (!reads && given.has('--fetched')) throw new Error(`--stage ${stage} takes no --fetched`);
+  if (reads && /^(?!\.\.(\/|$))/.test(path.relative(opts['--fetched'], opts['--out']))) throw new Error('--out is inside --fetched, which a stage only reads');
 } else if (given.has('--fetched')) throw new Error('--fetched is for --stage reference and --stage fixtures');
 if (!SPLITS.includes(split)) throw new Error(`Unknown split: ${split} (use ${SPLITS.join(' or ')})`);
 if (referenceOnly && publish) throw new Error('--reference-only runs no tool, so there is nothing to publish: leave out --publish');
@@ -309,7 +312,8 @@ function fetchCgrModules(r: Row, dir: string, cache: string): void {
       const timed = () => { run('timeout', ['-k', '30', String(MODULES), 'go', 'mod', 'download', 'all'], label, opts); };
       let failed: Error | null = null;
       // A drawn candidate is measured as it comes, so a module nobody can have is recorded there; a registered row's is not expected.
-      if (fromDraw) failed = download(check, label, cache, timed);
+      // A fetch stage records it too: the reference comes after it, and the row needs that outcome whatever this tool can have.
+      if (fromDraw || stage) failed = download(check, label, cache, timed);
       else if (m === '.' || work) go();
       else try { go(); } catch (e) { failed = e as Error; }
       if (!failed) continue;
@@ -345,7 +349,7 @@ function fetchStage(): void {
   const modules = row.language === 'go' ? fetchModules(check, row, dir) : undefined;
   if (row.language === 'go' && cgrCache) {
     // with what the image's cache holds, the type checker's own modules: the tool gets one cache
-    const cache = path.join(out, 'modules', 'cgr'); fs.cpSync(cgrCache, cache, { recursive: true });
+    const cache = path.join(out, 'modules', 'cgr'); if (fs.existsSync(cgrCache)) fs.cpSync(fs.realpathSync(cgrCache), cache, { recursive: true });
     fetchCgrModules(row, dir, cache);
   }
   fs.rmSync(path.join(out, 'work'), { recursive: true, force: true }); // the clone the modules were read from

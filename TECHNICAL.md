@@ -522,7 +522,7 @@ names the `stage` and says `canonical: false`, and it needs an empty output dire
 
 | Stage | Takes | Leaves in the output directory |
 |---|---|---|
-| `fetch --repo R` | the network | `repos/R` at its commit without the tools' config files (`oracle/mask.ts`), with its npm packages; for a Go repository `modules/reference` and `modules/cgr` (the Go modules for the reference, and for code-graph-rag together with those of its type checker); in the manifest, `fetched`, which also says when a module cannot be had |
+| `fetch --repo R` | the network | `repos/R` at its commit without the tools' config files (`oracle/mask.ts`), with its npm packages; `modules/reference`, the Go modules for the reference (empty for another language); for a Go repository also `modules/cgr`, those for code-graph-rag together with what `CGQA_CGR_GOMODCACHE` holds (the image sets it; none with `CGQA_CGR_GO_FRONTEND=treesitter`). In the manifest: `masked`, `fetched`, whose `modules` says when the reference goes without some, and `goModuleDownloadFailures`, the modules nobody can have for code-graph-rag |
 | `fetch --repo pycg` | the network | `pycg` at its pin |
 | `reference --repo R --fetched DIR` | that fetch, which may be mounted read-only, and no network | `reference.json` with the one row, the reference's index in `scip/`, and `work/`. A repository on which the reference fails is an outcome there, and the stage is complete |
 | `versions --subjects S` | nothing | the version of that tool in the manifest; none is an error |
