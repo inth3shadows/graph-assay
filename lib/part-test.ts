@@ -6,7 +6,7 @@ import fsDefault, * as fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ending, GRAPH_LIMIT, hashes, PART_SCHEMA, STEPS, takeFile, takeIndex, validatePart, type Ended, type Part } from './part.ts';
+import { ending, GRAPH_LIMIT, hashes, PART_SCHEMA, STEPS, takeFile, takeIndex, treeHash, validatePart, type Ended, type Part } from './part.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-part-')); let n = 0; let dirs = 0;
 const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    ${name}`); };
@@ -21,7 +21,7 @@ const miss = (d: string, e: Ended, reason: string | RegExp) => {
   const r = takeIndex(d, e); assert.equal(r.outcome, 'miss'); assert.match(r.reason!, reason instanceof RegExp ? reason : new RegExp(`^${reason}$`)); assert(!('snapshot.json' in r.files)); return r;
 };
 try {
-  const good = (more: any = {}): Part => ({ schema: PART_SCHEMA, run: { id: 'r1', image: 'sha256:1', hostScript: 'a'.repeat(64), spec: 'SPEC v11.2', limits: { cpus: 3 } }, step: 'index', attempt: 1, subject: 'codegraph',
+  const good = (more: any = {}): Part => ({ schema: PART_SCHEMA, run: { id: 'r1', image: 'sha256:1', machine: 'm1', hostScript: 'a'.repeat(64), spec: 'SPEC v11.2', limits: { cpus: 3 } }, step: 'index', attempt: 1, subject: 'codegraph',
     repo: { name: 'mux', sha: 'b'.repeat(40) }, reference: 'c'.repeat(64), inputs: { source: 'd'.repeat(64) }, container: { id: 'x', seconds: 1.5, ...end() }, outcome: 'done', files: hashes({ 'snapshot.json': Buffer.from('{}'), 'indexed-commit': Buffer.from('b') }), ...more });
   check('a tool that ends with 0 and leaves a graph is scored, also when one of its processes ran out of memory', () => {
     for (const e of [end(), end(0, { memory: true })]) {
@@ -84,11 +84,25 @@ try {
       for (const e of [end(1), end(1, { memory: true }), end(137, { time: true }), end(3, { time: true }), end(3, { size: true }), end(3, { memory: true })]) assert.equal(ending(s, e).outcome, 'stopped', s);
     }
   });
+  check('the hash of a directory changes with every name, kind, byte, link target and right to run, and with nothing else', () => {
+    const make = (edit: (d: string) => void = () => {}) => {
+      const d = path.join(tmp, `tree-${++dirs}`); fs.mkdirSync(path.join(d, 'sub', 'empty'), { recursive: true }); fs.writeFileSync(path.join(d, 'a'), 'one'); fs.writeFileSync(path.join(d, 'sub', 'b'), 'two'); fs.symlinkSync('a', path.join(d, 'l')); edit(d); return d;
+    };
+    const base = treeHash(make()); assert.match(base, /^[0-9a-f]{64}$/); assert.equal(treeHash(make((d) => { fs.utimesSync(path.join(d, 'a'), 1, 1); fs.chmodSync(path.join(d, 'a'), 0o600); })), base);
+    const seen = new Set([base]); const f = (d: string, ...p: string[]) => path.join(d, ...p);
+    for (const edit of [(d: string) => fs.writeFileSync(f(d, 'a'), 'onf'), (d: string) => fs.renameSync(f(d, 'a'), f(d, 'c')), (d: string) => fs.chmodSync(f(d, 'a'), 0o755), (d: string) => fs.rmdirSync(f(d, 'sub', 'empty')), (d: string) => fs.writeFileSync(f(d, 'sub', 'empty', 'x'), ''),
+      (d: string) => { fs.rmSync(f(d, 'l')); fs.symlinkSync('sub/b', f(d, 'l')); }, (d: string) => { fs.rmSync(f(d, 'l')); fs.writeFileSync(f(d, 'l'), 'a'); }, (d: string) => fs.renameSync(f(d, 'sub', 'b'), f(d, 'b')),
+      (d: string) => fs.writeFileSync(Buffer.concat([Buffer.from(`${d}/`), Buffer.from([0xff])]), ''), (d: string) => fs.writeFileSync(Buffer.concat([Buffer.from(`${d}/`), Buffer.from([0xfe])]), '')]) { const h = treeHash(make(edit)); assert(!seen.has(h), edit.toString()); seen.add(h); }
+    assert.throws(() => treeHash(make((d) => assert.equal(spawnSync('mkfifo', [f(d, 'p')]).status, 0))), /p is no file, directory or link/);
+    const real = make(); const link = path.join(tmp, 'tree-link'); fs.symlinkSync(real, link); assert.throws(() => treeHash(link), /is no directory/); assert.throws(() => treeHash(f(real, 'a')), /is no directory/);
+  });
   check('only a file name is taken', () => { for (const f of ['../x', 'a/b', '.', '..', '']) assert.throws(() => takeFile(tmp, f, 1), /not a file name/); });
   check('a record names its run, its work and what it was given, and nothing that its step has not', () => {
     assert.deepEqual(validatePart(good()), []); assert.deepEqual(validatePart(JSON.parse(JSON.stringify(good()))), []);
     const tool = { repo: undefined, reference: undefined }; assert.deepEqual(validatePart(good({ step: 'versions', ...tool })), []); assert.deepEqual(validatePart(good({ step: 'score', subject: undefined })), []);
-    assert.deepEqual(validatePart(good({ step: 'fetch', subject: undefined, reference: undefined })), []);
+    const fetch = { step: 'fetch', subject: undefined, reference: undefined, trees: { source: 'a'.repeat(64) } }; assert.deepEqual(validatePart(good(fetch)), []); assert.deepEqual(validatePart(good({ ...fetch, trees: undefined, outcome: 'stopped', files: {}, reason: 'x', container: { ...good().container, ...end(1) } })), []);
+    for (const p of [good({ ...fetch, trees: undefined }), good({ ...fetch, trees: {} }), good({ ...fetch, trees: { source: 'x' } }), good({ trees: fetch.trees }), good({ ...fetch, outcome: 'stopped', files: {}, reason: 'x', container: { ...good().container, ...end(1) } })]) assert.match(validatePart(p).join('; '), /^trees of a/);
+    assert.match(validatePart(good({ run: { ...good().run, machine: undefined } })).join('; '), /^run: id, image, machine/);
     const { subject: _, repo: __, reference: ___, ...bare } = good(); assert.deepEqual(validatePart({ ...bare, step: 'reference', repo: good().repo }), []); assert.deepEqual(validatePart({ ...bare, step: 'fixtures', subject: 'codegraph' }), []);
     const g = good(); const wrong: [any, RegExp][] = [[{ ...bare, step: 'reference' }, /repo of/], [{ ...bare, step: 'fixtures' }, /subject of/], [good({ run: { ...g.run, image: '' } }), /run:/], [good({ run: { ...g.run, spec: undefined } }), /run:/], [good({ attempt: 1.5 }), /attempt/],
       [good({ run: { ...g.run, limits: undefined } }), /limits/], [good({ run: { ...g.run, limits: { cpus: Infinity } } }), /limits/], [good({ inputs: ['a'.repeat(64)] }), /inputs/], [good({ container: { ...g.container, id: '' } }), /container/], [good({ step: 'versions', repo: undefined }), /reference of/],

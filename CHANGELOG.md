@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
 
 ### Added
+- **`tools/repro.ts --parts` makes the tables of a run whose parts had a container each** (`tools/finish.ts`, #388). It starts no tool.
+  It refuses parts that are not one whole run, and names every reason: one that is missing or made twice, one of another run, image,
+  machine, host script, SPEC or limit, and one that was given another source, module cache, compiler index or graph than the others.
+  Nothing makes such parts yet, held-out runs are refused, and a run without `--parts` is as before: no score changes.
 - **`tools/repro.ts --stage` runs one part of a reproduction on its own** (#388): `fetch` (one repository, the only part with a network),
   `reference`, `versions` or `fixtures`, so that each can have its own container. Nothing uses it yet, and a run without `--stage` is as
   before: no score changes.

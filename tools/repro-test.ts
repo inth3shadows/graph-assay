@@ -13,6 +13,10 @@ import { CHAIN, DRAW, LIST, firstRound, formatList, order, sha256, sideOf } from
 import { CORPUS, readRepos } from '../differential/builds.ts';
 import { SCORING_ENTRIES, importClosure, scorers } from '../lib/manifest.ts';
 import { versionOf } from '../lib/subjects/version.ts';
+import { hashes, PART_SCHEMA, treeHash } from '../lib/part.ts';
+import { SNAPSHOT_SCHEMA } from '../lib/snapshot.ts';
+import { graphSha256 } from '../oracle/graph-digest.ts';
+import { RUN_SCHEMA, referenceText, scoreNames } from './finish.ts';
 import { goSetup, goFrontendSetting, index as cgrIndex } from '../lib/subjects/code-graph-rag.ts';
 const qa=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'cgqa-repro-test-'));let n=0;
@@ -821,6 +825,49 @@ try{
    [['--stage','fetch','--repo','mux','--fetched',f.out],/--stage fetch takes no --fetched/],[['--fetched',f.out],/--fetched is for --stage/],[['--stage','fetch','--repo','pycg','--split','heldout'],/takes no --split/],[['--stage','reference','--repo','mux','--fetched',tmp],/--out is inside --fetched/],[['--stage','fetch','--repo','mux','--subjects','codegraph'],/starts no tool: it takes no --subjects/],[['--stage','versions'],/--stage versions takes one tool/],[['--stage','fixtures','--subjects','codegraph,code-graph-rag','--fetched',p.out],/takes one tool/],
    [['--stage','versions','--subjects','codegraph','--repo','mux'],/reads no repository/],[['--stage','versions','--subjects','codegraph','--split','heldout'],/reads no repository/],[['--stage','fetch','--repo','echo','--split','heldout','--corpus','v4','--publish'],/one stage of a run publishes nothing/],[['--stage','fetch','--repo','mux','--reference-only'],/--reference-only/],[['--stage','fetch','--corpus','draw','--split','discovery','--passes','1'],/--stage is for a registered corpus/]] as [string[],RegExp][]){
    const x=refRun('st-refused',argv);assert.notEqual(x.r.status,0,argv.join(' '));assert.match(x.r.stderr,why,argv.join(' '));assert.equal(x.m,null,'a refused run must not create its output');}
+ });
+ check('#388: a run finished from its parts gives the tables of one run, and starts nothing',()=>{
+  const base={CGQA_CGR_GO_FRONTEND:'',CGQA_CGR_GOMODCACHE:path.join(tmp,'no-cache'),CGQA_FETCH_WAIT_MS:'0',CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/top\n'}),CGQA_TEST_REFERENCE:JSON.stringify({mux:150})};
+  const row=readRepos(CORPUS).find(r=>r.name==='mux');const repo={name:'mux',sha:row.sha};const digest=(b)=>createHash('sha256').update(b).digest('hex');
+  const good=(x)=>{assert.equal(x.r.status,0,x.r.stdout+x.r.stderr);assert.equal(x.m.status,'complete');return x;};
+  const whole=good(refRun('fin-whole',['--repo','mux'],base));
+  /** The parts as the host writes them: the stages run here, and what the tools' and the scorer's containers leave is taken from the run in one go. */
+  const parts=(name,extra={},edit=(_dir)=>{})=>{const dir=path.join(tmp,name),run={id:'r1',image:'sha256:1',machine:'m1',hostScript:'a'.repeat(64),spec:SPEC_VERSION,limits:{cpus:3}};
+   const part=(id,step,files,more)=>{for(const [f,b] of Object.entries(files))write(path.join(dir,'parts',id,'files',f),b);
+    write(path.join(dir,'parts',id,'part.json'),JSON.stringify({schema:PART_SCHEMA,run,step,attempt:1,inputs:{},container:{id,seconds:1,exit:0,memory:false,time:false,size:false},outcome:'done',files:hashes(files as any),...more}));};
+   const stage=(id,argv,names)=>{const x=good(refRun(`${name}-${id}`,['--stage',...argv],{...base,...extra}));return {out:x.out,files:Object.fromEntries(['manifest.json',...names(x.out)].map(f=>[path.basename(f),fs.readFileSync(path.join(x.out,f))]))};};
+   const pycg=stage('pycg',['fetch','--repo','pycg'],()=>[]);const pt={pycg:treeHash(path.join(pycg.out,'pycg'))};part('pycg','fetch',pycg.files,{repo:{name:'pycg',sha:whole.m.pycg},trees:pt});
+   const f=stage('fetch',['fetch','--repo','mux'],()=>[]);fs.mkdirSync(path.join(dir,'fetched'));fs.cpSync(f.out,path.join(dir,'fetched/mux'),{recursive:true,verbatimSymlinks:true});
+   const trees={source:treeHash(path.join(f.out,'repos/mux')),'modules-reference':treeHash(path.join(f.out,'modules/reference')),'modules-cgr':treeHash(path.join(f.out,'modules/cgr'))};part('fetch','fetch',f.files,{repo,trees});
+   const r=stage('ref',['reference','--repo','mux','--fetched',f.out],()=>['reference.json']);const scip=`mux-${row.sha.slice(0,12)}-0123456789abcdef.scip`;(r.files as any)[scip]=Buffer.from('index');part('ref','reference',r.files,{repo,inputs:{source:trees.source,'modules-reference':trees['modules-reference']}});
+   const reference=digest(referenceText(SPEC_VERSION,whole.m.corpus,'dev',JSON.parse(String(r.files['reference.json'])).rows));
+   const score:any={'masked.txt':Buffer.from('')},inputs:any={source:trees.source,index:digest('index')};
+   for(const s of FOUR){const t=scoreNames(s).graph.slice(6),g={schema:SNAPSHOT_SCHEMA,subject:{name:s},capabilities:{siteLines:true,siteColumns:false,unresolved:true,provenance:true},files:[],nodes:[],edges:[],unresolved:[]} as any;
+    part(`v-${t}`,'versions',stage(`v-${t}`,['versions','--subjects',s],()=>[]).files,{subject:s});
+    part(`x-${t}`,'fixtures',stage(`x-${t}`,['fixtures','--subjects',s,'--fetched',pycg.out],()=>[`t1/replay-${t}.json`,`t1/pycg-${t}.json`,`t3/meta-${t}.json`]).files,{subject:s,inputs:pt});
+    const graph=Buffer.from(JSON.stringify(g));part(`i-${t}`,'index',{'snapshot.json':graph,'indexed-commit':Buffer.from(row.sha)},{subject:s,repo,reference,inputs:{source:trees.source,...(s==='code-graph-rag'?{'modules-cgr':trees['modules-cgr']}:{})}});
+    inputs[`graph-${t}`]=digest(graph);const w=path.join(whole.out,'work',s==='codegraph'?'w-mux':`w-mux-${s}`);
+    for(const [from,to] of [['out.json',scoreNames(s).out],['out-missing.json',scoreNames(s).miss]])score[to]=Buffer.from(JSON.stringify({...read(path.join(w,from)),graphSha256:graphSha256(g)}));}
+   part('score','score',score,{repo,reference,inputs});
+   write(path.join(dir,'run.json'),JSON.stringify({schema:RUN_SCHEMA,run,corpus:whole.m.corpus,split:'dev',publish:false,subjects:FOUR,repos:['mux'],started:'2026-12-26T00:00:00Z'}));edit(dir);return dir;};
+  // anything the finish starts beside the noise and table steps ends with 9, and a namespace check with 17
+  const only=path.join(tmp,'bin-finish');fs.cpSync(bin,only,{recursive:true});for(const x of ['bash','git','go','npm','unshare'])write(path.join(only,x),'#!/bin/sh\nexit 9\n');
+  const finish=(name,dir,extra={},argv=['--repo','mux'])=>refRun(name,[...argv,'--parts',dir],{...base,PATH:`${only}:${process.env.PATH}`,...extra});
+  const dir=parts('fin-parts');const x=good(finish('fin-done',dir));assert.deepEqual(x.runs,[]);assert.equal(x.m.canonical,true);
+  // `inputs`: the hashes of the result files, which name their graph here and not in the stand-in's run in one go
+  const table=(o)=>JSON.stringify(read(path.join(o,'tables.json')),(k,v)=>(k==='inputs'?undefined:v)).replaceAll(o,'OUT');
+  assert.equal(table(x.out),table(whole.out));const md=(o)=>fs.readFileSync(path.join(o,'tables.md'),'utf8');assert.equal(md(x.out),md(whole.out));
+  assert.deepEqual(x.m.versions,whole.m.versions);assert.deepEqual(x.m.files,whole.m.files);assert.deepEqual(x.m.adapters,whole.m.adapters);assert.deepEqual(x.ref.rows.map(o=>o.calls),whole.ref.rows.map(o=>o.calls));
+  assert.equal(x.m.parts.run.id,'r1');assert.equal(x.m.parts.made.length,16);assert.equal(x.m.reference.sha256,read(path.join(dir,'parts/score/part.json')).reference,'the file the containers were given is the one the run ends with');
+  assert(fs.existsSync(path.join(x.out,'work/w-mux/repo/go.mod')));
+  // parts that are no whole run: refused with the reason, and no table
+  fs.rmSync(path.join(dir,'parts/score'),{recursive:true});const lack=finish('fin-lack',dir);assert.equal(lack.r.status,1);assert.equal(lack.m.status,'failed');assert.match(lack.m.error,/no finished part for score mux/);assert(!fs.existsSync(path.join(lack.out,'tables.json')));
+  // a root module nobody can have for code-graph-rag: the fetch says so, and the finish stops as one run does
+  const top={CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/top\n// FAIL\n'})};assert.equal(refRun('fin-root-whole',['--repo','mux'],{...base,...top}).m.status,'failed');
+  assert.match(finish('fin-root',parts('fin-root-parts',top)).m.error,/code-graph-rag needs Go modules that nobody can have \(\.\)/);
+  for(const [argv,why] of [[['--stage','versions','--subjects','codegraph'],/--parts takes no --stage/],[['--repo','mux','--reference-only'],/--parts takes no --reference-only/],[['--corpus','draw','--split','discovery','--passes','1'],/--parts is for a registered corpus/],
+   [['--split','heldout','--publish'],/--parts takes no held-out run yet/]] as [string[],RegExp][]){const y=finish('fin-refused',dir,{},argv);assert.notEqual(y.r.status,0);assert.match(y.r.stderr,why);assert.equal(y.m,null);}
+  const inside=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--parts',dir,'--out',path.join(dir,'out')],{cwd:context,encoding:'utf8',env:{...baseEnv}});assert.match(inside.stderr,/--out is inside --parts/);assert(!fs.existsSync(path.join(dir,'out')));
  });
  // A made-up list and draw, so no real candidate is touched here.
  const drawn=path.join(tmp,'context-draw');fs.cpSync(context,drawn,{recursive:true});
