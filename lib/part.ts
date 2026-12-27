@@ -23,8 +23,8 @@ export interface Ending { outcome: Outcome; reason?: string }
 
 export interface Part {
   schema: typeof PART_SCHEMA;
-  /** The run it belongs to: fixed when the run starts. */
-  run: { id: string; image: string; hostScript: string; spec: string; limits: Record<string, number> };
+  /** The run it belongs to: fixed when the run starts. One machine makes a run, from one image. */
+  run: { id: string; image: string; machine: string; hostScript: string; spec: string; limits: Record<string, number> };
   step: Step; attempt: number;
   /** The tool, for `versions`, `index` and `fixtures`. */
   subject?: string;
@@ -38,6 +38,8 @@ export interface Part {
   outcome: Outcome; reason?: string;
   /** What was taken from it, by name. */
   files: Record<string, string>;
+  /** For a finished `fetch`: the `treeHash` of each directory it left, which later containers are given read-only. */
+  trees?: Record<string, string>;
 }
 
 /** What each step needs to name, and whether its part is of a tool. */
@@ -127,7 +129,7 @@ export function validatePart(p: any): string[] {
   const bad: string[] = [];
   const need = (ok: boolean, what: string) => { if (!ok) bad.push(what); };
   need(p.schema === PART_SCHEMA, `schema is ${JSON.stringify(p.schema)}, expected ${PART_SCHEMA}`);
-  need(isStr(p.run?.id) && isStr(p.run?.image) && HASH.test(p.run?.hostScript ?? '') && isStr(p.run?.spec), 'run: id, image, hostScript or spec');
+  need(isStr(p.run?.id) && isStr(p.run?.image) && isStr(p.run?.machine) && HASH.test(p.run?.hostScript ?? '') && isStr(p.run?.spec), 'run: id, image, machine, hostScript or spec');
   need(!!p.run?.limits && typeof p.run.limits === 'object' && Object.values(p.run.limits).every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0), 'run.limits');
   need(Number.isInteger(p.attempt) && p.attempt > 0, 'attempt'); need(OUTCOMES.includes(p.outcome), 'outcome');
   need(isHashes(p.inputs), 'inputs'); need(isHashes(p.files), 'files');
@@ -137,6 +139,7 @@ export function validatePart(p: any): string[] {
   need(n.subject ? isStr(p.subject) : p.subject === undefined, `subject of a ${p.step} part`);
   need(n.repo ? isName(p.repo?.name) && /^[0-9a-f]{40}$/.test(p.repo?.sha ?? '') : p.repo === undefined, `repo of a ${p.step} part`);
   need(n.reference ? HASH.test(p.reference ?? '') : p.reference === undefined, `reference of a ${p.step} part`);
+  need(p.step === 'fetch' && p.outcome === 'done' ? isHashes(p.trees) && Object.keys(p.trees).length > 0 : p.trees === undefined, `trees of a ${p.step} part`);
   need(p.outcome === 'done' ? p.reason === undefined : isStr(p.reason) && /^[\x20-\x7e]{1,200}$/.test(p.reason), 'reason: every outcome but done has one, of one plain line');
   need(p.outcome !== 'miss' || p.step === 'index', 'miss: only a tool can miss a repository'); need(p.outcome !== 'reference failed' || p.step === 'score', 'reference failed: only scoring can find that');
   need(p.outcome !== 'stopped' || Object.keys(p.files ?? {}).length === 0, 'files: nothing is used of a container that was stopped');
@@ -145,3 +148,28 @@ export function validatePart(p: any): string[] {
 }
 
 export const hashes = (files: Record<string, Buffer>) => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, createHash('sha256').update(v).digest('hex')]));
+
+/** The sha256 of a file, read piece by piece: a source can hold one too large to read whole. */
+function fileHash(file: Buffer): string {
+  const h = createHash('sha256'); const piece = Buffer.alloc(1 << 20); const fd = fs.openSync(file, 'r');
+  try { for (let n; (n = fs.readSync(fd, piece, 0, piece.length, null)) > 0;) h.update(piece.subarray(0, n)); } finally { fs.closeSync(fd); }
+  return h.digest('hex');
+}
+/** The sha256 of a directory: every path in it with its kind, whether a file can be run, and a file's bytes or a link's target. No link
+ * is followed. Throws on anything but files, directories and links. */
+export function treeHash(dir: string): string {
+  const h = createHash('sha256'); if (!fs.lstatSync(dir).isDirectory()) throw new Error(`${dir} is no directory`);
+  const add = (...fields: string[]) => { for (const f of fields) h.update(`${Buffer.byteLength(f, 'latin1')}:`).update(f, 'latin1'); };
+  const walk = (rel: Buffer) => {
+    const at = (p: Buffer) => Buffer.concat([Buffer.from(`${dir}/`), p]);
+    // names as bytes: two that are no valid text must not read as one
+    for (const name of (fs.readdirSync(at(rel), { encoding: 'buffer' }) as unknown as Buffer[]).sort(Buffer.compare)) {
+      const p = rel.length ? Buffer.concat([rel, Buffer.from('/'), name]) : name; const s = fs.lstatSync(at(p)); const id = p.toString('latin1');
+      if (s.isDirectory()) { add('d', id); walk(p); }
+      else if (s.isSymbolicLink()) add('l', id, (fs.readlinkSync(at(p), { encoding: 'buffer' }) as unknown as Buffer).toString('latin1'));
+      else if (s.isFile()) add(s.mode & 0o111 ? 'x' : 'f', id, fileHash(at(p)));
+      else throw new Error(`${dir}: ${p.toString()} is no file, directory or link`);
+    }
+  };
+  walk(Buffer.alloc(0)); return h.digest('hex');
+}

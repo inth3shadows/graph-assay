@@ -13,6 +13,7 @@ import { CORPUS, readRepos, fetchRepos } from '../differential/builds.ts';
 import { readPins } from '../lib/pins.ts';
 import { config } from '../lib/config.ts';
 import { maskRepo } from '../oracle/mask.ts';
+import { finishRun, referenceText } from './finish.ts';
 import { LANG, MODULES, candidates, checkRow, download, excludeEnv, fetchModules, requireLimits, timeLimit, walk, type Outcome, type Passed, type Row, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -38,13 +39,15 @@ const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === 
 // SPEC §10 (v8.0): a canonical run indexes every canonical subject (names.ts); bench/tables.ts --canonical tables them.
 // A dev run of fewer subjects is a development run; the held-out split takes the canonical set only.
 const CANONICAL = CANONICAL_SUBJECTS;
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last, but not with --parts (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side
   --stage S: one part of a run on its own, for a run whose parts have a container each (#388); it makes no table.
     fetch and reference start no tool, so they take a held-out row without --publish
     fetch      --repo R | --repo pycg   the source without the tools' config files, its npm packages and Go modules; the only stage with a network
     reference  --repo R --fetched DIR   the compiler reference on what that fetch left in DIR, which it only reads
     versions   --subjects S             one tool's version
-    fixtures   --subjects S --fetched DIR   T1 and T3 of one tool; DIR is the fetch of pycg`;
+    fixtures   --subjects S --fetched DIR   T1 and T3 of one tool; DIR is the fetch of pycg
+  --parts DIR: the finish of a run whose parts had a container each (tools/finish.ts, #388). It starts no tool: it checks that the parts in DIR are one
+    whole run and makes the tables from them; --split, --repo, --subjects and --corpus are the run's own. Not with --publish yet`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
 const STAGES = ['fetch', 'reference', 'versions', 'fixtures'];
 const given = new Set<string>();
@@ -56,7 +59,7 @@ while (args.length) {
   if (k === '--publish') { publish = true; continue; }
   if (k === '--reference-only') { referenceOnly = true; continue; }
   const v = args.shift();
-  if (!['--split', '--repo', '--out', '--subjects', '--corpus', '--passes', '--stage', '--fetched'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
+  if (!['--split', '--repo', '--out', '--subjects', '--corpus', '--passes', '--stage', '--fetched', '--parts'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
   opts[k] = v; given.add(k);
 }
 const split = opts['--split'];
@@ -79,6 +82,14 @@ if (stage) {
   if (!reads && given.has('--fetched')) throw new Error(`--stage ${stage} takes no --fetched`);
   if (reads && /^(?!\.\.(\/|$))/.test(path.relative(opts['--fetched'], opts['--out']))) throw new Error('--out is inside --fetched, which a stage only reads');
 } else if (given.has('--fetched')) throw new Error('--fetched is for --stage reference and --stage fixtures');
+const parts = opts['--parts'] ? path.resolve(opts['--parts']) : null;
+if (parts) {
+  if (stage || referenceOnly) throw new Error(`--parts takes no ${stage ? '--stage' : '--reference-only'}: it finishes a whole run`);
+  if (fromDraw) throw new Error('--parts is for a registered corpus: the drawn candidates are walked in one run');
+  // The parts do not say yet how their containers were cut off from each other, and a published table has to rest on that.
+  if (split === 'heldout' || publish) throw new Error('--parts takes no held-out run yet: nothing checks how its containers were set up (#388)');
+  if (/^(?!\.\.(\/|$))/.test(path.relative(parts, path.resolve(opts['--out'])))) throw new Error('--out is inside --parts, which the finish only reads');
+}
 if (!SPLITS.includes(split)) throw new Error(`Unknown split: ${split} (use ${SPLITS.join(' or ')})`);
 if (referenceOnly && publish) throw new Error('--reference-only runs no tool, so there is nothing to publish: leave out --publish');
 if (referenceOnly && opts['--subjects'] !== CANONICAL.join(',')) throw new Error('--reference-only takes no --subjects: it starts no tool');
@@ -194,7 +205,7 @@ for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema',
   };
   walk(dir);
 }
-for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'tools/reference.ts', 'tools/corpus-draw.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
+for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'tools/reference.ts', 'tools/finish.ts', 'tools/corpus-draw.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
 // Written beside and renamed, so a full disk never truncates the status already saved.
 const save = () => {
   const file = path.join(out, 'manifest.json');
@@ -206,7 +217,7 @@ const outcomes: Outcome[] = [];
 const REFERENCE = path.join(out, 'reference.json');
 const saveOutcomes = () => {
   // written beside and renamed, so a full disk never truncates the outcomes already saved
-  fs.writeFileSync(`${REFERENCE}.tmp`, `${JSON.stringify({ schema: 'graph-assay/reference@1', spec: SPEC_VERSION, corpus: manifest.corpus, split, rows: outcomes }, null, 1)}\n`); fs.renameSync(`${REFERENCE}.tmp`, REFERENCE);
+  fs.writeFileSync(`${REFERENCE}.tmp`, referenceText(SPEC_VERSION, manifest.corpus, split, outcomes)); fs.renameSync(`${REFERENCE}.tmp`, REFERENCE);
   manifest.reference = { file: 'reference.json', sha256: hash(REFERENCE) }; save();
 };
 // SPEC §11 (#169): the tool config files oracle/run.sh removed from this repo's clone; the same for the reference and every subject.
@@ -302,7 +313,8 @@ function fetchCgrModules(r: Row, dir: string, cache: string): void {
     // Without a root go.work the oracle indexes the root module only, so a nested module's failure is recorded
     // in the manifest and the run goes on: only its own files, which are not scored, lose type information.
     // With a root go.work (oracle/run.sh honours it, so any module may be indexed), go.work is not parsed here:
-    // every module is downloaded, skipped directories included, and every failure stops the run. Each module
+    // every module is downloaded, skipped directories included, and every failure stops the run, like the root module's.
+    // A fetch stage records such a failure as `needed`, and the finish refuses the run (#388). Each module
     // resolves on its own (GOWORK=off), as the root always did; no corpus Go row has a go.work (2026-12-04).
     const work = (() => { try { return fs.lstatSync(path.join(dir, 'go.work')).isFile(); } catch { return false; } })();
     for (const m of found.filter((m) => work || !skipped(m)).sort()) {
@@ -317,7 +329,7 @@ function fetchCgrModules(r: Row, dir: string, cache: string): void {
       else if (m === '.' || work) go();
       else try { go(); } catch (e) { failed = e as Error; }
       if (!failed) continue;
-      (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
+      (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log`, ...(stage && (m === '.' || work) ? { needed: true } : {}) }); save();
       console.warn(`repro: ${label}: ${m === '.' ? 'root' : 'nested'} module download failed, going on (${failed.message}); recorded in manifest.json`);
     }
   } finally { fs.rmSync(mod, { recursive: true, force: true }); }
@@ -371,9 +383,9 @@ function referenceStage(): void {
 }
 
 main: try {
-  // Fail early with the exact Docker namespace requirement, before fetching the corpus.
-  run('unshare', ['-rn', 'true'], 'namespace-check');
-  if (stage !== 'fetch' && stage !== 'fixtures') readVersions();
+  // Fail early with the exact Docker namespace requirement, before fetching the corpus. The finish starts nothing that needs it.
+  if (!parts) run('unshare', ['-rn', 'true'], 'namespace-check');
+  if (!parts && stage !== 'fetch' && stage !== 'fixtures') readVersions();
   // SPEC §8, §9 (#108): the reference on every row before any tool starts on one. `measured` is what is left for the tools.
   if (stage) {
     ({ fetch: fetchStage, reference: referenceStage, versions: () => {}, fixtures: () => { requireFetched('pycg', manifest.pycg); runFixtures(); } })[stage]!();
@@ -381,8 +393,15 @@ main: try {
     console.log(`repro: complete — stage ${stage} of ${opts['--repo'] ?? subjects[0]}; no table is made`);
     break main;
   }
-  let measured: Passed[]; saveOutcomes();
-  if (drawn) {
+  let measured: Passed[]; const finished = parts ? finishRun(parts, { spec: SPEC_VERSION, corpus: manifest.corpus, split, publish, subjects, rows: repos, pycg: manifest.pycg, referenceTimeoutMs: manifest.referenceTimeoutMs, files: manifest.files }) : null;
+  if (finished) {
+    outcomes.push(...finished.outcomes); const { versions, versionNotes, masked, goModuleDownloadFailures } = finished;
+    Object.assign(manifest, { versions, ...(Object.keys(versionNotes).length ? { versionNotes } : {}), masked, ...(goModuleDownloadFailures.length ? { goModuleDownloadFailures } : {}), parts: { ...finished.run, made: finished.parts } });
+  }
+  saveOutcomes();
+  if (finished) {
+    finished.layOut(out); measured = finished.measured.map((row) => ({ row, dir: path.join(out, 'repos', row.name) }));
+  } else if (drawn) {
     // git asks nobody for a password, and says in English that a repository is gone
     Object.assign(process.env, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
     console.log(`repro: check drawn ${split} candidates until ${manifest.passes} of each language pass`);
@@ -400,25 +419,24 @@ main: try {
   }
   // A registered row the reference failed on is not run (SPEC §8). A canonical table needs every row, so a held-out run ends here, with no
   // row used up; a dev run goes on, and its tables are development tables that name the row.
-  const notRun = drawn ? [] : outcomes.filter((o) => o.outcome === 'failed').map((o) => ({ repo: o.name, reason: o.reason }));
+  const notRun = drawn ? [] : [...outcomes.filter((o) => o.outcome === 'failed').map((o) => ({ repo: o.name, reason: o.reason })), ...(finished?.unscored ?? [])];
   if (notRun.length) {
     manifest.notRun = notRun; manifest.canonical = false; save();
     const which = notRun.map((x) => `${x.repo} (${x.reason})`).join('; ');
     if (split === 'heldout') throw new Error(`the reference failed on ${which}: a held-out table needs every row (SPEC §8), so no tool was started`);
     if (!measured.length) throw new Error(`the reference failed on ${which}: no row is left`);
   }
-  for (const { row: r, dir } of measured) {
+  if (!finished) for (const { row: r, dir } of measured) {
     if (r.language === 'go' && cgrCache) fetchCgrModules(r, dir, cgrCache);
   }
-  for (const { row: r, dir } of measured) {
+  if (!finished) for (const { row: r, dir } of measured) {
     for (const subj of subjects) {
       run('bash', ['oracle/run.sh', r.name, dir, LANG[r.language]],
         `oracle-${r.name}-${subj}`, { extra: { CGQA_SUBJECT: subj, ...excludeEnv(out, r) } });
       recordMasked(r.name, subj === 'codegraph' ? `w-${r.name}` : `w-${r.name}-${subj}`);
     }
   }
-  fetchPycg();
-  runFixtures();
+  if (!finished) { fetchPycg(); runFixtures(); }
   // The corpus file lists only the repos this run indexed, so a --repo subset's tables cover that subset, never the whole split.
   // Named for its corpus beyond v1 (corpus-v3.txt, corpus-v4.txt), so the tables' heading and `corpus` field say which corpus (SPEC §12);
   // v1 keeps corpus.txt, as the published reproduction wrote it.
@@ -445,7 +463,7 @@ main: try {
 
 // The answer track (answers/stage.ts, #334), whose questions are drawn from corpus v4's rows. It runs after the block above, on a
 // run already saved as complete: whatever happens here, the call-site status and tables stay as they are.
-if (corpusName === 'v4' && !referenceOnly && !stage && manifest.status === 'complete') {
+if (corpusName === 'v4' && !referenceOnly && !stage && !parts && manifest.status === 'complete') {
   const record = path.join(out, 'answers', 'stage.json');
   manifest.answers = { status: 'running' }; save();
   try {
