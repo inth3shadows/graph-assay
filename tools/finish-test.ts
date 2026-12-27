@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { hashes, PART_SCHEMA, treeHash } from '../lib/part.ts';
+import { remove } from '../lib/sandbox.ts';
 import { SNAPSHOT_SCHEMA } from '../lib/snapshot.ts';
 import { graphSha256 } from '../oracle/graph-digest.ts';
 import { emptyGraph, finishRun, referenceText, RUN_SCHEMA, scoreNames, Unfinished, type Want } from './finish.ts';
@@ -233,5 +234,5 @@ try {
     // a row whose reference failed is not measured, so nothing stops for its modules, as in one run
     const f = finishRun(build((m) => { lack(true)(m); fail(m, 'goer'); drop(m, 'goer'); }), want); assert.deepEqual(f.measured.map((x) => x.name), ['py']); assert.deepEqual(f.goModuleDownloadFailures, []);
   });
-} finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+} finally { remove(tmp); }
 console.log(`${n} checks passed`);
