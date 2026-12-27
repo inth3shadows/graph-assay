@@ -579,8 +579,9 @@ is 10 GB. The host looks every two seconds, first at the free disk and then at t
 between two looks, and it can make its files slow to count: a count that takes over 10 seconds is given up until the container has ended. Files it deleted while they are open are not counted.
 When the machine's disk has less than 1.5 GB left, the container is ended and the run stops: that can be another program's doing, so it is no tool's miss.
 The same goes for a power cut, for a container that something else ended, and for one that a killed start left paused.
-Two things can still count against a sound tool: its container is the first to lose a process when the whole machine runs out of memory, and a disk that another program
-fills and frees again between two looks. So a run belongs on a machine that does little else. `DIR/host.pid` keeps two starts off one DIR.
+Three things can still count against a sound tool: its container is the first to lose a process when the whole machine runs out of memory (the compiler reference's
+too, and a repository whose reference fails on both tries is left out by name), a disk that another program fills and frees again between two looks, and the time
+that the machine is suspended. So a run belongs on a machine that stays awake and does little else. `DIR/host.pid` keeps two starts off one DIR.
 
 `--corpus draw --split discovery --passes 10` takes the repositories from `corpus/draw/` instead of a corpus file: each language's
 candidates in drawn order, until ten pass. Start it with `--cpus 3 --memory 6g --memory-swap 6g`, the limits the check is defined under. The tables are

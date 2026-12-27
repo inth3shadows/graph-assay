@@ -165,8 +165,8 @@ function main(): void {
       clear(NOW); clear(dir); for (const d of [dir, NONE, path.join(NOW, 'tmp/home'), path.join(NOW, 'tmp/cache')]) fs.mkdirSync(d, { recursive: true });
       job.prepare?.(dir);
       write(RUNNING, { name });
-      // The first process is ours, and nothing else in the container can end it: above 127 it would read as ended from outside (lib/part.ts).
-      // Every process has the highest memory score from the start, and none can lower it: a tool that raised ours could have the kernel end it first.
+      // The first process is ours, and no signal from the container ends it: above 127 it would read as ended from outside (lib/part.ts).
+      // Every process has the highest memory score from the start, and none can lower it, so that raising ours changes nothing.
       // It keeps the time too, so that no host has to be looking: 124 is its word for it.
       docker(['create', '--name', name, '--label', `${LABEL}=${run.id}`, '--user', `${process.getuid!()}:${process.getgid!()}`, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--security-opt', 'seccomp=unconfined',
         '--cpus', String(limit.cpus), '--memory', `${limit.memoryGB}g`, '--memory-swap', `${limit.memoryGB}g`, '--pids-limit', String(limit.processes), '--oom-score-adj', '1000', '--network', job.network ? 'bridge' : 'none',
