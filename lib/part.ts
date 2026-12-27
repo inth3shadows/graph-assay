@@ -47,14 +47,19 @@ const NAMES: Record<Step, { subject: boolean; repo: boolean; reference: boolean 
   fixtures: { subject: true, repo: false, reference: false }, score: { subject: false, repo: true, reference: true },
 };
 
-/** A reason as one line of plain ASCII, without the characters that mean something in Markdown or HTML: a tool can have written it. */
-const line = (s: string) => s.replace(/[^\x20-\x7e]|[|<>&`*_[\]\\]/g, ' ').replace(/ +/g, ' ').trim().slice(0, 200);
+/** The reasons that `oracle/run.sh` writes in subject-failed. A tool could have put any other text there, and a reason goes into tables. */
+const OURS = /^(index exited \d{1,3}|snapshot failed)\n$/;
+/** The exit codes of a container whose work never began: `oracle/run.sh` before it starts the tool (4), and Docker (125 to 127). A tool can
+ * change neither. */
+const NOT_BEGUN = [4, 125, 126, 127];
 
-/** Whether a container ended in a way that nothing inside it explains. The first process of ours never ends above 127 by itself
+/** Whether a container ended in a way that nothing it was started for explains. The first process of ours never ends above 127 by itself
  * (the host script starts it so), and nothing else in the container can end it. */
 function unexplained(e: Ended): string | null {
   if (e.exit === null) return 'the container did not start';
-  return e.exit > 127 && !e.memory && !e.time && !e.size ? `the container was ended from outside (exit ${e.exit})` : null;
+  if (e.time || e.size) return null;
+  if (NOT_BEGUN.includes(e.exit)) return `the container ended before its work began (exit ${e.exit})`;
+  return e.exit > 127 && !e.memory ? `the container was ended from outside (exit ${e.exit})` : null;
 }
 /** Why a tool's container that was not ended from outside gave no graph, or null. */
 const limited = (e: Ended) => (e.size ? 'wrote more than its limit' : e.time ? 'out of time' : e.exit !== 0 ? (e.memory ? 'out of memory' : `exit ${e.exit}`) : null);
@@ -86,15 +91,11 @@ export function takeIndex(dir: string, ended: Ended): Ending & { files: Record<s
   const files: Record<string, Buffer> = {};
   // the logs and the index time never decide; without them the run says so by their absence
   for (const f of ['init.log', 'snapshot.log', 'index.time']) { const t = ended.size ? { problem: '' } : takeFile(dir, f, TEXT_LIMIT); if ('data' in t) files[f] = t.data; }
-  const miss = (reason: string) => ({ outcome: 'miss' as const, reason: line(reason) || 'no reason given', files });
-  const over = limited(ended);
-  // run.sh turns a tool's failure into exit 0 and a reason, so an error before the tool was started is ours: no build, a wrong call
-  if (over && !ended.size && !ended.time && 'problem' in takeFile(dir, 'tool-started', 0)) return { outcome: 'stopped', reason: `index: ${over}, before the tool was started`, files: {} };
-  if (over) return miss(over);
+  const miss = (reason: string) => ({ outcome: 'miss' as const, reason, files });
+  const over = limited(ended); if (over) return miss(over);
   const mark = takeFile(dir, 'indexed-commit', 100); if ('problem' in mark) return miss('did not finish its index step');
-  const failed = takeFile(dir, 'subject-failed', TEXT_LIMIT);
-  if ('data' in failed) return miss(failed.data.toString('utf8'));
-  if (failed.problem !== 'left no subject-failed') return miss('failed, and gave no reason that can be read');
+  const failed = takeFile(dir, 'subject-failed', 100); const text = 'data' in failed ? failed.data.toString('latin1') : '';
+  if ('data' in failed || failed.problem !== 'left no subject-failed') return miss(OURS.test(text) ? text.trim() : 'failed, and gave no reason that can be used');
   const graph = takeFile(dir, 'snapshot.json', GRAPH_LIMIT); if ('problem' in graph) return miss(graph.problem);
   files['snapshot.json'] = graph.data; files['indexed-commit'] = mark.data;
   return { outcome: 'done', files };
@@ -114,10 +115,10 @@ const isName = (v: unknown): v is string => isStr(v) && /^[\w.@+-]+$/.test(v) &&
 const isHashes = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => isName(k) && isStr(x) && HASH.test(x));
 /** Whether an ending can have given that outcome; the files decide the rest. */
 function agrees(p: any): boolean {
-  const e = p.container as Ended; const ok = e.exit === 0 && !e.time && !e.size; const has = (f: string) => Object.hasOwn(p.files, f);
+  const e = p.container as Ended; const has = (f: string) => Object.hasOwn(p.files, f);
   if (p.step !== 'index') return ending(p.step, e).outcome === p.outcome;
-  if (p.outcome === 'done') return ok && has('snapshot.json') && has('indexed-commit');
-  return p.outcome === 'stopped' ? !ok && !e.time && !e.size : unexplained(e) === null && !has('snapshot.json');
+  if (p.outcome === 'stopped' || unexplained(e)) return p.outcome === 'stopped' && unexplained(e) !== null;
+  return p.outcome === 'done' ? limited(e) === null && has('snapshot.json') && has('indexed-commit') : !has('snapshot.json');
 }
 const OUTCOMES: Outcome[] = ['done', 'miss', 'reference failed', 'stopped'];
 /** What is wrong with a part's record; empty when nothing is. */
@@ -136,7 +137,7 @@ export function validatePart(p: any): string[] {
   need(n.subject ? isStr(p.subject) : p.subject === undefined, `subject of a ${p.step} part`);
   need(n.repo ? isName(p.repo?.name) && /^[0-9a-f]{40}$/.test(p.repo?.sha ?? '') : p.repo === undefined, `repo of a ${p.step} part`);
   need(n.reference ? HASH.test(p.reference ?? '') : p.reference === undefined, `reference of a ${p.step} part`);
-  need(p.outcome === 'done' ? p.reason === undefined : isStr(p.reason) && p.reason === line(p.reason), 'reason: every outcome but done has one, of one plain line');
+  need(p.outcome === 'done' ? p.reason === undefined : isStr(p.reason) && /^[\x20-\x7e]{1,200}$/.test(p.reason), 'reason: every outcome but done has one, of one plain line');
   need(p.outcome !== 'miss' || p.step === 'index', 'miss: only a tool can miss a repository'); need(p.outcome !== 'reference failed' || p.step === 'score', 'reference failed: only scoring can find that');
   need(p.outcome !== 'stopped' || Object.keys(p.files ?? {}).length === 0, 'files: nothing is used of a container that was stopped');
   if (!bad.length && !agrees(p)) bad.push(`outcome: ${p.outcome} is not what this ending gives`);

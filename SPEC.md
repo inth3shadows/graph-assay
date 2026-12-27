@@ -546,8 +546,8 @@ folders, is indexed through an extra project that extends that config and lists 
   - the failure is listed with the averages it affects.
 - **A graph the scorer fails on is a subject failure** (v11.2), when the scorer finishes on an empty graph with the same oracle
   index. If it fails there too, that is an oracle failure. A scorer that was stopped from outside (by a signal such as KILL or
-  TERM) is neither: it gives no result. One that ends itself, also because its own memory is full, has failed. The recorded
-  reason says that it was the scorer, and how it ended.
+  TERM, whoever sent it) is neither: it gives no result. One that ends itself, also because its own heap is full, has failed. The
+  recorded reason says that it was the scorer, and how it ended.
 - **An oracle failure stops that repository's run.** No subject is scored on it, it is listed as
   not run, and every subject's averages leave it out, so subjects are always averaged over the same
   repositories. A canonical table with an oracle failure is invalid, as for any run not made, unless a registered

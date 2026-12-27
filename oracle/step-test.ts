@@ -57,7 +57,8 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
   check('the index step runs the tool alone: no reference is looked at, nothing is scored', () => {
     index('split'); assert.equal(count('tool-ran'), 1); assert.equal(count('indexer-ran'), 0); assert.deepEqual(fs.readdirSync(at('scip-cache')), []);
     assert(fs.existsSync(W('split', 'snapshot.json')) && !fs.existsSync(W('split', 'out.json')) && !fs.existsSync(W('split', 'subject-failed')));
-    assert(fs.existsSync(W('split', 'tool-started'))); refused(run('no-build', { ORACLE_STEP: 'index', CODEGRAPH_BUILD: '/nonexistent/codegraph.js' }), 1, /no build/); assert(!fs.existsSync(W('no-build', 'tool-started')));
+    // an error before the tool was started has an exit code of its own; in one go it is 1, as before
+    const NO = { CODEGRAPH_BUILD: '/nonexistent/codegraph.js' }; refused(run('no-build', { ORACLE_STEP: 'index', ...NO }), 4, /no build/); refused(run('no-build', NO), 1, /no build/);
     assert.equal(fs.readFileSync(W('split', 'indexed-commit'), 'utf8').trim(), spawnSync('git', ['-C', src, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim());
   });
   check('the score step starts no indexer: without the reference\'s index in the cache it stops, not as a failed reference', () => {
@@ -65,7 +66,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
   });
   check('index, then score: the results of a run in one go, with the tool run once', () => {
     put('how', 'ok'); good(run('whole')); const [fwd, miss] = results('whole'); const before = [count('tool-ran'), count('indexer-ran')];
-    assert(!['snapshot.json', 'indexed-commit', 'subject-failed', 'tool-started'].some((f) => fs.existsSync(W('whole', f))), 'a run in one go writes none of the split\'s files');
+    assert(!['snapshot.json', 'indexed-commit', 'subject-failed'].some((f) => fs.existsSync(W('whole', f))), 'a run in one go writes none of the split\'s files');
     assert.equal(fwd.sites.length, 1, 'the call the tool found'); assert.deepEqual(cause(miss), ['a.py:5 found', 'a.py:8 no-ref']);
     fs.writeFileSync(W('split', 'index.time'), '1.5 2048\n'); // as GNU time writes it
     good(score('split')); assert.equal(fs.readFileSync(W('split', 'index.time'), 'utf8'), '1.5 2048\n', 'kept for the tables'); assert.deepEqual(results('split'), [fwd, miss]); assert.deepEqual([count('tool-ran'), count('indexer-ran')], before);
@@ -94,11 +95,13 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     assert.equal(fwd.sites.length, 0); assert.deepEqual(cause(miss), ['a.py:5 file-not-indexed', 'a.py:8 file-not-indexed']);
     good(score('unread')); assert.deepEqual(results('unread'), [fwd, miss], 'scored again: the same, with the reason'); assert.equal(fs.readFileSync(W('unread', 'snapshot.json'), 'utf8'), '{"schema":', 'the tool\'s graph stays');
     // a stand-in for node that ends the oracle as KILL_ORACLE says, on the inverse check alone with ONLY=missing
-    const bin = put('bin/node', `#!/bin/sh\ncase "$1" in */oracle/oracle.ts) if [ -n "$KILL_ORACLE" ] && [ "$ONLY" = "$ORACLE_MODE" ]; then [ "$KILL_ORACLE" = exit ] && [ -z "$ORACLE_SUBJECT_FAILED" ] && exit 1; [ "$KILL_ORACLE" = exit ] || kill -"$KILL_ORACLE" $$; fi;; esac\nexec '${process.execPath}' "$@"\n`, 0o755);
+    const bin = put('bin/node', `#!/bin/sh\ncase "$1" in */oracle/oracle.ts) if [ -n "$KILL_ORACLE" ] && [ "$ONLY" = "$ORACLE_MODE" ]; then [ "$KILL_ORACLE" = exit ] && [ -z "$ORACLE_SUBJECT_FAILED" ] && exit 1; [ "$KILL_ORACLE" = ABRT ] && [ -n "$ORACLE_SUBJECT_FAILED" ] || [ "$KILL_ORACLE" = exit ] || kill -"$KILL_ORACLE" $$; fi;; esac\nexec '${process.execPath}' "$@"\n`, 0o755);
     const PATH = `${path.dirname(bin)}:${process.env.PATH}`; index('killed');
     for (const sig of ['KILL', 'TERM', 'INT', 'HUP', 'QUIT', 'PIPE', 'ALRM']) { const k = score('killed', { PATH, KILL_ORACLE: sig }); assert.equal(k.status, 1, sig + k.stdout + k.stderr); assert.match(k.stderr, /was killed/); assert(!fs.existsSync(W('killed', 'out.json'))); }
     good(score('killed', { PATH, KILL_ORACLE: 'exit', ONLY: 'missing' })); assert.deepEqual(results('killed').map((x) => x.subjectFailed), ['the oracle\'s inverse check exited 1 on its graph', 'the oracle\'s inverse check exited 1 on its graph']);
     assert(fs.existsSync(W('killed', 'missing-failed.txt')), 'the log of the pass that failed is kept');
+    // a full heap: node ends itself with ABRT, which is the scorer's own failure
+    good(score('killed', { PATH, KILL_ORACLE: 'ABRT' })); assert.equal(results('killed')[0].subjectFailed, 'the oracle exited 134 on its graph');
     // killed in the second pass, on the empty graph: no result, and the next score step starts from the tool's graph
     index('second'); fs.writeFileSync(W('second', 'snapshot.json'), '{"schema":'); const k2 = score('second', { PATH, KILL_ORACLE: 'KILL', ONLY: 'missing' }); assert.equal(k2.status, 1, k2.stdout + k2.stderr); assert.match(k2.stderr, /inverse check was killed/);
     good(score('second')); assert.deepEqual(results('second'), [fwd, miss]);
@@ -107,9 +110,10 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     const bad = put('bad-scip', '#!/bin/sh\nexit 1\n', 0o755); const none = score('split', { SCIP_BIN: bad }); assert.equal(none.status, 3, none.stdout + none.stderr); assert.match(none.stdout, /the oracle FAILED/);
     good(score('split'));
   });
-  check('the reason a tool failed is cut to plain text of 200 characters, and never empty', () => {
+  check('a reason that the index step does not write is not quoted', () => {
     index('reason', 'fail');
-    for (const [text, want] of [['\u001b[31m' + 'x'.repeat(300), '31m' + 'x'.repeat(195)], ['a | <b> [c](d)\n', 'a b c (d)'], ['', 'no reason given']]) { fs.writeFileSync(W('reason', 'subject-failed'), text); good(score('reason')); assert.equal(results('reason')[0].subjectFailed, want); }
+    const none = 'failed, and gave no reason that can be used';
+    for (const [text, want] of [['see https://example.com\n', none], ['index exited 1\nx\n', none], ['', none], ['xsnapshot failed\n', none], ['index exited 124\n', 'index exited 124']]) { fs.writeFileSync(W('reason', 'subject-failed'), text); good(score('reason')); assert.equal(results('reason')[0].subjectFailed, want); }
   });
   check('a locked directory the tool left where the index step writes does not stop it', () => {
     if (process.getuid?.() === 0) { console.log('note: running as root; modes not checked'); return; }
@@ -134,7 +138,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     index('old'); put('src/b.py', ''); git('add', '-A'); git('commit', '-qm', 'y'); refused(score('old'), 1, /not of this commit/);
   });
   check('an unknown step, and a step with no tool, are usage errors', () => {
-    refused(run('usage', { ORACLE_STEP: 'both' }), 2, /must be index or score/); refused(run('usage', { ORACLE_STEP: 'index', CGQA_SUBJECT: 'none' }), 2, /needs a tool/); assert(!fs.existsSync(at('usage')));
+    refused(run('usage', { ORACLE_STEP: 'both' }), 2, /must be index or score/); refused(run('usage', { ORACLE_STEP: 'score', CGQA_SUBJECT: 'none' }), 2, /needs a tool/); refused(run('usage', { ORACLE_STEP: 'index', CGQA_SUBJECT: 'none' }), 4, /needs a tool/); assert(!fs.existsSync(at('usage')));
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`${n}/${n} step checks`);

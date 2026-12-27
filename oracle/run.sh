@@ -20,7 +20,7 @@
 #   CODEGRAPH_BUILD    codegraph.js to test   (default: lib/config.ts codegraphBuild)
 #   CGQA_BUILD         a non-codegraph subject's build (default: the subject's own)
 #   ORACLE_STEP        half of a run, for a tool that indexes in one container and is scored in another (#388). `index` runs the
-#                      tool and leaves in its work dir tool-started, snapshot.json, subject-failed (why, when it failed) and, last,
+#                      tool and leaves in its work dir snapshot.json, subject-failed (why, when it failed) and, last,
 #                      indexed-commit; the reference is not looked at. `score` runs no tool and no indexer: it keeps only those
 #                      files and the index's logs, clones the repository again, and needs the reference's index in the cache.
 #                      Unset: both, in one go. Not with CGQA_SUBJECT=none
@@ -38,8 +38,12 @@
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
 # Exit: 0 done (a subject that failed is scored as misses, SPEC §8); 3 the reference failed on this repository (its indexer, or
-# the oracle on an empty graph too); 2 usage; anything else is no result about the repository.
+# the oracle on an empty graph too); 2 usage; 4 an index step (ORACLE_STEP) that ended
+# before its tool was started, for usage too; anything else is no result about the repository.
 set -euo pipefail
+# A tool runs as this script's user and could change any file that says how far the script came, but not its exit code.
+not_begun() { local s=$?; [ $s = 0 ] || [ $s -gt 128 ] || exit 4; }
+[ "${ORACLE_STEP:-}" != index ] || trap not_begun EXIT
 [ $# -ge 3 ] || { sed -n '2,3p' "$0"; exit 2; }
 # a git hook's variables (GIT_INDEX_FILE, GIT_DIR) name the hook's repository: the git here works on its own clone.
 # Settings given through the environment (GIT_CONFIG_COUNT and the like) are the caller's own, and stay.
@@ -126,11 +130,15 @@ timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M
 # subject too, when it finishes on the empty one (below).
 failed=""
 if [ "$step" = score ]; then
-  # the empty graph a failed tool gets below is a new file: a hard link in its place is not written through
-  if [ -e "$w/subject-failed" ]; then rm -f "$w/snapshot.json"; failed=$(head -c 200 "$w/subject-failed" | LC_ALL=C tr -c ' -~' ' ' | tr '|<>&`*_[]\\' ' ' | sed 's/  */ /g; s/^ //; s/ $//'); failed=${failed:-no reason given}; fi
+  # Only a reason that the index step writes counts (below): a tool could have put any text there, and it goes into tables.
+  # The empty graph a failed tool gets below is a new file: a hard link in its place is not written through.
+  if [ -e "$w/subject-failed" ]; then
+    rm -f "$w/snapshot.json"; failed=$(head -c 100 "$w/subject-failed" | tr -d '\000'); ours='^(index exited [0-9]{1,3}|snapshot failed)$'
+    [[ $failed =~ $ours ]] || failed="failed, and gave no reason that can be used"
+  fi
 elif [ "$subject" != none ]; then
   # what ends the index step before this is no failure of the tool (lib/part.ts)
-  [ "$step" != index ] || : > "$w/tool-started"
+  trap - EXIT
   CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
   # what is written below is a new file, never through a link the tool left there
   if [ "$step" = index ]; then unlock; rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
