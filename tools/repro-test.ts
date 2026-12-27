@@ -590,6 +590,13 @@ try{
    assert.notEqual(x.status,0,name+': the run went on');const mf=read(path.join(o,'manifest.json'));assert.equal(mf.status,'failed',name);
    assert.match(mf.error,name==='root'?/^gomod-mux: /:/^gomod-mux--(tools|_tools): /,name+': failed for another reason: '+mf.error);}
  });
+ check('#392: a held-out run of a corpus with reserves is refused before anything is fetched, as nothing replaces a row yet; a corpus file with an unknown split is refused too',()=>{
+  const ctx=path.join(tmp,'context-reserves');fs.cpSync(context,ctx,{recursive:true});const f=path.join(ctx,'corpus','v4.txt');const good=fs.readFileSync(f,'utf8');
+  const go=(split)=>{fs.writeFileSync(f,`${good.trimEnd()}\nspare https://github.com/o/spare.git ${'a'.repeat(40)} go MIT ${split} http-client - -\n`);const out=path.join(tmp,`heldout-${split}`);
+   const r=spawnSync(process.execPath,[path.join(ctx,'tools/repro.ts'),'--corpus','v4','--split','heldout','--publish','--out',out],{cwd:ctx,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
+   assert.notEqual(r.status,0);assert(!fs.existsSync(path.join(out,'repos')),'something was fetched');return r.stderr;};
+  assert.match(go('reserve'),/registers reserves/);assert.match(go('spare'),/spare: unknown split spare/);
+ });
  check('#149: --corpus v4 runs v4\'s held-out rows, records v4\'s sha256 and copies v4 for the tables; v3 is not published; the default stays v1',()=>{
   const V4=path.join(qa,'corpus','v4.txt');const held=readRepos(V4,'heldout').map(r=>r.name).sort();
   assert.equal(held.length,9);for(const old of ['httpx','cobra','got','koa'])assert(!held.includes(old));
@@ -711,6 +718,11 @@ try{
   assert.deepEqual(tools(runs).map(x=>x.repo+' '+x.subject),dev.flatMap(d=>FOUR.map(f=>d+' '+f)));assert.equal(runs.length,dev.length*5);
   assert.deepEqual(ref.rows.map(x=>[x.name,x.outcome]),dev.map(d=>[d,'passed']));assert.equal(m.status,'complete');assert.equal(m.canonical,true);
   assert.equal(m.reference.sha256,createHash('sha256').update(fs.readFileSync(path.join(tmp,'ref-first','reference.json'))).digest('hex'));
+ });
+ check('#392: a corpus with reserves still runs without --publish, and no reserve is among its rows',()=>{
+  const ctx=path.join(tmp,'context-reserves-ref');fs.cpSync(context,ctx,{recursive:true});fs.appendFileSync(path.join(ctx,'corpus','v4.txt'),`\nspare https://github.com/o/spare.git ${'a'.repeat(40)} go MIT reserve http-client - -\n`);
+  const {r,ref,runs}=refRun('ref-reserves',['--split','heldout','--corpus','v4','--reference-only'],{},ctx);assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.equal(ref.rows.length,9);assert(![...ref.rows.map(x=>x.name),...runs.map(x=>x.repo)].includes('spare'));
  });
  check('#108: --reference-only runs no tool, asks for no tool\'s version and makes no table; a held-out split needs no --publish for it',()=>{
   // CGQA_TEST_VERSIONS_FAIL would stop the run at the tools' versions

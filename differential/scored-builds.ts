@@ -42,6 +42,7 @@ const gitHead = (dir: string) => {
  * before anything runs. */
 export function plan(repos, reposDir: string, root = qa, headOf = gitHead) {
   return repos.map((r) => {
+    if (r.split === 'reserve') throw new Refused(`${r.name}: a reserve is closed: no tool may index it before its results are published (SPEC §9)`);
     const dir = path.join(reposDir, r.name);
     if (!fs.existsSync(path.join(dir, '.git'))) throw new Refused(`${r.name}: no clone at ${dir} (node differential/builds.ts --fetch ${reposDir})`);
     const head = headOf(dir);
