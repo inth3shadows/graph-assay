@@ -87,7 +87,8 @@ export function takeFile(dir: string, name: string, limit: number): { data: Buff
 }
 
 /** What the host takes from a tool's container (`oracle/run.sh` with ORACLE_STEP=index), and how that ending counts. The graph itself
- * is checked where it is scored, not on the host. `sha` is the commit it had to index: scoring refuses a graph of another. */
+ * is checked where it is scored, not on the host. `sha` is the commit it had to index: scoring refuses a graph of another. Byte for byte, since
+ * scoring reads the name in its own way, and what only one of the two accepts would stop the run for good. */
 export function takeIndex(dir: string, ended: Ended, sha: string): Ending & { files: Record<string, Buffer> } {
   const why = unexplained(ended); if (why) return { outcome: 'stopped', reason: why, files: {} };
   const files: Record<string, Buffer> = {};
@@ -96,7 +97,7 @@ export function takeIndex(dir: string, ended: Ended, sha: string): Ending & { fi
   const miss = (reason: string) => ({ outcome: 'miss' as const, reason, files });
   const over = limited(ended); if (over) return miss(over);
   const mark = takeFile(dir, 'indexed-commit', 100); if ('problem' in mark) return miss('did not finish its index step');
-  if (mark.data.toString('latin1').trim() !== sha) return miss('named another commit than the one it was given');
+  if (mark.data.toString('latin1') !== `${sha}\n`) return miss('named another commit than the one it was given');
   const failed = takeFile(dir, 'subject-failed', 100); const text = 'data' in failed ? failed.data.toString('latin1') : '';
   if ('data' in failed || failed.problem !== 'left no subject-failed') return miss(OURS.test(text) ? text.trim() : 'failed, and gave no reason that can be used');
   const graph = takeFile(dir, 'snapshot.json', GRAPH_LIMIT); if ('problem' in graph) return miss(graph.problem);

@@ -31,10 +31,14 @@ const SECONDS: Record<Step, number> = { fetch: 7200, reference: 1800, versions: 
 const DISK = 8;
 /** The free disk, in bytes, at which a container is ended whatever it can be seen to hold. */
 const LOW = Number(process.env.CGQA_HOST_LOW_DISK ?? 1.5e9);
+/** Seconds after its time limit at which the host ends a container that has not ended itself. */
+const GRACE = 60;
 const PROCESSES = 2048;
 /** Seconds and heap (MB) of one run of the scorer. */
 const SCORE_SECONDS = 1200;
 const SCORE_HEAP = 4096;
+/** How long one look at a running container's files may take, in ms. */
+const LOOK = Number(process.env.CGQA_HOST_LOOK_MS ?? 120_000);
 /** How often the host looks at a running container, in ms. */
 const POLL = Number(process.env.CGQA_HOST_POLL_MS ?? 2000);
 class Stop extends Error {}
@@ -49,9 +53,11 @@ const write = (f: string, v: unknown) => { fs.writeFileSync(`${f}.tmp`, typeof v
 const clear = (d: string) => { remove(d); if (fs.lstatSync(d, { throwIfNoEntry: false })) throw new Stop(`${d} cannot be removed`); };
 const freeAt = (d: string) => { const s = fs.statfsSync(d); return s.bavail * s.bsize; };
 
+/** What went wrong, out of what Docker printed: it can end with a hint. */
+const said = (stderr: string) => { const lines = stderr.trim().split('\n'); return lines.find((l) => /error|no such|unable|cannot/i.test(l)) ?? lines[lines.length - 1]; };
 function docker(args: string[], allow = false): { status: number; stdout: string; stderr: string } {
   const r = spawnSync('docker', args, { encoding: 'utf8', maxBuffer: 1 << 26 });
-  if (r.error || (r.status !== 0 && !allow)) throw new Stop(`docker ${args[0]}: ${r.error?.message ?? (r.stderr.trim().split('\n').pop() || `exit ${r.status}`)}`);
+  if (r.error || (r.status !== 0 && !allow)) throw new Stop(`docker ${args[0]}: ${r.error?.message ?? (said(r.stderr) || `exit ${r.status}`)}`);
   return { status: r.status ?? 1, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 }
 
@@ -72,6 +78,12 @@ if (resumed && Object.keys(v!).some((k) => k !== 'dir')) usage(`${root} holds a 
 if (!resumed && !v!.image) usage('--image IMAGE is required to begin a run');
 
 const hostScript = sha(fs.readFileSync(path.join(qa, SELF)));
+/** A file of this checkout and every other that it imports. */
+function loaded(file: string, all = new Set<string>()): Set<string> {
+  if (all.has(file)) return all; all.add(file);
+  for (const [, f] of fs.readFileSync(path.join(qa, file), 'utf8').matchAll(/(?:from|import|import\()\s*'(\.{1,2}\/[^']+)'/g)) loaded(path.join(path.dirname(file), f), all);
+  return all;
+}
 /** This machine, without its name. */
 const machine = sha(`graph-assay\n${fs.readFileSync(process.env.CGQA_MACHINE_ID ?? '/etc/machine-id', 'utf8')}`).slice(0, 16);
 
@@ -79,7 +91,7 @@ function begin(): RunRecord {
   if (fs.existsSync(root) && fs.readdirSync(root).length) usage(`${root} is not empty, and holds no run`);
   const name = v!.corpus ?? 'v1'; if (!['v1', 'v4'].includes(name)) usage(`--corpus: unknown ${name} (use v1 or v4)`);
   const split = v!.split ?? 'dev'; if (split !== 'dev') usage(`--split ${split}: dev runs only so far (#388)`);
-  const subjects = v!.subjects ? v!.subjects.split(',') : [...CANONICAL_SUBJECTS];
+  const subjects = v!.subjects !== undefined ? v!.subjects.split(',') : [...CANONICAL_SUBJECTS];
   if (new Set(subjects).size !== subjects.length || subjects.some((s) => !CANONICAL_SUBJECTS.includes(s))) usage(`--subjects: unknown or repeated (use ${CANONICAL_SUBJECTS.join(',')})`);
   const lacking = NOISE_SUBJECTS.filter((s) => !subjects.includes(s)); if (lacking.length) usage(`--subjects must include ${lacking.join(',')}: the tables' noise gate reads their runs`);
   // what Docker would refuse at the first container is refused here, before the run is fixed
@@ -88,7 +100,7 @@ function begin(): RunRecord {
   const repos = readRepos(file, split).filter((r: Row) => v!.repo === undefined || r.name === v!.repo).map((r: Row) => r.name); if (!repos.length) usage(`unknown ${split} repo: ${v!.repo}`);
   let tried = 0; try { tried = timeLimit(); } catch (e) { usage((e as Error).message); }
   const image = docker(['image', 'inspect', v!.image!, '--format', '{{.Id}}']).stdout;
-  const limits = { cpus: number('cpus', 3, 0.1, os.cpus().length), memoryGB: number('memory', 6, 1, Math.floor(os.totalmem() / 2 ** 30)), diskGB: DISK, processes: PROCESSES, scorerSeconds: SCORE_SECONDS, scorerHeapMB: SCORE_HEAP, referenceTrySeconds: tried,
+  const limits = { cpus: number('cpus', 3, 0.1, os.cpus().length), memoryGB: number('memory', 6, 6, Math.floor(os.totalmem() / 2 ** 30)), diskGB: DISK, processes: PROCESSES, scorerSeconds: SCORE_SECONDS, scorerHeapMB: SCORE_HEAP, referenceTrySeconds: tried,
     // each tool's graph has two halves, and each may be made again on an empty graph
     ...Object.fromEntries(Object.entries(SECONDS).map(([k, n]) => [`${k}Seconds`, n + (k === 'score' ? subjects.length * 4 * SCORE_SECONDS : k === 'reference' ? 3 * tried : 0)])) };
   const started = new Date().toISOString();
@@ -101,10 +113,10 @@ function main(): void {
   const differs = (what: string, is: string, was: string) => { if (is !== was) throw new Stop(`this run began with another ${what} (${was.slice(0, 19)}, now ${is.slice(0, 19)}): one run has one`); };
   differs('machine', machine, run.machine); differs('host script', hostScript, run.hostScript); differs('SPEC', SPEC_VERSION, run.spec);
   const corpusFile = path.join(qa, record.corpus.file); differs('corpus', sha(fs.readFileSync(corpusFile)), record.corpus.sha256);
-  // the image's own code makes the parts: it has to hold this very script, corpus and pins. The finish compares every other file.
-  const same = [SELF, record.corpus.file, path.relative(qa, PINS_FILE)];
+  // The image's own code makes the parts, and this checkout's says how each one counts: they have to be the same. The finish compares the stages' code.
+  const same = [...loaded(SELF), record.corpus.file, path.relative(qa, PINS_FILE)];
   const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, ...same.map((f) => `${CODE}/${f}`)], true);
-  if (inside.status > 1) throw new Stop(`the image ${run.image.slice(0, 19)} cannot be started: ${inside.stderr.split('\n').pop()}`);
+  if (inside.status > 1) throw new Stop(`the image ${run.image.slice(0, 19)} cannot be started: ${said(inside.stderr)}`);
   for (const f of same) if (!inside.stdout.split('\n').includes(`${sha(fs.readFileSync(path.join(qa, f)))}  ${CODE}/${f}`)) throw new Stop(`the image does not hold this ${f}: build it from this checkout`);
   const here = docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Names}} {{.Label "${LABEL}"}}`]).stdout.split('\n').filter(Boolean).map((l) => l.split(' '));
   const others = here.filter(([, id]) => id !== run.id);
@@ -129,21 +141,22 @@ function main(): void {
     parts.set(keyOf(part), [...(parts.get(keyOf(part)) ?? []), { dir: d, part }]);
   }
   const finished = (key: string) => parts.get(key)?.find((p) => p.part.outcome !== 'stopped');
-  /** The bytes under a directory. A directory that its writer locked is opened first, while nothing can write there: `still` sees to that. */
-  function sizeOf(d: string, still: (look: () => void) => void): number {
-    const du = () => spawnSync('du', ['-sk', '--', d], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
+  /** The bytes under a directory, or null when they cannot be counted in `ms`. A directory that its writer locked is opened first, while nothing can
+   * write there: `still` sees to that. */
+  function sizeOf(d: string, still: (look: () => void) => void, ms?: number): number | null {
+    const du = () => spawnSync('du', ['-sk', '--', d], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: ms, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
     let r = du(); if (/Permission denied/.test(r.stderr ?? '')) still(() => { spawnSync('find', [d, '-type', 'd', '!', '-perm', '-700', '-execdir', 'chmod', 'u+rwx', '--', '{}', ';'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } }); r = du(); });
     const n = Number.parseInt(r.stdout ?? '', 10); if (Number.isFinite(n)) return n * 1024;
-    // so many files that they cannot be counted in time, or more messages than fit
-    if (['ETIMEDOUT', 'ENOBUFS'].includes((r.error as NodeJS.ErrnoException | undefined)?.code ?? '')) return Infinity;
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return null;
     throw new Stop(`the size of ${d} cannot be read (${r.error?.message ?? r.stderr.trim().slice(0, 200)})`);
   }
 
   /** Starts a job's container, or finds the one that an interrupted run left, and waits until it is gone. */
   function contain(job: Job, key: string, attempt: number, dir: string): { ended: Ended; id: string; seconds: number } {
+    const seconds = limit[`${job.step}Seconds`];
     const name = `graph-assay-${run.id}-${sha(key).slice(0, 12)}-${attempt}`; const old = fs.existsSync(RUNNING) ? json(RUNNING) : null;
     // only a container that is not there has no state: anything else is Docker's trouble, and the container stays for the next start
-    const state = () => { const r = docker(['inspect', name, '--format', '{{.Id}} {{json .State}}'], true); if (r.status !== 0) { if (/no such/i.test(r.stderr)) return null; throw new Stop(`docker inspect: ${r.stderr.split('\n').pop()}`); } const i = r.stdout.indexOf(' '); return { id: r.stdout.slice(0, i), ...JSON.parse(r.stdout.slice(i + 1)) }; };
+    const state = () => { const r = docker(['inspect', name, '--format', '{{.Id}} {{json .State}}'], true); if (r.status !== 0) { if (/no such (object|container)/i.test(r.stderr)) return null; throw new Stop(`docker inspect: ${said(r.stderr)}`); } const i = r.stdout.indexOf(' '); return { id: r.stdout.slice(0, i), ...JSON.parse(r.stdout.slice(i + 1)) }; };
     // one that was never made did not begin, so it is no attempt
     if (old?.name !== name || (!old.made && !state())) {
       if (freeAt(root) < (limit.diskGB + 2) * 1e9) throw new Stop(`less than ${limit.diskGB + 2} GB free at ${root}`);
@@ -153,31 +166,35 @@ function main(): void {
       job.prepare?.(dir);
       write(RUNNING, { name });
       // The first process is ours, and nothing else in the container can end it: above 127 it would read as ended from outside (lib/part.ts).
+      // It keeps the time too, so that no host has to be looking: 124 is its word for it.
       docker(['create', '--name', name, '--label', `${LABEL}=${run.id}`, '--user', `${process.getuid!()}:${process.getgid!()}`, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--security-opt', 'seccomp=unconfined',
         '--cpus', String(limit.cpus), '--memory', `${limit.memoryGB}g`, '--memory-swap', `${limit.memoryGB}g`, '--pids-limit', String(limit.processes), '--network', job.network ? 'bridge' : 'none',
         '-v', `${dir}:${OUT}`, '-v', `${path.join(NOW, 'tmp')}:/tmp`, ...(job.mounts ?? []).flatMap(([from, to]) => ['-v', `${from}:${to}:ro`]),
         ...Object.entries({ ORACLE_REFERENCE_TIMEOUT_S: String(limit.referenceTrySeconds), ...job.env }).flatMap(([k, x]) => ['-e', `${k}=${x}`]),
-        '--entrypoint', 'bash', run.image, '-c', 'ulimit -c 0; "$@"; s=$?; [ $s -lt 128 ] || s=1; exit $s', 'host', ...job.command]);
+        '--entrypoint', 'bash', run.image, '-c', `ulimit -c 0; timeout -k 30 ${seconds} "$@"; s=$?; [ $s -lt 128 ] || s=1; exit $s`, 'host', ...job.command]);
       write(RUNNING, { name, made: true }); docker(['start', name]);
     }
     const why = { time: false, size: false }; let s = state();
     // made, and the host was interrupted before it started it
     if (s?.Status === 'created') { docker(['start', name]); s = state(); }
     const began = s ? Date.parse(s.StartedAt) : 0;
-    const most = limit.diskGB * 1e9; const seconds = limit[`${job.step}Seconds`]; let low: number | null = null;
+    const most = limit.diskGB * 1e9; let low = false;
     // its directory is in `now/`, but for a fetch
-    const size = (still: (look: () => void) => void) => sizeOf(NOW, still) + (job.into ? sizeOf(job.into, still) : 0);
+    const size = (still: (look: () => void) => void, ms?: number) => (sizeOf(NOW, still, ms) ?? 0) + (job.into ? sizeOf(job.into, still, ms) ?? 0 : 0);
     const paused = (f: () => void) => { if (docker(['pause', name], true).status !== 0 && state()?.Running) return; try { f(); } finally { docker(['unpause', name], true); } };
+    // A tool misses by a limit only when it is seen here to have passed it: a wrong guess would be a wrong score. The rest stops the run.
     while (s && s.Status !== 'exited' && s.Status !== 'dead') {
-      if (!why.time && !why.size && low === null) {
-        // a file that was deleted while it is open has no name to count it by, but the disk is as full
-        if (Date.now() - began > seconds * 1000) why.time = true; else if (freeAt(root) < LOW) low = freeAt(root); else if (size(paused) > most) why.size = true;
+      if (s.Status === 'paused') docker(['unpause', name], true); // a host that was killed left it so
+      if (!why.time && !why.size && !low) {
+        // a tool can freeze the first process's clock, so this one runs behind it; a nearly full disk may be another program's doing
+        if (Date.now() - began > (seconds + GRACE) * 1000) why.time = true; else if (size(paused, LOOK) > most) why.size = true; else if (freeAt(root) < LOW) low = true;
+        if (low) console.log(`repro-host: ${key}: less than ${LOW / 1e9} GB free at ${root}, so its container is ended`);
       }
-      if (why.time || why.size || low !== null) docker(['kill', name], true); // again at each look, until it has ended
+      if (why.time || why.size || low) docker(['kill', name], true); // again at each look, until it has ended
       pause(POLL); s = state();
     }
-    // It may have passed a limit between two looks, or while no host was looking. What its end gave back to the disk was its own.
-    if (s) { if (Date.parse(s.FinishedAt) - began > seconds * 1000) why.time = true; const held = low === null ? 0 : Math.max(0, freeAt(root) - low); if (!why.time && size((f) => f()) + held > most) why.size = true; }
+    // It may have filled the disk between two looks: its files are still there, and there is time to count them all. When it ended is no evidence: after a power cut, that is when Docker came back.
+    if (s) { if (s.ExitCode === 124) why.time = true; if (size((f) => f()) > most) why.size = true; }
     if (!s) return { ended: { exit: null, memory: false, ...why }, id: 'none', seconds: 0 };
     return { ended: { exit: s.ExitCode, memory: s.OOMKilled, ...why }, id: s.Id ?? s.id, seconds: Math.max(0, Date.parse(s.FinishedAt) - began) / 1000 };
   }
@@ -307,7 +324,7 @@ function main(): void {
     '--parts', '/run-parts', '--corpus', corpusName, '--split', record.split, '--subjects', record.subjects.join(','), ...(record.repos.length === 1 ? ['--repo', record.repos[0]] : []), '--out', OUT], { stdio: 'inherit' });
   clear(NOW);
   // as after an ordinary run: the tables are there, without the rows whose reference failed, and another start would change nothing
-  const failed = outcomes.filter((o) => o.outcome !== 'passed').map((o) => o.name);
+  const failed = [...outcomes.filter((o) => o.outcome !== 'passed').map((o) => o.name), ...passed.filter((r) => finished(`score ${r.name}`)!.part.outcome === 'reference failed').map((r) => r.name)];
   if (failed.length && finish.status === 1 && json(path.join(out, 'manifest.json')).status === 'incomplete') { console.error(`repro-host: finished without ${failed.join(', ')}, where the reference failed — ${out}`); process.exitCode = 1; return; }
   if (finish.status !== 0) throw new Stop(`the finish ended with ${finish.status ?? finish.signal}: see ${out}/manifest.json`);
   console.log(`repro-host: complete — ${out}`);

@@ -30,7 +30,7 @@ try {
   });
   check('a tool that errs, runs out of time or memory, or leaves no graph, a link or too large a one misses the repository', () => {
     miss(left(), end(1), 'exit 1'); miss(left(), end(137, { time: true }), 'out of time'); miss(left(), end(137, { memory: true }), 'out of memory');
-    miss(left({ 'snapshot.json': null }), end(), /^left no snapshot\.json$/); miss(left({ 'indexed-commit': null }), end(), /did not finish/); miss(left({ 'indexed-commit': 'abd\n' }), end(), /^named another commit than the one it was given$/); miss(path.join(left(), 'init.log'), end(), /did not finish/);
+    miss(left({ 'snapshot.json': null }), end(), /^left no snapshot\.json$/); miss(left({ 'indexed-commit': null }), end(), /did not finish/); miss(left({ 'indexed-commit': 'abd\n' }), end(), /^named another commit than the one it was given$/); for (const t of [' abc\n', 'abc \n', 'abc', 'abc\n\n', 'abc\u00a0\n']) miss(left({ 'indexed-commit': t }), end(), /^named another commit/); miss(path.join(left(), 'init.log'), end(), /did not finish/);
     assert.deepEqual(Object.keys(miss(left(), end(1), 'exit 1').files).sort(), ['index.time', 'init.log'], 'its logs are kept');
     const other = path.join(tmp, 'other'); fs.writeFileSync(other, 'secret');
     for (const link of [fs.symlinkSync, fs.linkSync]) { const d = left({ 'snapshot.json': null, 'init.log': null }); link(other, path.join(d, 'snapshot.json')); link(other, path.join(d, 'init.log')); assert(!('init.log' in miss(d, end(), /^left a link as snapshot\.json$/).files)); }

@@ -124,7 +124,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     index('reason', 'fail');
     const none = 'failed, and gave no reason that can be used';
     // every reason that the host can give a tool whose container left no graph
-    const d = at('taken'); const E = { exit: 0, memory: false, time: false, size: false }; const reason = (e = {}, make = () => {}) => { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); put('taken/indexed-commit', 'x'); make(); const r = takeIndex(d, { ...E, ...e }, 'x'); assert.equal(r.outcome, 'miss'); return r.reason!; };
+    const d = at('taken'); const E = { exit: 0, memory: false, time: false, size: false }; const reason = (e = {}, make = () => {}) => { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); put('taken/indexed-commit', 'x\n'); make(); const r = takeIndex(d, { ...E, ...e }, 'x'); assert.equal(r.outcome, 'miss'); return r.reason!; };
     const HOST = [reason({ exit: 1 }), reason({ time: true }), reason({ size: true }), reason({ exit: 1, memory: true }), reason({}, () => fs.rmSync(at('taken/indexed-commit'))), reason({}, () => put('taken/indexed-commit', 'y')), reason({}, () => put('taken/subject-failed', 'see x')), reason(),
       reason({}, () => fs.symlinkSync('x', at('taken/snapshot.json'))), reason({}, () => fs.mkdirSync(at('taken/snapshot.json'))), reason({}, () => fs.truncateSync(put('taken/snapshot.json'), GRAPH_LIMIT + 1)), ...(process.getuid?.() === 0 ? [] : [reason({}, () => put('taken/snapshot.json', '', 0))])];
     assert.equal(new Set(HOST).size, HOST.length);
