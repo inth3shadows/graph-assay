@@ -20,7 +20,7 @@
 #   CODEGRAPH_BUILD    codegraph.js to test   (default: lib/config.ts codegraphBuild)
 #   CGQA_BUILD         a non-codegraph subject's build (default: the subject's own)
 #   ORACLE_STEP        half of a run, for a tool that indexes in one container and is scored in another (#388). `index` runs the
-#                      tool and leaves in its work dir snapshot.json, subject-failed (why, when it failed) and, last,
+#                      tool and leaves in its work dir tool-started, snapshot.json, subject-failed (why, when it failed) and, last,
 #                      indexed-commit; the reference is not looked at. `score` runs no tool and no indexer: it keeps only those
 #                      files and the index's logs, clones the repository again, and needs the reference's index in the cache.
 #                      Unset: both, in one go. Not with CGQA_SUBJECT=none
@@ -127,8 +127,10 @@ timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M
 failed=""
 if [ "$step" = score ]; then
   # the empty graph a failed tool gets below is a new file: a hard link in its place is not written through
-  if [ -e "$w/subject-failed" ]; then rm -f "$w/snapshot.json"; failed=$(head -c 200 "$w/subject-failed" | tr -d '\000-\037'); failed=${failed:-no reason given}; fi
+  if [ -e "$w/subject-failed" ]; then rm -f "$w/snapshot.json"; failed=$(head -c 200 "$w/subject-failed" | LC_ALL=C tr -c ' -~' ' ' | tr '|<>&`*_[]\\' ' ' | sed 's/  */ /g; s/^ //; s/ $//'); failed=${failed:-no reason given}; fi
 elif [ "$subject" != none ]; then
+  # what ends the index step before this is no failure of the tool (lib/part.ts)
+  [ "$step" != index ] || : > "$w/tool-started"
   CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
   # what is written below is a new file, never through a link the tool left there
   if [ "$step" = index ]; then unlock; rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
@@ -142,15 +144,15 @@ if [ -n "$failed" ]; then
   echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; [ "$step" = score ] || logtail "$w/init.log"
   export ORACLE_SUBJECT_FAILED=$failed
 fi
-# an empty graph, for a tool that failed (every call is then a miss) and for no tool
+# an empty graph as file $1, for a tool that failed (every call is then a miss) and for no tool
 empty_graph() {
-  rm -rf "$w/snapshot.json"
+  rm -rf "$1"
   node --input-type=module -e "import { writeSnapshot, SNAPSHOT_SCHEMA } from '$qa/lib/snapshot.ts';
     writeSnapshot(process.argv[1], { schema: SNAPSHOT_SCHEMA, subject: { name: process.argv[2] },
       capabilities: { siteLines: true, siteColumns: false, unresolved: true, provenance: true }, files: [], nodes: [], edges: [], unresolved: [] });" \
-    "$w/snapshot.json" "$subject"
+    "$1" "$subject"
 }
-if [ -n "$failed" ] || [ "$subject" = none ]; then empty_graph; fi
+if [ -n "$failed" ] || [ "$subject" = none ]; then empty_graph "$w/snapshot.json"; fi
 if [ -n "$failed" ] || [ "$subject$step" != codegraph ]; then export ORACLE_SNAPSHOT=$w/snapshot.json; fi
 if [ "$step" = index ]; then
   [ -z "$failed" ] || printf '%s\n' "$failed" > "$w/subject-failed"
@@ -374,12 +376,12 @@ if [ -f "$w/scip.log" ] && l=$(grep -m1 '^\[graph-assay\] indexer isolation' "$w
 
 case $lang in python|go|jvm) export ORACLE_LANG=$lang;; esac
 # One half of the scoring: what it is called, its log (none: the terminal), then the oracle's arguments. A killed one says nothing
-# about the graph or the reference, so the run stops there.
+# about the graph or the reference, so the run stops there. (134 and 139 are no kill: node ends itself so, 134 when its heap is full.)
 oracle() {
   local what=$1 log=$2 status=0; shift 2
   if [ -n "$log" ]; then node "$qa/oracle/oracle.ts" "$@" > "$log" || status=$?; else node "$qa/oracle/oracle.ts" "$@" || status=$?; fi
-  case $status in 0) return 0;; 130|137|143) echo "$name: $what was killed (exit $status): no result" >&2; exit 1;; esac
-  unscored=$what unscored_log=$log; return 1
+  case $status in 0) return 0;; 129|130|131|137|141|142|143) echo "$name: $what was killed (exit $status): no result" >&2; exit 1;; esac
+  unscored=$what unscored_log=$log unscored_status=$status; return 1
 }
 # The second is the inverse check, quietly: its buckets go to out-missing.json (and into baselines).
 score() {
@@ -390,7 +392,9 @@ score() {
 if ! score; then
   # SPEC §8: whose failure it is, an empty graph with the same reference tells
   if [ "$subject" = none ] || [ -n "$failed" ]; then reference_failed "$unscored" "$unscored_log"; fi
-  failed="$unscored failed on its graph"; export ORACLE_SUBJECT_FAILED=$failed ORACLE_SNAPSHOT=$w/snapshot.json; empty_graph
+  # The tool's graph and the log of this pass stay, so scoring again gives the same.
+  failed="$unscored exited $unscored_status on its graph"; rm -rf "$w/missing-failed.txt"; [ -z "$unscored_log" ] || mv "$unscored_log" "$w/missing-failed.txt"
+  export ORACLE_SUBJECT_FAILED=$failed ORACLE_SNAPSHOT=$w/empty-graph.json; empty_graph "$w/empty-graph.json"
   score || reference_failed "$unscored" "$unscored_log"
   echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"
 fi

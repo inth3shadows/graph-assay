@@ -8,7 +8,7 @@ import * as path from 'node:path';
 export const PART_SCHEMA = 'graph-assay/part@1';
 /** The largest graph taken from a tool, in bytes. The largest of the runs up to 2026-12 has 18 MB. */
 export const GRAPH_LIMIT = 200_000_000;
-/** The largest other file: a log, or a file of one line. A longer log is cut, any other is refused. */
+/** The largest other file: a log, or a file of one line. A larger log is left out. */
 const TEXT_LIMIT = 20_000_000;
 
 export const STEPS = ['fetch', 'reference', 'versions', 'index', 'fixtures', 'score'] as const;
@@ -47,7 +47,8 @@ const NAMES: Record<Step, { subject: boolean; repo: boolean; reference: boolean 
   fixtures: { subject: true, repo: false, reference: false }, score: { subject: false, repo: true, reference: true },
 };
 
-const line = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, 200);
+/** A reason as one line of plain ASCII, without the characters that mean something in Markdown or HTML: a tool can have written it. */
+const line = (s: string) => s.replace(/[^\x20-\x7e]|[|<>&`*_[\]\\]/g, ' ').replace(/ +/g, ' ').trim().slice(0, 200);
 
 /** Whether a container ended in a way that nothing inside it explains. The first process of ours never ends above 127 by itself
  * (the host script starts it so), and nothing else in the container can end it. */
@@ -65,6 +66,8 @@ export function takeFile(dir: string, name: string, limit: number): { data: Buff
   // not blocking: a named pipe would wait for a writer
   try { fd = fs.openSync(path.join(dir, name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
+    // anything else is this machine's fault (no file descriptor left, a bad disk), and no outcome
+    if (!['ENOENT', 'ELOOP', 'EACCES', 'EPERM', 'ENXIO'].includes(code ?? '')) throw e;
     return { problem: code === 'ENOENT' ? `left no ${name}` : code === 'ELOOP' ? `left a link as ${name}` : `left a ${name} that cannot be read (${code})` };
   }
   try {
@@ -84,7 +87,10 @@ export function takeIndex(dir: string, ended: Ended): Ending & { files: Record<s
   // the logs and the index time never decide; without them the run says so by their absence
   for (const f of ['init.log', 'snapshot.log', 'index.time']) { const t = ended.size ? { problem: '' } : takeFile(dir, f, TEXT_LIMIT); if ('data' in t) files[f] = t.data; }
   const miss = (reason: string) => ({ outcome: 'miss' as const, reason: line(reason) || 'no reason given', files });
-  const over = limited(ended); if (over) return miss(over);
+  const over = limited(ended);
+  // run.sh turns a tool's failure into exit 0 and a reason, so an error before the tool was started is ours: no build, a wrong call
+  if (over && !ended.size && !ended.time && 'problem' in takeFile(dir, 'tool-started', 0)) return { outcome: 'stopped', reason: `index: ${over}, before the tool was started`, files: {} };
+  if (over) return miss(over);
   const mark = takeFile(dir, 'indexed-commit', 100); if ('problem' in mark) return miss('did not finish its index step');
   const failed = takeFile(dir, 'subject-failed', TEXT_LIMIT);
   if ('data' in failed) return miss(failed.data.toString('utf8'));
@@ -99,12 +105,20 @@ export function takeIndex(dir: string, ended: Ended): Ending & { files: Record<s
 export function ending(step: Exclude<Step, 'index'>, e: Ended): Ending {
   const why = unexplained(e) ?? limited(e);
   if (why === null) return { outcome: 'done' };
-  if (step === 'score' && e.exit === 3 && !e.size && !e.time) return { outcome: 'reference failed', reason: 'the scorer fails on an empty graph too' };
+  if (step === 'score' && e.exit === 3 && !e.size && !e.time && !e.memory) return { outcome: 'reference failed', reason: 'the scorer fails on an empty graph too' };
   return { outcome: 'stopped', reason: `${step}: ${why}` };
 }
 
 const HASH = /^[0-9a-f]{64}$/; const isStr = (v: unknown): v is string => typeof v === 'string' && v !== '';
-const isHashes = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => isStr(x) && HASH.test(x));
+const isName = (v: unknown): v is string => isStr(v) && /^[\w.@+-]+$/.test(v) && !/^\.+$/.test(v);
+const isHashes = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => isName(k) && isStr(x) && HASH.test(x));
+/** Whether an ending can have given that outcome; the files decide the rest. */
+function agrees(p: any): boolean {
+  const e = p.container as Ended; const ok = e.exit === 0 && !e.time && !e.size; const has = (f: string) => Object.hasOwn(p.files, f);
+  if (p.step !== 'index') return ending(p.step, e).outcome === p.outcome;
+  if (p.outcome === 'done') return ok && has('snapshot.json') && has('indexed-commit');
+  return p.outcome === 'stopped' ? !ok && !e.time && !e.size : unexplained(e) === null && !has('snapshot.json');
+}
 const OUTCOMES: Outcome[] = ['done', 'miss', 'reference failed', 'stopped'];
 /** What is wrong with a part's record; empty when nothing is. */
 export function validatePart(p: any): string[] {
@@ -116,15 +130,16 @@ export function validatePart(p: any): string[] {
   need(!!p.run?.limits && typeof p.run.limits === 'object' && Object.values(p.run.limits).every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0), 'run.limits');
   need(Number.isInteger(p.attempt) && p.attempt > 0, 'attempt'); need(OUTCOMES.includes(p.outcome), 'outcome');
   need(isHashes(p.inputs), 'inputs'); need(isHashes(p.files), 'files');
-  const c = p.container; need(isStr(c?.id) && typeof c?.seconds === 'number' && (c.exit === null || Number.isInteger(c.exit)) && ['memory', 'time', 'size'].every((k) => typeof c[k] === 'boolean'), 'container');
+  const c = p.container; need(isStr(c?.id) && Number.isFinite(c?.seconds) && c.seconds >= 0 && (c.exit === null || (Number.isInteger(c.exit) && c.exit >= 0)) && ['memory', 'time', 'size'].every((k) => typeof c[k] === 'boolean'), 'container');
   if (!STEPS.includes(p.step)) return [...bad, `unknown step ${JSON.stringify(p.step)}`];
   const n = NAMES[p.step as Step];
   need(n.subject ? isStr(p.subject) : p.subject === undefined, `subject of a ${p.step} part`);
-  need(n.repo ? isStr(p.repo?.name) && /^[0-9a-f]{40}$/.test(p.repo?.sha ?? '') : p.repo === undefined, `repo of a ${p.step} part`);
+  need(n.repo ? isName(p.repo?.name) && /^[0-9a-f]{40}$/.test(p.repo?.sha ?? '') : p.repo === undefined, `repo of a ${p.step} part`);
   need(n.reference ? HASH.test(p.reference ?? '') : p.reference === undefined, `reference of a ${p.step} part`);
-  need(p.outcome === 'done' ? p.reason === undefined : isStr(p.reason), 'reason: every outcome but done has one');
+  need(p.outcome === 'done' ? p.reason === undefined : isStr(p.reason) && p.reason === line(p.reason), 'reason: every outcome but done has one, of one plain line');
   need(p.outcome !== 'miss' || p.step === 'index', 'miss: only a tool can miss a repository'); need(p.outcome !== 'reference failed' || p.step === 'score', 'reference failed: only scoring can find that');
   need(p.outcome !== 'stopped' || Object.keys(p.files ?? {}).length === 0, 'files: nothing is used of a container that was stopped');
+  if (!bad.length && !agrees(p)) bad.push(`outcome: ${p.outcome} is not what this ending gives`);
   return bad;
 }
 

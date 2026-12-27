@@ -22,8 +22,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 - **A graph that the scorer fails on is a failure of that tool** (SPEC v11.2, §8, #388), when the scorer finishes on an empty graph with
-  the same reference: the repository's calls are then misses, with the reason. Before, the run stopped there and blamed the reference.
-  A scorer that was killed gives no result. No published number moves.
+  the same reference: the repository's calls are then misses, and the reason says how the scorer ended. Before, the run stopped there and
+  blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
 
 ### Added
 - **A record for what one container of a run leaves** (`lib/part.ts`, #388), with one outcome for every way a container can end. Nothing
