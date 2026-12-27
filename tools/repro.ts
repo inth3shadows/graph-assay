@@ -63,6 +63,8 @@ if (fromDraw) {
 }
 if (split === 'heldout' && !publish && !referenceOnly) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
 if (publish && split !== 'heldout') throw new Error('--publish applies only to --split heldout: a dev run is never a publication run.');
+// Nothing replaces a row whose reference failed yet (SPEC §8, #392), so such a corpus cannot be published.
+if (publish && !fromDraw && readRepos(CORPUS_FILE, 'reserve').length) throw new Error(`corpus ${corpusName} registers reserves, and no code replaces a row by one yet (#392): it cannot be published`);
 // v3's held-out set is superseded: its koa row is not blind for codegraph (corpus/ERRATA.md). Dev runs on v3 stay possible.
 if (publish && corpusName === 'v3') throw new Error('--corpus v3 is not published: v4 supersedes its held-out set (corpus/ERRATA.md); use --corpus v4.');
 const subjects = opts['--subjects'].split(',').map((s) => s.trim()).filter(Boolean);
