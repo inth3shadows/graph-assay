@@ -42,6 +42,9 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   starts no file monitor and no hook (`SAFE_GIT` in `lib/sandbox.ts`), and `git diff` and `git checkout`, which run the
   filters a `.git` names, get the `.git` of a clone that no tool had. This is no isolation: under `unshare` such a tool still
   has your file permissions.
+  `tools/repro-host.ts` (#388) gives each tool a container of its own for each repository, in which the fetched source is read-only and no
+  other result is present, and scores in a container where no tool ran. There a tool that a repository took over can change
+  its own graph of that repository and nothing else. A container is not a virtual machine.
   **A directory that arrives with its own `.git` is trusted, as git itself trusts it.** `git clone` copies none of
   the settings; unpacking an archive or copying a directory keeps them. So clone code you do not trust, and never run
   graph-assay on an unpacked or copied tree that holds a `.git`.

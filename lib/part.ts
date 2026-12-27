@@ -118,7 +118,8 @@ const isHashes = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v) &
 /** Whether an ending can have given that outcome; the files decide the rest. */
 function agrees(p: any): boolean {
   const e = p.container as Ended; const has = (f: string) => Object.hasOwn(p.files, f);
-  if (p.step !== 'index') return ending(p.step, e).outcome === p.outcome;
+  // a step of ours that ended well and still left something out is stopped too: the host found nothing to use
+  if (p.step !== 'index') { const o = ending(p.step, e).outcome; return o === p.outcome || (o === 'done' && p.outcome === 'stopped'); }
   if (p.outcome === 'stopped' || unexplained(e)) return p.outcome === 'stopped' && unexplained(e) !== null;
   return p.outcome === 'done' ? limited(e) === null && has('snapshot.json') && has('indexed-commit') : !has('snapshot.json');
 }

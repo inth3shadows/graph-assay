@@ -96,7 +96,7 @@ try {
     // the fields do not run into each other, a link is no file, and any right to run counts
     const one = (fill: (d: string) => void) => { const d = path.join(tmp, `tree-${++dirs}`); fs.mkdirSync(d); fill(d); return treeHash(d); };
     assert.notEqual(one((d) => fs.symlinkSync('c', f(d, 'ab'))), one((d) => fs.symlinkSync('bc', f(d, 'a')))); assert.notEqual(one((d) => fs.symlinkSync(hashes({ x: Buffer.from('') }).x, f(d, 'a'))), one((d) => fs.writeFileSync(f(d, 'a'), '')));
-    assert.notEqual(treeHash(make((d) => fs.chmodSync(f(d, 'a'), 0o610))), base);
+    assert.notEqual(treeHash(make((d) => fs.chmodSync(f(d, 'a'), 0o610))), base); assert.notEqual(one((d) => fs.writeFileSync(f(d, 'a'), 'x')), one((d) => fs.writeFileSync(f(d, 'a'), 'x\0')));
     const big = 3 * (1 << 20) + 5; assert.notEqual(one((d) => fs.writeFileSync(f(d, 'a'), Buffer.alloc(big))), one((d) => fs.writeFileSync(f(d, 'a'), Buffer.concat([Buffer.alloc(big - 1), Buffer.from('x')]))));
     const list = fs.readdirSync; const d0 = make(); try { fsDefault.readdirSync = ((...a: any[]) => (list as any)(...a).reverse()) as any; syncBuiltinESMExports(); assert.equal(treeHash(d0), base, 'the order a directory is listed in does not count'); } finally { fsDefault.readdirSync = list; syncBuiltinESMExports(); }
     assert.throws(() => treeHash(make((d) => assert.equal(spawnSync('mkfifo', [f(d, 'p')]).status, 0))), /p is no file, directory or link/);
@@ -124,6 +124,8 @@ try {
       [good({ outcome: 'stopped', files: {}, reason: 'x' }), /is not what/], [good({ step: 'score', subject: undefined, outcome: 'reference failed', reason: 'x' }), /is not what/], [good({ step: 'score', subject: undefined, container: { ...g.container, ...end(3) } }), /is not what/]];
     for (const p of [good({ outcome: 'miss', files: {}, reason: 'left no snapshot.json' }), good({ outcome: 'miss', files: {}, reason: 'out of time', container: { ...g.container, ...end(137, { time: true }) } }), good({ outcome: 'stopped', files: {}, reason: 'x', container: { ...g.container, ...end(null) } }),
       good({ outcome: 'stopped', files: {}, reason: 'x', container: { ...g.container, ...end(4) } }), good({ step: 'score', subject: undefined, outcome: 'reference failed', reason: 'x', container: { ...g.container, ...end(3) } })]) assert.deepEqual(validatePart(p), []);
+    // a step of ours that ended well and left something out gave nothing; a tool that did so has missed (above)
+    for (const step of ['reference', 'fixtures', 'score']) { const p = good({ step, ...(step === 'fixtures' ? { repo: undefined, reference: undefined } : { subject: undefined }), ...(step === 'reference' ? { reference: undefined } : {}), outcome: 'stopped', files: {}, reason: 'left no x' }); assert.deepEqual(validatePart(p), []); assert.match(validatePart({ ...p, reason: undefined }).join('; '), /reason/); }
     for (const [p, why] of wrong) assert.match(validatePart(p).join('; '), why);
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

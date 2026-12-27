@@ -47,7 +47,6 @@ const work = (step: string, repo?: string, subject?: string) => [step, repo, sub
 /** The inputs and files of a scoring part, which has them for every tool. */
 export const scoreNames = (subject: string) => { const t = TAG[subject as keyof typeof TAG]; return { graph: `graph-${t}`, out: `out-${t}.json`, miss: `out-missing-${t}.json`, log: `missing-failed-${t}.txt` }; };
 
-/** `read` gives a file the record names, checked against its hash each time: a run's graphs together are too large to keep. */
 /** The graph a failed tool is scored on, as oracle/run.sh writes it. */
 export const emptyGraph = (subject: string): Snapshot => ({ schema: SNAPSHOT_SCHEMA, subject: { name: subject }, capabilities: { siteLines: true, siteColumns: false, unresolved: true, provenance: true }, files: [], nodes: [], edges: [], unresolved: [] });
 /** Copies a directory with its links as they are. Not fs.cpSync, which cannot copy a file whose name is not valid UTF-8. */
@@ -55,6 +54,7 @@ function copy(from: string, to: string): void {
   const r = spawnSync('cp', ['-RPp', '--', from, to], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`cannot copy ${from}: ${r.error?.message ?? r.stderr.trim().split('\n')[0]}`);
 }
 
+/** `read` gives a file the record names, checked against its hash each time: a run's graphs together are too large to keep. */
 interface Loaded { part: Part; dir: string; read: (name: string) => Buffer }
 
 /** Reads and checks a run's parts. Throws `Unfinished` with the problems found: all of one kind of check, since a later
@@ -106,8 +106,9 @@ export function finishRun(root: string, want: Want): Finished {
   // Every piece of work once, and nothing else.
   const used = new Set<string>();
   const get = (step: string, repo?: { name: string; sha: string }, subject?: string): Loaded | null => {
-    const k = work(step, repo?.name, subject); used.add(k); const p = done.get(k); if (!p) { bad(`no finished part for ${k}`); return null; }
-    if (repo) differs(p.dir, 'commit', p.part.repo!.sha, repo.sha); return p;
+    const k = work(step, repo?.name, subject); used.add(k); if (repo) for (const a of attempts.get(k) ?? []) differs(a.dir, 'commit', a.part.repo!.sha, repo.sha);
+    const p = done.get(k); if (!p) { bad(`no finished part for ${k}`); return null; }
+    return p;
   };
   const inputs = (p: Loaded | null, should: Record<string, string | undefined>) => { if (p) for (const k of Object.keys({ ...should, ...p.part.inputs }).sort()) differs(p.dir, `input ${k}`, p.part.inputs[k], should[k]); };
   const file = (p: Loaded | null, name: string): Buffer | null => { if (!p) return null; if (!Object.hasOwn(p.part.files, name)) { bad(`${p.dir}: its record names no ${name}`); return null; } return p.read(name); };
@@ -137,7 +138,8 @@ export function finishRun(root: string, want: Want): Finished {
   for (const row of want.rows) {
     const got = fetched(row, { source: path.join('repos', row.name), 'modules-reference': path.join('modules', 'reference'), 'modules-cgr': path.join('modules', 'cgr') }, ['source', 'modules-reference']); const f = got?.p; const m = got?.m;
     if (f && m) {
-      fetches.set(row.name, f); masked[row.name] = m.masked?.[row.name] ?? []; lacking.set(row.name, m.goModuleDownloadFailures ?? []);
+      fetches.set(row.name, f); masked[row.name] = m.masked?.[row.name] ?? []; const modules = m.goModuleDownloadFailures ?? [];
+      if (Array.isArray(modules)) lacking.set(row.name, modules); else bad(`${f.dir}: manifest.json: goModuleDownloadFailures is no list`);
     }
     const r = get('reference', row); const rm = manifest(r, 'reference'); if (rm) differs(`${r!.dir}: manifest.json`, 'the time limit of the reference', rm.referenceTimeoutMs, want.referenceTimeoutMs); if (f) inputs(r, { source: f.part.trees!.source, 'modules-reference': f.part.trees!['modules-reference'] });
     const own = file(r, 'reference.json'); const doc = own && object(own, `${r!.dir}: reference.json`); const o: Outcome | undefined = doc?.rows?.[0];
@@ -216,8 +218,8 @@ export function finishRun(root: string, want: Want): Finished {
       put(path.join(out, 'scip'), indexes.get(row.name)!, references.get(row.name)!);
       const c = scores.get(row.name); if (!c) continue;
       const source = path.join(out, 'repos', row.name); fs.mkdirSync(path.dirname(source), { recursive: true }); copy(path.join(root, 'fetched', row.name, 'repos', row.name), source);
-      // as oracle/run.sh leaves them: each result has a copy of its own, with the npm packages of the source as a link
-      const packages = path.join(source, 'node_modules'); const aside = path.join(out, 'repos', '.packages'); const npm = fs.lstatSync(packages, { throwIfNoEntry: false })?.isDirectory(); if (npm) fs.renameSync(packages, aside);
+      // as oracle/run.sh leaves them: each result has a copy of its own, with the npm packages that the fetch installed as a link
+      const packages = path.join(source, 'node_modules'); const aside = path.join(out, 'repos', '.packages'); const npm = row.setup === 'npm' && fs.lstatSync(packages, { throwIfNoEntry: false })?.isDirectory(); if (npm) fs.renameSync(packages, aside);
       for (const s of want.subjects) {
         const g = graphs.get(work('', row.name, s))!; const n = scoreNames(s); const w = path.join(out, 'work', `w-${row.name}${workSuffix(s)}`); fs.mkdirSync(w);
         for (const f of ['snapshot.json', 'index.time', 'init.log', 'snapshot.log']) put(w, f, g);

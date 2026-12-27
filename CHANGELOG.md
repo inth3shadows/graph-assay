@@ -26,6 +26,9 @@ All notable changes to this project are recorded here. The format follows
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
 
 ### Added
+- **A reproduction can give every step a container of its own** (`tools/repro-host.ts`, #388). A tool then sees one repository, with the fetched
+  source read-only, and no other tool's result; scoring happens where no tool ran. A run that stopped goes on where it was. Dev runs only so far.
+  `oracle/run.sh` takes a time and a heap limit for the scorer (`ORACLE_SCORE_SECONDS`, `ORACLE_SCORE_HEAP`), unset in an ordinary run.
 - **`tools/repro.ts --parts` makes the tables of a run whose parts had a container each** (`tools/finish.ts`, #388). It starts no tool.
   It refuses parts that are not one whole run, and names the reasons: one that is missing or made twice, one of another run, image,
   machine, host script, SPEC or limit, and one that was given another source, module cache, compiler index or graph than the others.

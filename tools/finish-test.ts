@@ -15,7 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-finish-')); let n = 0; let
 const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    ${name}`); };
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex'); const text = (v: unknown) => Buffer.from(JSON.stringify(v));
 const row = (name: string, language: string, digit: string) => ({ name, url: `https://example.com/${name}.git`, sha: digit.repeat(40), language, license: 'MIT', split: 'dev', category: 'small', setup: '-', exclude: [] });
-const want: Want = { spec: 'SPEC v0.0', corpus: { file: 'corpus/x.txt', sha256: sha('corpus') }, split: 'dev', publish: false, subjects: ['codegraph', 'code-graph-rag'], rows: [row('py', 'python', '1'), row('goer', 'go', '2')], pycg: '3'.repeat(40), referenceTimeoutMs: 600_000, files: { 'lib/a.ts': sha('a'), 'lib/b.ts': sha('b') } };
+const want: Want = { spec: 'SPEC v0.0', corpus: { file: 'corpus/x.txt', sha256: sha('corpus') }, split: 'dev', publish: false, subjects: ['codegraph', 'code-graph-rag'], rows: [row('py', 'python', '1'), { ...row('goer', 'go', '2'), setup: 'npm' }], pycg: '3'.repeat(40), referenceTimeoutMs: 600_000, files: { 'lib/a.ts': sha('a'), 'lib/b.ts': sha('b') } };
 const run = { id: 'run-1', image: 'sha256:image', machine: 'desktop', hostScript: sha('host'), spec: want.spec, limits: { cpus: 3, memory: 6e9 } };
 const graph = (tool: string, repo: string) => ({ schema: SNAPSHOT_SCHEMA, subject: { name: tool }, capabilities: { siteLines: true, siteColumns: false, unresolved: true, provenance: true }, files: [], unresolved: [], edges: [],
   nodes: [{ id: 'n', kind: 'function', name: `${tool}-${repo}`, qname: 'f', file: 'a.py', start: 1, end: 2 }] }) as any;
@@ -39,7 +39,7 @@ function build(edit: (m: Model) => void = () => {}): string {
   }
   for (const [i, r] of want.rows.entries()) {
     const src = path.join(root, 'fetched', r.name, 'repos', r.name); fs.mkdirSync(src, { recursive: true });
-    fs.writeFileSync(path.join(src, 'a.py'), `def f(): pass  # ${r.name}\n`); if (r.name === 'goer') { fs.mkdirSync(path.join(src, 'node_modules/dep'), { recursive: true }); fs.writeFileSync(path.join(src, 'node_modules/dep/i.js'), '1'); } fs.symlinkSync('a.py', path.join(src, 'link'));
+    fs.writeFileSync(path.join(src, 'a.py'), `def f(): pass  # ${r.name}\n`); fs.mkdirSync(path.join(src, 'node_modules/dep'), { recursive: true }); fs.writeFileSync(path.join(src, 'node_modules/dep/i.js'), '1'); fs.symlinkSync('a.py', path.join(src, 'link'));
     const trees: Record<string, string> = { source: treeHash(src), 'modules-reference': dir(r.name, 'modules', 'reference'), ...(r.language === 'go' ? { 'modules-cgr': dir(r.name, 'modules', 'cgr') } : {}) }; const masked = { [r.name]: ['tool.json'] };
     add('fetch', r, undefined, { 'manifest.json': manifest('fetch', { masked, fetched: { name: r.name, sha: r.sha } }) }, { trees });
     const scip = `${r.name}-${r.sha.slice(0, 12)}-0123456789abcdef.scip`;
@@ -87,7 +87,7 @@ try {
       const w = `work/w-${repo}${s === 'codegraph' ? '' : `-${s}`}`; assert.equal(json(Buffer.from(read(`${w}/out.json`))).is, `out ${s} ${repo}`); assert.equal(json(Buffer.from(read(`${w}/out-missing.json`))).is, `miss ${s} ${repo}`);
       assert.deepEqual(json(Buffer.from(read(`${w}/snapshot.json`))), graph(s, repo)); assert.equal(read(`${w}/index.time`), '1.5 2048\n'); assert.equal(read(`${w}/init.log`), 'init'); assert.equal(read(`${w}/snapshot.log`), 'snap'); assert.equal(read(`${w}/masked.txt`), '"tool.json"\n');
       assert.match(read(`${w}/repo/a.py`), new RegExp(repo)); assert.equal(fs.readlinkSync(path.join(out, w, 'repo/link')), 'a.py'); const npm = path.join(out, w, 'repo/node_modules');
-      if (repo === 'goer') assert.equal(fs.readlinkSync(npm), path.join(out, 'repos/goer/node_modules')); else assert(!fs.lstatSync(npm, { throwIfNoEntry: false }), 'no link to packages that are not there');
+      if (repo === 'goer') assert.equal(fs.readlinkSync(npm), path.join(out, 'repos/goer/node_modules')); else assert(fs.lstatSync(npm).isDirectory() && fs.existsSync(path.join(npm, 'dep/i.js')), 'a directory the repository holds itself is no link');
     }
     assert.deepEqual(fs.readdirSync(path.join(out, 'scip')).sort(), ['goer-222222222222-0123456789abcdef.scip', 'py-111111111111-0123456789abcdef.scip']);
     assert.deepEqual([...fs.readdirSync(path.join(out, 't1')), ...fs.readdirSync(path.join(out, 't3'))].sort(), ['meta-cg.json', 'meta-cgr.json', 'pycg-cg.json', 'pycg-cgr.json', 'replay-cg.json', 'replay-cgr.json']);
@@ -105,6 +105,7 @@ try {
     refused(/index py codegraph: its attempts are 2, not 1 to 1/, (m) => { m.parts['index py codegraph'].attempt = 2; });
     refused(/index py codegraph: its attempts are 1, 1, not 1 to 2/, (m) => { m.parts['first try'] = stopped(m); });
     refused(/index-py-codegraph: index py codegraph was tried again after it had finished/, (m) => { m.parts['next try'] = { ...stopped(m), attempt: 2 }; });
+    refused(/old: commit is 9+, not 1+/, (m) => { m.parts.old = { ...stopped(m), repo: { name: 'py', sha: '9'.repeat(40) } }; m.parts['index py codegraph'].attempt = 2; });
     refused(/odd: index other codegraph is no part of this run/, (m) => { m.parts.odd = { ...stopped(m), repo: { name: 'other', sha: '1'.repeat(40) } }; });
   });
   check('two finished parts for the same work are refused, and so is one of other work', () => {
@@ -147,6 +148,10 @@ try {
     }
     // neither recorded nor there: what every fetch leaves is asked for all the same
     refused(/fetched\/py: ENOENT/, (m) => { fs.rmSync(path.join(m.root, 'fetched/py/modules'), { recursive: true }); delete m.parts['fetch py'].trees['modules-reference']; delete m.parts['reference py'].inputs['modules-reference']; });
+    refused(/fetched\/py: ENOENT.*repos\/py/, (m) => { fs.rmSync(path.join(m.root, 'fetched/py/repos'), { recursive: true }); for (const o of [m.parts['fetch py'].trees, ...Object.values(m.parts).filter((p) => p.repo?.name === 'py').map((p) => p.inputs)]) delete o.source; });
+    refused(/fetched\/pycg: ENOENT.*pycg\/pycg'/, (m) => { fs.rmSync(path.join(m.root, 'fetched/pycg/pycg'), { recursive: true }); m.parts['fetch pycg'].trees = { other: sha('x') }; });
+    if (process.getuid?.() !== 0) refused(/fetched\/py: EACCES/, (m) => { fs.mkdirSync(path.join(m.root, 'fetched/py/modules/cgr'), { mode: 0 }); });
+    refused(/fetch-goer: manifest\.json: goModuleDownloadFailures is no list/, (m) => change(m.parts['fetch goer'], 'manifest.json', (v) => { v.goModuleDownloadFailures = {}; }));
     refused(/fetched\/py: ENOENT.*more/, (m) => { m.parts['fetch py'].trees.more = sha('x'); });
     refused(/fetched\/pycg: the hash of other is none|fetched\/pycg: ENOENT.*other/, (m) => { m.parts['fetch pycg'].trees = { other: sha('x') }; });
     refused(/fetch-py: manifest\.json: the repository is \{"name":"goer"/, (m) => { const d = m.parts['fetch py'].data; d['manifest.json'] = m.parts['fetch goer'].data['manifest.json']; });
@@ -156,6 +161,10 @@ try {
     for (const [k, f] of [...['fetch pycg', 'fetch py', 'reference py', 'versions codegraph', 'fixtures codegraph'].map((k) => [k, 'manifest.json']), ['reference py', 'reference.json'], ['score py', 'out-cg.json'], ['score py', 'out-missing-cgr.json']])
       for (const v of ['null', 'false', '0', '[]', '"x"']) refused(new RegExp(`${k.replaceAll(' ', '-')}: ${f.replace('.', '\\.')} holds no object`), (m) => { m.parts[k].data[f] = Buffer.from(v); });
     refused(/score-py: out-cg\.json is not JSON/, (m) => { m.parts['score py'].data['out-cg.json'] = Buffer.from('{'); });
+  });
+  check('a copy that did not come whole stops the finish', () => {
+    const out = path.join(tmp, 'out-cut'); for (const d of ['work', 'scip', 't1', 't3', 'repos']) fs.mkdirSync(path.join(out, d), { recursive: true }); fs.writeFileSync(path.join(out, 'repos/py'), 'in the way');
+    const r = finishRun(build(), want); assert.throws(() => r.layOut(out), /cannot copy .*fetched\/py\/repos\/py: cp: /);
   });
   check('a source whose file names are no valid text is laid out as it is', () => {
     const odd = (d: string) => Buffer.concat([Buffer.from(`${d}/a`), Buffer.from([0xff])]);

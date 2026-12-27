@@ -863,7 +863,9 @@ try{
   assert.equal(x.m.parts.run.id,'r1');assert.equal(x.m.parts.made.length,16);assert.equal(x.m.reference.sha256,read(path.join(dir,'parts/score/part.json')).reference,'the file the containers were given is the one the run ends with');
   assert(fs.existsSync(path.join(x.out,'work/w-mux/repo/go.mod')));
   // v4's answer questions start tools, so a finish asks none
-  const v4=['--corpus','v4'];good(finish('fin-v4',parts('fin-v4-parts',{},v4),{},['--repo','mux',...v4]));assert(!fs.existsSync(path.join(tmp,'fin-answers')));
+  const v4=['--corpus','v4'];const limit={ORACLE_REFERENCE_TIMEOUT_S:'700'},d4=parts('fin-v4-parts',limit,v4);
+  {const p=path.join(d4,'parts/v-cgr'),m=read(path.join(p,'files/manifest.json'));m.versionNotes={cgrGo:'unused'};const b=Buffer.from(JSON.stringify(m));write(path.join(p,'files/manifest.json'),b);const s=read(path.join(p,'part.json'));s.files['manifest.json']=digest(b);write(path.join(p,'part.json'),JSON.stringify(s));}
+  assert.deepEqual(good(finish('fin-v4',d4,limit,['--repo','mux',...v4])).m.versionNotes,{cgrGo:'unused'});assert.match(finish('fin-limit',d4,{},['--repo','mux',...v4]).m.error,/the time limit of the reference is 700000, not 600000/);assert(!fs.existsSync(path.join(tmp,'fin-answers')));
   // a row the scorer fails on with an empty graph too is not run, as one whose reference failed
   {const p=path.join(dir,'parts/score/part.json'),was=fs.readFileSync(p,'utf8'),s=JSON.parse(was);write(p,JSON.stringify({...s,container:{...s.container,exit:3},outcome:'reference failed',reason:'the scorer fails on an empty graph too',files:{}}));
    const y=finish('fin-unscored',dir);assert.equal(y.r.status,1);assert.match(y.m.error,/the reference failed on mux \(the scorer fails on an empty graph too\): no row is left/);assert.equal(y.m.canonical,false);write(p,was);}
@@ -939,7 +941,7 @@ try{
   const go=discovery('go');
   const run1=(name,how,extra={})=>drawRun(name,['--passes','1'],{CGQA_FETCH_WAIT_MS:'1',CGQA_CGR_GO_FRONTEND:'',CGQA_CGR_GOMODCACHE:path.join(tmp,'gocache-draw'),CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/x\n// FAIL\n'}),CGQA_TEST_REFERENCE:JSON.stringify({...plenty(),[go[0]]:how}),...extra});
   for(const how of [150,'nomodules']){const x=run1(`draw-mods-${how}`,how);assert.equal(x.r.status,0,x.r.stdout+x.r.stderr);assert.equal(x.m.status,'complete');
-   assert.deepEqual(x.m.goModuleDownloadFailures.map(f=>[f.repo,f.module]),[[go[0],'.']]);assert.match(x.r.stderr,/root module download failed/);assert.equal(tools(x.runs).filter(t=>t.repo===go[0]).length,4);
+   assert.deepEqual(x.m.goModuleDownloadFailures.map(f=>[f.repo,f.module]),[[go[0],'.']]);assert(!('needed' in x.m.goModuleDownloadFailures[0]),'only a fetch stage marks one');assert.match(x.r.stderr,/root module download failed/);assert.equal(tools(x.runs).filter(t=>t.repo===go[0]).length,4);
    assert.equal(x.ref.rows.find(r=>r.name===go[0]).modules,how===150?undefined:'incomplete');}
   const down=run1('draw-mods-down',150,{CGQA_TEST_GONET:'down'});assert.equal(down.r.status,1);assert.equal(down.m.status,'failed');assert.match(down.m.error,/^gomod-.*a Go module of our own cannot be downloaded either/);assert.deepEqual(tools(down.runs),[]);
  });
