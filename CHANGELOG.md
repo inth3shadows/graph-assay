@@ -26,6 +26,9 @@ All notable changes to this project are recorded here. The format follows
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
 
 ### Added
+- **`tools/repro.ts --stage` runs one part of a reproduction on its own** (#388): `fetch` (one repository, the only part with a network),
+  `reference`, `versions` or `fixtures`, so that each can have its own container. Nothing uses it yet, and a run without `--stage` is as
+  before: no score changes.
 - **A record for what one container of a run leaves** (`lib/part.ts`, #388), with one outcome for every way a container can end. Nothing
   starts such containers yet.
 - **A corpus file can register reserves** (split `reserve`, SPEC §8, #392): repositories that may take the place of a held-out row whose

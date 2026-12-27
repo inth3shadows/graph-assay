@@ -344,9 +344,10 @@ try{
  // CGQA_TEST_GIT_FAIL: \`git -C <dir> rev-parse\` (the codegraph adapter's version read) fails with that text, exit 128 (#138).
  shim('git',`const fs=require('node:fs'),path=require('node:path');if(process.env.CGQA_TEST_GIT_FAIL&&process.argv.includes('rev-parse')){console.error(process.env.CGQA_TEST_GIT_FAIL);process.exit(128);}if(process.argv.includes('rev-parse'))console.log('a'.repeat(40));
  // CGQA_TEST_GIT_FETCH (JSON: directory name -> what git says): that repository's fetch fails, each try logged to CGQA_TEST_GITLOG. CGQA_TEST_TRACKED (JSON: directory name -> path -> text): the files a checkout holds and ls-files lists (#108).
- {const here=path.basename(process.cwd()),why=JSON.parse(process.env.CGQA_TEST_GIT_FETCH||'{}')[here],tracked=JSON.parse(process.env.CGQA_TEST_TRACKED||'{}')[here]??{};
+ {const C=process.argv.indexOf('-C'),at=C<0?process.cwd():process.argv[C+1],here=path.basename(at),why=JSON.parse(process.env.CGQA_TEST_GIT_FETCH||'{}')[here],tracked=JSON.parse(process.env.CGQA_TEST_TRACKED||'{}')[here]??{};
   if(process.argv.includes('fetch')&&why){fs.appendFileSync(process.env.CGQA_TEST_GITLOG,here+'\\n');console.error(why);process.exit(128);}
   if(process.argv.includes('checkout'))for(const [p,c] of Object.entries(tracked)){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,c);}
+  if(process.argv.includes('rm'))for(const f of fs.readFileSync(0,'utf8').split('\\0').filter(Boolean))fs.rmSync(path.join(at,f));
   if(process.argv.includes('ls-files'))process.stdout.write(Object.keys(tracked).map(f=>f+'\\0').join(''));}
  if(process.argv.includes('init')){fs.mkdirSync('.git',{recursive:true});
  for(const [p,c] of Object.entries(JSON.parse(process.env.CGQA_TEST_GOMODS||'{}'))){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,c);}}`);
@@ -358,7 +359,7 @@ try{
  const given=JSON.parse(process.env.CGQA_TEST_REFERENCE||'{}')[args[1]];if(process.env.CGQA_GO_MODULES==='fetch')process.exit(given==='nomodules'?3:0);
  const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??process.env.ORACLE_STEP??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':subject==='none'?'-reference':'-'+subject));
  // CGQA_TEST_RUNLOG: each run.sh call, in order. CGQA_TEST_REFERENCE (JSON: repo -> what the reference does): 'fail' exits 3, 'hang' never ends, 'hang-once' only the first time, 'disk' exits 1, a number is how many calls outside tests it finds (#108).
- if(process.env.CGQA_TEST_RUNLOG)fs.appendFileSync(process.env.CGQA_TEST_RUNLOG,JSON.stringify({repo:args[1],subject,lang:args[3],exclude:process.env.ORACLE_EXCLUDE})+'\\n');
+ if(process.env.CGQA_TEST_RUNLOG)fs.appendFileSync(process.env.CGQA_TEST_RUNLOG,JSON.stringify({repo:args[1],subject,lang:args[3],exclude:process.env.ORACLE_EXCLUDE,modules:process.env.ORACLE_GOMODCACHE})+'\\n');
  let how=subject==='none'?given:undefined;if(how==='nomodules')how=150;const again=fs.existsSync(work);fs.mkdirSync(work,{recursive:true});
  if(how==='fail'){console.log(args[1]+': scip-go FAILED');console.log('  no packages');process.exit(3);}if(how==='disk'){console.error('No space left on device');process.exit(1);}
  if(how==='stubborn'){process.on('SIGTERM',()=>{});require('node:child_process').spawnSync('/bin/sh',['-c','trap "kill -9 0" TERM; while :; do sleep 0.1; done']);process.exit(9);}
@@ -384,6 +385,7 @@ try{
   if(how==='killed')process.kill(process.pid,'SIGKILL');process.exit(how==='failed'?1:0);}
  const output=a[a.indexOf('--json')+1],subject=a.includes('--subject')?a[a.indexOf('--subject')+1]:'codegraph';let data;
  if(script==='fixtures/replay.mts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),results:[{name:'f',verdict:'FIXED'}],canaries:a.includes('--canary')?{f:{status:'PASS'}}:null};
+ else if(script==='benchmarks/pycg.ts'&&process.env.CGQA_TEST_PYCGLOG&&fs.appendFileSync(process.env.CGQA_TEST_PYCGLOG,process.env.PYCG_DIR)===null)process.exit(9);
  else if(script==='benchmarks/pycg.ts')data={spec:process.env.CGQA_TEST_SPEC,subject,adapterSha256:'a'.repeat(64),snippets:1,only:[],results:[{name:'x',hit:1}],categories:{x:{expected:1,hit:1,extra:0}}};
  else if(script==='metamorphic/run.ts'){const status=Number(process.env.CGQA_T3_REPRO_STATUS??1);data=['decoy','shift','repeat'].map(relation=>({seed:'f',relation,subject,adapterSha256:'a'.repeat(64),challengeSha256:'b'.repeat(64),byteIdentical:relation==='repeat'?true:undefined,diffs:{LOST:status===1&&relation==='decoy'?['changed']:[]},...(status===2?{error:'synthetic index failure'}:{})}));const bad=process.env.CGQA_T3_BAD;if(bad==='drop:'+subject)data.pop();if(bad==='challenge:'+subject)data[0].challengeSha256='c'.repeat(64);fs.writeFileSync(output,JSON.stringify(data));process.exit(status);}
  else if(script==='labels/noise.ts')data={table:{},labellers:[],protocol:a.includes('--protocol')?{sha256:'0'.repeat(64),name:'test',promptTemplateSha256:'0'.repeat(64),labellers:{}}:null};else process.exit(9);
@@ -762,6 +764,63 @@ try{
   const ours=refRun('ref-ours',['--reference-only'],{CGQA_TEST_REFERENCE:JSON.stringify({click:'fail','control-python-1':'fail'})});assert.equal(ours.r.status,1);assert.match(ours.m.error,/click: the reference fails on a repository of our own too/);assert.deepEqual(ours.controls.map(x=>x.repo),['control-python-1']);
   // `timeout -k` kills itself with a step that ignores TERM: a time-out like any other
   const stubborn=refRun('ref-stubborn',['--repo','mux','--reference-only'],{...slow,CGQA_TEST_REFERENCE:JSON.stringify({mux:'stubborn'})});assert.equal(stubborn.r.status,0,stubborn.r.stderr);assert.deepEqual(stubborn.ref.rows[0].attempts.map(a=>a.outcome),['timeout','timeout']);
+ });
+ check('#388: a run in stages, each on what the fetch left, does what one run does',()=>{
+  const nets=path.join(tmp,'nets.jsonl');const base={CGQA_CGR_GO_FRONTEND:'',CGQA_CGR_GOMODCACHE:path.join(tmp,'baked'),CGQA_TEST_GOLOG:nets,CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/top\n'}),CGQA_TEST_TRACKED:JSON.stringify({mux:{'codegraph.json':'{}','a.go':''}}),CGQA_TEST_MASKED:'codegraph.json',ORACLE_GOMODCACHE:path.join(tmp,'never')};
+  write(path.join(tmp,'baked','own.mod'),'the checker\'s own');
+  const files=(d)=>fs.readdirSync(d,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>path.relative(d,path.join(e.parentPath,e.name))).sort();
+  const stage=(name,s,argv,extra={},root=context)=>refRun(name,['--stage',s,...argv],{...base,...extra},root);
+  const good=(x)=>{assert.equal(x.r.status,0,x.r.stdout+x.r.stderr);assert.equal(x.m.status,'complete');assert.equal(x.m.canonical,false);return x;};
+  // fetch: the source without the tools' config files, and both module caches; nothing is indexed
+  const f=good(stage('st-fetch','fetch',['--repo','mux']));const sha=readRepos(CORPUS).find(r=>r.name==='mux').sha;
+  assert.deepEqual(f.m.fetched,{name:'mux',sha});assert.equal(f.m.stage,'fetch');assert.deepEqual(f.m.masked,{mux:['codegraph.json']});assert(!fs.existsSync(path.join(f.out,'repos/mux/codegraph.json'))&&fs.existsSync(path.join(f.out,'repos/mux/a.go')));
+  assert.deepEqual(f.runs,[]);assert.equal(f.ref,null);assert.equal(f.m.split,'dev');assert(!fs.existsSync(path.join(f.out,'work')),'the clone the modules were read from is not handed on');assert.deepEqual(f.m.adapters,{});assert(!('versions' in f.m));
+  assert.deepEqual(fs.readFileSync(nets,'utf8').trim().split('\n').map(l=>JSON.parse(l).cache),[path.join(f.out,'modules/cgr')]);assert.equal(fs.readFileSync(path.join(f.out,'modules/cgr/own.mod'),'utf8'),'the checker\'s own');assert(fs.existsSync(path.join(f.out,'modules/reference')));
+  assert.deepEqual(files(path.join(tmp,'baked')),['own.mod'],'the image\'s cache stays as it is');
+  assert(fs.existsSync(path.join(good(stage('st-python','fetch',['--repo','click'])).out,'modules/reference')),'a stage that only reads the directory cannot make it');
+  // reference: on that source alone; a `git` or `go` that is started would fail
+  const offline={CGQA_TEST_GIT_FETCH:JSON.stringify({mux:'no network'}),CGQA_TEST_GITLOG:path.join(tmp,'st-git.log'),CGQA_TEST_GONET:'down'};const before=files(f.out);
+  const ref=good(stage('st-ref','reference',['--repo','mux','--fetched',f.out],{...offline,CGQA_TEST_REFERENCE:JSON.stringify({mux:150})}));
+  assert.deepEqual(ref.runs.map(x=>[x.repo,x.subject]),[['mux','none']]);assert.deepEqual(ref.ref.rows.map(x=>[x.name,x.outcome,x.calls.nonTest]),[['mux','passed',150]]);assert.deepEqual(ref.m.masked,{mux:['codegraph.json']});assert.deepEqual(Object.keys(ref.m.versions),['tools']);
+  assert(!fs.existsSync(path.join(ref.out,'repos'))&&!fs.existsSync(offline.CGQA_TEST_GITLOG));assert.deepEqual(files(f.out),before,'nothing is written to what the fetch left');
+  assert.equal(ref.runs[0].modules,path.join(f.out,'modules/reference'));assert(!fs.existsSync(base.ORACLE_GOMODCACHE),'this machine\'s own cache is not touched');
+  const whole=refRun('st-whole',['--repo','mux'],{...base,CGQA_TEST_REFERENCE:JSON.stringify({mux:150})});assert.equal(whole.r.status,0,whole.r.stdout+whole.r.stderr);
+  const plain=(rows)=>rows.map(({attempts,...x})=>x);assert.deepEqual(plain(ref.ref.rows),plain(whole.ref.rows));assert.deepEqual(ref.m.files,whole.m.files);assert.deepEqual(ref.m.corpus,whole.m.corpus);
+  // a reference that fails is an outcome, not a failure of the stage
+  const bad=good(stage('st-ref-fails','reference',['--repo','mux','--fetched',f.out],{CGQA_TEST_REFERENCE:JSON.stringify({mux:'fail'})}));assert.equal(bad.ref.rows[0].outcome,'failed');assert.match(bad.ref.rows[0].reason,/scip-go FAILED/);
+  // versions and fixtures: one tool, no repository
+  const v=good(stage('st-versions','versions',['--subjects','code-graph-rag']));assert.deepEqual(v.runs,[]);assert.equal(v.m.versions.cgr,'test');assert.deepEqual(Object.keys(v.m.adapters),['code-graph-rag']);assert.deepEqual(v.m.repos,[]);assert.equal(v.m.split,null);
+  const p=good(stage('st-pycg','fetch',['--repo','pycg']));assert.deepEqual(p.m.fetched,{name:'pycg',sha:whole.m.pycg});assert(fs.existsSync(path.join(p.out,'pycg/.git')));
+  const t=good(stage('st-fixtures','fixtures',['--subjects','code-graph-rag','--fetched',p.out],{...offline,CGQA_TEST_PYCGLOG:path.join(tmp,'st-pycg.log')}));assert.equal(fs.readFileSync(path.join(tmp,'st-pycg.log'),'utf8'),path.join(p.out,'pycg'));assert.deepEqual(t.runs,[]);assert(!fs.existsSync(path.join(t.out,'pycg')));
+  for(const x of ['t1/replay-cgr.json','t1/pycg-cgr.json','t3/meta-cgr.json'])assert.equal(fs.readFileSync(path.join(t.out,x),'utf8'),fs.readFileSync(path.join(whole.out,x),'utf8'),x);
+  assert.deepEqual([...files(path.join(t.out,'t1')),...files(path.join(t.out,'t3'))],['pycg-cgr.json','replay-cgr.json','meta-cgr.json']);
+  // a root module nobody can have for code-graph-rag is recorded too, so the row still gets its reference; an outage is no answer
+  const top={CGQA_FETCH_WAIT_MS:'0',CGQA_TEST_GOMODS:JSON.stringify({'go.mod':'module example.com/top\n// FAIL\n'})};
+  const root=good(stage('st-root','fetch',['--repo','mux'],top));assert.deepEqual(root.m.goModuleDownloadFailures.map(x=>[x.repo,x.module]),[['mux','.']]);assert(!('modules' in root.m.fetched));
+  assert.equal(good(stage('st-ref-root','reference',['--repo','mux','--fetched',root.out])).ref.rows[0].outcome,'passed');
+  const down=stage('st-down','fetch',['--repo','mux'],{...top,CGQA_TEST_GONET:'down'});assert.equal(down.m.status,'failed');assert.match(down.m.error,/a Go module of our own cannot be downloaded either/);assert(!('fetched' in down.m));
+  // a module cache that is not there yet, as on a host, is an empty one
+  good(stage('st-nocache','fetch',['--repo','mux'],{CGQA_CGR_GOMODCACHE:path.join(tmp,'no-such-cache')}));
+  fs.symlinkSync(path.join(tmp,'baked'),path.join(tmp,'baked-link'));assert(fs.lstatSync(path.join(good(stage('st-link','fetch',['--repo','mux'],{CGQA_CGR_GOMODCACHE:path.join(tmp,'baked-link')})).out,'modules/cgr')).isDirectory(),'a copy, not the link');
+  assert.equal(good(stage('st-relative','reference',['--repo','mux','--fetched',path.relative(context,f.out)])).runs[0].modules,path.join(f.out,'modules/reference'));
+  // held-out: the stages without a tool need no --publish, as --reference-only
+  const held=good(stage('st-held','fetch',['--split','heldout','--corpus','v4','--repo','echo']));
+  for(const x of [f,ref,v,p,t,held])for(const no of ['tables.md','noise.json','answers'])assert(!fs.existsSync(path.join(x.out,no)),no);
+  // Go modules nobody can have are known from the fetch: the reference goes without them, and the row says so
+  const lack=good(stage('st-nomod','fetch',['--repo','mux'],{CGQA_FETCH_WAIT_MS:'0',CGQA_TEST_REFERENCE:JSON.stringify({mux:'nomodules'})}));assert.equal(lack.m.fetched.modules,'incomplete');
+  assert.equal(good(stage('st-ref-nomod','reference',['--repo','mux','--fetched',lack.out],{CGQA_TEST_REFERENCE:JSON.stringify({mux:150})})).ref.rows[0].modules,'incomplete');
+  // what is not that repository's finished fetch, of this corpus, is refused before anything runs
+  const edit=(name,change)=>{const d=path.join(tmp,name);fs.cpSync(f.out,d,{recursive:true});const m=read(path.join(d,'manifest.json'));change(m);write(path.join(d,'manifest.json'),JSON.stringify(m));return d;};
+  for(const [name,dir] of [['st-none',bin],['st-other',held.out],['st-pycg-as-row',p.out],['st-not-fetch',ref.out],['st-half',edit('fetch-half',m=>{m.status='failed';})],['st-name',edit('fetch-name',m=>{m.fetched.name='click';})],['st-sha',edit('fetch-sha',m=>{m.fetched.sha='b'.repeat(40);})],['st-corpus',edit('fetch-corpus',m=>{m.corpus.sha256='b'.repeat(64);})],['st-spec',edit('fetch-spec',m=>{m.spec='SPEC v1.0';})]]){
+   const x=stage(name,'reference',['--repo','mux','--fetched',dir]);assert.equal(x.r.status,1,name);assert.match(x.m.error,/not a finished fetch of mux/,name);assert.deepEqual(x.runs,[]);}
+  assert.match(stage('st-fix-row','fixtures',['--subjects','codegraph','--fetched',f.out]).m.error,/not a finished fetch of pycg/);
+  // a missing version ends the stage, also for one tool; a failed fixture stage is a failure
+  const none=stage('st-noversion','versions',['--subjects','codegraph'],{CGQA_TEST_REAL_VERSIONS:'1',CGQA_TEST_GIT_FAIL:'fatal: not here'});assert.equal(none.r.status,1);assert.match(none.m.error,/no version for codegraph/);
+  assert.equal(stage('st-t3','fixtures',['--subjects','codegraph','--fetched',p.out],{CGQA_T3_REPRO_STATUS:'2'}).m.status,'failed');
+  for(const [argv,why] of [[['--stage','score'],/--stage: unknown score/],[['--stage','fetch'],/--stage fetch takes one repository/],[['--stage','reference','--repo','mux'],/--stage reference needs --fetched/],[['--stage','reference','--repo','pycg','--fetched',p.out],/Unknown dev repo: pycg/],
+   [['--stage','fetch','--repo','mux','--fetched',f.out],/--stage fetch takes no --fetched/],[['--fetched',f.out],/--fetched is for --stage/],[['--stage','fetch','--repo','pycg','--split','heldout'],/takes no --split/],[['--stage','reference','--repo','mux','--fetched',tmp],/--out is inside --fetched/],[['--stage','fetch','--repo','mux','--subjects','codegraph'],/starts no tool: it takes no --subjects/],[['--stage','versions'],/--stage versions takes one tool/],[['--stage','fixtures','--subjects','codegraph,code-graph-rag','--fetched',p.out],/takes one tool/],
+   [['--stage','versions','--subjects','codegraph','--repo','mux'],/reads no repository/],[['--stage','versions','--subjects','codegraph','--split','heldout'],/reads no repository/],[['--stage','fetch','--repo','echo','--split','heldout','--corpus','v4','--publish'],/one stage of a run publishes nothing/],[['--stage','fetch','--repo','mux','--reference-only'],/--reference-only/],[['--stage','fetch','--corpus','draw','--split','discovery','--passes','1'],/--stage is for a registered corpus/]] as [string[],RegExp][]){
+   const x=refRun('st-refused',argv);assert.notEqual(x.r.status,0,argv.join(' '));assert.match(x.r.stderr,why,argv.join(' '));assert.equal(x.m,null,'a refused run must not create its output');}
  });
  // A made-up list and draw, so no real candidate is touched here.
  const drawn=path.join(tmp,'context-draw');fs.cpSync(context,drawn,{recursive:true});

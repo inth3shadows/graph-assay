@@ -151,7 +151,7 @@ function requireControl(run: Run, row: Row): void {
 }
 
 /** Fetches the Go modules the reference reads, before its time starts. `incomplete` when nobody can have one of them. */
-function fetchModules(run: Run, row: Row, dir: string): Outcome['modules'] {
+export function fetchModules(run: Run, row: Row, dir: string): Outcome['modules'] {
   const label = `modules-${row.name}`;
   const failed = download(run, label, run.caches.modules, () => {
     const status = reference(run, row.name, dir, 'go', label, { ...excludeEnv(run.out, row), CGQA_GO_MODULES: 'fetch' }, MODULES);
@@ -196,12 +196,12 @@ function countCalls(out: string, name: string): Outcome['calls'] {
 }
 const identity = ({ name, sha, language, id, rank }: Row) => ({ name, sha, language, ...(id === undefined ? {} : { id, rank }) });
 
-/** A registered row passes when the reference finishes on it. Null when it does not. */
-export function checkRow(run: Run, row: Row, dir: string): Passed | null {
+/** A registered row passes when the reference finishes on it. Null when it does not. `fetched`: its Go modules are there already, with what fetchModules said of them. */
+export function checkRow(run: Run, row: Row, dir: string, fetched?: { modules?: Outcome['modules'] }): Passed | null {
   const attempts: Attempt[] = []; const base = { ...identity(row), exclude: row.exclude, attempts };
   let reason: string | undefined; let modules: Outcome['modules'];
   try {
-    if (row.language === 'go') modules = fetchModules(run, row, dir);
+    if (fetched) modules = fetched.modules; else if (row.language === 'go') modules = fetchModules(run, row, dir);
     reason = attempt(run, row, dir, attempts);
   } catch (e) { run.record({ ...base, outcome: 'stopped', reason: (e as Error).message }); throw e; }
   const o: Outcome = { ...base, ...(modules ? { modules } : {}), ...(reason ? { outcome: 'failed', reason } : { outcome: 'passed', calls: countCalls(run.out, row.name) }) };

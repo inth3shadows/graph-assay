@@ -12,7 +12,8 @@ import { spawnSync } from 'node:child_process';
 import { CORPUS, readRepos, fetchRepos } from '../differential/builds.ts';
 import { readPins } from '../lib/pins.ts';
 import { config } from '../lib/config.ts';
-import { LANG, MODULES, candidates, checkRow, download, excludeEnv, requireLimits, timeLimit, walk, type Outcome, type Passed, type Run } from './reference.ts';
+import { maskRepo } from '../oracle/mask.ts';
+import { LANG, MODULES, candidates, checkRow, download, excludeEnv, fetchModules, requireLimits, timeLimit, walk, type Outcome, type Passed, type Row, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -37,8 +38,16 @@ const names = (sp: string) => [...new Set(corpusRepos.filter((r) => r.split === 
 // SPEC §10 (v8.0): a canonical run indexes every canonical subject (names.ts); bench/tables.ts --canonical tables them.
 // A dev run of fewer subjects is a development run; the held-out split takes the canonical set only.
 const CANONICAL = CANONICAL_SUBJECTS;
-const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side`;
+const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side
+  --stage S: one part of a run on its own, for a run whose parts have a container each (#388); it makes no table.
+    fetch and reference start no tool, so they take a held-out row without --publish
+    fetch      --repo R | --repo pycg   the source without the tools' config files, its npm packages and Go modules; the only stage with a network
+    reference  --repo R --fetched DIR   the compiler reference on what that fetch left in DIR, which it only reads
+    versions   --subjects S             one tool's version
+    fixtures   --subjects S --fetched DIR   T1 and T3 of one tool; DIR is the fetch of pycg`;
 if (args.includes('--help')) { console.log(usage); process.exit(0); }
+const STAGES = ['fetch', 'reference', 'versions', 'fixtures'];
+const given = new Set<string>();
 const opts: Record<string, string> = { '--split': 'dev', '--out': '/results', '--corpus': 'v1', '--subjects': CANONICAL.join(',') };
 // --publish is a bare flag (no value), read in place, so it never stands in for another option's value (#58).
 let publish = false; let referenceOnly = false;
@@ -47,11 +56,29 @@ while (args.length) {
   if (k === '--publish') { publish = true; continue; }
   if (k === '--reference-only') { referenceOnly = true; continue; }
   const v = args.shift();
-  if (!['--split', '--repo', '--out', '--subjects', '--corpus', '--passes'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
-  opts[k] = v;
+  if (!['--split', '--repo', '--out', '--subjects', '--corpus', '--passes', '--stage', '--fetched'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
+  opts[k] = v; given.add(k);
 }
 const split = opts['--split'];
 const SPLITS = fromDraw ? ['discovery', 'heldout'] : ['dev', 'heldout'];
+// One stage of a run (#388). fetch and reference start no tool, so like --reference-only they may read a held-out row without
+// --publish; versions and fixtures start one tool and see no repository of the corpus.
+const stage = opts['--stage']; const forTool = stage === 'versions' || stage === 'fixtures'; const forPycg = stage === 'fetch' && opts['--repo'] === 'pycg';
+if (stage) {
+  if (!STAGES.includes(stage)) throw new Error(`--stage: unknown ${stage} (use ${STAGES.join(', ')})`);
+  if (fromDraw) throw new Error('--stage is for a registered corpus: the drawn candidates are walked in one run');
+  if (publish) throw new Error('--stage takes no --publish: one stage of a run publishes nothing');
+  if (referenceOnly) throw new Error('--stage takes no --reference-only: use --stage reference');
+  if (forTool && (given.has('--repo') || given.has('--split'))) throw new Error(`--stage ${stage} reads no repository of the corpus: it takes no --repo and no --split`);
+  if (forTool && (!given.has('--subjects') || opts['--subjects'].includes(','))) throw new Error(`--stage ${stage} takes one tool: --subjects S`);
+  if (forPycg && given.has('--split')) throw new Error('--stage fetch --repo pycg takes no --split: PyCG is no row of the corpus');
+  if (!forTool && given.has('--subjects')) throw new Error(`--stage ${stage} starts no tool: it takes no --subjects`);
+  if (!forTool && !given.has('--repo')) throw new Error(`--stage ${stage} takes one repository: --repo R`);
+  const reads = stage === 'reference' || stage === 'fixtures';
+  if (reads && !given.has('--fetched')) throw new Error(`--stage ${stage} needs --fetched DIR, what --stage fetch left`);
+  if (!reads && given.has('--fetched')) throw new Error(`--stage ${stage} takes no --fetched`);
+  if (reads && /^(?!\.\.(\/|$))/.test(path.relative(opts['--fetched'], opts['--out']))) throw new Error('--out is inside --fetched, which a stage only reads');
+} else if (given.has('--fetched')) throw new Error('--fetched is for --stage reference and --stage fixtures');
 if (!SPLITS.includes(split)) throw new Error(`Unknown split: ${split} (use ${SPLITS.join(' or ')})`);
 if (referenceOnly && publish) throw new Error('--reference-only runs no tool, so there is nothing to publish: leave out --publish');
 if (referenceOnly && opts['--subjects'] !== CANONICAL.join(',')) throw new Error('--reference-only takes no --subjects: it starts no tool');
@@ -61,7 +88,7 @@ if (fromDraw) {
   if (opts['--repo']) throw new Error('--corpus draw takes no --repo: nobody picks a candidate');
   if (split === 'heldout' && !referenceOnly) throw new Error('no tool runs on the held-out side of the draw before a corpus registers its rows (SPEC §9): use --reference-only');
 }
-if (split === 'heldout' && !publish && !referenceOnly) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
+if (split === 'heldout' && !publish && !referenceOnly && !stage) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
 if (publish && split !== 'heldout') throw new Error('--publish applies only to --split heldout: a dev run is never a publication run.');
 // Nothing replaces a row whose reference failed yet (SPEC §8, #392), so such a corpus cannot be published.
 if (publish && !fromDraw && readRepos(CORPUS_FILE, 'reserve').length) throw new Error(`corpus ${corpusName} registers reserves, and no code replaces a row by one yet (#392): it cannot be published`);
@@ -74,13 +101,13 @@ if (unknown.length || !subjects.length || new Set(subjects).size !== subjects.le
 // The tables' noise gate counts strata over codegraph's and code-graph-rag's runs (SPEC §9, bench/tables.ts): without one of
 // them the tables step would fail, after every index.
 const lacking = NOISE_SUBJECTS.filter((s) => !subjects.includes(s));
-if (lacking.length && split === 'dev') throw new Error(`--subjects must include ${lacking.join(', ')}: the tables' noise gate reads the runs of ${NOISE_SUBJECTS.join(' and ')}`);
+if (lacking.length && split === 'dev' && !stage) throw new Error(`--subjects must include ${lacking.join(', ')}: the tables' noise gate reads the runs of ${NOISE_SUBJECTS.join(' and ')}`);
 const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
 // Held-out repos are indexed only for published tables (SPEC §9), once: a held-out run indexes every canonical subject, so one
 // blind run measures them all (SPEC §10); a run of fewer publishes none.
 if ((split === 'heldout' || fromDraw) && !canonical) throw new Error(`--${fromDraw ? 'corpus draw' : 'split heldout'} runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')} (the published SPEC v7.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag)`);
-let repos = corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
-if (!fromDraw && !repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
+let repos = forTool || forPycg ? [] : corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
+if (!fromDraw && !forTool && !forPycg && !repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
 const seconds = timeLimit();
 const limits = fromDraw ? requireLimits(seconds) : null;
 const drawn = fromDraw ? candidates(qa, split as 'discovery' | 'heldout') : null;
@@ -114,6 +141,9 @@ try {
 for (const d of ['logs', 'work', 'scip', 't1', 't3']) fs.mkdirSync(path.join(out, d));
 const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_CACHE: path.join(out, 'scip'),
   PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
+// A stage's Go modules for the reference are in the fetch's directory, not in this machine's cache.
+const fetched = stage === 'fetch' ? out : given.has('--fetched') ? path.resolve(opts['--fetched']) : null;
+if (fetched) Object.assign(env, { ORACLE_GOMODCACHE: path.join(fetched, 'modules', 'reference'), PYCG_DIR: path.join(fetched, 'pycg') });
 // Never inherit oracle switches that could change the scores or select a stale snapshot. CGQA_BUILD would make oracle/run.sh
 // index another build than the default one the versions step, T1 and T3 read, and one value for every non-codegraph subject (#162).
 for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'ORACLE_EXCLUDE_FILE', 'ORACLE_STEP', 'CGQA_BUILD']) delete env[k];
@@ -147,10 +177,10 @@ const note = `Oracle noise is recomputed from the committed labels snapshot (lab
 // SPEC §10 run identity beyond the per-file hashes: corpus version, effective subject timeout,
 // expectation schema and labelling protocol (each oracle output records its position encodings).
 const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPEC_VERSION, snapshotSchema: 'graph-assay/snapshot@1', expectationSchema: 'graph-assay/expect@1',
-  corpus: drawn?.identity ?? { file: path.relative(qa, CORPUS_FILE), sha256: hash(CORPUS_FILE) }, split, publish, subjectTimeoutMs: 600_000,
-  referenceOnly, referenceTimeoutMs: seconds * 1000, ...(limits ? { passes: Number(opts['--passes']), limits } : {}),
+  corpus: drawn?.identity ?? { file: path.relative(qa, CORPUS_FILE), sha256: hash(CORPUS_FILE) }, split: forTool || forPycg ? null : split, publish, subjectTimeoutMs: 600_000,
+  ...(stage ? { stage } : {}), referenceOnly, referenceTimeoutMs: seconds * 1000, ...(limits ? { passes: Number(opts['--passes']), limits } : {}),
   labellingProtocol: hash(path.join(qa, 'labels', 'protocol.json')),
-  adapters: Object.fromEntries((referenceOnly ? [] : subjects).map((name) => [name, adapterHash(name)])), canonical: canonical && !fromDraw && !referenceOnly,
+  adapters: Object.fromEntries((referenceOnly || (stage && !forTool) ? [] : subjects).map((name) => [name, adapterHash(name)])), canonical: canonical && !fromDraw && !referenceOnly && !stage,
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
   repos, pycg: readPins().PYCG_COMMIT, noise: note, files: {}, status: 'running' };
 // Include actual scorer/input bytes: Docker context intentionally excludes the host's .git.
@@ -191,13 +221,13 @@ const record = (o: Outcome) => {
   if (o.calls !== undefined) recordMasked(o.name, `w-${o.name}-reference`);
   if (o.outcome === 'failed') console.error(`repro: the reference check failed on ${o.name}: ${o.reason}`);
 };
-main: try {
-  // Fail early with the exact Docker namespace requirement, before fetching the corpus.
-  run('unshare', ['-rn', 'true'], 'namespace-check');
+const check: Run = { out, caches: { scip: env.ORACLE_SCIP_CACHE, modules: fetched ? path.join(fetched, 'modules', 'reference') : config.goModCache }, step: run, seconds, record };
+
+function readVersions(): void {
   // Each subject's version with the reason when there is none (#138): versionErrors is keyed like versions. Only stdout is
   // parsed (logs/versions.json): on a host, importing the adapters prints Node 22's SQLite ExperimentalWarning to stderr (#162).
   const versionsJson = path.join(out, 'logs', 'versions.json');
-  if (referenceOnly) {
+  if (referenceOnly || stage === 'reference') {
     run('node', ['-e', `console.log(JSON.stringify({tools:(await import('./lib/manifest.ts')).tools()}))`], 'versions', { stdout: versionsJson });
     manifest.versions = { tools: JSON.parse(fs.readFileSync(versionsJson, 'utf8')).tools };
   } else {
@@ -223,15 +253,134 @@ main: try {
     }
     if (unread.length) {
       const why = (k) => versionErrors[k] ?? 'the version is empty';
-      if (canonical || publish) throw new Error(`versions: no version for ${unread.map((k) => `${k} (${why(k)})`).join('; ')}`);
+      if (canonical || publish || stage) throw new Error(`versions: no version for ${unread.map((k) => `${k} (${why(k)})`).join('; ')}`);
       manifest.versionErrors = Object.fromEntries(unread.map((k) => [k, why(k)]));
       console.error(`repro: warning: no version for ${unread.map((k) => `${k} (${why(k)})`).join('; ')}; a development run goes on, the manifest records why`);
       save();
     }
   }
   }
+}
+/** The rows at their pins, npm rows set up from their frozen locks. */
+function fetchSources(): string[] {
+  const dirs = fetchRepos(path.join(out, 'repos'), repos);
+  // Every repo is set up before any is indexed, so a failed npm ci stops the run before it indexes anything (#58).
+  for (const [i, r] of repos.entries()) if (r.setup === 'npm') {
+    fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
+    run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
+  }
+  return dirs;
+}
+const fetchPycg = () => fetchRepos(out, [{ name: 'pycg', url: 'https://github.com/vitsalis/PyCG.git', sha: manifest.pycg }]);
+// code-graph-rag's Go type checker runs offline: fetch the modules into its cache first, from a copy of
+// every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod) so the indexed checkout
+// is not touched. The copy keeps the tree's paths,
+// so a nested module's `replace x => ../` still finds its target's go.mod. One `go mod download all` per
+// module, in that module's directory. With the checker off (CGQA_CGR_GO_FRONTEND=treesitter) nothing
+// reads the cache, so the download is skipped.
+const cgrCache = process.env.CGQA_CGR_GO_FRONTEND === 'treesitter' ? undefined : process.env.CGQA_CGR_GOMODCACHE;
+function fetchCgrModules(r: Row, dir: string, cache: string): void {
+  const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
+  try {
+    // Copy every go.mod and go.sum at its path (every directory but .git; symlinks are not followed, the repo
+    // is untrusted, SECURITY.md), so any module's local `replace` target is in the copy wherever it lives.
+    const found: string[] = [];
+    const walk = (rel: string) => {
+      for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+        const child = path.join(rel, e.name);
+        if (e.isDirectory()) { if (e.name !== '.git') walk(child); continue; }
+        if (!e.isFile() || (e.name !== 'go.mod' && e.name !== 'go.sum')) continue;
+        fs.mkdirSync(path.join(mod, rel), { recursive: true });
+        fs.copyFileSync(path.join(dir, child), path.join(mod, child));
+        if (e.name === 'go.mod') found.push(rel);
+      }
+    };
+    walk('.');
+    // Download only the modules go would build: none under vendor/, testdata/, node_modules/ or a directory
+    // starting with . or _ (go skips those when matching packages).
+    const skipped = (m: string) => m !== '.' && m.split(path.sep).some((d) => /^[._]/.test(d) || ['vendor', 'testdata', 'node_modules'].includes(d));
+    // Without a root go.work the oracle indexes the root module only, so a nested module's failure is recorded
+    // in the manifest and the run goes on: only its own files, which are not scored, lose type information.
+    // With a root go.work (oracle/run.sh honours it, so any module may be indexed), go.work is not parsed here:
+    // every module is downloaded, skipped directories included, and every failure stops the run. Each module
+    // resolves on its own (GOWORK=off), as the root always did; no corpus Go row has a go.work (2026-12-04).
+    const work = (() => { try { return fs.lstatSync(path.join(dir, 'go.work')).isFile(); } catch { return false; } })();
+    for (const m of found.filter((m) => work || !skipped(m)).sort()) {
+      const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
+      const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: cache, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
+      const go = () => { run('go', ['mod', 'download', 'all'], label, opts); };
+      const timed = () => { run('timeout', ['-k', '30', String(MODULES), 'go', 'mod', 'download', 'all'], label, opts); };
+      let failed: Error | null = null;
+      // A drawn candidate is measured as it comes, so a module nobody can have is recorded there; a registered row's is not expected.
+      // A fetch stage records it too: the reference comes after it, and the row needs that outcome whatever this tool can have.
+      if (fromDraw || stage) failed = download(check, label, cache, timed);
+      else if (m === '.' || work) go();
+      else try { go(); } catch (e) { failed = e as Error; }
+      if (!failed) continue;
+      (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
+      console.warn(`repro: ${label}: ${m === '.' ? 'root' : 'nested'} module download failed, going on (${failed.message}); recorded in manifest.json`);
+    }
+  } finally { fs.rmSync(mod, { recursive: true, force: true }); }
+}
+/** T1 (replay and PyCG) and T3 of each subject. */
+function runFixtures(): void {
+  for (const [subj, tag] of subjects.map((s) => [s, TAG[s]])) {
+    for (const [kind, script] of [['replay', 'fixtures/replay.mts'], ['pycg', 'benchmarks/pycg.ts']]) {
+      const json = path.join(out, 't1', `${kind}-${tag}.json`);
+      run('node', [script, '--subject', subj, 'default', ...(kind === 'replay' && subj === 'codegraph' ? ['--canary'] : []), '--json', json], `${kind}-${tag}`);
+      // PyCG exits 1 on an ERROR snippet (the run then fails above); this re-check also refuses an empty or errored JSON, so no partial T1 is published.
+      const data = JSON.parse(fs.readFileSync(json, 'utf8'));
+      if (!data.results.length || data.results.some((r) => r.error || r.verdict === 'ERROR')) throw new Error(`${kind}-${tag}: incomplete T1 results`);
+    }
+  }
+  for (const [subj, tag] of subjects.map((s) => [s, TAG[s]])) {
+    run('node', ['metamorphic/run.ts', '--subject', subj, 'default', 'fixtures', '--relations', 'decoy,shift,repeat', '--json', path.join(out, 't3', `meta-${tag}.json`)],
+      `t3-${tag}`, { allowedExitCodes: [0, 1] });
+  }
+}
+/** `--stage fetch`: all that a later stage reads from the network, in `out`. No tool and no indexer runs. */
+function fetchStage(): void {
+  if (forPycg) { fetchPycg(); manifest.fetched = { name: 'pycg', sha: manifest.pycg }; return; }
+  const [row] = repos; const [dir] = fetchSources();
+  // oracle/run.sh takes them out of its own clone too; here they leave the files a tool's container is given
+  manifest.masked = { [row.name]: maskRepo(dir) };
+  // there for every language: a stage that only reads this directory cannot make it
+  fs.mkdirSync(path.join(out, 'modules', 'reference'), { recursive: true });
+  const modules = row.language === 'go' ? fetchModules(check, row, dir) : undefined;
+  if (row.language === 'go' && cgrCache) {
+    // with what the image's cache holds, the type checker's own modules: the tool gets one cache
+    const cache = path.join(out, 'modules', 'cgr'); if (fs.existsSync(cgrCache)) fs.cpSync(fs.realpathSync(cgrCache), cache, { recursive: true });
+    fetchCgrModules(row, dir, cache);
+  }
+  fs.rmSync(path.join(out, 'work'), { recursive: true, force: true }); // the clone the modules were read from
+  manifest.fetched = { name: row.name, sha: row.sha, ...(modules ? { modules } : {}) };
+}
+/** Throws unless `--fetched` is the finished fetch of that repository, for this corpus and SPEC. */
+function requireFetched(name: string, sha: string): { modules?: Outcome['modules'] } {
+  const refuse = (why: string) => new Error(`${fetched}: not a finished fetch of ${name} (${why})`);
+  let m: any; try { m = JSON.parse(fs.readFileSync(path.join(fetched!, 'manifest.json'), 'utf8')); } catch (e) { throw refuse((e as Error).message); }
+  // only a fetch writes `fetched`
+  for (const [what, is, want] of [['status', m?.status, 'complete'], ['spec', m?.spec, SPEC_VERSION], ['corpus', m?.corpus?.sha256, manifest.corpus.sha256],
+    ['repository', m?.fetched?.name, name], ['commit', m?.fetched?.sha, sha]]) if (is !== want) throw refuse(`${what}: ${is ?? 'none'}, not ${want}`);
+  return m.fetched;
+}
+/** `--stage reference`: a failure is the row's outcome, in reference.json, and the stage is complete. */
+function referenceStage(): void {
+  const [row] = repos; const { modules } = requireFetched(row.name, row.sha);
+  saveOutcomes(); checkRow(check, row, path.join(fetched!, 'repos', row.name), { modules });
+}
+
+main: try {
+  // Fail early with the exact Docker namespace requirement, before fetching the corpus.
+  run('unshare', ['-rn', 'true'], 'namespace-check');
+  if (stage !== 'fetch' && stage !== 'fixtures') readVersions();
   // SPEC §8, §9 (#108): the reference on every row before any tool starts on one. `measured` is what is left for the tools.
-  const check: Run = { out, caches: { scip: env.ORACLE_SCIP_CACHE, modules: config.goModCache }, step: run, seconds, record };
+  if (stage) {
+    ({ fetch: fetchStage, reference: referenceStage, versions: () => {}, fixtures: () => { requireFetched('pycg', manifest.pycg); runFixtures(); } })[stage]!();
+    manifest.status = 'complete'; save();
+    console.log(`repro: complete — stage ${stage} of ${opts['--repo'] ?? subjects[0]}; no table is made`);
+    break main;
+  }
   let measured: Passed[]; saveOutcomes();
   if (drawn) {
     // git asks nobody for a password, and says in English that a repository is gone
@@ -241,12 +390,7 @@ main: try {
     repos = measured.map((x) => x.row); manifest.repos = repos; save();
   } else {
     console.log(`repro: fetch pinned ${split} corpus`);
-    const dirs = fetchRepos(path.join(out, 'repos'), repos);
-    // Every repo is set up before any is indexed, so a failed npm ci stops the run before it indexes anything (#58).
-    for (const [i, r] of repos.entries()) if (r.setup === 'npm') {
-      fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
-      run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
-    }
+    const dirs = fetchSources();
     measured = repos.map((row, i) => checkRow(check, row, dirs[i])).filter((x) => x !== null);
   }
   if (referenceOnly) {
@@ -264,54 +408,7 @@ main: try {
     if (!measured.length) throw new Error(`the reference failed on ${which}: no row is left`);
   }
   for (const { row: r, dir } of measured) {
-    // code-graph-rag's Go type checker runs offline: fetch the modules into its cache first, from a copy of
-    // every go.mod and go.sum (the root's and each nested module's, e.g. docs/go.mod) so the indexed checkout
-    // is not touched. The copy keeps the tree's paths,
-    // so a nested module's `replace x => ../` still finds its target's go.mod. One `go mod download all` per
-    // module, in that module's directory. With the checker off (CGQA_CGR_GO_FRONTEND=treesitter) nothing
-    // reads the cache, so the download is skipped.
-    if (r.language === 'go' && process.env.CGQA_CGR_GOMODCACHE && process.env.CGQA_CGR_GO_FRONTEND !== 'treesitter') {
-      const mod = fs.mkdtempSync(path.join(os.tmpdir(), `gomod-${r.name}-`));
-      try {
-        // Copy every go.mod and go.sum at its path (every directory but .git; symlinks are not followed, the repo
-        // is untrusted, SECURITY.md), so any module's local `replace` target is in the copy wherever it lives.
-        const found: string[] = [];
-        const walk = (rel: string) => {
-          for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
-            const child = path.join(rel, e.name);
-            if (e.isDirectory()) { if (e.name !== '.git') walk(child); continue; }
-            if (!e.isFile() || (e.name !== 'go.mod' && e.name !== 'go.sum')) continue;
-            fs.mkdirSync(path.join(mod, rel), { recursive: true });
-            fs.copyFileSync(path.join(dir, child), path.join(mod, child));
-            if (e.name === 'go.mod') found.push(rel);
-          }
-        };
-        walk('.');
-        // Download only the modules go would build: none under vendor/, testdata/, node_modules/ or a directory
-        // starting with . or _ (go skips those when matching packages).
-        const skipped = (m: string) => m !== '.' && m.split(path.sep).some((d) => /^[._]/.test(d) || ['vendor', 'testdata', 'node_modules'].includes(d));
-        // Without a root go.work the oracle indexes the root module only, so a nested module's failure is recorded
-        // in the manifest and the run goes on: only its own files, which are not scored, lose type information.
-        // With a root go.work (oracle/run.sh honours it, so any module may be indexed), go.work is not parsed here:
-        // every module is downloaded, skipped directories included, and every failure stops the run. Each module
-        // resolves on its own (GOWORK=off), as the root always did; no corpus Go row has a go.work (2026-12-04).
-        const work = (() => { try { return fs.lstatSync(path.join(dir, 'go.work')).isFile(); } catch { return false; } })();
-        for (const m of found.filter((m) => work || !skipped(m)).sort()) {
-          const label = m === '.' ? `gomod-${r.name}` : `gomod-${r.name}--${encodeURIComponent(m)}`;
-          const opts = { cwd: path.join(mod, m), extra: { GOMODCACHE: process.env.CGQA_CGR_GOMODCACHE, GOFLAGS: '-mod=mod', GOWORK: 'off' } };
-          const go = () => { run('go', ['mod', 'download', 'all'], label, opts); };
-          const timed = () => { run('timeout', ['-k', '30', String(MODULES), 'go', 'mod', 'download', 'all'], label, opts); };
-          let failed: Error | null = null;
-          // A drawn candidate is measured as it comes, so a module nobody can have is recorded there; a registered row's is not expected.
-          if (fromDraw) failed = download(check, label, process.env.CGQA_CGR_GOMODCACHE, timed);
-          else if (m === '.' || work) go();
-          else try { go(); } catch (e) { failed = e as Error; }
-          if (!failed) continue;
-          (manifest.goModuleDownloadFailures ??= []).push({ repo: r.name, module: m, log: `logs/${label}.log` }); save();
-          console.warn(`repro: ${label}: ${m === '.' ? 'root' : 'nested'} module download failed, going on (${failed.message}); recorded in manifest.json`);
-        }
-      } finally { fs.rmSync(mod, { recursive: true, force: true }); }
-    }
+    if (r.language === 'go' && cgrCache) fetchCgrModules(r, dir, cgrCache);
   }
   for (const { row: r, dir } of measured) {
     for (const subj of subjects) {
@@ -320,20 +417,8 @@ main: try {
       recordMasked(r.name, subj === 'codegraph' ? `w-${r.name}` : `w-${r.name}-${subj}`);
     }
   }
-  fetchRepos(out, [{ name: 'pycg', url: 'https://github.com/vitsalis/PyCG.git', sha: manifest.pycg }]);
-  for (const [subj, tag] of subjects.map((s) => [s, TAG[s]])) {
-    for (const [stage, script] of [['replay', 'fixtures/replay.mts'], ['pycg', 'benchmarks/pycg.ts']]) {
-      const json = path.join(out, 't1', `${stage}-${tag}.json`);
-      run('node', [script, '--subject', subj, 'default', ...(stage === 'replay' && subj === 'codegraph' ? ['--canary'] : []), '--json', json], `${stage}-${tag}`);
-      // PyCG exits 1 on an ERROR snippet (the run then fails above); this re-check also refuses an empty or errored JSON, so no partial T1 is published.
-      const data = JSON.parse(fs.readFileSync(json, 'utf8'));
-      if (!data.results.length || data.results.some((r) => r.error || r.verdict === 'ERROR')) throw new Error(`${stage}-${tag}: incomplete T1 results`);
-    }
-  }
-  for (const [subj, tag] of subjects.map((s) => [s, TAG[s]])) {
-    run('node', ['metamorphic/run.ts', '--subject', subj, 'default', 'fixtures', '--relations', 'decoy,shift,repeat', '--json', path.join(out, 't3', `meta-${tag}.json`)],
-      `t3-${tag}`, { allowedExitCodes: [0, 1] });
-  }
+  fetchPycg();
+  runFixtures();
   // The corpus file lists only the repos this run indexed, so a --repo subset's tables cover that subset, never the whole split.
   // Named for its corpus beyond v1 (corpus-v3.txt, corpus-v4.txt), so the tables' heading and `corpus` field say which corpus (SPEC §12);
   // v1 keeps corpus.txt, as the published reproduction wrote it.
@@ -360,7 +445,7 @@ main: try {
 
 // The answer track (answers/stage.ts, #334), whose questions are drawn from corpus v4's rows. It runs after the block above, on a
 // run already saved as complete: whatever happens here, the call-site status and tables stay as they are.
-if (corpusName === 'v4' && !referenceOnly && manifest.status === 'complete') {
+if (corpusName === 'v4' && !referenceOnly && !stage && manifest.status === 'complete') {
   const record = path.join(out, 'answers', 'stage.json');
   manifest.answers = { status: 'running' }; save();
   try {

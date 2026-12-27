@@ -517,6 +517,20 @@ include codegraph and code-graph-rag, whose runs the noise gate reads) gives dev
 Each run needs an empty output directory. Results land under `/results`:
 `tables.md`, `tables.json`, `reference.json`, `t1/`, `t3/`, the oracle `work/`, `logs/` and `manifest.json`.
 
+`--stage` runs one part of such a run on its own (#388), for a run whose parts each have a container. It makes no table, its manifest
+names the `stage` and says `canonical: false`, and it needs an empty output directory like any run.
+
+| Stage | Takes | Leaves in the output directory |
+|---|---|---|
+| `fetch --repo R` | the network | `repos/R` at its commit without the tools' config files (`oracle/mask.ts`), with its npm packages; `modules/reference`, the Go modules for the reference (empty for another language); for a Go repository also `modules/cgr`, those for code-graph-rag together with what `CGQA_CGR_GOMODCACHE` holds (the image sets it; none with `CGQA_CGR_GO_FRONTEND=treesitter`). In the manifest: `masked`, `fetched`, whose `modules` says when the reference goes without some, and `goModuleDownloadFailures`, the modules nobody can have for code-graph-rag |
+| `fetch --repo pycg` | the network | `pycg` at its pin |
+| `reference --repo R --fetched DIR` | that fetch, which may be mounted read-only, and no network | `reference.json` with the one row, the reference's index in `scip/`, and `work/`. A repository on which the reference fails is an outcome there, and the stage is complete |
+| `versions --subjects S` | nothing | the version of that tool in the manifest; none is an error |
+| `fixtures --subjects S --fetched DIR` | the fetch of `pycg`, no network | `t1/` and `t3/` of that tool |
+
+`--fetched` is refused unless its manifest is that of a finished fetch of the same repository and commit, under the same corpus file and
+SPEC version. `fetch` and `reference` start no tool, so they may read a held-out row without `--publish`, as `--reference-only` may.
+
 The compiler reference runs on every repository before any tool (#108). `reference.json` holds each outcome: `passed` or `failed` with
 the reason, the attempts (seconds, and the machine's load when they began), whether Go modules were missing or not asked for, and the calls the reference knows; `stopped` marks the row at which the run ended, which has no outcome. A dev repository on which
 it fails is listed in `manifest.json` under `notRun`; the others are measured, the tables are development tables that name it, the status is
