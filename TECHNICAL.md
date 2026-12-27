@@ -568,7 +568,7 @@ The order is: every fetch, every compiler reference, the tools' versions, each t
 of each repository, and the finish. The finished run is in `DIR/out`. A tool's container holds its own copy of one repository, with the fetched source
 read-only, and nothing of another tool, another repository or the compiler's index. Each graph is scored in a container where no tool ran. Every container
 starts from one image id, with a read-only root, no capabilities, no new privileges and the same limits; only a fetch has a network. The image
-has to hold the same `tools/repro-host.ts`, corpus file and `pins.env` as the checkout it is started from. The reference has the time limit of an
+has to hold the same corpus file, `pins.env` and `tools/repro-host.ts`, with every file that script imports, as the checkout it is started from. The reference has the time limit of an
 ordinary run (`ORACLE_REFERENCE_TIMEOUT_S`), fixed when the run begins.
 
 A tool that fails, runs out of time or memory, fills the disk, or names another commit than the one it was given misses that repository (SPEC §8). A repository whose
@@ -578,7 +578,9 @@ goes on, and the next start takes it up again. One run at a time per machine; it
 is 10 GB. The host looks every two seconds, first at the free disk and then at the size of what the container wrote. A tool can write more than the limit of 8 GB
 between two looks, and it can make its files slow to count: a count that takes over 10 seconds is given up until the container has ended. Files it deleted while they are open are not counted.
 When the machine's disk has less than 1.5 GB left, the container is ended and the run stops: that can be another program's doing, so it is no tool's miss.
-The same goes for a power cut, for a container that something else ended, and for one that a killed start left paused. `DIR/host.pid` keeps two starts off one DIR.
+The same goes for a power cut, for a container that something else ended, and for one that a killed start left paused.
+Two things can still count against a sound tool: its container is the first to lose a process when the whole machine runs out of memory, and a disk that another program
+fills and frees again between two looks. So a run belongs on a machine that does little else. `DIR/host.pid` keeps two starts off one DIR.
 
 `--corpus draw --split discovery --passes 10` takes the repositories from `corpus/draw/` instead of a corpus file: each language's
 candidates in drawn order, until ten pass. Start it with `--cpus 3 --memory 6g --memory-swap 6g`, the limits the check is defined under. The tables are

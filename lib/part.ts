@@ -57,7 +57,7 @@ const OURS = /^(index exited \d{1,3}|snapshot failed)\n$/;
 const NOT_BEGUN = [4, 125, 126, 127];
 
 /** Whether a container ended in a way that nothing it was started for explains. The first process of ours never ends above 127 by itself
- * (the host script starts it so), and nothing else in the container can end it. */
+ * (the host script starts it so). Nothing else in the container can end it, and the kernel, when memory runs out, takes a larger one first. */
 function unexplained(e: Ended): string | null {
   if (e.exit === null) return 'the container did not start';
   if (e.unclear) return e.unclear;

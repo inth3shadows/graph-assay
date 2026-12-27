@@ -166,9 +166,10 @@ function main(): void {
       job.prepare?.(dir);
       write(RUNNING, { name });
       // The first process is ours, and nothing else in the container can end it: above 127 it would read as ended from outside (lib/part.ts).
+      // Every process has the highest memory score from the start, and none can lower it: a tool that raised ours could have the kernel end it first.
       // It keeps the time too, so that no host has to be looking: 124 is its word for it.
       docker(['create', '--name', name, '--label', `${LABEL}=${run.id}`, '--user', `${process.getuid!()}:${process.getgid!()}`, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--security-opt', 'seccomp=unconfined',
-        '--cpus', String(limit.cpus), '--memory', `${limit.memoryGB}g`, '--memory-swap', `${limit.memoryGB}g`, '--pids-limit', String(limit.processes), '--network', job.network ? 'bridge' : 'none',
+        '--cpus', String(limit.cpus), '--memory', `${limit.memoryGB}g`, '--memory-swap', `${limit.memoryGB}g`, '--pids-limit', String(limit.processes), '--oom-score-adj', '1000', '--network', job.network ? 'bridge' : 'none',
         '-v', `${dir}:${OUT}`, '-v', `${path.join(NOW, 'tmp')}:/tmp`, ...(job.mounts ?? []).flatMap(([from, to]) => ['-v', `${from}:${to}:ro`]),
         ...Object.entries({ ORACLE_REFERENCE_TIMEOUT_S: String(limit.referenceTrySeconds), ...job.env }).flatMap(([k, x]) => ['-e', `${k}=${x}`]),
         '--entrypoint', 'bash', run.image, '-c', `ulimit -c 0; timeout -k 30 ${seconds} "$@"; s=$?; [ $s -lt 128 ] || s=1; exit $s`, 'host', ...job.command]);
@@ -214,7 +215,8 @@ function main(): void {
     const container = `graph-assay-${run.id}-${sha(key).slice(0, 12)}-${attempt}`;
     // The container has ended, so nothing can write to its directory any more. One that ended well and left something out gave nothing.
     let got: ReturnType<Job['take']>;
-    try { got = job.take(dir, ended); } catch (e) {
+    // without a container its directory may be gone too
+    try { got = ended.exit === null ? stopped('the container did not start, or an interrupted start had removed it') : job.take(dir, ended); } catch (e) {
       const why = (e as Error).message.replaceAll(`${dir}/`, ''); if (job.step === 'index') throw new Stop(`${key}: ${why}`);
       got = stopped(why);
     }
@@ -226,7 +228,7 @@ function main(): void {
     for (const [f, d] of Object.entries(got.files)) fs.writeFileSync(path.join(tmp, 'files', f), d);
     write(path.join(tmp, 'part.json'), part); fs.renameSync(tmp, at('parts', name));
     const it = { dir: name, part }; parts.set(key, [...(parts.get(key) ?? []), it]);
-    const log = got.outcome === 'stopped' && !ended.size && !ended.unclear ? docker(['logs', '--tail', '15', container], true) : null;
+    const log = got.outcome === 'stopped' && ended.exit !== null && !ended.size && !ended.unclear ? docker(['logs', '--tail', '15', container], true) : null;
     docker(['rm', '-f', container], true); fs.rmSync(RUNNING, { force: true }); clear(NOW);
     console.log(`repro-host: ${key}: ${got.outcome}${got.reason ? ` (${got.reason})` : ''}, ${Math.round(seconds)} s`);
     if (got.outcome === 'stopped') { if (job.into) clear(job.into); throw new Stop(`${key}: ${got.reason}${log ? `\n${`${log.stdout}\n${log.stderr}`.trim()}` : ''}`); }
