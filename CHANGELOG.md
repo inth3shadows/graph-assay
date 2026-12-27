@@ -175,6 +175,15 @@ All notable changes to this project are recorded here. The format follows
   one directory each with the issue's sources and an `expect.json`. Replay with `--subject code-review-graph --root
   fixtures/crg-candidates`. README's status counts them, and the canary check covers the set. Verdicts are added
   after the notice period ends on 2026-12-21.
+- **Sync seed `fx-js-cb`** (#297): a test passes `tmpl`, bound from a module whose export is function `renderFile`,
+  to `app.engine()`; step 1 deletes an unused `require` line from `lib/application.js`. A fresh index of code-graph-rag
+  0.7.180 records a `calls` edge from the test's `createApp` to `renderFile` at that argument; the update loses it
+  (DRIFT). It needs three things at once: the test reads a free variable `count`, another file declares a function
+  `count`, and `lib/application.js` defines a getter with `Object.defineProperty`. A control seed drops each one
+  (`fx-js-cb-read`, `fx-js-cb-name`, `fx-js-cb-getter`) or deletes a blank line in place of the `require`, which puts the
+  same functions on the same lines (`fx-js-cb-comment`); all four read SAME, and codegraph v1.6.7 (`1dd70eb`) and
+  code-review-graph 2.4.0 read SAME on all five. Reduced from express `e162764`..`8cb53ea`, where the 2026-12-15
+  `sync-fleet` dev run found the same edge lost in 59 of 63 steps.
 - **Sync seed `fx-js-dep`** (#296): a JavaScript file binds `setPrototypeOf` from `require('setprototypeof')` and calls
   it; step 1 removes that package from `package.json` and changes no source file. On codegraph v1.6.7 (`1dd70eb`, the
   pinned build) and on `f72c9d2` the update leaves the call unresolved where a fresh index links it to the binding
