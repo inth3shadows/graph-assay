@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { lockTree } from '../lib/npm-tree.ts';
+import { GRAPH_LIMIT, takeIndex } from '../lib/part.ts';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-step-')));
 const at = (...p: string[]) => path.join(tmp, ...p);
@@ -110,10 +111,25 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     const bad = put('bad-scip', '#!/bin/sh\nexit 1\n', 0o755); const none = score('split', { SCIP_BIN: bad }); assert.equal(none.status, 3, none.stdout + none.stderr); assert.match(none.stdout, /the oracle FAILED/);
     good(score('split'));
   });
+  check('the scorer\'s own limits (ORACLE_SCORE_SECONDS, ORACLE_SCORE_HEAP): a graph that passes one is that tool\'s failure, and without them there are none', () => {
+    // a stand-in for node that notes what it was given, and with SLOW waits on the tool's graph, on the inverse check alone with ONLY=missing
+    const bin = put('bin-slow/node', `#!/bin/sh\nfor a; do case "$a" in */oracle/oracle.ts) echo "$1" >> ${at('given')}; [ -n "$SLOW" ] && [ -z "$ORACLE_SUBJECT_FAILED" ] && [ "$ONLY" = "$ORACLE_MODE" ] && exec sleep 20;; esac; done\nexec ${process.execPath} "$@"\n`, 0o755);
+    const PATH = `${path.dirname(bin)}:${process.env.PATH}`; index('slow');
+    good(score('slow', { PATH, SLOW: '1', ORACLE_SCORE_SECONDS: '4' })); assert.deepEqual(results('slow').map((x) => x.subjectFailed), Array(2).fill('the oracle exited 124 on its graph')); assert.equal(results('slow')[0].sites.length, 0);
+    good(score('slow', { PATH, SLOW: '1', ONLY: 'missing', ORACLE_SCORE_SECONDS: '4' })); assert.equal(results('slow')[0].subjectFailed, 'the oracle\'s inverse check exited 124 on its graph');
+    fs.rmSync(at('given')); good(score('slow', { PATH, ORACLE_SCORE_SECONDS: '60', ORACLE_SCORE_HEAP: '1024' })); assert.deepEqual(fs.readFileSync(at('given'), 'utf8').trim().split('\n'), Array(2).fill('--max-old-space-size=1024')); const [fwd] = results('slow'); assert.equal(fwd.subjectFailed, undefined);
+    fs.rmSync(at('given')); good(score('slow', { PATH })); assert(fs.readFileSync(at('given'), 'utf8').trim().split('\n').every((x) => x.endsWith('/oracle/oracle.ts'))); assert.deepEqual(results('slow')[0], fwd, 'the limits change no score');
+  });
   check('a reason that the index step does not write is not quoted', () => {
     index('reason', 'fail');
     const none = 'failed, and gave no reason that can be used';
-    for (const [text, want] of [['see https://example.com\n', none], ['index exited 1\nx\n', none], ['', none], ['xsnapshot failed\n', none], ['index exited 124\n', 'index exited 124']]) { fs.writeFileSync(W('reason', 'subject-failed'), text); good(score('reason')); assert.equal(results('reason')[0].subjectFailed, want); }
+    // every reason that the host can give a tool whose container left no graph
+    const d = at('taken'); const E = { exit: 0, memory: false, time: false, size: false }; const reason = (e = {}, make = () => {}) => { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); put('taken/indexed-commit', 'x\n'); make(); const r = takeIndex(d, { ...E, ...e }, 'x'); assert.equal(r.outcome, 'miss'); return r.reason!; };
+    const HOST = [reason({ exit: 1 }), reason({ time: true }), reason({ size: true }), reason({ exit: 1, memory: true }), reason({}, () => fs.rmSync(at('taken/indexed-commit'))), reason({}, () => put('taken/indexed-commit', 'y')), reason({}, () => put('taken/subject-failed', 'see x')), reason(),
+      reason({}, () => fs.symlinkSync('x', at('taken/snapshot.json'))), reason({}, () => fs.mkdirSync(at('taken/snapshot.json'))), reason({}, () => fs.truncateSync(put('taken/snapshot.json'), GRAPH_LIMIT + 1)), ...(process.getuid?.() === 0 ? [] : [reason({}, () => put('taken/snapshot.json', '', 0))])];
+    assert.equal(new Set(HOST).size, HOST.length);
+    for (const [text, want] of [['see https://example.com\n', none], ['index exited 1\nx\n', none], ['', none], ['xsnapshot failed\n', none], ['index exited 124\n', 'index exited 124'],
+      ['out of time or so\n', none], ['left a snapshot.json that is no file, see x\n', none], ...HOST.map((x) => [`${x}\n`, x])]) { fs.writeFileSync(W('reason', 'subject-failed'), text); good(score('reason')); assert.equal(results('reason')[0].subjectFailed, want); }
   });
   check('a locked directory the tool left where the index step writes does not stop it', () => {
     if (process.getuid?.() === 0) { console.log('note: running as root; modes not checked'); return; }

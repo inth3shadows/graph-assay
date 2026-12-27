@@ -157,7 +157,7 @@ const fetched = stage === 'fetch' ? out : given.has('--fetched') ? path.resolve(
 if (fetched) Object.assign(env, { ORACLE_GOMODCACHE: path.join(fetched, 'modules', 'reference'), PYCG_DIR: path.join(fetched, 'pycg') });
 // Never inherit oracle switches that could change the scores or select a stale snapshot. CGQA_BUILD would make oracle/run.sh
 // index another build than the default one the versions step, T1 and T3 read, and one value for every non-codegraph subject (#162).
-for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'ORACLE_EXCLUDE_FILE', 'ORACLE_STEP', 'CGQA_BUILD']) delete env[k];
+for (const k of ['ORACLE_DISABLE', 'ORACLE_MODE', 'ORACLE_LANG', 'ORACLE_SNAPSHOT', 'ORACLE_REDACT', 'ORACLE_EXCLUDE_FILE', 'ORACLE_STEP', 'ORACLE_SCORE_SECONDS', 'ORACLE_SCORE_HEAP', 'CGQA_BUILD']) delete env[k];
 if (process.env.CGQA_BUILD) console.error(`repro: warning: CGQA_BUILD (${process.env.CGQA_BUILD}) is ignored: a reproduction run measures each subject's default build`);
 
 // With stdout set, the step's stdout goes to that file alone and its log holds stderr, so a warning cannot corrupt output that is parsed (#162).
@@ -205,7 +205,7 @@ for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema',
   };
   walk(dir);
 }
-for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'tools/reference.ts', 'tools/finish.ts', 'tools/corpus-draw.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
+for (const f of ['Dockerfile', 'pins.env', 'SPEC.md', 'tools/repro.ts', 'tools/reference.ts', 'tools/finish.ts', 'tools/repro-host.ts', 'tools/corpus-draw.ts', 'differential/builds.ts', 'differential/modes.ts', 'differential/package.json', 'tools/package.json']) manifest.files[f] = hash(path.join(qa, f));
 // Written beside and renamed, so a full disk never truncates the status already saved.
 const save = () => {
   const file = path.join(out, 'manifest.json');

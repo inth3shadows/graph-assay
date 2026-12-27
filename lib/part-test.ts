@@ -18,25 +18,25 @@ const left = (more: Record<string, string | null> = {}) => {
   return d;
 };
 const miss = (d: string, e: Ended, reason: string | RegExp) => {
-  const r = takeIndex(d, e); assert.equal(r.outcome, 'miss'); assert.match(r.reason!, reason instanceof RegExp ? reason : new RegExp(`^${reason}$`)); assert(!('snapshot.json' in r.files)); return r;
+  const r = takeIndex(d, e, 'abc'); assert.equal(r.outcome, 'miss'); assert.match(r.reason!, reason instanceof RegExp ? reason : new RegExp(`^${reason}$`)); assert(!('snapshot.json' in r.files)); return r;
 };
 try {
   const good = (more: any = {}): Part => ({ schema: PART_SCHEMA, run: { id: 'r1', image: 'sha256:1', machine: 'm1', hostScript: 'a'.repeat(64), spec: 'SPEC v11.2', limits: { cpus: 3 } }, step: 'index', attempt: 1, subject: 'codegraph',
     repo: { name: 'mux', sha: 'b'.repeat(40) }, reference: 'c'.repeat(64), inputs: { source: 'd'.repeat(64) }, container: { id: 'x', seconds: 1.5, ...end() }, outcome: 'done', files: hashes({ 'snapshot.json': Buffer.from('{}'), 'indexed-commit': Buffer.from('b') }), ...more });
   check('a tool that ends with 0 and leaves a graph is scored, also when one of its processes ran out of memory', () => {
     for (const e of [end(), end(0, { memory: true })]) {
-      const r = takeIndex(left(), e); assert.equal(r.outcome, 'done'); assert.equal(r.reason, undefined); assert.deepEqual(Object.keys(r.files).sort(), ['index.time', 'indexed-commit', 'init.log', 'snapshot.json']);
+      const r = takeIndex(left(), e, 'abc'); assert.equal(r.outcome, 'done'); assert.equal(r.reason, undefined); assert.deepEqual(Object.keys(r.files).sort(), ['index.time', 'indexed-commit', 'init.log', 'snapshot.json']);
     }
   });
   check('a tool that errs, runs out of time or memory, or leaves no graph, a link or too large a one misses the repository', () => {
-    miss(left(), end(1), 'exit 1'); miss(left(), end(137, { time: true }), 'out of time'); miss(left(), end(137, { memory: true }), 'out of memory');
-    miss(left({ 'snapshot.json': null }), end(), /^left no snapshot\.json$/); miss(left({ 'indexed-commit': null }), end(), /did not finish/);
+    miss(left(), end(1), 'exit 1'); miss(left(), end(137, { time: true }), 'out of time'); miss(left(), end(1, { memory: true }), 'out of memory');
+    miss(left({ 'snapshot.json': null }), end(), /^left no snapshot\.json$/); miss(left({ 'indexed-commit': null }), end(), /did not finish/); miss(left({ 'indexed-commit': 'abd\n' }), end(), /^named another commit than the one it was given$/); for (const t of [' abc\n', 'abc \n', 'abc', 'abc\n\n', 'abc\u00a0\n']) miss(left({ 'indexed-commit': t }), end(), /^named another commit/); miss(path.join(left(), 'init.log'), end(), /did not finish/);
     assert.deepEqual(Object.keys(miss(left(), end(1), 'exit 1').files).sort(), ['index.time', 'init.log'], 'its logs are kept');
     const other = path.join(tmp, 'other'); fs.writeFileSync(other, 'secret');
     for (const link of [fs.symlinkSync, fs.linkSync]) { const d = left({ 'snapshot.json': null, 'init.log': null }); link(other, path.join(d, 'snapshot.json')); link(other, path.join(d, 'init.log')); assert(!('init.log' in miss(d, end(), /^left a link as snapshot\.json$/).files)); }
     const d = left({ 'snapshot.json': null }); fs.mkdirSync(path.join(d, 'snapshot.json')); miss(d, end(), /^left a snapshot\.json that is no file$/);
     const big = left(); fs.truncateSync(path.join(big, 'snapshot.json'), GRAPH_LIMIT + 1); miss(big, end(), /over the limit/); assert.equal(GRAPH_LIMIT, 200_000_000);
-    const log = left(); fs.truncateSync(path.join(log, 'init.log'), 20_000_001); const r = takeIndex(log, end()); assert.equal(r.outcome, 'done'); assert(!('init.log' in r.files), 'a log over its limit is left out');
+    const log = left(); fs.truncateSync(path.join(log, 'init.log'), 20_000_001); const r = takeIndex(log, end(), 'abc'); assert.equal(r.outcome, 'done'); assert(!('init.log' in r.files), 'a log over its limit is left out');
   });
   check('a named pipe in a file\'s place does not hold up the host', () => {
     const d = left({ 'snapshot.json': null }); assert.equal(spawnSync('mkfifo', [path.join(d, 'snapshot.json')]).status, 0); miss(d, end(), /is no file/);
@@ -48,7 +48,7 @@ try {
     const d = left(); fs.symlinkSync('/etc/hostname', path.join(d, 'subject-failed')); miss(d, end(), none);
   });
   check('an index step that ended before the tool was started is no failure of the tool: the run stops', () => {
-    for (const e of [end(4), end(125), end(126), end(127), end(4, { memory: true })]) { const r = takeIndex(left(), e); assert.equal(r.outcome, 'stopped'); assert.match(r.reason!, /before its work began/); assert.deepEqual(r.files, {}); }
+    for (const e of [end(4), end(125), end(126), end(127), end(4, { memory: true })]) { const r = takeIndex(left(), e, 'abc'); assert.equal(r.outcome, 'stopped'); assert.match(r.reason!, /before its work began/); assert.deepEqual(r.files, {}); }
     miss(left(), end(4, { time: true }), 'out of time');
   });
   check('every ending gives a record that the check accepts, and no other outcome for it', () => {
@@ -56,7 +56,7 @@ try {
     for (const exit of [null, 0, 1, 2, 3, 4, 124, 125, 126, 127, 128, 134, 137, 143]) for (let f = 0; f < 8; f++) {
       const e = end(exit, { memory: !!(f & 1), time: !!(f & 2), size: !!(f & 4) });
       for (const more of [{}, { 'snapshot.json': null }, { 'indexed-commit': null }, { 'subject-failed': 'snapshot failed\n' }, { 'subject-failed': `${'x'.repeat(199)} y` }]) {
-        const { files, ...r } = takeIndex(left(more), e); const p = good({ ...r, files: hashes(files), container: { ...good().container, ...e } }); assert.deepEqual(validatePart(p), [], JSON.stringify(p)); n++;
+        const { files, ...r } = takeIndex(left(more), e, 'abc'); const p = good({ ...r, files: hashes(files), container: { ...good().container, ...e } }); assert.deepEqual(validatePart(p), [], JSON.stringify(p)); n++;
         for (const o of ['done', 'miss', 'stopped']) if (o !== r.outcome && !(r.outcome === 'done' && o === 'miss') && !(r.outcome === 'miss' && o === 'done')) assert.notDeepEqual(validatePart({ ...p, outcome: o, reason: o === 'done' ? undefined : 'x', files: {} }), [], `${o} for ${JSON.stringify(e)}`);
       }
       const p = { ...score, ...ending('score', e), files: {}, container: { ...good().container, ...e } }; assert.deepEqual(validatePart(p), [], JSON.stringify(p));
@@ -73,8 +73,11 @@ try {
     assert.deepEqual(miss(left(), end(137, { size: true }), 'wrote more than its limit').files, {});
   });
   check('a container that did not start, or was ended from outside, gives no outcome: the run stops', () => {
-    for (const e of [end(null), end(137), end(143)]) {
-      const r = takeIndex(left(), e); assert.equal(r.outcome, 'stopped'); assert.deepEqual(r.files, {}); assert.match(r.reason!, /did not start|from outside/);
+    // Docker's word on memory is about any process in it, at any time; and what the host calls unclear is, whatever else is known
+    const unclear = 'left paused';
+    for (const e of [end(null), end(137), end(143), end(137, { memory: true }), end(255, { memory: true }), end(0, { unclear }), end(1, { unclear }), end(124, { time: true, unclear }), end(137, { size: true, unclear })]) {
+      const r = takeIndex(left(), e, 'abc'); assert.equal(r.outcome, 'stopped'); assert.deepEqual(r.files, {}); assert.match(r.reason!, e.unclear ? /^left paused$/ : /did not start|from outside/);
+      const p = good({ container: { id: 'x', seconds: 1, ...e }, outcome: 'stopped', reason: r.reason, files: {} }); assert.deepEqual(validatePart(p), []); assert.notDeepEqual(validatePart({ ...p, outcome: 'miss' }), []);
       for (const s of STEPS) if (s !== 'index') assert.equal(ending(s, e).outcome, 'stopped', s);
     }
   });
@@ -96,7 +99,7 @@ try {
     // the fields do not run into each other, a link is no file, and any right to run counts
     const one = (fill: (d: string) => void) => { const d = path.join(tmp, `tree-${++dirs}`); fs.mkdirSync(d); fill(d); return treeHash(d); };
     assert.notEqual(one((d) => fs.symlinkSync('c', f(d, 'ab'))), one((d) => fs.symlinkSync('bc', f(d, 'a')))); assert.notEqual(one((d) => fs.symlinkSync(hashes({ x: Buffer.from('') }).x, f(d, 'a'))), one((d) => fs.writeFileSync(f(d, 'a'), '')));
-    assert.notEqual(treeHash(make((d) => fs.chmodSync(f(d, 'a'), 0o610))), base);
+    assert.notEqual(treeHash(make((d) => fs.chmodSync(f(d, 'a'), 0o610))), base); assert.notEqual(one((d) => fs.writeFileSync(f(d, 'a'), 'x')), one((d) => fs.writeFileSync(f(d, 'a'), 'x\0')));
     const big = 3 * (1 << 20) + 5; assert.notEqual(one((d) => fs.writeFileSync(f(d, 'a'), Buffer.alloc(big))), one((d) => fs.writeFileSync(f(d, 'a'), Buffer.concat([Buffer.alloc(big - 1), Buffer.from('x')]))));
     const list = fs.readdirSync; const d0 = make(); try { fsDefault.readdirSync = ((...a: any[]) => (list as any)(...a).reverse()) as any; syncBuiltinESMExports(); assert.equal(treeHash(d0), base, 'the order a directory is listed in does not count'); } finally { fsDefault.readdirSync = list; syncBuiltinESMExports(); }
     assert.throws(() => treeHash(make((d) => assert.equal(spawnSync('mkfifo', [f(d, 'p')]).status, 0))), /p is no file, directory or link/);
@@ -121,9 +124,11 @@ try {
       // an outcome that its ending cannot have given
       ...[end(137), end(null), end(1), end(0, { size: true }), end(0, { time: true })].map((e): [any, RegExp] => [good({ container: { ...g.container, ...e } }), /is not what this ending gives/]),
       [good({ files: {} }), /is not what/], [good({ files: hashes({ 'indexed-commit': Buffer.from('b') }) }), /is not what/], [good({ files: hashes({ 'snapshot.json': Buffer.from('') }) }), /is not what/], [good({ outcome: 'miss', reason: 'x' }), /is not what/], [good({ outcome: 'miss', files: {}, reason: 'x', container: { ...g.container, ...end(137) } }), /is not what/],
-      [good({ outcome: 'stopped', files: {}, reason: 'x' }), /is not what/], [good({ step: 'score', subject: undefined, outcome: 'reference failed', reason: 'x' }), /is not what/], [good({ step: 'score', subject: undefined, container: { ...g.container, ...end(3) } }), /is not what/]];
+      [good({ outcome: 'stopped', files: {}, reason: 'x' }), /is not what/], [good({ step: 'score', subject: undefined, outcome: 'reference failed', reason: 'x' }), /is not what/], [good({ step: 'score', subject: undefined, container: { ...g.container, ...end(3) } }), /is not what/], [good({ step: 'score', subject: undefined, outcome: 'stopped', files: {}, reason: 'x', container: { ...g.container, ...end(3) } }), /is not what/]];
     for (const p of [good({ outcome: 'miss', files: {}, reason: 'left no snapshot.json' }), good({ outcome: 'miss', files: {}, reason: 'out of time', container: { ...g.container, ...end(137, { time: true }) } }), good({ outcome: 'stopped', files: {}, reason: 'x', container: { ...g.container, ...end(null) } }),
       good({ outcome: 'stopped', files: {}, reason: 'x', container: { ...g.container, ...end(4) } }), good({ step: 'score', subject: undefined, outcome: 'reference failed', reason: 'x', container: { ...g.container, ...end(3) } })]) assert.deepEqual(validatePart(p), []);
+    // a step of ours that ended well and left something out gave nothing; a tool that did so has missed (above)
+    for (const step of ['reference', 'fixtures', 'score']) { const p = good({ step, ...(step === 'fixtures' ? { repo: undefined, reference: undefined } : { subject: undefined }), ...(step === 'reference' ? { reference: undefined } : {}), outcome: 'stopped', files: {}, reason: 'left no x' }); assert.deepEqual(validatePart(p), []); assert.match(validatePart({ ...p, reason: undefined }).join('; '), /reason/); }
     for (const [p, why] of wrong) assert.match(validatePart(p).join('; '), why);
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

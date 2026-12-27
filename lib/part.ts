@@ -14,8 +14,9 @@ const TEXT_LIMIT = 20_000_000;
 export const STEPS = ['fetch', 'reference', 'versions', 'index', 'fixtures', 'score'] as const;
 export type Step = (typeof STEPS)[number];
 /** How a container ended, from Docker and from the host's own watch. `exit` is null when it never started. `memory`: Docker says that
- * something in it was ended for memory. `time`, `size`: the host stopped it for that limit. */
-export interface Ended { exit: number | null; memory: boolean; time: boolean; size: boolean }
+ * something in it was ended for memory, which need not be what ended it. `time`, `size`: it passed that limit, by its own clock or the host's
+ * watch. `unclear`: why the host cannot tell what this ending shows, whatever the rest says. */
+export interface Ended { exit: number | null; memory: boolean; time: boolean; size: boolean; unclear?: string }
 /** `done`: its files count. `miss`: the tool failed on this repository (SPEC §8). `reference failed`: the row has no result.
  * `stopped`: no outcome; the run stops, and nothing of this container is used. */
 export type Outcome = 'done' | 'miss' | 'reference failed' | 'stopped';
@@ -56,12 +57,14 @@ const OURS = /^(index exited \d{1,3}|snapshot failed)\n$/;
 const NOT_BEGUN = [4, 125, 126, 127];
 
 /** Whether a container ended in a way that nothing it was started for explains. The first process of ours never ends above 127 by itself
- * (the host script starts it so), and nothing else in the container can end it. */
+ * (the host script starts it so). No signal from the container ends it, and an ordinary shortage of memory ends a larger one.
+ * A tool that is set on stopping the run can still do so; no score comes of that. */
 function unexplained(e: Ended): string | null {
   if (e.exit === null) return 'the container did not start';
+  if (e.unclear) return e.unclear;
   if (e.time || e.size) return null;
   if (NOT_BEGUN.includes(e.exit)) return `the container ended before its work began (exit ${e.exit})`;
-  return e.exit > 127 && !e.memory ? `the container was ended from outside (exit ${e.exit})` : null;
+  return e.exit > 127 ? `the container was ended from outside (exit ${e.exit})` : null;
 }
 /** Why a tool's container that was not ended from outside gave no graph, or null. */
 const limited = (e: Ended) => (e.size ? 'wrote more than its limit' : e.time ? 'out of time' : e.exit !== 0 ? (e.memory ? 'out of memory' : `exit ${e.exit}`) : null);
@@ -74,8 +77,8 @@ export function takeFile(dir: string, name: string, limit: number): { data: Buff
   try { fd = fs.openSync(path.join(dir, name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     // anything else is this machine's fault (no file descriptor left, a bad disk), and no outcome
-    if (!['ENOENT', 'ELOOP', 'EACCES', 'EPERM', 'ENXIO'].includes(code ?? '')) throw e;
-    return { problem: code === 'ENOENT' ? `left no ${name}` : code === 'ELOOP' ? `left a link as ${name}` : `left a ${name} that cannot be read (${code})` };
+    if (!['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM', 'ENXIO'].includes(code ?? '')) throw e;
+    return { problem: code === 'ENOENT' || code === 'ENOTDIR' ? `left no ${name}` : code === 'ELOOP' ? `left a link as ${name}` : `left a ${name} that cannot be read (${code})` };
   }
   try {
     const s = fs.fstatSync(fd);
@@ -87,8 +90,9 @@ export function takeFile(dir: string, name: string, limit: number): { data: Buff
 }
 
 /** What the host takes from a tool's container (`oracle/run.sh` with ORACLE_STEP=index), and how that ending counts. The graph itself
- * is checked where it is scored, not on the host. */
-export function takeIndex(dir: string, ended: Ended): Ending & { files: Record<string, Buffer> } {
+ * is checked where it is scored, not on the host. `sha` is the commit it had to index: scoring refuses a graph of another. Byte for byte, since
+ * scoring reads the name in its own way, and what only one of the two accepts would stop the run for good. */
+export function takeIndex(dir: string, ended: Ended, sha: string): Ending & { files: Record<string, Buffer> } {
   const why = unexplained(ended); if (why) return { outcome: 'stopped', reason: why, files: {} };
   const files: Record<string, Buffer> = {};
   // the logs and the index time never decide; without them the run says so by their absence
@@ -96,6 +100,7 @@ export function takeIndex(dir: string, ended: Ended): Ending & { files: Record<s
   const miss = (reason: string) => ({ outcome: 'miss' as const, reason, files });
   const over = limited(ended); if (over) return miss(over);
   const mark = takeFile(dir, 'indexed-commit', 100); if ('problem' in mark) return miss('did not finish its index step');
+  if (mark.data.toString('latin1') !== `${sha}\n`) return miss('named another commit than the one it was given');
   const failed = takeFile(dir, 'subject-failed', 100); const text = 'data' in failed ? failed.data.toString('latin1') : '';
   if ('data' in failed || failed.problem !== 'left no subject-failed') return miss(OURS.test(text) ? text.trim() : 'failed, and gave no reason that can be used');
   const graph = takeFile(dir, 'snapshot.json', GRAPH_LIMIT); if ('problem' in graph) return miss(graph.problem);
@@ -118,7 +123,8 @@ const isHashes = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v) &
 /** Whether an ending can have given that outcome; the files decide the rest. */
 function agrees(p: any): boolean {
   const e = p.container as Ended; const has = (f: string) => Object.hasOwn(p.files, f);
-  if (p.step !== 'index') return ending(p.step, e).outcome === p.outcome;
+  // a step of ours that ended well and still left something out is stopped too: the host found nothing to use
+  if (p.step !== 'index') { const o = ending(p.step, e).outcome; return o === p.outcome || (o === 'done' && p.outcome === 'stopped'); }
   if (p.outcome === 'stopped' || unexplained(e)) return p.outcome === 'stopped' && unexplained(e) !== null;
   return p.outcome === 'done' ? limited(e) === null && has('snapshot.json') && has('indexed-commit') : !has('snapshot.json');
 }
@@ -133,7 +139,7 @@ export function validatePart(p: any): string[] {
   need(!!p.run?.limits && typeof p.run.limits === 'object' && Object.values(p.run.limits).every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0), 'run.limits');
   need(Number.isInteger(p.attempt) && p.attempt > 0, 'attempt'); need(OUTCOMES.includes(p.outcome), 'outcome');
   need(isHashes(p.inputs), 'inputs'); need(isHashes(p.files), 'files');
-  const c = p.container; need(isStr(c?.id) && Number.isFinite(c?.seconds) && c.seconds >= 0 && (c.exit === null || (Number.isInteger(c.exit) && c.exit >= 0)) && ['memory', 'time', 'size'].every((k) => typeof c[k] === 'boolean'), 'container');
+  const c = p.container; need(isStr(c?.id) && Number.isFinite(c?.seconds) && c.seconds >= 0 && (c.exit === null || (Number.isInteger(c.exit) && c.exit >= 0)) && ['memory', 'time', 'size'].every((k) => typeof c[k] === 'boolean') && (c.unclear === undefined || isStr(c.unclear)), 'container');
   if (!STEPS.includes(p.step)) return [...bad, `unknown step ${JSON.stringify(p.step)}`];
   const n = NAMES[p.step as Step];
   need(n.subject ? isStr(p.subject) : p.subject === undefined, `subject of a ${p.step} part`);

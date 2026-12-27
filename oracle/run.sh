@@ -34,6 +34,9 @@
 #                      when one does not come; `cached` reads that cache and asks nobody. Unset: one download, then the index
 #   ORACLE_INDEX_MEMORY  each SCIP indexer's memory limit (systemd user scope; default 16g)
 #   ORACLE_JVM_BUILD_TOOL  scip-java's --build-tool (maven, gradle, ...; default: its own pick, maven when both)
+#   ORACLE_SCORE_SECONDS, ORACLE_SCORE_HEAP  a time limit (seconds) and a heap limit (MB) for each run of the oracle, one graph and one
+#                      half of the scoring at a time (#388). A graph on which it passes one is a failure of the tool, when it finishes
+#                      on an empty graph. Unset: none
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
@@ -133,7 +136,9 @@ if [ "$step" = score ]; then
   # Only a reason that the index step writes counts (below): a tool could have put any text there, and it goes into tables.
   # The empty graph a failed tool gets below is a new file: a hard link in its place is not written through.
   if [ -e "$w/subject-failed" ]; then
-    rm -f "$w/snapshot.json"; failed=$(head -c 100 "$w/subject-failed" | tr -d '\000'); ours='^(index exited [0-9]{1,3}|snapshot failed)$'
+    rm -f "$w/snapshot.json"; failed=$(head -c 100 "$w/subject-failed" | tr -d '\000')
+    # the rest are the host's own, for a tool whose container gave no graph (lib/part.ts, tools/repro-host.ts)
+    ours='^(index exited [0-9]{1,3}|snapshot failed|exit [0-9]{1,3}|out of time|out of memory|wrote more than its limit|did not finish its index step|named another commit than the one it was given|failed, and gave no reason that can be used|left no snapshot\.json|left a link as snapshot\.json|left a snapshot\.json (that is no file|that cannot be read \([A-Z]+\)|of [0-9]+ bytes, over the limit of [0-9]+))$'
     [[ $failed =~ $ours ]] || failed="failed, and gave no reason that can be used"
   fi
 elif [ "$subject" != none ]; then
@@ -385,9 +390,11 @@ if [ -f "$w/scip.log" ] && l=$(grep -m1 '^\[graph-assay\] indexer isolation' "$w
 case $lang in python|go|jvm) export ORACLE_LANG=$lang;; esac
 # One half of the scoring: what it is called, its log (none: the terminal), then the oracle's arguments. A killed one says nothing
 # about the graph or the reference, so the run stops there. (134 and 139 are no kill: node ends itself so, 134 when its heap is full.)
+score_with=(node); [ -z "${ORACLE_SCORE_HEAP:-}" ] || score_with+=("--max-old-space-size=$ORACLE_SCORE_HEAP")
+[ -z "${ORACLE_SCORE_SECONDS:-}" ] || score_with=(timeout "$ORACLE_SCORE_SECONDS" "${score_with[@]}")
 oracle() {
   local what=$1 log=$2 status=0; shift 2
-  if [ -n "$log" ]; then node "$qa/oracle/oracle.ts" "$@" > "$log" || status=$?; else node "$qa/oracle/oracle.ts" "$@" || status=$?; fi
+  if [ -n "$log" ]; then "${score_with[@]}" "$qa/oracle/oracle.ts" "$@" > "$log" || status=$?; else "${score_with[@]}" "$qa/oracle/oracle.ts" "$@" || status=$?; fi
   case $status in 0) return 0;; 129|130|131|137|141|142|143) echo "$name: $what was killed (exit $status): no result" >&2; exit 1;; esac
   unscored=$what unscored_log=$log unscored_status=$status; return 1
 }
