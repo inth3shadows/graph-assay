@@ -20,7 +20,14 @@ All notable changes to this project are recorded here. The format follows
   scoring rules where they apply (#316): a function passed as a value can count as a correct call on the call-site track,
   and a call in a Python signature is credited to the function. No rule changes here.
 
+### Changed
+- **A graph that the scorer fails on is a failure of that tool** (SPEC v11.2, §8, #388), when the scorer finishes on an empty graph with
+  the same reference: the repository's calls are then misses, and the reason says how the scorer ended. Before, the run stopped there and
+  blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
+
 ### Added
+- **A record for what one container of a run leaves** (`lib/part.ts`, #388), with one outcome for every way a container can end. Nothing
+  starts such containers yet.
 - **A corpus file can register reserves** (split `reserve`, SPEC §8, #392): repositories that may take the place of a held-out row whose
   compiler reference fails. Nothing replaces a row yet, so such a corpus cannot be published yet, and no corpus registers any. A corpus
   file with an unknown split, or with a repository listed twice, is refused. No score changes.

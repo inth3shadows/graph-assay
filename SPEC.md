@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v11.1)
+# Code-graph accuracy: scoring semantics (SPEC v11.2)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-26. Results produced under it record `SPEC v11.1`. Results
-produced under SPEC v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-26. Results produced under it record `SPEC v11.2`. Results
+produced under SPEC v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -160,6 +160,10 @@ v11.1 (§7, §9, #262): the tables show each repository's strict matches by §5 
 (`ok-overload-set`, `ok-undefined-class`) can be counted; every other match is `ok`. §9 now
 says that a repository on the discovery side of a drawn corpus may prompt a rule, and what the change must then say. No verdict and no
 number moves, so this is a minor step (§12).
+
+v11.2 (§8, #388): a scorer that fails on one subject's graph, but not on an empty graph with the same oracle index, is that subject's
+failure; before, it was an oracle failure. The reproduction, which makes every published table, stopped at an oracle failure and published
+nothing. So no published number rests on such a case, none moves, and this is a minor step (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -540,6 +544,10 @@ folders, is indexed through an extra project that extends that config and lists 
   - precision is undefined and left out of precision averages;
   - the repository stays in the recall averages at 0;
   - the failure is listed with the averages it affects.
+- **A graph the scorer fails on is a subject failure** (v11.2), when the scorer finishes on an empty graph with the same oracle
+  index. If it fails there too, that is an oracle failure. A scorer that was stopped from outside (by a signal such as KILL or
+  TERM, whoever sent it) is neither: it gives no result. One that ends itself, also because its own heap is full, has failed. The
+  recorded reason says that it was the scorer, and how it ended.
 - **An oracle failure stops that repository's run.** No subject is scored on it, it is listed as
   not run, and every subject's averages leave it out, so subjects are always averaged over the same
   repositories. A canonical table with an oracle failure is invalid, as for any run not made, unless a registered
