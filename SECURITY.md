@@ -60,7 +60,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     its own PID and IPC namespaces. The only writable host path is a fresh output dir; scip-typescript
     writes nothing into the copy. A project with no tsconfig gets an untracked `tsconfig.json` from the host
     before the run (`oracle/ts-infer.ts`: created exclusively, so never over or through an existing path or
-    link), removed after it. Other host directories (`/mnt`, `/media`, `/srv`, `/var/tmp`) stay readable, as does
+    link), removed after it. The covering project of a repo with a root tsconfig (`oracle/ts-cover.ts`) and the
+    `pyrightconfig.json` for scip-python replace a tracked file or link in a throwaway copy, never written through a link, and are removed with it or after the run. Other host directories (`/mnt`, `/media`, `/srv`, `/var/tmp`) stay readable, as does
     anything outside `$HOME` and `/tmp`. Links on the way to a bound path are made again inside the sandbox,
     so it resolves as on the host. A path that
     is, or leads through a link to, `$HOME`, `/tmp`, one of their ancestors, or anything under `/run`,

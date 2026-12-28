@@ -19,7 +19,7 @@ import { config } from '../../lib/config.ts';
 import { lockTree } from '../../lib/npm-tree.ts';
 import { copySeed } from '../../lib/fixture-install.ts';
 import * as codegraph from '../../lib/subjects/codegraph.ts';
-import { coverPath, coverTsconfig } from '../../oracle/ts-cover.ts';
+import { coverPath, writeCover } from '../../oracle/ts-cover.ts';
 import { ignored, langOf } from './lang.ts';
 import { FORWARD_MISMATCH } from '../../lib/scores.ts';
 
@@ -70,7 +70,7 @@ for (const name of names) {
     else {
       // as oracle/run.sh: a root tsconfig gets the covering project, a repo without one an inferred config
       const project = fs.existsSync(path.join(repo, 'tsconfig.json')) ? coverPath(repo) : null;
-      if (project) fs.writeFileSync(project, JSON.stringify(coverTsconfig(repo)));
+      if (project) writeCover(repo);
       run(process.execPath, [path.join(config.tools, lockTree(), 'node_modules/.bin/scip-typescript'), 'index', ...(project ? [project] : ['--infer-tsconfig']), '--output', scip], { cwd: repo });
     }
     const shapes = {};

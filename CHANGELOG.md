@@ -285,6 +285,10 @@ All notable changes to this project are recorded here. The format follows
 - **Codex plugins are off for a labeller** (#129). One installed on your account could give it an MCP server.
 
 ### Fixed
+- **The oracle creates the project files it writes afresh.** `oracle/ts-cover.ts` and `oracle/scip-python.sh` replace a
+  tracked `tsconfig.graph-assay-oracle.json` or `pyrightconfig.json` in their copy instead of writing to it, and
+  `oracle/run.sh` says so when the first cannot be written. No scoring rule changes. Every cached SCIP index is re-made
+  once, since `scip-python.sh` is part of the cache key.
 - **The corpus draw refuses a random value that drand did not sign** (#389). It checked only that the value was the hash of its signature
   and that two relays gave the same one, so a made-up value from two relays was accepted. It now verifies the signature against the
   chain's public key, which the chain hash in the code vouches for, with a new development dependency (`@noble/curves`). The value the
