@@ -12,6 +12,8 @@ import * as path from 'node:path';
 import { readRepos } from '../differential/builds.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CANONICAL_SUBJECTS, TAG, workSuffix } from '../lib/subjects/names.ts';
+import { importClosure } from '../lib/manifest.ts';
+import { RUN_SCHEMA, SETTLED_SCHEMA } from '../lib/settle.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-tables-'));
@@ -563,6 +565,77 @@ try {
       // a cut shows the same numbers as the whole table
       for (const s of set.split(',')) assert.deepEqual(x.json.subjects[s].agg, all.json.subjects[s].agg, s);
     }
+  });
+  check('a held-out table of a corpus with reserves names each row that a reserve replaced and the runs before it; a canonical one is refused for any other rows (SPEC §8, #392)', () => {
+    fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM }); const canonicalArgs = canonicalInputs();
+    const digest = (d: Buffer | string) => createHash('sha256').update(d).digest('hex');
+    // this checkout's code beside a corpus v9: in use are v1's dev repositories, two of them reserves
+    const tree = path.join(tmp, 'tree'); for (const f of importClosure(['bench/tables.ts'], qa)) { fs.mkdirSync(path.dirname(path.join(tree, f)), { recursive: true }); fs.copyFileSync(path.join(qa, f), path.join(tree, f)); } fs.cpSync(path.join(qa, 'corpus'), path.join(tree, 'corpus'), { recursive: true });
+    const dev = readRepos(path.join(qa, 'corpus/v1.txt'), 'dev'); const [x, y] = [dev[0], dev.find((r) => r.language !== dev[0].language)!]; const commit = (name: string) => digest(name).slice(0, 40);
+    const line = (r: any, split: string) => [r.name, r.url, r.sha, r.language, r.license, split, r.category, r.setup, r.exclude.join() || '-'].join(' '); const other = (name: string, r: any, split: string) => `${name} https://github.com/o/${name}.git ${commit(name)} ${r.language} MIT ${split} x - -`;
+    const file = path.join(tree, 'corpus/v9.txt'); fs.writeFileSync(file, [...dev.map((r) => (r === x ? other('gone', x, 'heldout') : r === y ? other('gone2', y, 'heldout') : line(r, 'heldout'))), other('bad', x, 'reserve'), line(x, 'reserve'), other('mid', y, 'reserve'), line(y, 'reserve')].join('\n') + '\n');
+    const registeredText = fs.readFileSync(file, 'utf8');
+    const all = readRepos(file, ['heldout', 'reserve']); const at = (name: string) => all.findIndex((r) => r.name === name); const used = [...dev].sort((a, b) => at(a.name) - at(b.name));
+    const of = (name: string, reason?: string) => { const r = all[at(name)]; return { name, sha: r.sha, language: r.language, outcome: reason ? 'failed' : 'passed', ...(reason ? { reason } : {}) }; };
+    const ODD = 'scip `x` |\n\n# <b>@someone</b>\u202e'; const names = all.filter((r) => r.split === 'heldout').map((r) => r.name);
+    const runs = [{ id: 'run-a', started: '2027-01-01T00:00:00.000Z', sha256: digest('a'), toolsStarted: false, repos: names }, { id: 'run-b', started: '2027-01-02T00:00:00.000Z', sha256: digest('b'), toolsStarted: false, repos: names.map((n) => (n === 'gone' ? x.name : n === 'gone2' ? 'mid' : n)) }];
+    const settled = { schema: SETTLED_SCHEMA, corpus: { file: 'corpus/v9.txt', sha256: digest(fs.readFileSync(file)) }, runs, rounds: [
+      { run: runs[0].sha256, image: 'i', limits: {}, failed: [of('gone', ODD), of('gone2', 'timed out')].sort((a, b) => at(a.name) - at(b.name)), tried: [of('bad', 'no index'), of(x.name), of('mid')] }, { run: runs[1].sha256, image: 'i', limits: {}, failed: [of('mid', 'it is gone')], tried: [of(y.name)] }] };
+    const record = path.join(tree, 'corpus/settled/v9.json'); const out = path.join(tmp, 'run-c'); const copy = path.join(out, 'corpus-v9.txt'); const run = { schema: RUN_SCHEMA, run: { id: 'run-c' }, corpus: settled.corpus, split: 'heldout', publish: true, toolsStarted: true, repos: used.map((r) => r.name), earlier: runs };
+    const lay = ({ rows = used, given = run as any, kept = settled as any } = {}) => { fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(copy, rows.map((r) => line(r, 'heldout')).join('\n') + '\n'); for (const [f, v] of [[path.join(out, 'run.json'), given], [record, kept]]) { fs.rmSync(f, { force: true }); if (v) write(f, v); } };
+    const cut = (...extra: string[]) => { const [json, md] = ['c.json', 'c.md'].map((f) => path.join(tmp, f)); for (const f of [json, md]) fs.rmSync(f, { force: true });
+      const r = spawnSync(process.execPath, [path.join(tree, 'bench/tables.ts'), '--json', json, '--md', md, ...(extra.includes('--corpus') ? [] : ['--corpus', copy]), ...(extra.includes('--split') ? [] : ['--split', 'heldout']), ...extra], { encoding: 'utf8', env: { ...process.env, ORACLE_WORK: work, NODE_NO_WARNINGS: '1' } });
+      return { status: r.status, stderr: r.stderr, json: r.status === 0 ? JSON.parse(fs.readFileSync(json, 'utf8')) : null, md: r.status === 0 ? fs.readFileSync(md, 'utf8') : '' }; };
+    lay(); const c = cut('--canonical', ...canonicalArgs); assert.equal(c.status, 0, c.stderr);
+    const replaced = [{ row: 'gone', reason: ODD, failed: [{ name: 'bad', reason: 'no index' }], by: x.name }, { row: 'gone2', reason: 'timed out', failed: [{ name: 'mid', reason: 'it is gone' }], by: y.name }];
+    assert.deepEqual(c.json.settled, { corpus: { ...settled.corpus, reserves: 4 }, record: { file: 'corpus/settled/v9.json', sha256: digest(fs.readFileSync(record)) }, replaced, run: { id: 'run-c', sha256: digest(fs.readFileSync(path.join(out, 'run.json'))) }, earlier: runs });
+    assert(c.md.includes(`- gone → ${x.name}: the reference failed on gone (\`scip 'x' | # <b>@someone</b> \`), then on bad (\`no index\`)\n- gone2 → ${y.name}: the reference failed on gone2 (\`timed out\`), then on mid (\`it is gone\`)\n`), c.md.slice(0, 3000));
+    assert.match(c.md, /\n- `run-a`, begun `2027-01-01T00:00:00\.000Z`: no tool started\. Its rows: gone, .*\n- `run-b`, begun /); assert(!c.md.includes('\u202e'));
+    assert(c.md.includes(`before any tool had started (\`corpus/settled/v9.json\`, sha256 \`${digest(fs.readFileSync(record))}\`):`), c.md.slice(0, 3000));
+    // the held-out rows are checked and explained under every name of the split that takes them
+    for (const split of ['all', '']) { lay(); const every = cut('--canonical', '--split', split, ...canonicalArgs); assert.equal(every.status, 0, every.stderr); assert.deepEqual(every.json.settled, c.json.settled); assert(every.md.includes(`- gone → ${x.name}: `));
+      lay({ rows: used.slice(1), given: null, kept: null }); for (const k of ['--canonical', '--strict']) { const bare = cut(k, '--split', split, ...canonicalArgs); assert.equal(bare.status, 2, bare.stderr); assert.match(bare.stderr, /tables need the rows and the runs of corpus\/v9\.txt: its rows are not those/); } }
+    lay();
+    // of a file with rows of several splits, only the held-out ones are checked
+    const [first, ...rest] = used; const mixed = path.join(out, 'corpus-v9.txt'); lay(); fs.writeFileSync(mixed, [...used.map((r) => line(r, 'heldout')), other('tuned', x, 'dev'), other('kept', x, 'regression')].join('\n') + '\n');
+    const both = cut('--split', 'all'); assert.equal(both.status, 0, both.stderr); assert.deepEqual(both.json.settled, c.json.settled); const reg = cut('--split', 'regression'); assert.equal(reg.status, 0, reg.stderr); assert(!('settled' in reg.json)); assert.doesNotMatch(reg.md, /These are not tables of/);
+    fs.writeFileSync(mixed, [...rest.map((r) => line(r, 'heldout')), line(first, 'dev')].join('\n') + '\n'); assert.match(cut('--strict', '--split', 'all', ...canonicalArgs).stderr, new RegExp(`give: without ${first.name}`)); lay();
+    // from a checkout without the record, rows that a reserve took over are not called the registered ones
+    lay({ kept: null }); const bare = cut(); assert.equal(bare.status, 0, bare.stderr); assert.equal(bare.json.settled.replaced, null); assert.match(bare.md, /Which rows were replaced is not known\./); assert.doesNotMatch(bare.md, /No row was replaced/); lay();
+    // a table for one tool, cut from the same run, says it too
+    const one = cut('--canonical', '--subjects', 'code-graph-rag', ...canonicalArgs); assert.equal(one.status, 0, one.stderr); assert.deepEqual(one.json.settled, c.json.settled); assert.equal(one.md.split('\n- gone → ').length, 2);
+    // every other set of rows is refused, and a development table says what is wrong
+    const refused = (why: RegExp, how: Parameters<typeof lay>[0]) => { lay(how); for (const k of ['--canonical', '--strict']) { const r = cut(k, ...canonicalArgs); assert.equal(r.status, 2, `${why}: ${r.stderr}`); assert.match(r.stderr, why); assert(!r.stderr.includes('    at '), r.stderr); } const d = cut(); assert.equal(d.status, 0, d.stderr); assert(d.json.settled.problems.some((x: string) => why.test(x)), d.json.settled.problems.join()); assert.match(d.md, /\*\*These are not tables of corpus v9:\*\* /); };
+    // a record that nobody can read does not mean that no row was replaced
+    lay({ kept: { ...settled, corpus: { ...settled.corpus, sha256: digest('z') } } }); const unread = cut(); assert.equal(unread.status, 0, unread.stderr); assert.equal(unread.json.settled.replaced, null); assert.match(unread.md, /registers 4 reserves\. Which rows were replaced is not known\./); assert.doesNotMatch(unread.md, /No row was replaced/);
+    const swapped = used.map((r) => (r === used[1] ? { ...r, sha: commit('else') } : r));
+    refused(/without gone, gone2; not among them: /, { kept: null }); refused(/its rows are not those that corpus\/v9\.txt and corpus\/settled\/v9\.json give: without /, { rows: used.slice(1) }); refused(/: another line for /, { rows: swapped }); refused(/in another order/, { rows: [...used].reverse() });
+    refused(/v9\.json: .*no row needed it/, { kept: { ...settled, rounds: [{ ...settled.rounds[0], tried: [...settled.rounds[0].tried, of(y.name)] }, settled.rounds[1]] } }); refused(/v9\.json: it is of another corpus file/, { kept: { ...settled, corpus: { ...settled.corpus, sha256: digest('z') } } });
+    refused(/run\.json: .*ENOENT/, { given: null }); refused(/run\.json: it is no held-out run of corpus\/v9\.txt/, { given: { ...run, corpus: { ...run.corpus, sha256: digest('z') } } }); refused(/run\.json: it is no held-out run/, { given: { ...run, split: 'dev' } }); refused(/run\.json: it is no held-out run/, { given: { ...run, schema: 'x' } }); refused(/run\.json: it is no held-out run/, { given: { ...run, publish: false } }); refused(/run\.json: it is no held-out run/, { given: { ...run, run: {} } });
+    refused(/run\.json: it does not name the held-out runs before it/, { given: { ...run, earlier: undefined } }); refused(/run\.json: it does not name the held-out runs before it/, { given: { ...run, earlier: [{ id: 'x' }] } }); refused(/run\.json: it does not name the held-out runs before it/, { given: { ...run, earlier: [...runs, { ...runs[0], repos: 'gone' }] } }); refused(/run\.json: it leaves out run run-b, after which the rows were settled/, { given: { ...run, earlier: runs.slice(0, 1) } }); refused(/run\.json: its rows are others/, { given: { ...run, repos: names } });
+    // the reserves are for held-out rows only: a dev table of the same corpus has none of this
+    fs.writeFileSync(copy, used.map((r) => line(r, 'dev')).join('\n') + '\n'); const devOut = path.join(tmp, 'dev.json'); const devRun = spawnSync(process.execPath, [path.join(tree, 'bench/tables.ts'), '--json', devOut, '--corpus', copy, '--split', 'dev', '--strict', '--subjects', 'code-graph-rag', ...canonicalArgs], { encoding: 'utf8', env: { ...process.env, ORACLE_WORK: work, NODE_NO_WARNINGS: '1' } });
+    assert.doesNotMatch(devRun.stderr, /tables need the rows and the runs/); assert(!fs.existsSync(devOut) || !('settled' in JSON.parse(fs.readFileSync(devOut, 'utf8'))));
+    // nothing was replaced, and an earlier run that nobody can tell anything of
+    const plain = path.join(tree, 'corpus/v9.txt'); fs.writeFileSync(plain, [...used.map((r) => line(r, 'heldout')), other('spare', x, 'reserve')].join('\n') + '\n'); const now = { file: 'corpus/v9.txt', sha256: digest(fs.readFileSync(plain)) };
+    lay({ kept: null, given: { ...run, corpus: now, earlier: [{ id: null, started: null, sha256: null, toolsStarted: true, repos: null }] } }); const p = cut('--canonical', ...canonicalArgs); assert.equal(p.status, 0, p.stderr); assert.equal(p.json.settled.record, null); assert.deepEqual(p.json.settled.replaced, []);
+    assert.match(p.md, /1 reserve\. No row was replaced\./); assert.match(p.md, /\n- a run without a readable record, which counts as one in which a tool had started\n/); lay({ kept: null, given: { ...run, corpus: now, earlier: [] } }); assert.match(cut().md, /Held-out runs of this corpus before this one:\*\* none\./);
+    // what an earlier run did is said as it was
+    const told = [{ id: 'run-x', started: 'x', sha256: digest('x'), toolsStarted: false, repos: names }, { id: 'run-y', started: 'y', sha256: digest('y'), toolsStarted: true, repos: ['a', 'b'] }, { id: 'run-z', started: 'z', sha256: digest('z'), toolsStarted: true, repos: null }];
+    lay({ kept: null, given: { ...run, corpus: now, earlier: told } }); assert.match(cut().md, /\n- `run-x`, begun `x`: no tool started\. Its rows: gone.*\n- `run-y`, begun `y`: a tool had started, or nobody can tell\. Its rows: a, b\n- `run-z`, begun `z`: a tool had started, or nobody can tell\. Its rows: not known\n/);
+    // the registered file itself is checked in the same way, and a copy whose corpus file is not here is no canonical table
+    write(record, { ...settled }); assert.match(cut('--canonical', ...canonicalArgs).stderr, /it is of another corpus file/); fs.rmSync(record); fs.rmSync(plain); assert.match(cut('--canonical', ...canonicalArgs).stderr, /corpus\/v9\.txt is not here/);
+    const lone = cut(); assert.equal(lone.status, 0, lone.stderr); assert.match(lone.md, /\*\*These are not tables of corpus v9:\*\* `corpus\/v9\.txt is not here`/); assert.doesNotMatch(lone.md, /registers/);
+    // a corpus that registers no reserves has none of this, and its canonical tables take its own rows only
+    const eight = path.join(tree, 'corpus/v8.txt'); fs.writeFileSync(eight, used.map((r) => line(r, 'heldout')).join('\n') + '\n');
+    const under = (name: string, rows: any[], ...extra: string[]) => { const f = path.join(out, name); fs.writeFileSync(f, rows.map((r) => line(r, 'heldout')).join('\n') + '\n'); return cut(...extra, '--corpus', f, ...canonicalArgs); };
+    for (const rows of [used, used.slice(1)]) { const old = under('corpus-v8.txt', rows, '--canonical'); if (rows === used) assert.equal(old.status, 0, old.stderr); assert.doesNotMatch(old.stderr, /not among|need the rows/); if (old.json) assert(!('settled' in old.json)); assert.doesNotMatch(old.md, /reserve|before this one/); }
+    assert.match(under('corpus-v8.txt', swapped, '--canonical').stderr, new RegExp(`canonical tables need the rows and the runs of corpus/v8\\.txt: not among its held-out rows: ${used[1].name}\n`));
+    // the file's name says which corpus it is: under any other one a canonical table would show nothing of what was replaced
+    lay(); fs.writeFileSync(plain, registeredText); for (const name of ['rows.txt', 'v9.txt', 'corpus-v9.txt.bak', 'corpus-V9.txt']) for (const split of ['heldout', 'all']) { const r = under(name, used, '--canonical', '--split', split); assert.equal(r.status, 2, `${name}: ${r.stderr}`); assert.match(r.stderr, /it is no corpus file of this checkout, nor a copy that a run names after one/); }
+    for (const name of ['corpus-v8.txt', 'corpus.txt']) { fs.writeFileSync(eight, other('else', x, 'heldout') + '\n'); const r = under(name, used, '--canonical'); assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, name === 'corpus.txt' ? /of corpus\/v1\.txt: not among its held-out rows: / : /of corpus\/v8\.txt: not among its held-out rows: /); }
+    // a file of someone's own claims no corpus here, so its other tables are as they were
+    for (const k of [[], ['--strict']]) { const r = under('rows.txt', used, ...k); assert.equal(r.status, 0, r.stderr); assert(!('settled' in r.json)); }
   });
   check('a canonical cut refuses an unshown canonical subject\'s run of another spec version or without both outputs, as it refuses a shown one\'s (SPEC §10, §12)', () => {
     fabricate(work, { sfxs: FOUR, sites: true, noLines: CBM });

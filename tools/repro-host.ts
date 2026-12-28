@@ -21,7 +21,7 @@ import { CORPUS, readRepos } from '../differential/builds.ts';
 import { PART_SCHEMA, ending, hashes, takeFile, takeIndex, treeHash, validatePart, GRAPH_LIMIT, type Ended, type Ending, type Part, type Step } from '../lib/part.ts';
 import { PINS_FILE, readPins } from '../lib/pins.ts';
 import { remove } from '../lib/sandbox.ts';
-import { SETTLED_SCHEMA, readSettled, settle, settledFile, type Earlier, type Settled } from '../lib/settle.ts';
+import { SETTLED_SCHEMA, isEarlier, leftOut, readSettled, settle, settledFile, type Earlier, type Settled } from '../lib/settle.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CANONICAL_SUBJECTS, NOISE_SUBJECTS, TAG, workSuffix } from '../lib/subjects/names.ts';
 import { RUN_SCHEMA, referenceText, scoreNames, type RunRecord } from './finish.ts';
@@ -98,14 +98,15 @@ const isHeldout = (r: RunRecord) => r.split === 'heldout' && r.publish === true;
 const lines = (file: string): Row[] => readRepos(file, ['heldout', 'reserve']);
 const settledRows = (file: string) => { try { return readSettled(file, lines(file)); } catch (e) { return usage((e as Error).message); } };
 /** Refuses a chain of runs that leaves out one the committed record rests on. */
-const covers = (record: Settled, runs: Earlier[], where: string) => { for (const r of record.runs) if (!runs.some((e) => e.sha256 === r.sha256)) usage(`${where}: the rows were settled after run ${r.id}, which is not among the held-out runs that it follows`); };
+const covers = (record: Settled, runs: Earlier[], where: string) => { const r = leftOut(record, runs); if (r) usage(`${where}: the rows were settled after run ${r.id}, which is not among the held-out runs that it follows`); };
 
 /** The rows of a held-out run that begins now, as the corpus file and its committed record give them. */
 const rowsNow = (file: string) => (settledRows(file)?.rows ?? lines(file).filter((x) => x.split === 'heldout')).map((x) => x.name);
-/** Once a tool has started in one of these runs, its rows stay: refuses when the corpus file and its record give others now. */
-const stay = (runs: Earlier[], now: string[], file: string) => { for (const r of runs) if (r.toolsStarted && r.repos && r.repos.join() !== now.join())
-  usage(`a tool had started in run ${r.id} on ${r.repos.join()}, and ${path.relative(qa, [settledFile(file), file].find((f) => fs.existsSync(f))!)} now gives ${now.join()}: those rows stay (SPEC §8)`); };
-const isEarlier = (e: any): e is Earlier => typeof e?.toolsStarted === 'boolean' && (e.repos === null || Array.isArray(e.repos));
+/** Once a tool has started in one of these runs, its rows stay (SPEC §8): what is wrong when the corpus file and its record give others now, or null. */
+function moved(runs: Earlier[], now: string[], file: string): string | null {
+  const r = runs.find((x) => x.toolsStarted && x.repos && x.repos.join() !== now.join()); if (!r) return null;
+  return `a tool had started in run ${r.id} on ${r.repos!.join()}, and ${path.relative(qa, [settledFile(file), file].find((f) => fs.existsSync(f))!)} now gives ${now.join()}: those rows stay (SPEC §8)`;
+}
 
 /** The held-out runs up to the one in `dir`, as its run.json tells. One that does not say counts as a run in which a tool had started: nobody can tell.
  * `settled`: the runs that the committed record rests on, which stand in for a chain that is lost. */
@@ -114,7 +115,7 @@ function upTo(dir: string, corpus: string, settled: Earlier[]): Earlier[] {
   let data: Buffer | null = null; let r: any = null; try { data = fs.readFileSync(path.join(dir, 'run.json')); r = JSON.parse(data.toString('utf8')); } catch { /* missing or damaged */ }
   if (isRun(r) && (!isHeldout(r) || r.corpus.sha256 !== corpus)) usage(`--after ${dir}: no held-out run of this corpus`);
   const is = isRun(r); const chain: Earlier[] | null = is && Array.isArray(r.earlier) && r.earlier.every(isEarlier) ? r.earlier : null;
-  return [...(chain ?? settled), { id: is ? r.run.id : null, started: is ? r.started : null, sha256: data && sha(data), toolsStarted: !chain || r.toolsStarted !== false, repos: is && Array.isArray(r.repos) ? r.repos : null }];
+  return [...(chain ?? settled), { id: is ? r.run.id : null, started: is ? r.started : null, sha256: data && sha(data), toolsStarted: !chain || r.toolsStarted !== false || !Array.isArray(r.repos), repos: is && Array.isArray(r.repos) ? r.repos : null }];
 }
 
 /** A step that settles the rows of a held-out run that stopped before any tool. It is made as that run made its references: by the same image and script, under the same limits. */
@@ -135,6 +136,7 @@ function beginStep(): RunRecord {
   let all: { rows: Outcome[] }; try { all = json(path.join(dir, 'reference.json')); } catch { return no('its references did not all finish: let the run go on until they have'); }
   if (!Array.isArray(all?.rows) || !all.rows.every((o) => o?.outcome === 'passed' || (o?.outcome === 'failed' && !!o.reason)) || named(all.rows) !== r.repos.join()) return no('its reference.json does not hold one outcome for each row');
   const failed = all.rows.filter((o) => o.outcome === 'failed'); if (!failed.length) return no('no reference failed there, so there is nothing to settle');
+  try { settle(lines(file), [...(before?.record.rounds ?? []), { failed, tried: [] }]); } catch (e) { return no(`its reference.json: ${(e as Error).message}`); }
   return { ...r, run: { ...r.run, ...fresh(), machine }, split: 'reserve', publish: false, subjects: [], repos: [], started: new Date().toISOString(), earlier: undefined, settles: { runs, rounds: before?.record.rounds ?? [], failed } };
 }
 /** The id of what begins now. */
@@ -168,28 +170,43 @@ function begin(): RunRecord {
     corpus, split, publish: held, subjects, repos, started: new Date().toISOString(), toolsStarted: !!earlier?.some((e) => e.toolsStarted), ...(earlier ? { earlier } : {}) };
 }
 
+/** The containers of this script on this machine: name and the id of the run. */
+const containers = () => docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Names}} {{.Label "${LABEL}"}}`]).stdout.split('\n').filter(Boolean).map((l) => l.split(' '));
+/** Two starts on one DIR would clear each other's container away. The file of a start that was killed names no process of ours. */
+function onlyStart(): void {
+  const lock = at('host.pid'); const pid = fs.existsSync(lock) ? fs.readFileSync(lock, 'utf8') : '';
+  if (/^\d+$/.test(pid) && Number(pid) !== process.pid && fs.existsSync(`/proc/${pid}/cmdline`) && fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('repro-host.ts')) throw new Stop(`another start (process ${pid}) is at work in ${root}`);
+}
+
 function main(): void {
   const record: RunRecord = resumed ? json(at('run.json')) : v!.settle !== undefined ? beginStep() : begin(); const { run } = record; const limit = run.limits;
   const differs = (what: string, is: string, was: string) => { if (is !== was) throw new Stop(`this run began with another ${what} (${was.slice(0, 19)}, now ${is.slice(0, 19)}): one run has one`); };
   differs('machine', machine, run.machine); differs('host script', hostScript, run.hostScript); differs('SPEC', SPEC_VERSION, run.spec);
   const corpusFile = path.join(qa, record.corpus.file); differs('corpus', sha(fs.readFileSync(corpusFile)), record.corpus.sha256);
   if (isHeldout(record)) {
-    const now = rowsNow(corpusFile); stay([...(record.earlier ?? []), { id: run.id, started: record.started, sha256: null, toolsStarted: record.toolsStarted!, repos: record.repos }], now, corpusFile);
-    if (record.repos.join() !== now.join()) throw new Stop(`the rows were settled after this run began (${record.repos.join()}, now ${now.join()}): begin a new run, with --after ${root}`);
+    const now = rowsNow(corpusFile); const why = moved([...(record.earlier ?? []), { id: run.id, started: record.started, sha256: null, toolsStarted: record.toolsStarted!, repos: record.repos }], now, corpusFile);
+    if (why || record.repos.join() !== now.join()) {
+      if (why) usage(why);
+      // its rows are the ones before a round of the record: they were settled after it began. Any other difference is one of this checkout, and the run is left as it is
+      const rounds = settledRows(corpusFile)?.record.rounds ?? []; const over = rounds.some((_, k) => settle(lines(corpusFile), rounds.slice(0, k)).rows.map((x) => x.name).join() === record.repos.join());
+      if (!over) throw new Stop(`this run has the rows ${record.repos.join()}, and this checkout gives ${now.join()}: go on with it from a checkout that has the record it began with`);
+      // it goes no further, so a container that an interrupted start of it left would only be in the way of the next one
+      if (resumed) { onlyStart(); for (const [name, id] of containers()) if (id === run.id) docker(['rm', '-f', name], true); }
+      throw new Stop(`the rows were settled after this run began (${record.repos.join()}, now ${now.join()}): begin a new run, with --after ${root}`);
+    }
   }
   // The image's own code makes the parts, and this checkout's says how each one counts: they have to be the same. The finish compares the stages' code.
-  const same = [...loaded(SELF), record.corpus.file, path.relative(qa, PINS_FILE)];
-  const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, ...same.map((f) => `${CODE}/${f}`)], true);
+  const kept = path.relative(qa, settledFile(corpusFile)); const has = fs.existsSync(settledFile(corpusFile));
+  const same = [...loaded(SELF), record.corpus.file, path.relative(qa, PINS_FILE), ...(isHeldout(record) && has ? [kept] : [])];
+  const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, ...[...same, ...(isHeldout(record) && !has ? [kept] : [])].map((f) => `${CODE}/${f}`)], true);
   if (inside.status > 1) throw new Stop(`the image ${run.image.slice(0, 19)} cannot be started: ${said(inside.stderr)}`);
   for (const f of same) if (!inside.stdout.split('\n').includes(`${sha(fs.readFileSync(path.join(qa, f)))}  ${CODE}/${f}`)) throw new Stop(`the image does not hold this ${f}: build it from this checkout`);
-  const here = docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Names}} {{.Label "${LABEL}"}}`]).stdout.split('\n').filter(Boolean).map((l) => l.split(' '));
+  if (isHeldout(record) && !has && inside.stdout.includes(`  ${CODE}/${kept}`)) throw new Stop(`the image holds a ${kept}, and this checkout has none: build it from this checkout`);
+  const here = containers();
   const others = here.filter(([, id]) => id !== run.id);
   if (others.length) throw new Stop(`a container of another run is on this machine (${others[0][0]}): one index at a time (SPEC §7)`);
   if (!resumed) { for (const d of ['parts', 'fetched']) fs.mkdirSync(at(d), { recursive: true }); write(at('run.json'), record); }
-  // two starts on one DIR would clear each other's container away; the file of a start that was killed names no process of ours
-  const lock = at('host.pid'); const pid = fs.existsSync(lock) ? fs.readFileSync(lock, 'utf8') : '';
-  if (/^\d+$/.test(pid) && Number(pid) !== process.pid && fs.existsSync(`/proc/${pid}/cmdline`) && fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('repro-host.ts')) throw new Stop(`another start (process ${pid}) is at work in ${root}`);
-  write(lock, String(process.pid)); process.on('exit', () => fs.rmSync(lock, { force: true }));
+  onlyStart(); write(at('host.pid'), String(process.pid)); process.on('exit', () => fs.rmSync(at('host.pid'), { force: true }));
   // a finish that an interrupted start left: it is made again, and must not go on writing to `out/`
   for (const [name] of here) if (name.startsWith(`graph-assay-${run.id}-finish-`)) docker(['rm', '-f', name], true);
   const corpusName = path.basename(record.corpus.file, '.txt'); const heldout = record.split !== 'dev'; const known: Row[] = heldout ? lines(corpusFile) : readRepos(corpusFile, record.split); const rows = record.repos.map((n) => known.find((r) => r.name === n)!);
@@ -361,7 +378,7 @@ function main(): void {
   if (heldout) {
     const lost = outcomes.filter((o) => o.outcome !== 'passed').map((o) => `${o.name} (${o.reason})`).join('; ');
     if (lost) throw new Stop(`the reference failed on ${lost}: a held-out table needs every row, so no tool was started (SPEC §8). Rule out first that the image is at fault. Then ${record.toolsStarted ? `begin the run again, with --after ${root}: a tool had started in an earlier run, so the rows stay` : `settle the rows: node ${SELF} --settle ${root} --dir A NEW DIRECTORY`}`);
-    throw new Stop('every reference passed, and no tool starts on a held-out repository here yet (#388, #392)');
+    throw new Stop('every reference passed, and no tool starts on a held-out repository here yet (#388)');
   }
   if (!passed.length) throw new Stop('the reference failed on every repository: no row is left');
   if (record.subjects.includes('code-graph-rag')) for (const r of passed) {

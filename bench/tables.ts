@@ -50,6 +50,7 @@ import { CORPUS, readRepos } from '../differential/builds.ts';
 import { DIAGNOSTIC_FLOOR, MIN_STRATUM_LABELS, MIN_STRATUM_WEIGHT, noiseGate } from '../labels/score.ts';
 import { stratumCounts, type StratumCount } from '../labels/strata.ts';
 import { SPEC_VERSION, sameMajor } from '../lib/spec.ts';
+import { RUN_SCHEMA, chains, isEarlier, leftOut, readSettled, registeredFile, settledFile, type Earlier } from '../lib/settle.ts';
 // SPEC §12: results are compared within one major; the tables accept any minor of it and name the version they apply.
 const SPEC_MAJOR = SPEC_VERSION.replace(/\.\d+$/, '');
 
@@ -96,6 +97,48 @@ const pct = (x) => (Number.isNaN(x) ? '-' : `${(100 * x).toFixed(1)}%`);
 const ci = ([a, b]) => (Number.isNaN(a) ? '' : ` [${(100 * a).toFixed(1)}-${(100 * b).toFixed(1)}]`);
 
 const repos = readRepos(corpus, split);
+// SPEC §8: where the corpus file registers reserves, the rows of a held-out table are that file's after the replacements in its committed record
+// (lib/settle.ts), and the table names the runs before its own, from the run.json that lies beside the run's copy of the rows. File and record are the
+// repository's own, as the errata are. Null for any other table; what does not agree is refused under --strict and --canonical, and else named in the table.
+const settled = (() => {
+  // by the rows and not by the name of the split: --split all takes the held-out rows too
+  const held = repos.filter((r) => r.split === 'heldout' || r.split === 'reserve'); if (split !== 'heldout' && !held.length) return null;
+  // a canonical table is one of a corpus registered here (v1's copy is called corpus.txt); a file of any other name does not say which, and would pass unchecked
+  const dir = path.dirname(CORPUS); const file = registeredFile(corpus, dir) ?? (canonical && path.basename(corpus) === 'corpus.txt' ? path.join(dir, 'v1.txt') : path.resolve(corpus)); const shown = (f: string) => (path.dirname(file) === dir ? path.relative(path.dirname(dir), f) : f);
+  const problems: string[] = [];
+  const refuse = () => { if (strict && problems.length) { console.error(`${evidence} tables need the rows and the runs of ${shown(file)}: ${problems.join('; ')}`); process.exit(2); } };
+  if (canonical && (path.dirname(file) !== dir || !/^v\d+\.txt$/.test(path.basename(file)))) { problems.push('it is no corpus file of this checkout, nor a copy that a run names after one (corpus-v<N>.txt)'); refuse(); }
+  if (!fs.existsSync(file)) { problems.push(`${shown(file)} is not here`); refuse(); return { corpus: { file: shown(file), sha256: null, reserves: null }, record: null, replaced: null, run: null, earlier: null, problems }; }
+  const lines = readRepos(file, ['heldout', 'reserve']); const reserves = lines.filter((r) => r.split === 'reserve').length;
+  const key = ({ split: _, ...r }: (typeof lines)[number]) => JSON.stringify(r);
+  const names = (rows: typeof lines) => rows.map((r) => r.name).join(', ');
+  if (!reserves) {
+    const stray = canonical ? held.filter((r) => !lines.some((x) => key(x) === key(r))) : [];
+    if (stray.length) { problems.push(`not among its held-out rows: ${names(stray)}`); refuse(); }
+    return null;
+  }
+  const registered = { file: shown(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+  let given: ReturnType<typeof readSettled<(typeof lines)[number]>> = null; let read = true; let differs = false; try { given = readSettled(file, lines); } catch (e) { read = false; problems.push((e as Error).message); }
+  const record = given ? { file: shown(settledFile(file)), sha256: createHash('sha256').update(fs.readFileSync(settledFile(file))).digest('hex') } : null;
+  if (read) {
+    const want = given?.rows ?? lines.filter((r) => r.split === 'heldout');
+    const lacking = want.filter((r) => !held.some((x) => x.name === r.name)); const extra = held.filter((r) => !want.some((x) => x.name === r.name)); const changed = held.filter((r) => want.some((x) => x.name === r.name && key(x) !== key(r)));
+    const why = [lacking.length && `without ${names(lacking)}`, extra.length && `not among them: ${names(extra)}`, changed.length && `another line for ${names(changed)}`].filter(Boolean);
+    if (!why.length && names(want) !== names(held)) why.push('in another order');
+    differs = why.length > 0; if (differs) problems.push(`its rows are not those that ${registered.file}${record ? ` and ${record.file}` : ''} give: ${why.join('; ')}`);
+  }
+  const runFile = path.join(path.dirname(corpus), 'run.json'); let run: { id: string; sha256: string } | null = null; let earlier: Earlier[] | null = null;
+  try {
+    const { json: r, sha256 } = readHashed(runFile); const no = (why: string) => { throw new Error(`${runFile}: ${why}`); };
+    if (r?.schema !== RUN_SCHEMA || r.split !== 'heldout' || r.publish !== true || r.corpus?.sha256 !== registered.sha256 || typeof r.run?.id !== 'string') no(`it is no held-out run of ${registered.file}`);
+    if (!Array.isArray(r.earlier) || !r.earlier.every(isEarlier)) no('it does not name the held-out runs before it');
+    run = { id: r.run.id, sha256 }; earlier = r.earlier;
+    const lost = given && leftOut(given.record, r.earlier); if (lost) no(`it leaves out run ${lost.id}, after which the rows were settled`);
+    if (!Array.isArray(r.repos) || r.repos.join() !== held.map((x) => x.name).join()) no('its rows are others');
+  } catch (e) { problems.push((e as Error).message); }
+  refuse();
+  return { corpus: { ...registered, reserves }, record, replaced: given || (read && !differs) ? chains(given?.replaced ?? []) : null, run, earlier, ...(problems.length ? { problems } : {}) };
+})();
 const hasRun = (s) => repos.some((r) => workDir(r.name, s));
 const hasTier = (s) => [[t1Dir, 'replay'], [t1Dir, 'pycg'], [t3Dir, 'meta']].some(([d, stage]) => d && fs.existsSync(path.join(d, `${stage}-${TAG[s]}.json`)));
 const [chosen, chosenBy] = (() => {
@@ -123,7 +166,7 @@ if (strict && stray) {
 const strayNote = stray ? `Not chosen, only half-finished runs: ${stray}` : '';
 if (strayNote) console.error(`tables: ${strayNote}. Pass --subjects to choose.`);
 const SUBJECTS = Object.fromEntries(chosen.map((s) => [s, { tag: TAG[s] }]));
-const result: Record<string, any> = { corpus: path.basename(corpus), split, spec: SPEC_VERSION, canonical, bootstrap: { seed, resamples: 2000 }, repos: [], subjects: {}, missingRuns: [] };
+const result: Record<string, any> = { corpus: path.basename(corpus), split, spec: SPEC_VERSION, canonical, bootstrap: { seed, resamples: 2000 }, repos: [], subjects: {}, missingRuns: [], ...(settled ? { settled } : {}) };
 for (const subj of Object.keys(SUBJECTS)) {
   const rows = [];
   for (const r of repos) {
@@ -492,6 +535,18 @@ const md = [`# Benchmark tables v1 — corpus ${result.corpus}, split \`${split}
   ...(result.specsRead.length ? [`Oracle results read were recorded under: ${result.specsRead.join(', ')}.`] : []),
   `Generated ${new Date().toISOString().slice(0, 10)} by \`bench/tables.ts\`. ${canonical ? 'Canonical: reproduced in the Docker image, by `tools/repro.ts` or by scoring one of its runs again there (labels/UNJUDGED.md §3); the manifests beside it record every input (SPEC §10).' : 'Development run: canonical tables come only from `tools/repro.ts` in the Docker image (SPEC §10); this machine\'s Python environment can resolve the standard library differently.'}`, ''];
 md.push(`Subjects: ${Object.keys(SUBJECTS).join(', ')} (${chosenBy}).${strayNote ? ` ${strayNote}.` : ''}`, '');
+if (settled) {
+  // a reason is what a tool printed about a repository: in a code span it is no markup, link or mention
+  const code = (v: unknown) => `\`${String(v).replace(/`/g, "'").replace(/[\s\p{C}\p{Zl}\p{Zp}]+/gu, ' ')}\``;
+  const { corpus: c, record, replaced, earlier, problems } = settled as typeof settled & { problems?: string[] };
+  const source = record ? ` (\`${record.file}\`, sha256 \`${record.sha256}\`)` : '';
+  if (problems) md.push(`**These are not tables of corpus ${path.basename(c.file, '.txt')}:** ${problems.map(code).join('; ')}`, '');
+  const what = !replaced ? 'Which rows were replaced is not known.' : replaced.length ? `These took the place of rows whose reference failed, before any tool had started${source}:` : 'No row was replaced.';
+  if (c.reserves !== null) md.push(`**Rows (SPEC §8):** \`${c.file}\` registers ${c.reserves} reserve${c.reserves === 1 ? '' : 's'}. ${what}`,
+    ...(replaced ?? []).map((r) => `- ${r.row} → ${r.by}: the reference failed on ${[{ name: r.row, reason: r.reason }, ...r.failed].map((f) => `${f.name} (${code(f.reason)})`).join(', then on ')}`), '');
+  if (earlier) md.push(`**Held-out runs of this corpus before this one:**${earlier.length ? '' : ' none.'}`,
+    ...earlier.map((e) => (e.id === null ? '- a run without a readable record, which counts as one in which a tool had started' : `- ${code(e.id)}, begun ${code(e.started)}: ${e.toolsStarted ? 'a tool had started, or nobody can tell' : 'no tool started'}. Its rows: ${e.repos ? e.repos.map(String).join(', ') : 'not known'}`)), '');
+}
 // Corpus errata (corpus/errata.json, the machine-readable corpus/ERRATA.md; --errata for another file): each
 // entry's rows, matched by repository name and pinned commit, are named here and in the JSON for every tabled
 // subject that ran them; the note changes no score and claims nothing about averaging (#124). Read from the repository's corpus/

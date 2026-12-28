@@ -12,14 +12,14 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { takeFile, treeHash, validatePart, GRAPH_LIMIT, type Part } from '../lib/part.ts';
-import type { Earlier, Round } from '../lib/settle.ts';
+import { RUN_SCHEMA, type Earlier, type Round } from '../lib/settle.ts';
 import { SNAPSHOT_SCHEMA, writeSnapshot } from '../lib/snapshot.ts';
 import { TAG, workSuffix } from '../lib/subjects/names.ts';
 import type { Snapshot } from '../lib/types.ts';
 import { graphSha256 } from '../oracle/graph-digest.ts';
 import type { Outcome, Row } from './reference.ts';
 
-export const RUN_SCHEMA = 'graph-assay/run@1';
+export { RUN_SCHEMA };
 export interface RunRecord { schema: typeof RUN_SCHEMA; run: Part['run']; corpus: { file: string; sha256: string }; split: string; publish: boolean; subjects: string[]; repos: string[]; started: string;
   /** Whether a tool had started, in this run or in one of `earlier`: from then on the rows of a held-out run stay (SPEC §8). */
   toolsStarted: boolean;
