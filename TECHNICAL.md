@@ -30,7 +30,7 @@ Design decisions:
   nodes become file nodes; nodes without a path in the repo are dropped).
   `lib/subjects/codebase-memory-mcp.ts` does the same for codebase-memory-mcp 0.12.1 (`cli
   index_repository`, HOME and `CBM_CACHE_DIR` in a temp dir, `CBM_ALLOWED_ROOT` = the repo, network
-  isolated by `lib/sandbox.ts`; its store is opened read-only, and its `nodes` and `edges` are copied to `.graph-assay/cbm.db`).
+  isolated by `lib/sandbox.ts`; its `nodes` and `edges` are copied to `.graph-assay/cbm.db` from a copy of the store, which itself is only read).
   Its `strategy` becomes `resolvedBy`, and the strategies cbm itself calls weak name-only matches
   (`unique_name`, `suffix_match`, `field_type_hint`, `fuzzy`) become provenance. cbm keeps one edge
   per caller and callee with one site's line, so it declares no site lines and is scored on the
