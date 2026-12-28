@@ -1,7 +1,7 @@
 # code-graph-rag fixtures
 
 Minimal repros of code-graph-rag's top `graph-assay triage` shapes and function-pair disagreements on a
-SPEC v1.0 run over the dev corpus, and of bugs found later (`cgr5`, not replayed on the versions below). They stay out of `fixtures/oracle-candidates/`, which is
+SPEC v1.0 run over the dev corpus, and of bugs found later (`cgr5` to `cgr7`, not replayed on the versions below). They stay out of `fixtures/oracle-candidates/`, which is
 codegraph's regression set and the input of the canonical replay.
 
     node fixtures/replay.mts --subject code-graph-rag --root fixtures/cgr-candidates default
@@ -18,6 +18,8 @@ CHANGED instead of FIXED (TECHNICAL.md, code-graph-rag adapter). The earlier col
 | `cgr3-py-nested-call-duplicated` | pair track: click `version_option -> echo` | - | BROKEN | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2688 |
 | `cgr4-py-function-arg-as-call` | pair track: click `test_* -> cli` (184 pairs) | - | BROKEN | BROKEN | BROKEN | BROKEN | vitali87/code-graph-rag#2689 |
 | `cgr5-py-star-import-class` | found in a bug search, 2026-12: after `from pkg.trace import *`, a method call links to the same-named class of a module nothing imports | - | - | - | - | - | vitali87/code-graph-rag#4292 |
+| `cgr6-py-local-class-same-name` | found in a bug search, 2026-12: when functions each define a class of the same name, a method call in the second links to the first one's class | - | - | - | - | - | vitali87/code-graph-rag#4349 |
+| `cgr7-java-inherited-overload` | the same search: a call that only an inherited overload fits links to the subclass's method | - | - | - | - | - | vitali87/code-graph-rag#4348 |
 
 Most of ky's 697 #2 sites are the case where cgr's edge reaches the right body: `createInstance` returns an inner function that happens to be named `ky`. The fixture pins the case where the name match picks the wrong function.
 

@@ -1,0 +1,48 @@
+{
+ "issue": 3694,
+ "note": "Pins DeusData/codebase-memory-mcp#3694: a call on a parameter or a local variable is not the function of that name, whether imported (Python, TypeScript) or in the same file (Go). by_import, byImport and Go's main are the controls: they call the function. The report's main.py is app.py here: this tool gives main.py and Go's main function one name and mixes up their calls.",
+ "wrong": [
+  {
+   "from": "by_param",
+   "kind": "calls",
+   "to": "util.py:helper"
+  },
+  {
+   "from": "by_local",
+   "kind": "calls",
+   "to": "util.py:helper"
+  },
+  {
+   "from": "byLocal",
+   "kind": "calls",
+   "to": "lib.ts:skip"
+  },
+  {
+   "from": "param",
+   "kind": "calls",
+   "to": "main.go:run"
+  },
+  {
+   "from": "local",
+   "kind": "calls",
+   "to": "main.go:run"
+  }
+ ],
+ "right": [
+  {
+   "from": "by_import",
+   "kind": "calls",
+   "to": "util.py:helper"
+  },
+  {
+   "from": "byImport",
+   "kind": "calls",
+   "to": "lib.ts:skip"
+  },
+  {
+   "from": "main",
+   "kind": "calls",
+   "to": "main.go:run"
+  }
+ ]
+}

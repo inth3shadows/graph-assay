@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
 
 ### Added
+- **Six fixtures for cases reported upstream on 2026-12-27**: `cgr6-py-local-class-same-name` (vitali87/code-graph-rag#4349),
+  `cgr7-java-inherited-overload` (vitali87/code-graph-rag#4348), `cbm4-local-name-call` (DeusData/codebase-memory-mcp#3694),
+  `cbm5-java-inherited-overload` (DeusData/codebase-memory-mcp#3695), `crg11-py-ts-local-name-call`
+  (tirth8205/code-review-graph#1355) and `crg12-java-inherited-overload` (tirth8205/code-review-graph#1356).
 - **A reproduction can give every step a container of its own** (`tools/repro-host.ts`, #388). A tool then sees one repository, with the fetched
   source read-only, and no other tool's result; scoring happens where no tool ran. A run that stopped goes on where it was. Dev runs only so far.
   `oracle/run.sh` takes a time and a heap limit for the scorer (`ORACLE_SCORE_SECONDS`, `ORACLE_SCORE_HEAP`), unset in an ordinary run.

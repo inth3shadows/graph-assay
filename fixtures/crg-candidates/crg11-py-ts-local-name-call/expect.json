@@ -1,0 +1,38 @@
+{
+ "issue": 1355,
+ "note": "Pins tirth8205/code-review-graph#1355: a call on a parameter or a local variable is not the imported function of that name. by_import and byImport are the controls: they call the imported function.",
+ "wrong": [
+  {
+   "from": "by_param",
+   "kind": "calls",
+   "to": "util.py:helper"
+  },
+  {
+   "from": "by_local",
+   "kind": "calls",
+   "to": "util.py:helper"
+  },
+  {
+   "from": "byParam",
+   "kind": "calls",
+   "to": "lib.ts:skip"
+  },
+  {
+   "from": "byLocal",
+   "kind": "calls",
+   "to": "lib.ts:skip"
+  }
+ ],
+ "right": [
+  {
+   "from": "by_import",
+   "kind": "calls",
+   "to": "util.py:helper"
+  },
+  {
+   "from": "byImport",
+   "kind": "calls",
+   "to": "lib.ts:skip"
+  }
+ ]
+}
