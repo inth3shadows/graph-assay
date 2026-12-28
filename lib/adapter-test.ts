@@ -821,6 +821,26 @@ check('a missing build is a failed index, not a throw, and leaves no sandbox HOM
   } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+check('codebase-memory-mcp extract: every value as stored, also from a write-ahead log; the store and what lies beside it are only read', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-adapter-test-'));
+  try {
+    const tables = `CREATE TABLE nodes(id INTEGER PRIMARY KEY, project TEXT, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER, properties TEXT);
+      CREATE TABLE edges(id INTEGER PRIMARY KEY, project TEXT, source_id INTEGER, target_id INTEGER, type TEXT, properties TEXT);`;
+    const all = (f: string, sql: string) => { const d = new DatabaseSync(f, { readOnly: true }); try { return d.prepare(sql).all().map((r) => Object.values(r)); } finally { d.close(); } };
+    const store = path.join(tmp, 'store.db'); const out = path.join(tmp, 'cbm.db'); const w = new DatabaseSync(store);
+    w.exec(`PRAGMA journal_mode = WAL; ${tables} INSERT INTO nodes VALUES (9007199254740993, 'p', 'Function', 'é''"', 'p.a', 'a.py', 1, NULL, '{"x":1.5}'), (2, 'p', 'Module', '', 'p', 'a.py', 1.5, 'x', NULL); INSERT INTO edges VALUES (7, 'p', 2, 9007199254740993, 'CALLS', '{}');`);
+    fs.writeFileSync(out, 'an older copy'); cbm.extract(store, out); // while the store is open, its rows are in the log only
+    const nodes = 'SELECT quote(id), label, name, qualified_name, file_path, quote(start_line), quote(end_line), properties FROM nodes ORDER BY rowid';
+    assert.deepEqual(all(out, nodes), [['2', 'Module', '', 'p', 'a.py', '1.5', "'x'", null], ['9007199254740993', 'Function', 'é\'"', 'p.a', 'a.py', '1', 'NULL', '{"x":1.5}']]);
+    assert.deepEqual(all(out, 'SELECT id, source_id, quote(target_id), type, properties FROM edges'), [[7, 2, '9007199254740993', 'CALLS', '{}']]); w.close();
+    // a store that a writer left in the middle of a transaction: reading it as it should be would mean writing to it
+    const cut = path.join(tmp, 'cut.db'); const live = path.join(tmp, 'live.db'); const l = new DatabaseSync(live); l.exec(`${tables} PRAGMA cache_size = 1; INSERT INTO nodes WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 500) SELECT n, 'p', 'Function', 'before', 'p.a', 'a.py', 1, 1, '{}' FROM i; BEGIN; UPDATE nodes SET name = 'a longer name after';`);
+    for (const e of ['', '-journal']) fs.copyFileSync(live + e, cut + e); l.exec('ROLLBACK'); l.close();
+    const bytes = () => fs.readdirSync(tmp).filter((f) => f.startsWith('cut')).map((f) => [f, fs.readFileSync(path.join(tmp, f)).toString('base64')]); const was = bytes(); assert.deepEqual(was.map(([f]) => f), ['cut.db', 'cut.db-journal']);
+    assert.throws(() => cbm.extract(cut, out), /readonly/); assert.deepEqual(bytes(), was); assert.throws(() => all(out, nodes), /no such table/, 'no half of a copy, and not the last one');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 check('code-review-graph index: a store extract() cannot read is a failed index, not a crash', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-adapter-test-'));
   try {

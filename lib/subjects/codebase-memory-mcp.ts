@@ -76,16 +76,23 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   }
 }
 
-/** Copy the nodes and edges of cbm's store `from` into a new SQLite file `to`. */
+/** Copy the nodes and edges of cbm's store `from` into a new SQLite file `to`. The store is only read, so it has a connection of its own:
+ * an attached one could write to it (`?mode=ro` needs URI names, which not every supported Node takes). */
 export function extract(from: string, to: string) {
   fs.rmSync(to, { force: true });
-  const db = new DatabaseSync(to);
+  const src = new DatabaseSync(from, { readOnly: true }); let db: DatabaseSync | null = null;
   try {
-    db.exec(`ATTACH DATABASE '${from.replaceAll("'", "''")}' AS src;
-      CREATE TABLE nodes AS SELECT id, label, name, qualified_name, file_path, start_line, end_line, properties FROM src.nodes;
-      CREATE TABLE edges AS SELECT id, source_id, target_id, type, properties FROM src.edges;
-      DETACH DATABASE src;`);
-  } finally { db.close(); }
+    db = new DatabaseSync(to);
+    db.exec(`BEGIN;
+      CREATE TABLE nodes (id INT, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INT, end_line INT, properties TEXT);
+      CREATE TABLE edges (id INT, source_id INT, target_id INT, type TEXT, properties TEXT);`);
+    for (const [table, columns] of [['nodes', ['id', 'label', 'name', 'qualified_name', 'file_path', 'start_line', 'end_line', 'properties']], ['edges', ['id', 'source_id', 'target_id', 'type', 'properties']]] as const) {
+      const rows = src.prepare(`SELECT ${columns.join()} FROM ${table}`); rows.setReadBigInts(true); // whole numbers stay whole
+      const put = db.prepare(`INSERT INTO ${table} VALUES (${columns.map(() => '?').join()})`);
+      for (const r of rows.iterate() as Iterable<any>) put.run(...columns.map((c) => r[c]));
+    }
+    db.exec('COMMIT;');
+  } finally { db?.close(); src.close(); }
 }
 
 /** The release version the binary reports (`codebase-memory-mcp 0.12.1`), or null. */

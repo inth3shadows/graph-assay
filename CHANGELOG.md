@@ -293,6 +293,9 @@ All notable changes to this project are recorded here. The format follows
   tracked `tsconfig.graph-assay-oracle.json` or `pyrightconfig.json` in their copy instead of writing to it, and
   `oracle/run.sh` says so when the first cannot be written. No scoring rule changes. Every cached SCIP index is re-made
   once, since `scip-python.sh` is part of the cache key.
+- **The codebase-memory-mcp adapter only reads the tool's store**, as the code-review-graph one does. Before, the connection that copied the
+  graph could also write to it. A store left in the middle of a transaction is now a failed index. The copies from the published runs' stores
+  are the same as before. `adapterSha256` for codebase-memory-mcp changes; no score does.
 - **The corpus draw refuses a random value that drand did not sign** (#389). It checked only that the value was the hash of its signature
   and that two relays gave the same one, so a made-up value from two relays was accepted. It now verifies the signature against the
   chain's public key, which the chain hash in the code vouches for, with a new development dependency (`@noble/curves`). The value the
