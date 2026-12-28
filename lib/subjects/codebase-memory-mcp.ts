@@ -82,7 +82,8 @@ export function extract(from: string, to: string) {
   const own = `${to}.store`;
   const clear = () => { for (const end of ['', '-wal', '-shm', '-journal']) fs.rmSync(own + end, { force: true }); };
   fs.rmSync(to, { force: true }); clear();
-  // changes that were never finished can be in the file, with a journal to undo them: SQLite reads no such store without writing to it, and says so
+  // A journal that still has to be rolled back means that the tool's last write was cut off: no finished index. The copy below leaves the journal
+  // out, so it could hold half of that write. SQLite refuses to read such a store through a read-only connection.
   if (fs.existsSync(`${from}-journal`)) {
     const db = new DatabaseSync(from, { readOnly: true });
     try { db.prepare('SELECT count(*) FROM sqlite_master').get(); } finally { db.close(); }

@@ -856,7 +856,7 @@ check('codebase-memory-mcp extract: every value byte for byte, also from a write
     // text of another encoding would come out as another text
     store('wide.db', `PRAGMA encoding = 'UTF-16le'; ${tables} INSERT INTO nodes(id, label) VALUES (1, 'Module');`); copy('wide.db', /same text encoding/);
     store('half.db', 'CREATE TABLE nodes(id, label, name, qualified_name, file_path, start_line, end_line, properties); INSERT INTO nodes(id) VALUES (1);'); copy('half.db', /no such table: src\.edges/);
-    // a store that a writer left with changes it never finished: reading it as it should be would mean writing to it
+    // a store whose last write was cut off is no finished index, and without its journal a copy would hold half of that write
     const live = path.join(tmp, 'live.db'); const l = new DatabaseSync(live); l.exec(`${tables} PRAGMA cache_size = 1; INSERT INTO nodes WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 500) SELECT n, 'p', 'Function', 'before', 'p.a', 'a.py', 1, 1, '{}' FROM i; BEGIN; UPDATE nodes SET name = 'a longer name after';`);
     for (const end of ['', '-journal']) fs.copyFileSync(live + end, path.join(home, `cut.db${end}`)); l.exec('ROLLBACK'); l.close(); copy('cut.db', /readonly/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
