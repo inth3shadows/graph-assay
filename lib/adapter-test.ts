@@ -821,7 +821,7 @@ check('a missing build is a failed index, not a throw, and leaves no sandbox HOM
   } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-check('codebase-memory-mcp extract: every value as stored, also from a write-ahead log; the store and what lies beside it are only read', () => {
+check('codebase-memory-mcp extract: every value byte for byte, also from a write-ahead log; the store is only read', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-adapter-test-'));
   try {
     const tables = `CREATE TABLE nodes(id INTEGER PRIMARY KEY, project TEXT, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER, properties TEXT);
@@ -833,6 +833,12 @@ check('codebase-memory-mcp extract: every value as stored, also from a write-ahe
     const nodes = 'SELECT quote(id), label, name, qualified_name, file_path, quote(start_line), quote(end_line), properties FROM nodes ORDER BY rowid';
     assert.deepEqual(all(out, nodes), [['2', 'Module', '', 'p', 'a.py', '1.5', "'x'", null], ['9007199254740993', 'Function', 'é\'"', 'p.a', 'a.py', '1', 'NULL', '{"x":1.5}']]);
     assert.deepEqual(all(out, 'SELECT id, source_id, quote(target_id), type, properties FROM edges'), [[7, 2, '9007199254740993', 'CALLS', '{}']]); w.close();
+    // text that is no UTF-8 or holds a NUL, and empty values: a JavaScript string would change them
+    const odd = path.join(tmp, 'odd.db'); const o = new DatabaseSync(odd); o.exec(`${tables} INSERT INTO nodes(id, name, qualified_name, file_path, properties) VALUES (1, CAST(x'636166E9' AS TEXT), CAST(x'616200636465' AS TEXT), CAST(x'EDA080' AS TEXT), ''), (2, x'', x'00FF', x'E9', NULL);
+      INSERT INTO edges VALUES (1, 'p', 1, 2, CAST(x'E9' AS TEXT), x'');`); o.close(); cbm.extract(odd, out);
+    const raw = (...cs: string[]) => cs.map((c) => `typeof(${c}), hex(CAST(${c} AS BLOB))`).join();
+    assert.deepEqual(all(out, `SELECT ${raw('name', 'qualified_name', 'file_path', 'properties')} FROM nodes ORDER BY id`), [['text', '636166E9', 'text', '616200636465', 'text', 'EDA080', 'text', ''], ['blob', '', 'blob', '00FF', 'blob', 'E9', 'null', '']]);
+    assert.deepEqual(all(out, `SELECT ${raw('type', 'properties')} FROM edges`), [['text', 'E9', 'blob', '']]);
     // a store that a writer left in the middle of a transaction: reading it as it should be would mean writing to it
     const cut = path.join(tmp, 'cut.db'); const live = path.join(tmp, 'live.db'); const l = new DatabaseSync(live); l.exec(`${tables} PRAGMA cache_size = 1; INSERT INTO nodes WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 500) SELECT n, 'p', 'Function', 'before', 'p.a', 'a.py', 1, 1, '{}' FROM i; BEGIN; UPDATE nodes SET name = 'a longer name after';`);
     for (const e of ['', '-journal']) fs.copyFileSync(live + e, cut + e); l.exec('ROLLBACK'); l.close();

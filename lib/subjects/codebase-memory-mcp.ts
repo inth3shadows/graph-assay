@@ -77,8 +77,12 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
 }
 
 /** Copy the nodes and edges of cbm's store `from` into a new SQLite file `to`. The store is only read, so it has a connection of its own:
- * an attached one could write to it (`?mode=ro` needs URI names, which not every supported Node takes). */
+ * an attached one could write to it (`?mode=ro` needs URI names, which not every supported Node takes). Text crosses as bytes beside its type:
+ * a JavaScript string changes text that is no UTF-8, and has a length limit whose breach ends the process. */
 export function extract(from: string, to: string) {
+  const asBytes = (c: string, i: number) => `typeof(${c}) AS t${i}, CASE typeof(${c}) WHEN 'text' THEN CAST(${c} AS BLOB) ELSE ${c} END AS v${i}`;
+  // no bytes at all are bound as NULL
+  const asStored = (_: string, i: number) => `CASE t${i} WHEN 'text' THEN CAST(coalesce(v${i}, x'') AS TEXT) WHEN 'blob' THEN coalesce(v${i}, x'') ELSE v${i} END`;
   fs.rmSync(to, { force: true });
   const src = new DatabaseSync(from, { readOnly: true }); let db: DatabaseSync | null = null;
   try {
@@ -87,9 +91,9 @@ export function extract(from: string, to: string) {
       CREATE TABLE nodes (id INT, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INT, end_line INT, properties TEXT);
       CREATE TABLE edges (id INT, source_id INT, target_id INT, type TEXT, properties TEXT);`);
     for (const [table, columns] of [['nodes', ['id', 'label', 'name', 'qualified_name', 'file_path', 'start_line', 'end_line', 'properties']], ['edges', ['id', 'source_id', 'target_id', 'type', 'properties']]] as const) {
-      const rows = src.prepare(`SELECT ${columns.join()} FROM ${table}`); rows.setReadBigInts(true); // whole numbers stay whole
-      const put = db.prepare(`INSERT INTO ${table} VALUES (${columns.map(() => '?').join()})`);
-      for (const r of rows.iterate() as Iterable<any>) put.run(...columns.map((c) => r[c]));
+      const rows = src.prepare(`SELECT ${columns.map(asBytes).join()} FROM ${table}`); rows.setReadBigInts(true); // whole numbers stay whole
+      const put = db.prepare(`INSERT INTO ${table} SELECT ${columns.map(asStored).join()} FROM (SELECT ${columns.map((_, i) => `? AS t${i}, ? AS v${i}`).join()})`);
+      for (const r of rows.iterate() as Iterable<any>) put.run(...columns.flatMap((_, i) => [r[`t${i}`], r[`v${i}`]]));
     }
     db.exec('COMMIT;');
   } finally { db?.close(); src.close(); }
