@@ -161,6 +161,7 @@ steps. codegraph (the default), code-review-graph, code-graph-rag and codebase-m
 codebase-memory-mcp keeps its old graph only when a change leaves every file and definition in place, such as an edit to a function's body.
 After any other change it builds the whole graph again. Such a step reads INCONCLUSIVE, and the command exits 2, or UNCHANGED when no file in
 its graph changed and the graph stayed the same: for this tool, UNCHANGED can also be a rebuild. DRIFT is a finding either way.
+How an update ran is known for the pinned version only: with any other build, a step that would read SAME reads INCONCLUSIVE.
 
 **The same on a real repository's history.** `graph-assay sync-history [--subject <tool>] <build | default> <repo ... | dev> [--steps N] [--seed S]`
 fetches each dev repository of `corpus/v1.txt` with its history (into the oracle cache), picks `N` + 1 consecutive

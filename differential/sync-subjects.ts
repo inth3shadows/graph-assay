@@ -256,7 +256,8 @@ export function cgrSubject(build: string, version = cgr.version(build)): SyncSub
 /** codebase-memory-mcp's output dir in the indexed tree, where its adapter keeps the copy of the graph. */
 export const CBM_OUTPUT_DIR = '.graph-assay';
 
-/** The version whose results and node ids the rules below were measured on (#405); sync-test fails when the pin moves. */
+/** The version whose results and node ids the rules below were measured on (#405); sync-test fails when the pin moves. An update by any
+ * other version is never read as in place: one that empties its tables and fills them again would leave a gap in the ids too. */
 export const CBM_MEASURED = '0.12.1';
 
 /** What `index_repository` printed about its run: one JSON object. Null when there is none. */
@@ -295,10 +296,10 @@ export function cbmFresh(dir: string, home: string, index: CbmIndex): Run {
 
 /** An update, with how it ran as the last line of its output. The tool does not say. A rebuild numbers the nodes 1 to n, as a fresh index
  * does; an update in place leaves gaps. The copy is read here, before the next run replaces it. */
-export function cbmUpdate(dir: string, home: string, index: CbmIndex): Run {
+export function cbmUpdate(dir: string, home: string, index: CbmIndex, version: string | null): Run {
   const r = index(dir, home); if (!r.ok) return r;
   const { rows, highest } = cbmIds(path.resolve(dir)); const changed = cbmResult(r)?.expected_nodes !== undefined;
-  const how = !changed ? 'took in no change' : highest > rows ? 'updated in place' : 'rebuilt its graph';
+  const how = version !== CBM_MEASURED ? `${version ?? 'of an unknown version'}: how it ran is not known, as the signs were measured on ${CBM_MEASURED}` : !changed ? 'took in no change' : highest > rows ? 'updated in place' : 'rebuilt its graph';
   return { ...r, output: `${r.output}\n[graph-assay] ${cbm.name} ${how} (${rows} nodes, highest id ${highest})` };
 }
 
@@ -310,7 +311,7 @@ export function cbmSubject(build: string, version = cbm.version(build), index: C
     name: cbm.name,
     outputDir: CBM_OUTPUT_DIR,
     fresh: (dir, home) => cbmFresh(dir, home, index),
-    update: (dir, home) => cbmUpdate(dir, home, index),
+    update: (dir, home) => cbmUpdate(dir, home, index, version),
     snapshot: (dir) => cbm.snapshot(dir, { build }),
     complete: (_dir, _home, run) => cbmComplete(run),
     incremental: cbmIncremental,

@@ -28,7 +28,8 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 - **`sync`, `sync-history` and `sync-fleet` run codebase-memory-mcp** (#405). They skipped it, for a reason that was wrong: the pinned 0.12.1
   keeps its old graph when only a definition's body changed. The tool does not say how an update ran, so the check reads it from the result and
-  the node ids. Exit status 3 (skipped) is gone. The tool has no concurrent mode here, and `sync-fleet` runs it only when `--subjects` names it.
+  the node ids. Those signs were measured on 0.12.1, so with a build of any other version a step can read DRIFT but never SAME.
+  Exit status 3 (skipped) is gone. The tool has no concurrent mode here, and `sync-fleet` runs it only when `--subjects` names it.
 - **Rows whose reference failed in a held-out run can be settled** (`tools/repro-host.ts --settle`, SPEC v11.3, #392). The step tries the
   corpus file's reserves in order, starts no tool, and writes the record that a later run takes its rows from (`lib/settle.ts`). It refuses
   a run in which a tool had started, or one that follows such a run. `tools/repro-host.ts` also takes a held-out run now, only for a corpus
@@ -526,13 +527,8 @@ All notable changes to this project are recorded here. The format follows
   unfinished work (anything at WARNING or above, files skipped as unreadable, a Python warning or traceback) and its
   state under the kept home owes no work (no `.cgr-...pending` marker), and its incremental signal is its log line
   `Skipped N unchanged files`. On code-graph-rag 0.7.180, the pinned version, all 17 steps read SAME, each with the
-  incremental signal, and each a step that changes a fresh index's graph. codebase-memory-mcp is skipped (#235 step 5,
-  `--subject codebase-memory-mcp` prints why and exits 3, a code of its own so a skip never reads as a clean run;
-  `--json` records the reason with the build, version and adapter hash; a build of another version is refused with
-  exit 2): on its pinned 0.12.1 a re-index
-  with its home kept rebuilds the whole store whenever any file changed (8,000 files, one changed: fresh 19.3 s,
-  update 15.4 s, a new store; the same in fast and moderate mode and in a git repository), so there is no incremental
-  update to compare. `sync-test` fails when the pin moves, so the skip is measured again rather than carried forward.
+  incremental signal, and each a step that changes a fresh index's graph. codebase-memory-mcp was skipped at first and
+  runs since #405 (above).
 - **Sync differential on real history** (`graph-assay sync-history`, #235 step 7a): a window of consecutive commits
   before a dev repository's pin, replayed as a seed, so each commit's update is compared with fresh indexes of that
   commit. Repositories are read from git objects only, never checked out; held-out repositories are refused. A seed

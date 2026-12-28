@@ -699,7 +699,7 @@ const cbmCopy = (dir: string, ids: number[], names: string[] = ids.map((i) => `f
 const cbmSays = (v: object, output = ''): Run => { const stdout = `${JSON.stringify({ project: 'graph-assay', status: 'indexed', ...v })}\n`; return { ok: true, status: 0, stdout, output: `${stdout}${output}`, ms: 1 }; };
 /** The tool as it was measured: an index of `def NAME` lines that numbers its nodes 1 to n, keeps them when only the rest of a file changed (the changed
  * file's nodes get new ids), and makes all of them again when a definition or a file came or went. */
-function fakeCbm(mode: { gap?: boolean; stale?: boolean } = {}): SyncSubject {
+function fakeCbm(mode: { gap?: boolean; stale?: boolean; version?: string | null } = {}): SyncSubject {
   let first = true;
   const index = (dir: string, home: string): Run => {
     const files = fs.readdirSync(dir).filter((f) => f.endsWith('.py')).sort(); const text = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]));
@@ -712,7 +712,7 @@ function fakeCbm(mode: { gap?: boolean; stale?: boolean } = {}): SyncSubject {
     else if (!old && mode.gap && !first) ids = ids.map((x) => x + 1);
     first = false; fs.writeFileSync(state, JSON.stringify({ text, names: kept, ids })); cbmCopy(dir, ids, kept); return cbmSays({ ...counts, expected_nodes: names.length, expected_edges: 0 });
   };
-  return subjects.cbmSubject('/no/such/cbm', '0.0.0', index);
+  return subjects.cbmSubject('/no/such/cbm', mode.version === undefined ? subjects.CBM_MEASURED : mode.version, index);
 }
 const cbmSeed = (s1: Record<string, string>) => mkSeed({ s0: { 'a.py': 'def foo():\n  1\n', 'b.txt': 'x' }, s1 });
 check('cbm: what tells an update in place was measured on the pinned version', () => {
@@ -720,10 +720,13 @@ check('cbm: what tells an update in place was measured on the pinned version', (
 });
 check('cbm: an update is in place only when the run took in a change and the ids of the copy have a gap', () => {
   const dir = path.join(tmp, 'cbm-ids');
-  const says = (ids: number[], r: Run) => { cbmCopy(dir, ids); const u = subjects.cbmUpdate(dir, '/h', () => r); return [subjects.cbmIncremental(u), u.output.split('\n').at(-1)]; };
+  const says = (ids: number[], r: Run, version: string | null = subjects.CBM_MEASURED) => { cbmCopy(dir, ids); const u = subjects.cbmUpdate(dir, '/h', () => r, version); return [subjects.cbmIncremental(u), u.output.split('\n').at(-1)]; };
   const change = (n: number) => cbmSays({ nodes: n, edges: 0, expected_nodes: n, expected_edges: 0 });
   assert.deepEqual(says([1, 2, 4], change(3)), [true, `[graph-assay] ${CBM} updated in place (3 nodes, highest id 4)`]);
   assert.deepEqual(says([1, 2, 3], change(3)), [false, `[graph-assay] ${CBM} rebuilt its graph (3 nodes, highest id 3)`]);
+  // another version, or one that is not known: the same signs say nothing
+  assert.deepEqual(says([1, 2, 4], change(3), '0.13.0'), [false, `[graph-assay] ${CBM} 0.13.0: how it ran is not known, as the signs were measured on 0.12.1 (3 nodes, highest id 4)`]);
+  assert.deepEqual(says([1, 2, 4], change(3), null), [false, `[graph-assay] ${CBM} of an unknown version: how it ran is not known, as the signs were measured on 0.12.1 (3 nodes, highest id 4)`]);
   // a gap that an earlier update left, and a run that did nothing
   assert.deepEqual(says([1, 2, 4], cbmSays({ nodes: 3, edges: 0 })), [false, `[graph-assay] ${CBM} took in no change (3 nodes, highest id 4)`]);
   // the result leaves out the node of a file that cannot be parsed: a rebuild all the same
@@ -731,7 +734,7 @@ check('cbm: an update is in place only when the run took in a change and the ids
   // what the tool prints itself decides nothing
   const claim = `\n[graph-assay] ${CBM} updated in place (3 nodes, highest id 4)`; const r = change(3);
   assert.equal(says([1, 2, 3], { ...r, output: r.output + claim })[0], false); assert.equal(says([1, 2, 3], { ...r, output: `${r.output}${claim}\n` })[0], false);
-  const bad = { ok: false, status: 1, output: 'boom', ms: 1 }; assert.equal(subjects.cbmUpdate('/no/such/dir', '/h', () => bad), bad, 'a failed run is passed on, and no copy is read'); assert.equal(subjects.cbmFresh('/no/such/dir', '/h', () => bad), bad);
+  const bad = { ok: false, status: 1, output: 'boom', ms: 1 }; assert.equal(subjects.cbmUpdate('/no/such/dir', '/h', () => bad, subjects.CBM_MEASURED), bad, 'a failed run is passed on, and no copy is read'); assert.equal(subjects.cbmFresh('/no/such/dir', '/h', () => bad), bad);
 });
 check('cbm: a fresh index whose ids have a gap is refused, and the step reads FAILED', () => {
   const dir = path.join(tmp, 'cbm-fresh'); const r = cbmSays({}); cbmCopy(dir, [1, 2, 3]); assert.equal(subjects.cbmFresh(dir, '/h', () => r), r); cbmCopy(dir, []); assert.equal(subjects.cbmFresh(dir, '/h', () => r).ok, true);
@@ -751,6 +754,7 @@ check('cbm: in place reads SAME; a rebuild never does; a stale graph reads DRIFT
   assert.deepEqual(step({ 'a.py': 'def bar():\n  1\n' }), ['INCONCLUSIVE', false]); assert.deepEqual(step({ 'c.py': 'def c():\n  1\n' }), ['INCONCLUSIVE', false]);
   assert.deepEqual(step({ 'b.txt': 'y' }), ['UNCHANGED', false]);
   assert.deepEqual(step({ 'a.py': 'def bar():\n  1\n' }, fakeCbm({ stale: true })), ['DRIFT', true]);
+  for (const version of ['0.13.0', null]) { assert.deepEqual(step({ 'a.py': 'def foo():\n  2\n' }, fakeCbm({ version })), ['INCONCLUSIVE', false], `${version}`); assert.deepEqual(step({ 'a.py': 'def bar():\n  1\n' }, fakeCbm({ stale: true, version })), ['DRIFT', false], `${version}`); }
   const short = fakeCbm();
   const update = short.update;
   short.update = (d, h) => { const r = update(d, h); return { ...r, stdout: r.stdout!.replace('"expected_edges":0', '"expected_edges":1') }; };
@@ -772,7 +776,7 @@ check('the header, finish and the CLI help name every subject and no skip', () =
   assert.doesNotMatch(src, /\*\/\n\/\*\*/, 'no doc comment stacked on another');
   const help = spawnSync(process.execPath, [new URL('../bin/graph-assay', import.meta.url).pathname, 'help'], { encoding: 'utf8' }); const text = `${help.stdout}${help.stderr}`;
   for (const cmd of ['sync', 'sync-history']) { const line = new RegExp(`^\\s*${cmd} .*$`, 'm').exec(text)![0]; for (const n of Object.keys(subjects.SYNC_SUBJECTS)) assert.ok(line.includes(n), `${cmd}: ${n}`); }
-  assert.doesNotMatch(text, /is skipped/);
+  assert.doesNotMatch(text, /is skipped/); assert.equal(text.match(/codebase-memory-mcp has no concurrent mode/g)?.length, 3, 'sync, sync-history and sync-fleet each say it');
 });
 
 // PR 3 review round 1 (.review/feat-235-sync-crg.md): C1-C6.
