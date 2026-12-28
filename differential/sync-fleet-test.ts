@@ -544,6 +544,7 @@ await check('arguments the fleet owns, unknown subjects and a missing repository
     [['--mem', '1m', 'dev'], /--mem/],
     [['--jobs', '0', 'dev'], /--jobs/],
     [[], /no sync-history arguments/],
+    [['--subjects', 'codegraph,codebase-memory-mcp', 'dev', '--disturb', 'concurrent'], /^codebase-memory-mcp has no concurrent mode here: /m],
   ] as [string[], RegExp][]) {
     const r = cli(...a);
     assert.equal(r.status, 2, `${a.join(' ')}: ${r.stderr}`);
@@ -578,8 +579,10 @@ await check('setup refusals exit 2 and start nothing: a Docker that cannot cap, 
     assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /still running with this run's history cache/);
     assert.ok(!fs.existsSync(busy), 'nothing written beside a running job');
   } finally { writer.kill('SIGKILL'); }
-  r = cli(capable, '--out', fresh, '--mem', '100000g', 'ky');
-  assert.equal(r.status, 2); assert.match(r.stderr, /no job fits/);
+  r = cli(capable, '--out', fresh, '--mem', '100000g', '--disturb', 'concurrent', 'ky');
+  assert.equal(r.status, 2); assert.match(r.stderr, /no job fits/); assert.match(r.stderr, /; 3 wanted/, 'codebase-memory-mcp runs only by name (#405)');
+  assert.match(cli(capable).stderr, /--subjects code-graph-rag,code-review-graph,codegraph\]/);
+  r = cli(capable, '--out', fresh, '--mem', '100000g', '--subjects', 'codebase-memory-mcp', 'ky'); assert.match(r.stderr, /; 1 wanted/);
   assert.ok(!fs.existsSync(fresh), 'nothing written before the plan fits');
   r = cli(capable, '--out', path.join(tmp, 'a:b'), 'ky');
   assert.equal(r.status, 2); assert.match(r.stderr, /may not contain ':'/);

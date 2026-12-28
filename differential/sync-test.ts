@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { canonical, diffCanonical } from './modes.ts';
 import { applyStep, checkRel, exitCode, loadSeed, materialize, report, runSeed, treeKey, waitPastSecond, type StepResult } from './sync.ts';
 import { CODEGRAPH_ENV, CODEGRAPH_OUTPUT_DIR, codegraphSubject, codegraphComplete, codegraphIncremental, type Run, type SyncSubject } from './sync-subjects.ts';
@@ -654,8 +655,8 @@ check('crg: completeness from status --json and the run, incremental from the up
 });
 check('crg: its subject keeps its own output dir; every subject is listed with its output dir', () => {
   assert.equal(subjects.crgSubject('/no/such/crg').outputDir, '.code-review-graph');
-  assert.deepEqual(Object.keys(subjects.SYNC_SUBJECTS).sort(), ['code-graph-rag', 'code-review-graph', 'codegraph']);
-  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, ['.codegraph', '.code-review-graph', '.graph-assay']);
+  assert.deepEqual(Object.keys(subjects.SYNC_SUBJECTS).sort(), ['code-graph-rag', 'code-review-graph', 'codebase-memory-mcp', 'codegraph']);
+  assert.deepEqual(subjects.SYNC_OUTPUT_DIRS, ['.codegraph', '.code-review-graph', '.graph-assay', '.graph-assay']);
 });
 check('.graph-assay, where adapters extract a snapshot, is refused for every subject', () => {
   for (const rel of ['.graph-assay/crg.db', '.Graph-Assay/x']) assert.match(checkRel(rel, '.stub') ?? '', /graph-assay's own dir/, rel);
@@ -676,88 +677,102 @@ check('completeness sees the run that made the index', () => {
 check('CLI: --subject picks the subject; an unknown one is a usage error', () => {
   const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
   const bad = cli('--subject', 'nope', 'default', 'seeds');
-  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-graph-rag, code-review-graph, codegraph; skipped: codebase-memory-mcp\)/);
-  assert.match(cli('default').stderr, /usage: .*--subject code-graph-rag \| code-review-graph \| codegraph\]/);
+  assert.equal(bad.status, 2); assert.match(bad.stderr, /unknown subject nope \(code-graph-rag, code-review-graph, codebase-memory-mcp, codegraph\)/);
+  assert.match(cli('default').stderr, /usage: .*--subject code-graph-rag \| code-review-graph \| codebase-memory-mcp \| codegraph\]/);
   const cgr = cli('--subject', 'code-graph-rag', '/no/such/build', 'seeds');
   assert.equal(cgr.status, 2); assert.match(cgr.stderr, /no code-graph-rag build at \/no\/such\/build/);
   const crg = cli('--subject', 'code-review-graph', '/no/such/build', 'seeds');
   assert.equal(crg.status, 2); assert.match(crg.stderr, /no code-review-graph build at \/no\/such\/build/);
 });
 
-// PR 5: codebase-memory-mcp is skipped, not run: its re-index rebuilds the whole store (#235).
-check('cbm: the skip names the pinned version it was measured on', () => {
-  const skip = subjects.SYNC_SKIPPED['codebase-memory-mcp'];
-  assert.ok(skip, 'codebase-memory-mcp is listed as skipped');
-  assert.equal(readPins().CBM_VERSION, skip.version,
-    'the codebase-memory-mcp pin moved: re-measure whether its re-index is incremental (plan, PR 5), then update or drop the skip');
-  assert.match(skip.why, new RegExp(`^no incremental update: codebase-memory-mcp ${skip.version.replaceAll('.', '\\.')} `));
+// codebase-memory-mcp does not say how an update ran: it is read from the ids in the adapter's copy of the graph (#405).
+const CBM = 'codebase-memory-mcp';
+/** The adapter's copy of a graph with these node ids. */
+const cbmCopy = (dir: string, ids: number[], names: string[] = ids.map((i) => `f${i}`)) => {
+  const out = path.join(dir, '.graph-assay'); fs.mkdirSync(out, { recursive: true }); fs.rmSync(path.join(out, 'cbm.db'), { force: true });
+  const db = new DatabaseSync(path.join(out, 'cbm.db'));
+  db.exec(`CREATE TABLE nodes(id INT, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INT, end_line INT, properties TEXT);
+    CREATE TABLE edges(id INT, source_id INT, target_id INT, type TEXT, properties TEXT);`);
+  ids.forEach((id, i) => { const m = names[i].endsWith('.py'); db.prepare('INSERT INTO nodes VALUES (?,?,?,?,?,1,1,\'{}\')').run(id, m ? 'Module' : 'Function', names[i], m ? `graph-assay.${names[i].slice(0, -3)}` : `graph-assay.a.${names[i]}`, m ? names[i] : 'a.py'); });
+  db.close();
+};
+const cbmSays = (v: object, output = ''): Run => { const stdout = `${JSON.stringify({ project: 'graph-assay', status: 'indexed', ...v })}\n`; return { ok: true, status: 0, stdout, output: `${stdout}${output}`, ms: 1 }; };
+/** The tool as it was measured: an index of `def NAME` lines that numbers its nodes 1 to n, keeps them when only the rest of a file changed (the changed
+ * file's nodes get new ids), and makes all of them again when a definition or a file came or went. */
+function fakeCbm(mode: { gap?: boolean; stale?: boolean } = {}): SyncSubject {
+  let first = true;
+  const index = (dir: string, home: string): Run => {
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.py')).sort(); const text = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]));
+    const names = files.flatMap((f) => [f, ...[...text[f].matchAll(/^def (\w+)/gm)].map((m) => m[1])]); const state = path.join(home, 'fake-cbm.json');
+    const old = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : null; const counts = { nodes: names.length, edges: 0 };
+    if (old && JSON.stringify(old.text) === JSON.stringify(text)) { cbmCopy(dir, old.ids, old.names); return cbmSays(counts); }
+    let ids = names.map((_, i) => i + 1); let kept = names; const top = old && Math.max(...old.ids);
+    if (old && JSON.stringify(old.names) === JSON.stringify(names)) ids = old.ids.map((id: number, i: number) => (i === 0 ? top + 1 : id));
+    else if (old && mode.stale) { ids = old.ids.map((id: number, i: number) => (i === 0 ? top + 1 : id)); kept = old.names; }
+    else if (!old && mode.gap && !first) ids = ids.map((x) => x + 1);
+    first = false; fs.writeFileSync(state, JSON.stringify({ text, names: kept, ids })); cbmCopy(dir, ids, kept); return cbmSays({ ...counts, expected_nodes: names.length, expected_edges: 0 });
+  };
+  return subjects.cbmSubject('/no/such/cbm', '0.0.0', index);
+}
+const cbmSeed = (s1: Record<string, string>) => mkSeed({ s0: { 'a.py': 'def foo():\n  1\n', 'b.txt': 'x' }, s1 });
+check('cbm: what tells an update in place was measured on the pinned version', () => {
+  assert.equal(readPins().CBM_VERSION, subjects.CBM_MEASURED, 'the codebase-memory-mcp pin moved: measure again how it numbers its nodes and what its result says (#405), then move CBM_MEASURED');
 });
-check('cbm: a skipped subject is never also a runnable one', () => {
-  assert.ok(Object.keys(subjects.SYNC_SKIPPED).length > 0);
-  for (const k of Object.keys(subjects.SYNC_SKIPPED)) assert.ok(!Object.hasOwn(subjects.SYNC_SUBJECTS, k), k);
+check('cbm: an update is in place only when the run took in a change and the ids of the copy have a gap', () => {
+  const dir = path.join(tmp, 'cbm-ids');
+  const says = (ids: number[], r: Run) => { cbmCopy(dir, ids); const u = subjects.cbmUpdate(dir, '/h', () => r); return [subjects.cbmIncremental(u), u.output.split('\n').at(-1)]; };
+  const change = (n: number) => cbmSays({ nodes: n, edges: 0, expected_nodes: n, expected_edges: 0 });
+  assert.deepEqual(says([1, 2, 4], change(3)), [true, `[graph-assay] ${CBM} updated in place (3 nodes, highest id 4)`]);
+  assert.deepEqual(says([1, 2, 3], change(3)), [false, `[graph-assay] ${CBM} rebuilt its graph (3 nodes, highest id 3)`]);
+  // a gap that an earlier update left, and a run that did nothing
+  assert.deepEqual(says([1, 2, 4], cbmSays({ nodes: 3, edges: 0 })), [false, `[graph-assay] ${CBM} took in no change (3 nodes, highest id 4)`]);
+  // the result leaves out the node of a file that cannot be parsed: a rebuild all the same
+  assert.equal(says([1, 2, 3], change(2))[0], false);
+  // what the tool prints itself decides nothing
+  const claim = `\n[graph-assay] ${CBM} updated in place (3 nodes, highest id 4)`; const r = change(3);
+  assert.equal(says([1, 2, 3], { ...r, output: r.output + claim })[0], false); assert.equal(says([1, 2, 3], { ...r, output: `${r.output}${claim}\n` })[0], false);
+  const bad = { ok: false, status: 1, output: 'boom', ms: 1 }; assert.equal(subjects.cbmUpdate('/no/such/dir', '/h', () => bad), bad, 'a failed run is passed on, and no copy is read'); assert.equal(subjects.cbmFresh('/no/such/dir', '/h', () => bad), bad);
 });
-check('K1, K4: a skip writes its own record and exits 3, never 0; one it cannot write exits 2', () => {
-  const out = path.join(tmp, 'skip-record.json');
-  fs.writeFileSync(out, '{"stale": true}');
-  const meta = { subject: 'x-tool', build: '/b', version: '1.2.3', adapterSha256: 'a'.repeat(64) };
-  assert.equal(sync.SKIPPED_EXIT, 3);
-  assert.equal(sync.finishSkipped(meta, 'why not', out, () => {}), 3);
-  const j = JSON.parse(fs.readFileSync(out, 'utf8'));
-  assert.deepEqual([j.subject, j.build, j.version, j.adapterSha256, j.skipped, j.results], ['x-tool', '/b', '1.2.3', 'a'.repeat(64), 'why not', []]);
-  assert.match(j.differentialSha256, /^[0-9a-f]{64}$/); assert.ok(!('stale' in j));
-  const logged: string[] = [];
-  assert.equal(sync.finishSkipped(meta, 'why not', path.join(tmp, 'no', 'such', 'dir', 'x.json'), (m) => logged.push(m)), 2);
-  assert.match(logged.join('\n'), /--json .*x\.json/);
-  assert.equal(sync.finishSkipped(meta, 'why not', null, () => {}), 3);
-  assert.notEqual(sync.exitCode([{ steps: [] }]), sync.SKIPPED_EXIT, 'no steps is still exit 2, not a skip');
+check('cbm: a fresh index whose ids have a gap is refused, and the step reads FAILED', () => {
+  const dir = path.join(tmp, 'cbm-fresh'); const r = cbmSays({}); cbmCopy(dir, [1, 2, 3]); assert.equal(subjects.cbmFresh(dir, '/h', () => r), r); cbmCopy(dir, []); assert.equal(subjects.cbmFresh(dir, '/h', () => r).ok, true);
+  for (const ids of [[1, 3], [2, 3], [0, 1]]) { cbmCopy(dir, ids); const f = subjects.cbmFresh(dir, '/h', () => r); assert.equal(f.ok, false, ids.join()); assert.match(f.output, /a fresh index has 2 nodes and the highest id \d: this version does not number them 1 to n.*measured on 0\.12\.1, #405\)$/); }
+  const g = run(fakeCbm({ gap: true }), cbmSeed({ 'a.py': 'def foo():\n  2\n' })); assert.deepEqual(verdicts(g), ['FAILED']); assert.match(g.steps[0].error, /does not number them 1 to n/);
 });
-check('K2: a skip holds only for the version it was measured on', () => {
-  const skip = { version: '0.12.1', why: 'w' };
-  assert.equal(sync.skipRefusal('t', skip, { version: '0.12.1' }), null);
-  assert.match(sync.skipRefusal('t', skip, { version: '0.13.0' }) ?? '', /^t 0\.13\.0 is not the version the skip was measured on \(0\.12\.1\)/);
-  assert.match(sync.skipRefusal('t', skip, { version: null, error: 'b --version: exit 1' }) ?? '', /^t \(no version: b --version: exit 1\) is not the version/);
-  assert.notEqual(sync.skipRefusal('t', skip, { version: '0.12.10' }), null);
+check('cbm: an index is complete when the result says indexed and its counts are the expected ones', () => {
+  const c = (v: object) => subjects.cbmComplete(cbmSays(v)); const all = { nodes: 3, edges: 2, expected_nodes: 3, expected_edges: 2 };
+  assert.deepEqual([c(all), c({ nodes: 3, edges: 2 }), c({ ...all, skipped_count: 1, parse_partial_count: 2, parse_unusable_count: 1 })], [{ ok: true }, { ok: true }, { ok: true }]);
+  assert.deepEqual(c({ ...all, nodes: 2 }), { ok: false, why: 'nodes 2, expected 3' }); assert.deepEqual(c({ ...all, edges: undefined }), { ok: false, why: 'edges missing, expected 2' });
+  assert.deepEqual(c({ ...all, status: 'partial' }), { ok: false, why: 'status "partial"' }); assert.match(c({ status: undefined }).why ?? '', /status missing/);
+  for (const stdout of ['', 'no json\n', '3\n', undefined]) assert.deepEqual(subjects.cbmComplete({ ok: true, status: 0, output: '', stdout, ms: 1 }), { ok: false, why: 'index_repository printed no JSON' });
 });
-check('CLI: codebase-memory-mcp at its measured version says why it is skipped and exits 3, without Docker', () => {
-  const cli = (...a: string[]) => spawnSync(process.execPath, [new URL('./sync.ts', import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } });
-  const fake = (v: string) => { const f = path.join(tmp, `fake-cbm-${v}`); fs.writeFileSync(f, `#!/bin/sh\necho "codebase-memory-mcp ${v}"\n`, { mode: 0o755 }); return f; };
-  const measured = fake(subjects.SYNC_SKIPPED['codebase-memory-mcp'].version);
-  const out = path.join(tmp, 'cbm-skip.json');
-  fs.writeFileSync(out, '{"stale": true}');
-  const r = cli('--subject', 'codebase-memory-mcp', measured, 'seeds', '--json', out);
-  assert.equal(r.status, 3, r.stderr);
-  assert.match(r.stdout, /^codebase-memory-mcp: skipped, no incremental update: /m);
-  const j = JSON.parse(fs.readFileSync(out, 'utf8'));
-  assert.equal(j.skipped, subjects.SYNC_SKIPPED['codebase-memory-mcp'].why);
-  assert.deepEqual([j.subject, j.build, j.version, j.results], ['codebase-memory-mcp', measured, '0.12.1', []]);
-  assert.match(j.adapterSha256, /^[0-9a-f]{64}$/); assert.ok(!('stale' in j));
-  // K2: another version, or no build, is refused rather than skipped with a reason measured elsewhere
-  const other = cli('--subject', 'codebase-memory-mcp', fake('0.13.0'), 'seeds');
-  assert.equal(other.status, 2); assert.match(other.stderr, /codebase-memory-mcp 0\.13\.0 is not the version the skip was measured on \(0\.12\.1\)/);
-  assert.doesNotMatch(other.stdout, /skipped/);
-  const none = cli('--subject', 'codebase-memory-mcp', '/no/such/build', 'seeds');
-  assert.equal(none.status, 2); assert.match(none.stderr, /no codebase-memory-mcp build at \/no\/such\/build/);
-  // K3: seeds are checked, and stray arguments fail as for any subject
-  const seed = cli('--subject', 'codebase-memory-mcp', measured, 'no-such-seed');
-  assert.equal(seed.status, 2); assert.match(seed.stderr, /no-such-seed/);
-  const twice = cli('--subject', 'codebase-memory-mcp', '--subject', 'codegraph', 'default', 'seeds');
-  assert.equal(twice.status, 2); assert.match(twice.stderr, /no codebase-memory-mcp build at --subject/);
-  // K8: a record that cannot be written prints no skip
-  const bad = cli('--subject', 'codebase-memory-mcp', measured, 'seeds', '--json', path.join(tmp, 'no', 'such', 'dir', 'y.json'));
-  assert.equal(bad.status, 2); assert.doesNotMatch(bad.stdout, /skipped/); assert.match(bad.stderr, /--json .*y\.json/);
-  assert.equal(cli('--subject', 'codebase-memory-mcp', 'default').status, 2, 'usage is still checked first');
-  // K7: the skipped subject is named where subjects are listed
-  assert.match(cli('--subject', 'nope', 'default', 'seeds').stderr, /unknown subject nope \(code-graph-rag, code-review-graph, codegraph; skipped: codebase-memory-mcp\)/);
-  assert.match(cli('default').stderr, /usage: .*\(skipped: codebase-memory-mcp\)/);
+check('cbm: in place reads SAME; a rebuild never does; a stale graph reads DRIFT, and counts that disagree INCOMPLETE', () => {
+  const step = (s1: Record<string, string>, subj = fakeCbm()) => { const r = run(subj, cbmSeed(s1)); return [verdicts(r)[0], r.steps[0].incremental]; };
+  assert.deepEqual(step({ 'a.py': 'def foo():\n  2\n' }), ['SAME', true]);
+  assert.deepEqual(step({ 'a.py': 'def bar():\n  1\n' }), ['INCONCLUSIVE', false]); assert.deepEqual(step({ 'c.py': 'def c():\n  1\n' }), ['INCONCLUSIVE', false]);
+  assert.deepEqual(step({ 'b.txt': 'y' }), ['UNCHANGED', false]);
+  assert.deepEqual(step({ 'a.py': 'def bar():\n  1\n' }, fakeCbm({ stale: true })), ['DRIFT', true]);
+  const short = fakeCbm();
+  const update = short.update;
+  short.update = (d, h) => { const r = update(d, h); return { ...r, stdout: r.stdout!.replace('"expected_edges":0', '"expected_edges":1') }; };
+  assert.deepEqual(step({ 'a.py': 'def foo():\n  2\n' }, short), ['INCOMPLETE', true]);
 });
-check('K5, K6, K7: the header, finish and the CLI help describe the skip', () => {
+check('cbm: sync and sync-history refuse the concurrent mode before anything is fetched or run, and take the crash mode', () => {
+  const exists = path.join(tmp, 'fake-cbm'); fs.writeFileSync(exists, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+  const cli = (file: string, ...a: string[]) => spawnSync(process.execPath, [new URL(file, import.meta.url).pathname, ...a], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none', ORACLE_CACHE: path.join(tmp, 'no-cache') } });
+  for (const [file, what] of [['./sync.ts', 'seeds'], ['./sync-history.ts', 'ky']]) {
+    const r = cli(file, '--subject', CBM, exists, what, '--disturb', 'concurrent'); assert.equal(r.status, 2, file); assert.match(r.stderr, /^codebase-memory-mcp has no concurrent mode here: /m); assert.equal(r.stdout, '');
+    // past the refusal, only the missing Docker stops these
+    for (const a of [['--subject', CBM, exists, what], ['--subject', CBM, exists, what, '--disturb', 'crash'], ['--subject', 'codegraph', exists, what, '--disturb', 'concurrent']]) { const d = cli(file, ...a); assert.equal(d.status, 2); assert.doesNotMatch(d.stderr, /no concurrent mode/, a.join(' ')); assert.match(d.stderr, /Docker/, a.join(' ')); }
+  }
+  assert.ok(!fs.existsSync(path.join(tmp, 'no-cache')));
+});
+check('the header, finish and the CLI help name every subject and no skip', () => {
   const src = fs.readFileSync(new URL('./sync.ts', import.meta.url), 'utf8');
-  assert.match(src.slice(0, 2000), /^\/\/ .*3 = the subject is skipped/m);
-  assert.match(src.slice(0, 3000), /^\/\/ Isolation: Docker only[\s\S]*?^\/\/ .*skipped subject[^\n]*runs nothing/m, 'V2: the header says a skip needs no Docker');
-  assert.match(src, /\*\/\nexport function finish\(/);
+  assert.match(src.slice(0, 3000), /^\/\/ Isolation: Docker only/m); assert.match(src, /\*\/\nexport function finish\(/);
   assert.doesNotMatch(src, /\*\/\n\/\*\*/, 'no doc comment stacked on another');
-  const help = spawnSync(process.execPath, [new URL('../bin/graph-assay', import.meta.url).pathname, 'help'], { encoding: 'utf8' });
-  assert.match(`${help.stdout}${help.stderr}`, /sync .*codebase-memory-mcp is skipped/);
+  const help = spawnSync(process.execPath, [new URL('../bin/graph-assay', import.meta.url).pathname, 'help'], { encoding: 'utf8' }); const text = `${help.stdout}${help.stderr}`;
+  for (const cmd of ['sync', 'sync-history']) { const line = new RegExp(`^\\s*${cmd} .*$`, 'm').exec(text)![0]; for (const n of Object.keys(subjects.SYNC_SUBJECTS)) assert.ok(line.includes(n), `${cmd}: ${n}`); }
+  assert.doesNotMatch(text, /is skipped/);
 });
 
 // PR 3 review round 1 (.review/feat-235-sync-crg.md): C1-C6.

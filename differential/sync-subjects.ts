@@ -4,6 +4,7 @@
 // changes for this; the adapters run the tool in lib/sandbox.ts.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import * as crg from '../lib/subjects/code-review-graph.ts';
 import * as cgr from '../lib/subjects/code-graph-rag.ts';
@@ -252,22 +253,95 @@ export function cgrSubject(build: string, version = cgr.version(build)): SyncSub
   };
 }
 
+/** codebase-memory-mcp's output dir in the indexed tree, where its adapter keeps the copy of the graph. */
+export const CBM_OUTPUT_DIR = '.graph-assay';
+
+/** The version whose results and node ids the rules below were measured on (#405); sync-test fails when the pin moves. */
+export const CBM_MEASURED = '0.12.1';
+
+/** What `index_repository` printed about its run: one JSON object. Null when there is none. */
+function cbmResult(r: Run): Record<string, unknown> | null {
+  try { const v = JSON.parse(tail(r?.stdout ?? '')); return v && typeof v === 'object' ? v : null; } catch { return null; }
+}
+
+/** codebase-memory-mcp is complete when its result says `indexed` and its counts are the ones it expected. It gives the expected
+ * ones only when the run took in a change. Skipped and partly parsed files do not matter: a fresh index has them too. */
+export function cbmComplete(run: Run): Completeness {
+  const v = cbmResult(run);
+  if (!v) return { ok: false, why: 'index_repository printed no JSON' };
+  const why = [
+    v.status !== 'indexed' && `status ${JSON.stringify(v.status) ?? 'missing'}`,
+    ...['nodes', 'edges'].map((k) => v[`expected_${k}`] !== undefined && v[k] !== v[`expected_${k}`]
+      && `${k} ${JSON.stringify(v[k]) ?? 'missing'}, expected ${JSON.stringify(v[`expected_${k}`])}`),
+  ].filter(Boolean);
+  return why.length ? { ok: false, why: why.join(', ') } : { ok: true };
+}
+
+/** How many nodes the adapter's copy of the graph has, and their highest id. The copy keeps the tool's ids. The count in the tool's own result
+ * leaves out nodes that the tool adds for files it cannot parse, so it is not used here. */
+function cbmIds(dir: string): { rows: number; highest: number } {
+  const db = new DatabaseSync(sandbox.confined(dir, path.join(dir, CBM_OUTPUT_DIR, 'cbm.db')), { readOnly: true });
+  try { return db.prepare('SELECT count(*) AS rows, coalesce(max(id), 0) AS highest FROM nodes').get() as { rows: number; highest: number }; } finally { db.close(); }
+}
+
+type CbmIndex = (dir: string, home: string) => Run;
+
+/** A fresh index. It numbers its nodes 1 to n; one that does not is refused, as an update could then not be told from a rebuild. */
+export function cbmFresh(dir: string, home: string, index: CbmIndex): Run {
+  const r = index(dir, home); if (!r.ok) return r;
+  const { rows, highest } = cbmIds(path.resolve(dir)); if (rows === highest) return r;
+  return { ...r, ok: false, output: `${r.output}\n[graph-assay] a fresh index has ${rows} nodes and the highest id ${highest}: this version does not number them 1 to n, so an update in place cannot be told from a rebuild (measured on ${CBM_MEASURED}, #405)` };
+}
+
+/** An update, with how it ran as the last line of its output. The tool does not say. A rebuild numbers the nodes 1 to n, as a fresh index
+ * does; an update in place leaves gaps. The copy is read here, before the next run replaces it. */
+export function cbmUpdate(dir: string, home: string, index: CbmIndex): Run {
+  const r = index(dir, home); if (!r.ok) return r;
+  const { rows, highest } = cbmIds(path.resolve(dir)); const changed = cbmResult(r)?.expected_nodes !== undefined;
+  const how = !changed ? 'took in no change' : highest > rows ? 'updated in place' : 'rebuilt its graph';
+  return { ...r, output: `${r.output}\n[graph-assay] ${cbm.name} ${how} (${rows} nodes, highest id ${highest})` };
+}
+
+/** Read from the end: only cbmUpdate writes the last line, whatever the tool printed before it. */
+export const cbmIncremental = (r: Run) => /\n\[graph-assay\] codebase-memory-mcp updated in place \([^\n]*\)$/.test(r.output);
+
+export function cbmSubject(build: string, version = cbm.version(build), index: CbmIndex = (dir, home) => cbm.index(dir, build, { home })): SyncSubject {
+  return {
+    name: cbm.name,
+    outputDir: CBM_OUTPUT_DIR,
+    fresh: (dir, home) => cbmFresh(dir, home, index),
+    update: (dir, home) => cbmUpdate(dir, home, index),
+    snapshot: (dir) => cbm.snapshot(dir, { build }),
+    complete: (_dir, _home, run) => cbmComplete(run),
+    incremental: cbmIncremental,
+    version,
+  };
+}
+
+type Entry = {
+  outputDir: string;
+  make: (build: string, version?: string | null) => SyncSubject;
+  /** Why `--disturb concurrent` is not for this subject. */
+  noConcurrent?: string;
+  /** sync-fleet runs it only when `--subjects` names it. */
+  byName?: boolean;
+};
+
 /** Every subject the sync differential drives, by its adapter's name: its output dir, and how to make it. */
-export const SYNC_SUBJECTS: Record<string, { outputDir: string; make: (build: string, version?: string | null) => SyncSubject }> = {
+export const SYNC_SUBJECTS: Record<string, Entry> = {
   [codegraph.name]: { outputDir: CODEGRAPH_OUTPUT_DIR, make: codegraphSubject },
   [crg.name]: { outputDir: CRG_OUTPUT_DIR, make: crgSubject },
   [cgr.name]: { outputDir: CGR_OUTPUT_DIR, make: cgrSubject },
+  // Any added file or renamed definition makes it rebuild, so most steps of a real history are INCONCLUSIVE and the fleet would always exit 2.
+  [cbm.name]: { outputDir: CBM_OUTPUT_DIR, make: cbmSubject, byName: true,
+    noConcurrent: 'how an update ran is read from the graph it left, and two at once leave one graph (#405)' },
 };
 
-/**
- * Tools the sync differential does not run, and why. Each reason was measured on the tool's pinned version,
- * and sync-test fails when that pin moves, so the reason is measured again rather than carried forward.
- */
-export const SYNC_SKIPPED: Record<string, { version: string; why: string }> = {
-  // 8,000 files, one changed: fresh 19.3 s, update 15.4 s and a new store (`store_meta.db_uid`); the same in
-  // fast and moderate mode and in a git repo; an unchanged tree is a no-op (plan, PR 5).
-  [cbm.name]: { version: '0.12.1', why: 'no incremental update: codebase-memory-mcp 0.12.1 rebuilds its whole store when any file changed (a one-shot index_repository with its home kept, measured 2026-12-10, #235)' },
-};
+/** Why `name` does not run under this disturbance, or null when it does. */
+export function disturbRefusal(name: string, disturb: string | null): string | null {
+  const why = disturb === 'concurrent' && SYNC_SUBJECTS[name].noConcurrent;
+  return why ? `${name} has no concurrent mode here: ${why}` : null;
+}
 
 /** Every subject's output dir, from the registry: a committed seed must leave all of them alone. */
 export const SYNC_OUTPUT_DIRS = Object.values(SYNC_SUBJECTS).map((s) => s.outputDir);

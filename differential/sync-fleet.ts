@@ -56,7 +56,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../lib/config.ts';
 import { isMain } from '../lib/main.ts';
-import { SYNC_SUBJECTS } from './sync-subjects.ts';
+import { SYNC_SUBJECTS, disturbRefusal } from './sync-subjects.ts';
 
 const HISTORY = fileURLToPath(new URL('./sync-history.ts', import.meta.url));
 const MIB = 2 ** 20;
@@ -487,13 +487,14 @@ if (isMain(import.meta.url)) {
     args.splice(i, 2); return v;
   };
   const known = Object.keys(SYNC_SUBJECTS).sort();
-  const subjects = (opt('--subjects') ?? known.join(',')).split(',');
+  const usual = known.filter((s) => !SYNC_SUBJECTS[s].byName);
+  const subjects = (opt('--subjects') ?? usual.join(',')).split(',');
   const jobsArg = opt('--jobs');
   const mem = parseSize(opt('--mem') ?? '4g');
   const heapMiB = Number(opt('--heap') ?? 1024);
   const reserve = parseSize(opt('--reserve') ?? '4g');
   const out = path.resolve(opt('--out') ?? path.join(config.oracleCache, 'fleet', 'runs', new Date().toISOString().replace(/[:.]/g, '-')));
-  const usage = `usage: node differential/sync-fleet.ts [--subjects ${known.join(',')}] [--jobs N] [--mem 4g] [--heap MiB] [--reserve 4g] [--out dir] [--retry] <sync-history args: repo ... | dev, --steps N, --lanes ..., --budget MIN, ...>`;
+  const usage = `usage: node differential/sync-fleet.ts [--subjects ${usual.join(',')}] [--jobs N] [--mem 4g] [--heap MiB] [--reserve 4g] [--out dir] [--retry] <sync-history args: repo ... | dev, --steps N, --lanes ..., --budget MIN, ...>`;
   const bad = (m: string) => { console.error(m); console.error(usage); process.exit(2); };
   if (!args.length) bad('no sync-history arguments (repositories, or dev)');
   const owned = args.filter((a) => OWNED.includes(a));
@@ -508,6 +509,7 @@ if (isMain(import.meta.url)) {
   if (out.includes(path.delimiter)) bad(`--out may not contain '${path.delimiter}': the wrapper directory under it goes on PATH`);
   const di = args.indexOf('--disturb');
   const disturb = di >= 0 ? args[di + 1] : null;
+  const refused = subjects.map((s) => disturbRefusal(s, disturb)).filter(Boolean); if (refused.length) bad(refused.join('\n'));
 
   const info = spawnSync('docker', ['info', '--format', '{{.MemoryLimit}} {{.SwapLimit}} {{.MemTotal}}'], { encoding: 'utf8', timeout: 30_000 });
   if (info.status !== 0) { console.error(`docker info failed: ${(info.stderr || info.error?.message || '').trim()}`); process.exit(2); }
