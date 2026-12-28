@@ -28,7 +28,8 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 - **`sync`, `sync-history` and `sync-fleet` run codebase-memory-mcp** (#405). They skipped it, for a reason that was wrong: the pinned 0.12.1
   keeps its old graph when only a definition's body changed. The tool does not say how an update ran, so the check reads it from the result and
-  the node ids. Those signs were measured on 0.12.1, so with a build of any other version a step can read DRIFT but never SAME.
+  the node ids. Those signs were measured on 0.12.1, so with a build of any other version a step can read DRIFT but never SAME, and
+  every step reads FAILED if that version does not number a fresh index's nodes 1 to n.
   Exit status 3 (skipped) is gone. The tool has no concurrent mode here, and `sync-fleet` runs it only when `--subjects` names it.
 - **Rows whose reference failed in a held-out run can be settled** (`tools/repro-host.ts --settle`, SPEC v11.3, #392). The step tries the
   corpus file's reserves in order, starts no tool, and writes the record that a later run takes its rows from (`lib/settle.ts`). It refuses

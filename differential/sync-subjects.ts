@@ -287,7 +287,8 @@ function cbmIds(dir: string): { rows: number; highest: number } {
 
 type CbmIndex = (dir: string, home: string) => Run;
 
-/** A fresh index. It numbers its nodes 1 to n; one that does not is refused, as an update could then not be told from a rebuild. */
+/** A fresh index. It numbers its nodes 1 to n; one that does not is refused, whatever the version: how that tool numbers has to be measured
+ * before anything about its updates is said (the guard for other versions in #405). */
 export function cbmFresh(dir: string, home: string, index: CbmIndex): Run {
   const r = index(dir, home); if (!r.ok) return r;
   const { rows, highest } = cbmIds(path.resolve(dir)); if (rows === highest) return r;

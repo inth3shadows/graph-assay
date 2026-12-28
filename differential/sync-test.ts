@@ -739,7 +739,9 @@ check('cbm: an update is in place only when the run took in a change and the ids
 check('cbm: a fresh index whose ids have a gap is refused, and the step reads FAILED', () => {
   const dir = path.join(tmp, 'cbm-fresh'); const r = cbmSays({}); cbmCopy(dir, [1, 2, 3]); assert.equal(subjects.cbmFresh(dir, '/h', () => r), r); cbmCopy(dir, []); assert.equal(subjects.cbmFresh(dir, '/h', () => r).ok, true);
   for (const ids of [[1, 3], [2, 3], [0, 1]]) { cbmCopy(dir, ids); const f = subjects.cbmFresh(dir, '/h', () => r); assert.equal(f.ok, false, ids.join()); assert.match(f.output, /a fresh index has 2 nodes and the highest id \d: this version does not number them 1 to n.*measured on 0\.12\.1, #405\)$/); }
-  const g = run(fakeCbm({ gap: true }), cbmSeed({ 'a.py': 'def foo():\n  2\n' })); assert.deepEqual(verdicts(g), ['FAILED']); assert.match(g.steps[0].error, /does not number them 1 to n/);
+  for (const version of [subjects.CBM_MEASURED, '0.13.0', null]) {
+    const g = run(fakeCbm({ gap: true, version }), cbmSeed({ 'a.py': 'def foo():\n  2\n' })); assert.deepEqual(verdicts(g), ['FAILED'], `${version}`); assert.match(g.steps[0].error, /does not number them 1 to n/);
+  }
 });
 check('cbm: an index is complete when the result says indexed and its counts are the expected ones', () => {
   const c = (v: object) => subjects.cbmComplete(cbmSays(v)); const all = { nodes: 3, edges: 2, expected_nodes: 3, expected_edges: 2 };
