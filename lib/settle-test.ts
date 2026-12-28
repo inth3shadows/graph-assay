@@ -34,6 +34,10 @@ try {
     assert.equal(gives([bad('p1', 'g1', 'p2'), ok('s1', 's2')]), 'next s3'); assert.equal(gives([bad('p1', 'g1', 'p2'), ok('s1', 's2', 's3')]), 's1 s2 s3');
     assert.deepEqual(settle(lines, [{ failed: bad('p1'), tried: [...bad('s1'), ...ok('s3')] }]).replaced, [{ row: 'p1', reason: 'p1 broke', failed: [{ name: 's1', reason: 's1 broke' }], by: 's3' }]);
   });
+  check('every failed row is read before the first reserve is named', () => {
+    const [p1] = bad('p1'); const [g1] = bad('g1');
+    for (const [second, why] of [[{ ...g1, sha: 'x' }, /g1 at x is no row of that run/], [{ ...g1, reason: '' }, /g1: no failure with a reason/], [p1, /p1 is not in the corpus file's order/]] as [Result, RegExp][]) assert.throws(() => gives([[p1, second], []]), why);
+  });
   check('a language that has no reserve left says so, and nothing is tried after it', () => {
     assert.equal(gives([bad('g1'), bad('s2')]), 'no go'); assert.equal(gives([bad('g1', 'p2'), bad('s2')]), 'no go'); assert.throws(() => gives([bad('g1', 'p2'), [...bad('s2'), ...ok('s1')]]), /s1 was tried, and no row needed it/);
     assert.throws(() => gives([bad('g1'), bad('s2')], [bad('p1'), ok('s1')]), /a round follows one that did not settle every row/);

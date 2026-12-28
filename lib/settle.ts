@@ -47,18 +47,22 @@ export function settle<L extends Line>(lines: L[], rounds: Pick<Round, 'failed' 
     if (next || ranOut) throw new Error('a round follows one that did not settle every row');
     if (!failed.length) throw new Error('a round in which no row failed');
     let left = 0; let last = -1; const before = rows; // the rows of the run that stopped: a reserve put in now is none of them
-    for (const f of failed) {
+    // all of them first: what follows stops at the first row whose reserve was not tried yet
+    const gave = failed.map((f) => {
       const row = before.find((r) => r.name === f.name); const reason = reasonOf(f);
       if (!row || row.sha !== f.sha) throw new Error(`${f.name} at ${f.sha} is no row of that run`);
       if (at(f.name) <= last) throw new Error(`${f.name} is not in the corpus file's order`);
-      last = at(f.name); const gone: Replaced['failed'] = [];
+      last = at(f.name); return { row, reason };
+    });
+    for (const { row, reason } of gave) {
+      const gone: Replaced['failed'] = [];
       for (;;) {
         const i = unused.findIndex((r) => r.language === row.language); if (i < 0) { ranOut = row.language; break; }
         const t = tried[left]; if (!t) { next = unused[i]; break; }
-        if (t.name !== unused[i].name || t.sha !== unused[i].sha) throw new Error(`${t.name} was tried for ${f.name}, where ${unused[i].name} is the next unused ${row.language} reserve`);
+        if (t.name !== unused[i].name || t.sha !== unused[i].sha) throw new Error(`${t.name} was tried for ${row.name}, where ${unused[i].name} is the next unused ${row.language} reserve`);
         left++; const [reserve] = unused.splice(i, 1);
         if (t.outcome !== 'passed') { gone.push({ name: t.name, reason: reasonOf(t) }); continue; }
-        rows = rows.map((r) => (r === row ? reserve : r)); replaced.push({ row: f.name, reason, failed: gone, by: t.name }); break;
+        rows = rows.map((r) => (r === row ? reserve : r)); replaced.push({ row: row.name, reason, failed: gone, by: t.name }); break;
       }
       if (next || ranOut) break;
     }

@@ -186,16 +186,22 @@ function main(): void {
   if (isHeldout(record)) {
     const now = rowsNow(corpusFile); const why = moved([...(record.earlier ?? []), { id: run.id, started: record.started, sha256: null, toolsStarted: record.toolsStarted!, repos: record.repos }], now, corpusFile);
     if (why || record.repos.join() !== now.join()) {
-      // this run goes no further, so a container that an interrupted start of it left would only be in the way of the next one
+      if (why) usage(why);
+      // its rows are the ones before a round of the record: they were settled after it began. Any other difference is one of this checkout, and the run is left as it is
+      const rounds = settledRows(corpusFile)?.record.rounds ?? []; const over = rounds.some((_, k) => settle(lines(corpusFile), rounds.slice(0, k)).rows.map((x) => x.name).join() === record.repos.join());
+      if (!over) throw new Stop(`this run has the rows ${record.repos.join()}, and this checkout gives ${now.join()}: go on with it from a checkout that has the record it began with`);
+      // it goes no further, so a container that an interrupted start of it left would only be in the way of the next one
       if (resumed) { onlyStart(); for (const [name, id] of containers()) if (id === run.id) docker(['rm', '-f', name], true); }
-      if (why) usage(why); throw new Stop(`the rows were settled after this run began (${record.repos.join()}, now ${now.join()}): begin a new run, with --after ${root}`);
+      throw new Stop(`the rows were settled after this run began (${record.repos.join()}, now ${now.join()}): begin a new run, with --after ${root}`);
     }
   }
   // The image's own code makes the parts, and this checkout's says how each one counts: they have to be the same. The finish compares the stages' code.
-  const same = [...loaded(SELF), record.corpus.file, path.relative(qa, PINS_FILE), ...(isHeldout(record) && fs.existsSync(settledFile(corpusFile)) ? [path.relative(qa, settledFile(corpusFile))] : [])];
-  const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, ...same.map((f) => `${CODE}/${f}`)], true);
+  const kept = path.relative(qa, settledFile(corpusFile)); const has = fs.existsSync(settledFile(corpusFile));
+  const same = [...loaded(SELF), record.corpus.file, path.relative(qa, PINS_FILE), ...(isHeldout(record) && has ? [kept] : [])];
+  const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, ...[...same, ...(isHeldout(record) && !has ? [kept] : [])].map((f) => `${CODE}/${f}`)], true);
   if (inside.status > 1) throw new Stop(`the image ${run.image.slice(0, 19)} cannot be started: ${said(inside.stderr)}`);
   for (const f of same) if (!inside.stdout.split('\n').includes(`${sha(fs.readFileSync(path.join(qa, f)))}  ${CODE}/${f}`)) throw new Stop(`the image does not hold this ${f}: build it from this checkout`);
+  if (isHeldout(record) && !has && inside.stdout.includes(`  ${CODE}/${kept}`)) throw new Stop(`the image holds a ${kept}, and this checkout has none: build it from this checkout`);
   const here = containers();
   const others = here.filter(([, id]) => id !== run.id);
   if (others.length) throw new Stop(`a container of another run is on this machine (${others[0][0]}): one index at a time (SPEC §7)`);

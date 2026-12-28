@@ -101,10 +101,12 @@ const repos = readRepos(corpus, split);
 // (lib/settle.ts), and the table names the runs before its own, from the run.json that lies beside the run's copy of the rows. File and record are the
 // repository's own, as the errata are. Null for any other table; what does not agree is refused under --strict and --canonical, and else named in the table.
 const settled = (() => {
-  if (split !== 'heldout') return null;
+  // by the rows and not by the name of the split: --split all takes the held-out rows too
+  if (split !== 'heldout' && repos.every((r) => r.split === 'dev')) return null;
   const dir = path.dirname(CORPUS); const file = registeredFile(corpus, dir) ?? path.resolve(corpus); const shown = (f: string) => (path.dirname(file) === dir ? path.relative(path.dirname(dir), f) : f);
-  const problems: string[] = []; const refuse = () => { if (strict && problems.length) { console.error(`${evidence} tables need the rows and the runs of ${shown(file)}: ${problems.join('; ')}`); process.exit(2); } };
-  if (!fs.existsSync(file)) { problems.push(`${shown(file)} is not here`); refuse(); return null; }
+  const problems: string[] = [];
+  const refuse = () => { if (strict && problems.length) { console.error(`${evidence} tables need the rows and the runs of ${shown(file)}: ${problems.join('; ')}`); process.exit(2); } };
+  if (!fs.existsSync(file)) { problems.push(`${shown(file)} is not here`); refuse(); return { corpus: { file: shown(file), sha256: null, reserves: null }, record: null, replaced: null, run: null, earlier: null, problems }; }
   const lines = readRepos(file, ['heldout', 'reserve']); const reserves = lines.filter((r) => r.split === 'reserve').length; if (!reserves) return null;
   const registered = { file: shown(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
   let given: ReturnType<typeof readSettled<(typeof lines)[number]>> = null; let read = true; try { given = readSettled(file, lines); } catch (e) { read = false; problems.push((e as Error).message); }
@@ -126,7 +128,7 @@ const settled = (() => {
     if (!Array.isArray(r.repos) || r.repos.join() !== repos.map((x) => x.name).join()) no('its rows are others');
   } catch (e) { problems.push((e as Error).message); }
   refuse();
-  return { corpus: { ...registered, reserves }, record, replaced: chains(given?.replaced ?? []), run, earlier, ...(problems.length ? { problems } : {}) };
+  return { corpus: { ...registered, reserves }, record, replaced: read ? chains(given?.replaced ?? []) : null, run, earlier, ...(problems.length ? { problems } : {}) };
 })();
 const hasRun = (s) => repos.some((r) => workDir(r.name, s));
 const hasTier = (s) => [[t1Dir, 'replay'], [t1Dir, 'pycg'], [t3Dir, 'meta']].some(([d, stage]) => d && fs.existsSync(path.join(d, `${stage}-${TAG[s]}.json`)));
@@ -530,8 +532,9 @@ if (settled) {
   const { corpus: c, record, replaced, earlier, problems } = settled as typeof settled & { problems?: string[] };
   const source = record ? ` (\`${record.file}\`, sha256 \`${record.sha256}\`)` : '';
   if (problems) md.push(`**These are not tables of corpus ${path.basename(c.file, '.txt')}:** ${problems.map(code).join('; ')}`, '');
-  md.push(`**Rows (SPEC §8):** \`${c.file}\` registers ${c.reserves} reserve${c.reserves === 1 ? '' : 's'}. ${replaced.length ? `These took the place of rows whose reference failed, before any tool had started${source}:` : 'No row was replaced.'}`,
-    ...replaced.map((r) => `- ${r.row} → ${r.by}: the reference failed on ${[{ name: r.row, reason: r.reason }, ...r.failed].map((f) => `${f.name} (${code(f.reason)})`).join(', then on ')}`), '');
+  const what = !replaced ? 'Which rows were replaced is not known.' : replaced.length ? `These took the place of rows whose reference failed, before any tool had started${source}:` : 'No row was replaced.';
+  if (c.reserves !== null) md.push(`**Rows (SPEC §8):** \`${c.file}\` registers ${c.reserves} reserve${c.reserves === 1 ? '' : 's'}. ${what}`,
+    ...(replaced ?? []).map((r) => `- ${r.row} → ${r.by}: the reference failed on ${[{ name: r.row, reason: r.reason }, ...r.failed].map((f) => `${f.name} (${code(f.reason)})`).join(', then on ')}`), '');
   if (earlier) md.push(`**Held-out runs of this corpus before this one:**${earlier.length ? '' : ' none.'}`,
     ...earlier.map((e) => (e.id === null ? '- a run without a readable record, which counts as one in which a tool had started' : `- ${code(e.id)}, begun ${code(e.started)}: ${e.toolsStarted ? 'a tool had started, or nobody can tell' : 'no tool started'}. Its rows: ${e.repos ? e.repos.map(String).join(', ') : 'not known'}`)), '');
 }

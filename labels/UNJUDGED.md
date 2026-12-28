@@ -78,6 +78,9 @@ A dev run can be rescored on the host.
 
    `ORACLE_WORK=<new>/work node bench/tables.ts --canonical --corpus <corpus file> --split <split> --noise <new>/noise.json --t3 <old>/t3 --json <new>/tables.json`
 
+   For a held-out run of a corpus that registers reserves, `<corpus file>` is the run's own `<old>/corpus-<v>.txt`: the
+   tables read the `run.json` beside it, and check its rows against the registered file and the settled record.
+
    On the host, `--strict --subjects codegraph,code-graph-rag,codebase-memory-mcp,code-review-graph` takes the place of
    `--canonical`: the table then says it is a development run's, and the sampler draws from it for the dev split only.
 4. Record what scored it (the scorer's files and their hash, the spec and the platform), with the commit and the image's id:
