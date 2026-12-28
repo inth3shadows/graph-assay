@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
 
 ### Added
+- **Rows whose reference failed in a held-out run can be settled** (`tools/repro-host.ts --settle`, SPEC v11.3, #392). The step tries the
+  corpus file's reserves in order, starts no tool, and writes the record that a later run takes its rows from (`lib/settle.ts`). It refuses
+  a run in which a tool had started, or one that follows such a run. `tools/repro-host.ts` also takes a held-out run now, only for a corpus
+  that registers reserves, and it ends before the first tool. No corpus registers reserves yet, and no score changes.
 - **Six fixtures for cases reported upstream on 2026-12-27**: `cgr6-py-local-class-same-name` (vitali87/code-graph-rag#4349),
   `cgr7-java-inherited-overload` (vitali87/code-graph-rag#4348), `cbm4-local-name-call` (DeusData/codebase-memory-mcp#3694),
   `cbm5-java-inherited-overload` (DeusData/codebase-memory-mcp#3695), `crg11-py-ts-local-name-call`

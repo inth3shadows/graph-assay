@@ -14,7 +14,7 @@ import { readPins } from '../lib/pins.ts';
 import { config } from '../lib/config.ts';
 import { maskRepo } from '../oracle/mask.ts';
 import { finishRun, referenceText } from './finish.ts';
-import { LANG, MODULES, candidates, checkRow, download, excludeEnv, fetchModules, requireLimits, timeLimit, walk, type Outcome, type Passed, type Row, type Run } from './reference.ts';
+import { LANG, MODULES, QUIET_GIT, candidates, checkRow, download, excludeEnv, fetchCandidate, fetchModules, requireLimits, timeLimit, walk, type Outcome, type Passed, type Row, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -42,7 +42,8 @@ const CANONICAL = CANONICAL_SUBJECTS;
 const usage = `usage: tools/repro.ts [--split dev | --split heldout --publish] [--repo dev: ${names('dev')}; heldout: ${names('heldout')}] [--subjects ${CANONICAL.join(',')}] [--out /results] [--corpus ${CORPORA.join('|')}, default v1] [--reference-only]\n  --split heldout is refused without --publish (held-out repos are indexed only for published tables, SPEC §9),\n  and --publish without it (a dev run is never a publication run);\n  --subjects defaults to ${CANONICAL.join(',')}, the canonical subjects (SPEC §10); a dev run may name fewer, which must include\n  ${NOISE_SUBJECTS.join(' and ')} (the noise gate reads their runs) and gives development tables; --split heldout takes the canonical set only\n  --corpus v4 also asks the answer track's questions, last, but not with --parts (answers/SCORING.md)\n  the compiler reference runs on every repository before any tool; --reference-only stops there and starts no tool, so it may read a\n  held-out split without --publish. A repository on which it fails is recorded in reference.json\n  --corpus draw --split discovery|heldout --passes N: the drawn candidates in order, until N of each language pass the check (#108); no tool\n  runs on the held-out side
   --stage S: one part of a run on its own, for a run whose parts have a container each (#388); it makes no table.
     fetch and reference start no tool, so they take a held-out row without --publish
-    fetch      --repo R | --repo pycg   the source without the tools' config files, its npm packages and Go modules; the only stage with a network
+    fetch      --repo R | --repo pycg   the source without the tools' config files, its npm packages and Go modules; the only stage with a network.
+               A held-out row or a reserve (--split reserve) that GitHub no longer has is recorded as gone (#392)
     reference  --repo R --fetched DIR   the compiler reference on what that fetch left in DIR, which it only reads
     versions   --subjects S             one tool's version
     fixtures   --subjects S --fetched DIR   T1 and T3 of one tool; DIR is the fetch of pycg
@@ -63,10 +64,9 @@ while (args.length) {
   opts[k] = v; given.add(k);
 }
 const split = opts['--split'];
-const SPLITS = fromDraw ? ['discovery', 'heldout'] : ['dev', 'heldout'];
 // One stage of a run (#388). fetch and reference start no tool, so like --reference-only they may read a held-out row without
 // --publish; versions and fixtures start one tool and see no repository of the corpus.
-const stage = opts['--stage']; const forTool = stage === 'versions' || stage === 'fixtures'; const forPycg = stage === 'fetch' && opts['--repo'] === 'pycg';
+const stage = opts['--stage']; const SPLITS = fromDraw ? ['discovery', 'heldout'] : ['dev', 'heldout', ...(stage === 'fetch' || stage === 'reference' ? ['reserve'] : [])]; const forTool = stage === 'versions' || stage === 'fixtures'; const forPycg = stage === 'fetch' && opts['--repo'] === 'pycg';
 if (stage) {
   if (!STAGES.includes(stage)) throw new Error(`--stage: unknown ${stage} (use ${STAGES.join(', ')})`);
   if (fromDraw) throw new Error('--stage is for a registered corpus: the drawn candidates are walked in one run');
@@ -101,8 +101,8 @@ if (fromDraw) {
 }
 if (split === 'heldout' && !publish && !referenceOnly && !stage) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
 if (publish && split !== 'heldout') throw new Error('--publish applies only to --split heldout: a dev run is never a publication run.');
-// Nothing replaces a row whose reference failed yet (SPEC §8, #392), so such a corpus cannot be published.
-if (publish && !fromDraw && readRepos(CORPUS_FILE, 'reserve').length) throw new Error(`corpus ${corpusName} registers reserves, and no code replaces a row by one yet (#392): it cannot be published`);
+// Rows whose reference failed are settled between runs (SPEC §8, #392), and only the host script keeps count of the runs.
+if (publish && !fromDraw && readRepos(CORPUS_FILE, 'reserve').length) throw new Error(`corpus ${corpusName} registers reserves: its held-out run is one of tools/repro-host.ts, which starts no tool on it yet (#388, #392)`);
 // v3's held-out set is superseded: its koa row is not blind for codegraph (corpus/ERRATA.md). Dev runs on v3 stay possible.
 if (publish && corpusName === 'v3') throw new Error('--corpus v3 is not published: v4 supersedes its held-out set (corpus/ERRATA.md); use --corpus v4.');
 const subjects = opts['--subjects'].split(',').map((s) => s.trim()).filter(Boolean);
@@ -117,7 +117,7 @@ const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
 // Held-out repos are indexed only for published tables (SPEC §9), once: a held-out run indexes every canonical subject, so one
 // blind run measures them all (SPEC §10); a run of fewer publishes none.
 if ((split === 'heldout' || fromDraw) && !canonical) throw new Error(`--${fromDraw ? 'corpus draw' : 'split heldout'} runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')} (the published SPEC v7.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag)`);
-let repos = forTool || forPycg ? [] : corpusRepos.filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
+let repos = forTool || forPycg ? [] : (split === 'reserve' ? readRepos(CORPUS_FILE, 'reserve') : corpusRepos).filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
 if (!fromDraw && !forTool && !forPycg && !repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
 const seconds = timeLimit();
 const limits = fromDraw ? requireLimits(seconds) : null;
@@ -353,7 +353,13 @@ function runFixtures(): void {
 /** `--stage fetch`: all that a later stage reads from the network, in `out`. No tool and no indexer runs. */
 function fetchStage(): void {
   if (forPycg) { fetchPycg(); manifest.fetched = { name: 'pycg', sha: manifest.pycg }; return; }
-  const [row] = repos; const [dir] = fetchSources();
+  const [row] = repos;
+  if (split !== 'dev') {
+    Object.assign(process.env, QUIET_GIT); const got = fetchCandidate(path.join(out, 'repos'), row);
+    // the row's outcome, not a failure of the fetch: the host script records it (SPEC §8)
+    if ('gone' in got) { fs.mkdirSync(path.join(out, 'modules', 'reference'), { recursive: true }); manifest.gone = { name: row.name, sha: row.sha, reason: `it cannot be fetched: ${got.gone}` }; return; }
+  }
+  const [dir] = fetchSources();
   // oracle/run.sh takes them out of its own clone too; here they leave the files a tool's container is given
   manifest.masked = { [row.name]: maskRepo(dir) };
   // there for every language: a stage that only reads this directory cannot make it
@@ -402,8 +408,7 @@ main: try {
   if (finished) {
     finished.layOut(out); measured = finished.measured.map((row) => ({ row, dir: path.join(out, 'repos', row.name) }));
   } else if (drawn) {
-    // git asks nobody for a password, and says in English that a repository is gone
-    Object.assign(process.env, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
+    Object.assign(process.env, QUIET_GIT);
     console.log(`repro: check drawn ${split} candidates until ${manifest.passes} of each language pass`);
     measured = walk(check, drawn.rows, manifest.passes);
     repos = measured.map((x) => x.row); manifest.repos = repos; save();
