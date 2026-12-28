@@ -1,0 +1,53 @@
+{
+ "issue": 4349,
+ "note": "Pins vitali87/code-graph-rag#4349: item.name() in each function is the method of the Item class that the function itself defines. first is the control: its class is the one the tool links for all three. third is not in the report: with a wrong class on each side of second, a build that takes the first or the last match by name cannot pass.",
+ "wrong": [
+  {
+   "from": "second",
+   "kind": "calls",
+   "to": "shapes.py:first::Item::name"
+  },
+  {
+   "from": "second",
+   "kind": "calls",
+   "to": "shapes.py:third::Item::name"
+  },
+  {
+   "from": "third",
+   "kind": "calls",
+   "to": "shapes.py:first::Item::name"
+  },
+  {
+   "from": "first",
+   "kind": "calls",
+   "to": "shapes.py:second::Item::name"
+  },
+  {
+   "from": "first",
+   "kind": "calls",
+   "to": "shapes.py:third::Item::name"
+  },
+  {
+   "from": "third",
+   "kind": "calls",
+   "to": "shapes.py:second::Item::name"
+  }
+ ],
+ "right": [
+  {
+   "from": "first",
+   "kind": "calls",
+   "to": "shapes.py:first::Item::name"
+  },
+  {
+   "from": "second",
+   "kind": "calls",
+   "to": "shapes.py:second::Item::name"
+  },
+  {
+   "from": "third",
+   "kind": "calls",
+   "to": "shapes.py:third::Item::name"
+  }
+ ]
+}

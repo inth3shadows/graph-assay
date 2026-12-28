@@ -1,0 +1,33 @@
+{
+ "issue": 3695,
+ "note": "Pins DeusData/codebase-memory-mcp#3695: d.text() with no argument fits only the text() that Doc inherits from Base, not Doc's own text(String). oneArgument and inherited are the controls.",
+ "wrong": [
+  {
+   "from": "Use::noArgument",
+   "kind": "calls",
+   "to": "m/Doc.java:Doc::text"
+  },
+  {
+   "from": "Use::oneArgument",
+   "kind": "calls",
+   "to": "m/Base.java:Base::text"
+  }
+ ],
+ "right": [
+  {
+   "from": "Use::noArgument",
+   "kind": "calls",
+   "to": "m/Base.java:Base::text"
+  },
+  {
+   "from": "Use::oneArgument",
+   "kind": "calls",
+   "to": "m/Doc.java:Doc::text"
+  },
+  {
+   "from": "Use::inherited",
+   "kind": "calls",
+   "to": "m/Base.java:Base::other"
+  }
+ ]
+}
