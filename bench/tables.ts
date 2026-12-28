@@ -102,21 +102,30 @@ const repos = readRepos(corpus, split);
 // repository's own, as the errata are. Null for any other table; what does not agree is refused under --strict and --canonical, and else named in the table.
 const settled = (() => {
   // by the rows and not by the name of the split: --split all takes the held-out rows too
-  if (split !== 'heldout' && repos.every((r) => r.split === 'dev')) return null;
-  const dir = path.dirname(CORPUS); const file = registeredFile(corpus, dir) ?? path.resolve(corpus); const shown = (f: string) => (path.dirname(file) === dir ? path.relative(path.dirname(dir), f) : f);
+  const held = repos.filter((r) => r.split === 'heldout' || r.split === 'reserve'); if (split !== 'heldout' && !held.length) return null;
+  // a canonical table is one of a corpus registered here (v1's copy is called corpus.txt); a file of any other name does not say which, and would pass unchecked
+  const dir = path.dirname(CORPUS); const file = registeredFile(corpus, dir) ?? (canonical && path.basename(corpus) === 'corpus.txt' ? path.join(dir, 'v1.txt') : path.resolve(corpus)); const shown = (f: string) => (path.dirname(file) === dir ? path.relative(path.dirname(dir), f) : f);
   const problems: string[] = [];
   const refuse = () => { if (strict && problems.length) { console.error(`${evidence} tables need the rows and the runs of ${shown(file)}: ${problems.join('; ')}`); process.exit(2); } };
+  if (canonical && (path.dirname(file) !== dir || !/^v\d+\.txt$/.test(path.basename(file)))) { problems.push('it is no corpus file of this checkout, nor a copy that a run names after one (corpus-v<N>.txt)'); refuse(); }
   if (!fs.existsSync(file)) { problems.push(`${shown(file)} is not here`); refuse(); return { corpus: { file: shown(file), sha256: null, reserves: null }, record: null, replaced: null, run: null, earlier: null, problems }; }
-  const lines = readRepos(file, ['heldout', 'reserve']); const reserves = lines.filter((r) => r.split === 'reserve').length; if (!reserves) return null;
+  const lines = readRepos(file, ['heldout', 'reserve']); const reserves = lines.filter((r) => r.split === 'reserve').length;
+  const key = ({ split: _, ...r }: (typeof lines)[number]) => JSON.stringify(r);
+  const names = (rows: typeof lines) => rows.map((r) => r.name).join(', ');
+  if (!reserves) {
+    const stray = canonical ? held.filter((r) => !lines.some((x) => key(x) === key(r))) : [];
+    if (stray.length) { problems.push(`not among its held-out rows: ${names(stray)}`); refuse(); }
+    return null;
+  }
   const registered = { file: shown(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
-  let given: ReturnType<typeof readSettled<(typeof lines)[number]>> = null; let read = true; try { given = readSettled(file, lines); } catch (e) { read = false; problems.push((e as Error).message); }
+  let given: ReturnType<typeof readSettled<(typeof lines)[number]>> = null; let read = true; let differs = false; try { given = readSettled(file, lines); } catch (e) { read = false; problems.push((e as Error).message); }
   const record = given ? { file: shown(settledFile(file)), sha256: createHash('sha256').update(fs.readFileSync(settledFile(file))).digest('hex') } : null;
   if (read) {
-    const want = given?.rows ?? lines.filter((r) => r.split === 'heldout'); const key = ({ split: _, ...r }: (typeof lines)[number]) => JSON.stringify(r); const names = (rows: typeof lines) => rows.map((r) => r.name).join(', ');
-    const lacking = want.filter((r) => !repos.some((x) => x.name === r.name)); const extra = repos.filter((r) => !want.some((x) => x.name === r.name)); const changed = repos.filter((r) => want.some((x) => x.name === r.name && key(x) !== key(r)));
+    const want = given?.rows ?? lines.filter((r) => r.split === 'heldout');
+    const lacking = want.filter((r) => !held.some((x) => x.name === r.name)); const extra = held.filter((r) => !want.some((x) => x.name === r.name)); const changed = held.filter((r) => want.some((x) => x.name === r.name && key(x) !== key(r)));
     const why = [lacking.length && `without ${names(lacking)}`, extra.length && `not among them: ${names(extra)}`, changed.length && `another line for ${names(changed)}`].filter(Boolean);
-    if (!why.length && names(want) !== names(repos)) why.push('in another order');
-    if (why.length) problems.push(`its rows are not those that ${registered.file}${record ? ` and ${record.file}` : ''} give: ${why.join('; ')}`);
+    if (!why.length && names(want) !== names(held)) why.push('in another order');
+    differs = why.length > 0; if (differs) problems.push(`its rows are not those that ${registered.file}${record ? ` and ${record.file}` : ''} give: ${why.join('; ')}`);
   }
   const runFile = path.join(path.dirname(corpus), 'run.json'); let run: { id: string; sha256: string } | null = null; let earlier: Earlier[] | null = null;
   try {
@@ -125,10 +134,10 @@ const settled = (() => {
     if (!Array.isArray(r.earlier) || !r.earlier.every(isEarlier)) no('it does not name the held-out runs before it');
     run = { id: r.run.id, sha256 }; earlier = r.earlier;
     const lost = given && leftOut(given.record, r.earlier); if (lost) no(`it leaves out run ${lost.id}, after which the rows were settled`);
-    if (!Array.isArray(r.repos) || r.repos.join() !== repos.map((x) => x.name).join()) no('its rows are others');
+    if (!Array.isArray(r.repos) || r.repos.join() !== held.map((x) => x.name).join()) no('its rows are others');
   } catch (e) { problems.push((e as Error).message); }
   refuse();
-  return { corpus: { ...registered, reserves }, record, replaced: read ? chains(given?.replaced ?? []) : null, run, earlier, ...(problems.length ? { problems } : {}) };
+  return { corpus: { ...registered, reserves }, record, replaced: given || (read && !differs) ? chains(given?.replaced ?? []) : null, run, earlier, ...(problems.length ? { problems } : {}) };
 })();
 const hasRun = (s) => repos.some((r) => workDir(r.name, s));
 const hasTier = (s) => [[t1Dir, 'replay'], [t1Dir, 'pycg'], [t3Dir, 'meta']].some(([d, stage]) => d && fs.existsSync(path.join(d, `${stage}-${TAG[s]}.json`)));

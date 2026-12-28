@@ -33,6 +33,8 @@ All notable changes to this project are recorded here. The format follows
 - **Runs and tables use the settled rows** (#392). For a corpus that registers reserves, `tools/repro.ts` takes its held-out rows from the
   corpus file and the committed record, and names the replacements in its manifest. The tables name each replaced row, each reserve that
   failed with the reason, the reserve in use, and the held-out runs before; `--canonical` and `--strict` refuse any other rows.
+  For every corpus, a canonical table of held-out rows takes a corpus file of this repository, or a run's copy that is named after one, and
+  refuses a row that is not in it.
   `node lib/settle.ts` writes the corpus file that the answer track draws from. Tables of the corpora so far do not change.
 - **Six fixtures for cases reported upstream on 2026-12-27**: `cgr6-py-local-class-same-name` (vitali87/code-graph-rag#4349),
   `cgr7-java-inherited-overload` (vitali87/code-graph-rag#4348), `cbm4-local-name-call` (DeusData/codebase-memory-mcp#3694),
