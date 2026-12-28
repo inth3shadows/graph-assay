@@ -10,7 +10,7 @@ import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
-import { CTOR, defName, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
+import { CTOR, defName, isLocal, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -413,7 +413,7 @@ export function createContext(opts: Options) {
     return false;
   };
   const nameMismatch = (token: string, symbol: string) => {
-    if (!PY || !on('scip-name-mismatch') || !symbol || symbol.includes('local ')) return false;
+    if (!PY || !on('scip-name-mismatch') || !symbol || isLocal(symbol)) return false;
     // An identifier only: scip-python also writes a reference over a whole `real as r1` import clause.
     if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(token)) return false;
     // A function, method or class the project defines (a module symbol is an unresolved import,
