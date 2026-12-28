@@ -30,9 +30,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { CORPUS, readRepos } from './builds.ts';
 import { errLine } from './modes.ts';
-import { assertDocker, checkRel, differentialHash, disturbanceCoverage, finish, fold, report, runSeed, skipSubject, UNEVALUATED, VERDICTS, type StepResult, type TruthCache } from './sync.ts';
+import { assertDocker, checkRel, differentialHash, disturbanceCoverage, finish, fold, report, runSeed, UNEVALUATED, VERDICTS, type StepResult, type TruthCache } from './sync.ts';
 import { isDisturbance, type Disturbance } from './sync-disturb.ts';
-import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS } from './sync-subjects.ts';
+import { SYNC_OUTPUT_DIRS, SYNC_SUBJECTS, disturbRefusal } from './sync-subjects.ts';
 import { config } from '../lib/config.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
@@ -384,9 +384,9 @@ if (isMain(import.meta.url)) {
   if (!buildArg || !repoArgs.length || !Number.isInteger(show) || show < 0 || !count(steps) || !count(depth) || depth < 2 || !count(windowsPer)
     || (budget != null && !(budget > 0)) || (resume && !logFile) || (retry && !resume)) { console.error(usage); process.exit(2); }
   if (logFile && !resume && fs.existsSync(logFile)) { console.error(`${logFile} exists: --resume to go on with it, or remove it`); process.exit(2); }
-  const skip = Object.hasOwn(SYNC_SKIPPED, subjectName) ? SYNC_SKIPPED[subjectName] : null;
   const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
-  if (!make && !skip) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')}; skipped: ${Object.keys(SYNC_SKIPPED).sort().join(', ')})`); process.exit(2); }
+  if (!make) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')})`); process.exit(2); }
+  const refused = disturbRefusal(subjectName, disturb); if (refused) { console.error(refused); process.exit(2); }
   const build = buildFor(subjectOf(subjectName), buildArg);
   if (!fs.existsSync(build)) { console.error(`no ${subjectName} build at ${build}`); process.exit(2); }
   const all = readRepos(CORPUS, 'all') as Repo[];
@@ -399,7 +399,6 @@ if (isMain(import.meta.url)) {
       if (!repos.includes(r)) repos.push(r);
     }
   }
-  if (skip) process.exit(skipSubject(subjectName, skip, build, jsonOut, disturb));
   try { assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
   const subj = make(build);
   const id: RunIdentity = { subject: subj.name, build: path.resolve(build), version: subj.version, adapterSha256: adapterHash(subj.name), differentialSha256: differentialHash(), steps, depth, disturb };

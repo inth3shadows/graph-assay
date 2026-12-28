@@ -157,10 +157,12 @@ update ended somewhere a fresh index does not; NONDETERMINISTIC means two fresh 
 step the tool updates once more with nothing changed, and UNSTABLE means that moved the graph. UNCHANGED means the step
 changed no file the tool indexes (a commit to the readme, say) and the tool rightly did nothing; it passes, as SAME does.
 It runs only in the Docker sandbox (`GRAPH_ASSAY_ISOLATION=docker`), because the host edits the tree between
-steps. codegraph (the default), code-review-graph and code-graph-rag for now (#235); `differential/sync-seeds/index.json` says what each seed exercises.
-`--subject codebase-memory-mcp` is skipped (exit 3, the reason printed and kept in `--json`): its pinned 0.12.1 rebuilds
-its whole store whenever a file changed, so there is no incremental update to compare with a fresh index. A build
-that reports another version is refused (exit 2) until it is measured.
+steps. codegraph (the default), code-review-graph, code-graph-rag and codebase-memory-mcp (#235, #405); `differential/sync-seeds/index.json` says what each seed exercises.
+codebase-memory-mcp keeps its old graph only when a change leaves every file and definition in place, such as an edit to a function's body.
+After any other change it builds the whole graph again. Such a step reads INCONCLUSIVE, and the command exits 2, or UNCHANGED when no file in
+its graph changed and the graph stayed the same: for this tool, UNCHANGED can also be a rebuild. DRIFT is a finding either way.
+How an update ran is known for the pinned version only: with any other build, a step that would read SAME reads INCONCLUSIVE. Every step
+reads FAILED, with the reason, when a build does not number a fresh index's nodes 1 to n.
 
 **The same on a real repository's history.** `graph-assay sync-history [--subject <tool>] <build | default> <repo ... | dev> [--steps N] [--seed S]`
 fetches each dev repository of `corpus/v1.txt` with its history (into the oracle cache), picks `N` + 1 consecutive
@@ -183,7 +185,8 @@ the log lacks for that window and commit order. Add `--retry` to rerun lanes wit
 history command at a time to avoid git locks in the shared cache, or use `sync-fleet` below.
 
 **Several tools at once.** `graph-assay sync-fleet [--subjects codegraph,code-review-graph,code-graph-rag] <repo ... | dev> [sync-history options]`
-runs `sync-history` for each tool side by side (#289). Before it starts, it works out how many fit in memory: each
+runs `sync-history` for each tool side by side (#289). codebase-memory-mcp runs only when `--subjects` names it: it rebuilds after
+most commits, so nearly every run would exit 2. Before it starts, it works out how many fit in memory: each
 needs `--mem` (default 4g) per container, twice that under `--disturb concurrent`, plus `--heap` MiB (default 1024)
 for its own process and an estimate for the two helper processes `--disturb` adds, all within the memory available less `--reserve` (default 4g) and within the limit of the
 cgroup it runs in. If none fits it refuses and prints the numbers; `--jobs N` lowers the count. Every container is
@@ -206,7 +209,7 @@ the Docker VM's, not free memory, which neither reports in a form the fleet can 
 **Test interrupted or overlapping updates.** Both `sync` and `sync-history` take
 `--disturb crash` or `--disturb concurrent`. Crash mode starts an update, waits a seeded fraction of the previous
 update's duration, sends SIGKILL to its Docker container, then runs the recovery update with the same state.
-Concurrent mode starts two updates against the same tree and index. The report and JSON count confirmed kills
+Concurrent mode starts two updates against the same tree and index; codebase-memory-mcp has no such mode here, and the command exits 2. The report and JSON count confirmed kills
 and observed overlaps. If Docker did not confirm the kill or observe both containers running at once, the step is INCONCLUSIVE unless an update or comparison failed. The record keeps the graph comparison when available. Very short updates can finish between observations. Keep separate history
 logs for each disturbance mode.
 

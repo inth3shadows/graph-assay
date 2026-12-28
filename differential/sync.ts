@@ -22,14 +22,12 @@
 // The re-update decides a step that agreed; beside a finding it is only recorded.
 // Exit 0 = every step SAME or UNCHANGED; 1 = findings (DRIFT, UNSTABLE, INCOMPLETE, NONDETERMINISTIC) and
 // every step evaluated;
-// 2 = usage, refusal, or a step not evaluated (FAILED, INCONCLUSIVE);
-// 3 = the subject is skipped (SYNC_SKIPPED): nothing compared, the reason printed and recorded.
+// 2 = usage, refusal, or a step not evaluated (FAILED, INCONCLUSIVE).
 //
 // Isolation: Docker only. Between steps the host writes files and runs git in the tree the tool just
 // indexed; under `unshare -rn` the tool runs with the user's file permissions and could plant a link
 // or a git setting there for the host to follow (SECURITY.md, #51). The Docker sandbox mounts the tree
-// read-only apart from the tool's own output dir. A skipped subject (SYNC_SKIPPED) runs nothing, so it needs no
-// Docker: its build is only asked its version.
+// read-only apart from the tool's own output dir.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -38,7 +36,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, diffCanonical, errLine } from './modes.ts';
 import { crashDelay, disturbUpdate, isDisturbance, type Concurrent, type Crash, type Disturbance } from './sync-disturb.ts';
-import { SYNC_OUTPUT_DIRS, SYNC_SKIPPED, SYNC_SUBJECTS, type Run, type SyncSubject } from './sync-subjects.ts';
+import { SYNC_OUTPUT_DIRS, SYNC_SUBJECTS, disturbRefusal, type Run, type SyncSubject } from './sync-subjects.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -530,33 +528,6 @@ export function finish(results: { steps: StepResult[] }[], jsonOut: string | nul
   return writeRecord(results, jsonOut, meta, log) ? exitCode(results) : 2;
 }
 
-/** A skipped subject's exit code: not 0, which would read as every step SAME, nor 1 or 2 (pytest's "no tests ran" is 5). */
-export const SKIPPED_EXIT = 3;
-
-/** A skipped subject (SYNC_SKIPPED): no steps, the run's metadata and the reason in the record; exit 3, or 2 when
- * the record cannot be written. */
-export function finishSkipped(meta: object, why: string, jsonOut: string | null, log: (m: string) => void = console.error): number {
-  return writeRecord([], jsonOut, { ...meta, skipped: why }, log) ? SKIPPED_EXIT : 2;
-}
-
-/** Skip `name` (in SYNC_SKIPPED) with `build`: refused (2) unless the build reports the version the skip was
- * measured on; else the record is written and, once it is, the reason printed (3). */
-export function skipSubject(name: string, skip: { version: string; why: string }, build: string, jsonOut: string | null, disturb?: Disturbance): number {
-  const info = subjectOf(name).versionInfo(build);
-  const refused = skipRefusal(name, skip, info);
-  if (refused) { console.error(refused); return 2; }
-  const code = finishSkipped({ subject: name, build, version: info.version, adapterSha256: adapterHash(name), ...(disturb ? { disturb } : {}) }, skip.why, jsonOut);
-  if (code === SKIPPED_EXIT) console.log(`${name}: skipped, ${skip.why}`);
-  return code;
-}
-
-/** Why a skipped subject's build may not be skipped (null when it may): the reason holds only for the version it
- * was measured on, so another version, or a build with no version, is refused rather than skipped. */
-export function skipRefusal(name: string, skip: { version: string }, info: { version: string | null; error?: string }): string | null {
-  if (info.version === skip.version) return null;
-  return `${name} ${info.version ?? `(no version: ${info.error ?? 'unknown'})`} is not the version the skip was measured on (${skip.version}): measure whether its re-index is incremental before skipping or running it (#235)`;
-}
-
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (k) => {
@@ -574,22 +545,15 @@ if (isMain(import.meta.url)) {
   const keep = flag('--keep');
   const [buildArg, ...seedArgs] = args;
   const runnable = Object.keys(SYNC_SUBJECTS).sort().join(' | ');
-  const skipped = Object.keys(SYNC_SKIPPED).sort().join(', ');
-  const usage = `usage: node differential/sync.ts [--subject ${runnable}] <build | default> <seed dir | seeds ...> [--disturb crash|concurrent] [--json out] [--show N] [--keep] (skipped: ${skipped})`;
+  const usage = `usage: node differential/sync.ts [--subject ${runnable}] <build | default> <seed dir | seeds ...> [--disturb crash|concurrent] [--json out] [--show N] [--keep]`;
   if (!buildArg || !seedArgs.length || !Number.isInteger(show) || show < 0) { console.error(usage); process.exit(2); }
-  const skip = Object.hasOwn(SYNC_SKIPPED, subjectName) ? SYNC_SKIPPED[subjectName] : null;
   const make = Object.hasOwn(SYNC_SUBJECTS, subjectName) ? SYNC_SUBJECTS[subjectName].make : null;
-  if (!make && !skip) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')}; skipped: ${skipped})`); process.exit(2); }
+  if (!make) { console.error(`unknown subject ${subjectName} (${Object.keys(SYNC_SUBJECTS).sort().join(', ')})`); process.exit(2); }
+  const refused = disturbRefusal(subjectName, disturb); if (refused) { console.error(refused); process.exit(2); }
   const build = buildFor(subjectOf(subjectName), buildArg);
   if (!fs.existsSync(build)) { console.error(`no ${subjectName} build at ${build}`); process.exit(2); }
   let seeds: string[];
-  try { seeds = expandSeeds(seedArgs); if (!skip) assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
-  if (skip) {
-    // nothing runs, so no Docker; every seed must still load, and the build is only asked its version, as every
-    // run's record does
-    try { for (const s of seeds) loadSeed(s, SYNC_OUTPUT_DIRS); } catch (e) { console.error(errLine(e)); process.exit(2); }
-    process.exit(skipSubject(subjectName, skip, build, jsonOut, disturb));
-  }
+  try { seeds = expandSeeds(seedArgs); assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
   const subj = make(build);
   const results = runAll(subj, seeds, { keep, disturb: disturb ? { mode: disturb, build } : undefined });
   for (const r of results) if ('kept' in r && r.kept) console.error(`${r.seed}: kept ${r.kept}`);

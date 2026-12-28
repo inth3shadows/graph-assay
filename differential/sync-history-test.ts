@@ -109,7 +109,7 @@ check('CLI: held-out and unknown repositories and bad counts are usage errors (e
   const none = cli(fake, 'nosuch'); assert.equal(none.status, 2); assert.match(none.stderr, /unknown repository nosuch \(requests, click, mux, ky, express, or dev\)/);
   for (const bad of [['--steps', '0'], ['--depth', '1'], ['--steps', 'x']]) assert.equal(cli(fake, 'dev', ...bad).status, 2, bad.join(' '));
   const docker = cli(fake, 'dev'); assert.equal(docker.status, 2); assert.match(docker.stderr, /runs only under Docker isolation/);
-  assert.match(cli('default').stderr, /usage: .*sync-history\.ts \[--subject code-graph-rag \| code-review-graph \| codegraph\]/);
+  assert.match(cli('default').stderr, /usage: .*sync-history\.ts \[--subject code-graph-rag \| code-review-graph \| codebase-memory-mcp \| codegraph\]/);
 });
 
 // Review round 1 (.review/feat-235-sync-history.md): H1-H7, H10.
