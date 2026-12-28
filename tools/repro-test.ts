@@ -17,6 +17,7 @@ import { hashes, PART_SCHEMA, treeHash } from '../lib/part.ts';
 import { SNAPSHOT_SCHEMA } from '../lib/snapshot.ts';
 import { graphSha256 } from '../oracle/graph-digest.ts';
 import { RUN_SCHEMA, referenceText, scoreNames } from './finish.ts';
+import { SETTLED_SCHEMA } from '../lib/settle.ts';
 import { goSetup, goFrontendSetting, index as cgrIndex } from '../lib/subjects/code-graph-rag.ts';
 const qa=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'cgqa-repro-test-'));let n=0;
@@ -163,6 +164,9 @@ try{
  check('no .env file is ever sent, wherever it sits (a re-include never brings one back)',()=>{
   const sent=['.env','.env.local','lib/.env','lib/test/adapters/code-graph-rag/.env','lib/test/adapters/x/sub/.env.test','oracle/test/c/.env','labels/data/.env'].filter((f)=>allowed(f));
   assert.deepEqual(sent,[],`.dockerignore sends ${sent.join(', ')}`);
+ });
+ check('the record of a corpus\'s settled rows is sent, as a run in the image takes its rows from it (#392)',()=>{
+  assert(allowed('corpus/settled/v5.json')&&['corpus','corpus/settled'].every((d)=>allowed(d)||allowed.mayEnter(d)));
  });
  check('only the answer track\'s code and documents are sent from answers/, never a sample, capture or score left there (#334)',()=>{
   const sent=['answers/sample.json','answers/scores/codegraph.json','answers/scratch/x.ts','answers/NOTES.md'].filter((f)=>allowed(f));
@@ -730,6 +734,22 @@ try{
   const ctx=path.join(tmp,'context-reserves-ref');fs.cpSync(context,ctx,{recursive:true});fs.appendFileSync(path.join(ctx,'corpus','v4.txt'),`\nspare https://github.com/o/spare.git ${'a'.repeat(40)} go MIT reserve http-client - -\n`);
   const {r,ref,runs}=refRun('ref-reserves',['--split','heldout','--corpus','v4','--reference-only'],{},ctx);assert.equal(r.status,0,r.stdout+r.stderr);
   assert.equal(ref.rows.length,9);assert(![...ref.rows.map(x=>x.name),...runs.map(x=>x.repo)].includes('spare'));
+ });
+ check('#392: once rows are settled, a run on the held-out split takes the reserves in use as rows, copies the record and names what was replaced; a stage still takes a reserve as one',()=>{
+  const ctx=path.join(tmp,'context-settled');fs.cpSync(context,ctx,{recursive:true});const file=path.join(ctx,'corpus','v4.txt');const row=(name)=>`${name} https://github.com/o/${name}.git ${sha256(name).slice(0,40)} go MIT reserve http-client - -`;
+  fs.appendFileSync(file,`\n${['spare','stand-in','unused'].map(row).join('\n')}\n`);const held=readRepos(file,'heldout');const gone=held.find(x=>x.language==='go');const H=sha256('run');
+  const of=(name,sha,reason='')=>({name,sha,language:'go',outcome:reason?'failed':'passed',...(reason?{reason}:{})});const at=(name)=>sha256(name).slice(0,40);
+  const record=path.join(ctx,'corpus','settled','v4.json');fs.mkdirSync(path.dirname(record));const text=JSON.stringify({schema:SETTLED_SCHEMA,corpus:{file:'corpus/v4.txt',sha256:sha256(fs.readFileSync(file,'utf8'))},runs:[{id:'a',started:'t',sha256:H,toolsStarted:false,repos:held.map(x=>x.name)}],rounds:[{run:H,image:'i',limits:{},failed:[of(gone.name,gone.sha,'timed out')],tried:[of('spare',at('spare'),'no index'),of('stand-in',at('stand-in'))]}]});fs.writeFileSync(record,text);
+  const {r,m,ref,out}=refRun('ref-settled',['--split','heldout','--corpus','v4','--reference-only'],{},ctx);assert.equal(r.status,0,r.stdout+r.stderr);
+  const want=[...held.filter(x=>x!==gone).map(x=>x.name),'stand-in'];assert.deepEqual(ref.rows.map(x=>x.name),want);assert.deepEqual(m.repos.map(x=>[x.name,x.split]),want.map(n=>[n,'heldout']));
+  assert.deepEqual(m.settled,{record:{file:'corpus/settled/v4.json',sha256:sha256(text)},replaced:[{row:gone.name,reason:'timed out',failed:[{name:'spare',reason:'no index'}],by:'stand-in'}]});assert.equal(fs.readFileSync(path.join(out,'settled-v4.json'),'utf8'),text);
+  assert.equal(refRun('ref-settled-gone',['--split','heldout','--corpus','v4','--reference-only','--repo',gone.name],{},ctx).r.status,1);
+  // the stages go by the registered file: the host script asks for a reserve as one, in use or not
+  const s=refRun('st-settled',['--split','reserve','--corpus','v4','--repo','stand-in','--stage','fetch'],{},ctx);assert.equal(s.r.status,0,s.r.stdout+s.r.stderr);assert(!('settled' in s.m));
+  const row0=refRun('st-settled-row',['--split','heldout','--corpus','v4','--repo',gone.name,'--stage','fetch'],{},ctx);assert.equal(row0.r.status,0,row0.r.stdout+row0.r.stderr);assert(!('settled' in row0.m));
+  // no other split has settled rows, and a record that breaks the rule stops the run before anything is made
+  const dev=refRun('ref-settled-dev',['--corpus','v4','--reference-only'],{},ctx);assert.equal(dev.r.status,0,dev.r.stdout+dev.r.stderr);assert(!('settled' in dev.m));
+  fs.writeFileSync(record,text.replace('"stand-in"','"unused"'));const bad=refRun('ref-settled-bad',['--split','heldout','--corpus','v4','--reference-only'],{},ctx);assert.equal(bad.r.status,1);assert.match(bad.r.stderr,/settled\/v4\.json: unused was tried for .*, where stand-in is the next unused go reserve/);assert(!fs.existsSync(bad.out));
  });
  check('#392: the fetch and reference stages take a reserve that is asked for as one; a held-out row or reserve that is gone is its outcome, and one the network could not reach is none',()=>{
   const ctx=path.join(tmp,'context-reserves-stage');fs.cpSync(context,ctx,{recursive:true});const sha='b'.repeat(40);fs.appendFileSync(path.join(ctx,'corpus','v4.txt'),`\nspare https://github.com/o/spare.git ${sha} python MIT reserve http-client - -\n`);

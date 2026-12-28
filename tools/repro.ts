@@ -14,6 +14,7 @@ import { readPins } from '../lib/pins.ts';
 import { config } from '../lib/config.ts';
 import { maskRepo } from '../oracle/mask.ts';
 import { finishRun, referenceText } from './finish.ts';
+import { chains, readSettled, settledFile } from '../lib/settle.ts';
 import { LANG, MODULES, QUIET_GIT, candidates, checkRow, download, excludeEnv, fetchCandidate, fetchModules, requireLimits, timeLimit, walk, type Outcome, type Passed, type Row, type Run } from './reference.ts';
 
 const qa = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -102,7 +103,7 @@ if (fromDraw) {
 if (split === 'heldout' && !publish && !referenceOnly && !stage) throw new Error('The heldout split is reserved for publication: pass --publish together with --split heldout.');
 if (publish && split !== 'heldout') throw new Error('--publish applies only to --split heldout: a dev run is never a publication run.');
 // Rows whose reference failed are settled between runs (SPEC §8, #392), and only the host script keeps count of the runs.
-if (publish && !fromDraw && readRepos(CORPUS_FILE, 'reserve').length) throw new Error(`corpus ${corpusName} registers reserves: its held-out run is one of tools/repro-host.ts, which starts no tool on it yet (#388, #392)`);
+if (publish && !fromDraw && readRepos(CORPUS_FILE, 'reserve').length) throw new Error(`corpus ${corpusName} registers reserves: its held-out run is one of tools/repro-host.ts, which starts no tool on it yet (#388)`);
 // v3's held-out set is superseded: its koa row is not blind for codegraph (corpus/ERRATA.md). Dev runs on v3 stay possible.
 if (publish && corpusName === 'v3') throw new Error('--corpus v3 is not published: v4 supersedes its held-out set (corpus/ERRATA.md); use --corpus v4.');
 const subjects = opts['--subjects'].split(',').map((s) => s.trim()).filter(Boolean);
@@ -117,7 +118,10 @@ const canonical = [...subjects].sort().join() === [...CANONICAL].sort().join();
 // Held-out repos are indexed only for published tables (SPEC §9), once: a held-out run indexes every canonical subject, so one
 // blind run measures them all (SPEC §10); a run of fewer publishes none.
 if ((split === 'heldout' || fromDraw) && !canonical) throw new Error(`--${fromDraw ? 'corpus draw' : 'split heldout'} runs the canonical subjects only, all of them (${CANONICAL.join(', ')}); got: ${subjects.join(', ')} (the published SPEC v7.0 run of codegraph and code-graph-rag reproduces from the results-2026-12 tag)`);
-let repos = forTool || forPycg ? [] : (split === 'reserve' ? readRepos(CORPUS_FILE, 'reserve') : corpusRepos).filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
+// SPEC §8: the rows of a held-out run are those of the corpus file after the replacements in its committed record. A stage goes by the file alone: the
+// host script, which has worked out the rows itself, asks for a reserve as one.
+const settled = split === 'heldout' && !stage && !fromDraw ? readSettled(CORPUS_FILE, readRepos(CORPUS_FILE, ['heldout', 'reserve'])) : null;
+let repos = forTool || forPycg ? [] : (split === 'reserve' ? readRepos(CORPUS_FILE, 'reserve') : settled ? settled.rows.map((r) => ({ ...r, split: 'heldout' })) : corpusRepos).filter((r) => r.split === split && (!opts['--repo'] || r.name === opts['--repo']));
 if (!fromDraw && !forTool && !forPycg && !repos.length) throw new Error(`Unknown ${split} repo: ${opts['--repo']}`);
 const seconds = timeLimit();
 const limits = fromDraw ? requireLimits(seconds) : null;
@@ -150,6 +154,7 @@ try {
   throw new Error(`Output ${out} is not writable by uid ${process.getuid?.()} (${(e as NodeJS.ErrnoException).code}): bind-mount a writable host directory at ${out} (-v "$PWD/repro-results:${out}") and run the image with --user "$(id -u):$(id -g)", so it writes as that directory's owner`);
 }
 for (const d of ['logs', 'work', 'scip', 't1', 't3']) fs.mkdirSync(path.join(out, d));
+if (settled) fs.copyFileSync(settledFile(CORPUS_FILE), path.join(out, `settled-${corpusName}.json`));
 const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_CACHE: path.join(out, 'scip'),
   PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
 // A stage's Go modules for the reference are in the fetch's directory, not in this machine's cache.
@@ -193,7 +198,8 @@ const manifest: Record<string, any> = { schema: 'graph-assay/repro@1', spec: SPE
   labellingProtocol: hash(path.join(qa, 'labels', 'protocol.json')),
   adapters: Object.fromEntries((referenceOnly || (stage && !forTool) ? [] : subjects).map((name) => [name, adapterHash(name)])), canonical: canonical && !fromDraw && !referenceOnly && !stage,
   started: new Date().toISOString(), platform: { os: os.release(), arch: os.arch(), node: process.version },
-  repos, pycg: readPins().PYCG_COMMIT, noise: note, files: {}, status: 'running' };
+  repos, ...(settled ? { settled: { record: { file: path.relative(qa, settledFile(CORPUS_FILE)), sha256: hash(settledFile(CORPUS_FILE)) }, replaced: chains(settled.replaced) } } : {}),
+  pycg: readPins().PYCG_COMMIT, noise: note, files: {}, status: 'running' };
 // Include actual scorer/input bytes: Docker context intentionally excludes the host's .git.
 for (const dir of ['lib', 'oracle', 'bench', 'benchmarks', 'fixtures', 'schema', 'corpus', 'docker', 'labels', 'metamorphic', 'answers']) {
   const walk = (d) => {
