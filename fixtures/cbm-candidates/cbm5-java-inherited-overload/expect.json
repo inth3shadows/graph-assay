@@ -6,6 +6,11 @@
    "from": "Use::noArgument",
    "kind": "calls",
    "to": "m/Doc.java:Doc::text"
+  },
+  {
+   "from": "Use::oneArgument",
+   "kind": "calls",
+   "to": "m/Base.java:Base::text"
   }
  ],
  "right": [

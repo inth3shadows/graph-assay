@@ -1,6 +1,6 @@
 {
  "issue": 3694,
- "note": "Pins DeusData/codebase-memory-mcp#3694: a call on a parameter or a local variable is not the function of that name, whether imported (Python, TypeScript) or in the same file (Go). by_import, byImport and Go's main are the controls: they call the function. The report's main.py is app.py here: this tool gives main.py and Go's main function one name and mixes up their calls.",
+ "note": "Pins DeusData/codebase-memory-mcp#3694: a call on a parameter or a local variable is not the function of that name, whether imported (Python, TypeScript) or in the same file (Go). by_import, byImport and Go's main are the controls: they call the function. go.mod is not in the report. The report's main.py is app.py here: this tool gives main.py and Go's main function one name and mixes up their calls.",
  "wrong": [
   {
    "from": "by_param",

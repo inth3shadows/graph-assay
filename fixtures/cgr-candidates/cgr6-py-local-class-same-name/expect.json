@@ -16,6 +16,21 @@
    "from": "third",
    "kind": "calls",
    "to": "shapes.py:first::Item::name"
+  },
+  {
+   "from": "first",
+   "kind": "calls",
+   "to": "shapes.py:second::Item::name"
+  },
+  {
+   "from": "first",
+   "kind": "calls",
+   "to": "shapes.py:third::Item::name"
+  },
+  {
+   "from": "third",
+   "kind": "calls",
+   "to": "shapes.py:second::Item::name"
   }
  ],
  "right": [
