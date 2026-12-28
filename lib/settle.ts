@@ -10,8 +10,9 @@ export const SETTLED_SCHEMA = 'graph-assay/settled@1';
 interface Line { name: string; sha: string; language: string; split: string }
 /** What the reference gave on one repository (`Outcome` of tools/reference.ts). */
 export interface Result { name: string; sha: string; language: string; outcome: string; reason?: string }
-/** A held-out run that came before. `sha256` is that of its run.json, null when there was none. `toolsStarted`: in it or in a run before it, also when nobody can tell. */
-export interface Earlier { id: string | null; started: string | null; sha256: string | null; toolsStarted: boolean }
+/** A held-out run that came before. `sha256` is that of its run.json, null when there was none. `toolsStarted`: in it or in a run before it, also when nobody can tell.
+ * `repos` are its rows, null when nobody can tell: once a tool has started, every later run has the same ones. */
+export interface Earlier { id: string | null; started: string | null; sha256: string | null; toolsStarted: boolean; repos: string[] | null }
 /** The settling of one stopped run: the rows that failed there, and every reserve that was tried for them, in order. `run` is the sha256 of its run.json. */
 export interface Round { run: string; image: string; limits: Record<string, number>; failed: Result[]; tried: Result[] }
 export interface Settled {
@@ -37,9 +38,9 @@ export function settle<L extends Line>(lines: L[], rounds: Pick<Round, 'failed' 
   for (const { failed, tried } of rounds) {
     if (next || ranOut) throw new Error('a round follows one that did not settle every row');
     if (!failed.length) throw new Error('a round in which no row failed');
-    let left = 0; let last = -1;
+    let left = 0; let last = -1; const before = rows; // the rows of the run that stopped: a reserve put in now is none of them
     for (const f of failed) {
-      const row = rows.find((r) => r.name === f.name); const reason = reasonOf(f);
+      const row = before.find((r) => r.name === f.name); const reason = reasonOf(f);
       if (!row || row.sha !== f.sha) throw new Error(`${f.name} at ${f.sha} is no row of that run`);
       if (at(f.name) <= last) throw new Error(`${f.name} is not in the corpus file's order`);
       last = at(f.name); const gone: Replaced['failed'] = [];
@@ -69,7 +70,7 @@ export function readSettled<L extends Line>(corpusFile: string, lines: L[]): { r
     if (v?.schema !== SETTLED_SCHEMA) throw new Error(`schema is ${JSON.stringify(v?.schema)}, not ${SETTLED_SCHEMA}`);
     if (v.corpus?.sha256 !== sha(fs.readFileSync(corpusFile))) throw new Error('it is of another corpus file');
     if (!Array.isArray(v.runs) || !Array.isArray(v.rounds) || !v.rounds.length) throw new Error('it holds no round');
-    for (const r of v.runs) if (r?.toolsStarted !== false || !HASH.test(r.sha256 ?? '')) throw new Error(`run ${r?.id ?? 'unknown'}: a tool had started, or nobody can tell`);
+    for (const r of v.runs) if (r?.toolsStarted !== false || !HASH.test(r.sha256 ?? '') || !Array.isArray(r.repos)) throw new Error(`run ${r?.id ?? 'unknown'}: a tool had started, or nobody can tell`);
     const order = v.rounds.map((r) => v.runs.findIndex((x) => x.sha256 === r.run));
     if (order.some((n, i) => n < 0 || (i > 0 && n <= order[i - 1])) || order[order.length - 1] !== v.runs.length - 1) throw new Error('its rounds and its runs do not agree');
     if (v.rounds.some((r) => !Array.isArray(r.failed) || !Array.isArray(r.tried))) throw new Error('a round without its outcomes');

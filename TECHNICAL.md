@@ -589,14 +589,17 @@ that the machine is suspended. So a run belongs on a machine that stays awake an
 
 **A held-out run and its reserves** (#392, SPEC §8). It is taken only for a corpus file that registers reserves, with every row, every tool and
 the limits the rows were registered under, and so far it ends before the first tool (#388). It names the held-out run before it, `--after` its directory, or says
-`--first-run`. `run.json` keeps the chain of those runs with the sha256 of each one's `run.json`, and `toolsStarted` is true from the start when it was
-true in any of them. A directory without a readable `run.json`, or one whose `run.json` does not say, counts as a run in which a tool had started.
+`--first-run`. `run.json` keeps the chain of those runs with the rows and the sha256 of the `run.json` of each, and `toolsStarted` is true from the start when it was
+true in any of them. A directory without a readable `run.json`, or one whose `run.json` does not say, counts as a run in which a tool had started; if its
+chain is lost too, the runs that the committed record names stand in for it. Once a tool has started, a run whose rows would differ is refused, whenever the
+record was made. A run in which none had started does not go on after a record gave it other rows: a new one begins, `--after` it.
 When a reference fails, or GitHub no longer has a repository, the other references still run and then the run stops.
 `--settle DIR` settles the rows if no tool had started: it uses the image and limits of that run, takes the failures from its `reference.json`, and tries
 the next unused reserve of each row's language until one passes. A network that is down stops it and uses up no reserve; `--dir STEP` goes on. It writes
 `STEP/settled.json`, which is committed as `corpus/settled/<corpus>.json` with an entry in `corpus/ERRATA.md`. The next run takes its
 rows from the corpus file and that record, and has to follow the runs the record names. If a language has no reserve left, the record says so (`ranOut`) and no run takes it.
-A `--first-run` that is not true, or a run that nobody named, is not found out.
+Not found out: a `--first-run` that is not true, a run that nobody named, the rows of a run whose `run.json` is lost, a stopped run that was settled twice with
+only one of the two records committed, and an earlier run that went on after a later one had begun.
 
 `--corpus draw --split discovery --passes 10` takes the repositories from `corpus/draw/` instead of a corpus file: each language's
 candidates in drawn order, until ten pass. Start it with `--cpus 3 --memory 6g --memory-swap 6g`, the limits the check is defined under. The tables are

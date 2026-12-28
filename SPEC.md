@@ -575,7 +575,8 @@ folders, is indexed through an extra project that extends that config and lists 
     (v11.3); where nobody can tell, one counts as started. As long as none had, a run may be repeated without settling, for instance
     because the image was at fault, and a reserve that took a place can itself fail and be replaced.
   - Once a subject has started in a held-out run, the held-out rows are settled for that corpus version, and every later run uses
-    them. Nothing else brings in a reserve: a subject failure keeps its row and is scored by the first rule.
+    them. Nothing else brings in a reserve: a subject failure keeps its row and is scored by the first rule. So a run refuses a
+    record that gives other rows than an earlier run in which a subject had started, also one made from a run before that.
   - Every table names each replaced row and each reserve that failed, with the reason, and the reserve that took each
     row's place.
 - **Not run is not the same as failed.** A missing run that was never attempted makes a canonical

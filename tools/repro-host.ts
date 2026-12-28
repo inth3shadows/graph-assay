@@ -100,13 +100,21 @@ const settledRows = (file: string) => { try { return readSettled(file, lines(fil
 /** Refuses a chain of runs that leaves out one the committed record rests on. */
 const covers = (record: Settled, runs: Earlier[], where: string) => { for (const r of record.runs) if (!runs.some((e) => e.sha256 === r.sha256)) usage(`${where}: the rows were settled after run ${r.id}, which is not among the held-out runs that it follows`); };
 
-/** The held-out runs up to the one in `dir`, as its run.json tells. One that cannot be read counts as a run in which a tool had started: nobody can tell. */
-function upTo(dir: string, corpus: string): Earlier[] {
+/** The rows of a held-out run that begins now, as the corpus file and its committed record give them. */
+const rowsNow = (file: string) => (settledRows(file)?.rows ?? lines(file).filter((x) => x.split === 'heldout')).map((x) => x.name);
+/** Once a tool has started in one of these runs, its rows stay: refuses when the corpus file and its record give others now. */
+const stay = (runs: Earlier[], now: string[], file: string) => { for (const r of runs) if (r.toolsStarted && r.repos && r.repos.join() !== now.join())
+  usage(`a tool had started in run ${r.id} on ${r.repos.join()}, and ${path.relative(qa, [settledFile(file), file].find((f) => fs.existsSync(f))!)} now gives ${now.join()}: those rows stay (SPEC §8)`); };
+const isEarlier = (e: any): e is Earlier => typeof e?.toolsStarted === 'boolean' && (e.repos === null || Array.isArray(e.repos));
+
+/** The held-out runs up to the one in `dir`, as its run.json tells. One that does not say counts as a run in which a tool had started: nobody can tell.
+ * `settled`: the runs that the committed record rests on, which stand in for a chain that is lost. */
+function upTo(dir: string, corpus: string, settled: Earlier[]): Earlier[] {
   if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) usage(`--after ${dir}: no such directory`);
   let data: Buffer | null = null; let r: any = null; try { data = fs.readFileSync(path.join(dir, 'run.json')); r = JSON.parse(data.toString('utf8')); } catch { /* missing or damaged */ }
   if (isRun(r) && (!isHeldout(r) || r.corpus.sha256 !== corpus)) usage(`--after ${dir}: no held-out run of this corpus`);
-  const known = isRun(r) && typeof r.toolsStarted === 'boolean' && Array.isArray(r.earlier);
-  return [...(known ? r.earlier : []), { id: known ? r.run.id : null, started: known ? r.started : null, sha256: data && sha(data), toolsStarted: known ? r.toolsStarted : true }];
+  const is = isRun(r); const chain: Earlier[] | null = is && Array.isArray(r.earlier) && r.earlier.every(isEarlier) ? r.earlier : null;
+  return [...(chain ?? settled), { id: is ? r.run.id : null, started: is ? r.started : null, sha256: data && sha(data), toolsStarted: !chain || r.toolsStarted !== false, repos: is && Array.isArray(r.repos) ? r.repos : null }];
 }
 
 /** A step that settles the rows of a held-out run that stopped before any tool. It is made as that run made its references: by the same image and script, under the same limits. */
@@ -117,15 +125,15 @@ function beginStep(): RunRecord {
   if (fs.existsSync(root) && fs.readdirSync(root).length) usage(`${root} is not empty, and holds no run`);
   let data: Buffer; let r: any; try { data = fs.readFileSync(path.join(dir, 'run.json')); r = JSON.parse(data.toString('utf8')); } catch (e) { return no(`no run.json that can be read (${(e as Error).message})`); }
   if (!isRun(r) || !isHeldout(r)) return no('no held-out run made for publication');
-  if (r.toolsStarted !== false || !Array.isArray(r.earlier) || r.earlier.some((e) => e.toolsStarted !== false)) return no('a tool had started in that run or in one before it, so its rows stay (SPEC §8): begin the run again, with --after');
+  if (r.toolsStarted !== false || !Array.isArray(r.earlier) || !r.earlier.every((e) => isEarlier(e) && !e.toolsStarted)) return no('a tool had started in that run or in one before it, so its rows stay (SPEC §8): begin the run again, with --after');
   if (r.run.spec !== SPEC_VERSION || r.run.hostScript !== hostScript) return no('it was made by another version of this script: use the checkout that made it');
   const file = path.join(qa, 'corpus', path.basename(r.corpus.file)); if (!fs.existsSync(file) || sha(fs.readFileSync(file)) !== r.corpus.sha256) return no(`this checkout has another ${r.corpus.file}`);
-  const before = settledRows(file); const runs: Earlier[] = [...r.earlier, { id: r.run.id, started: r.started, sha256: sha(data), toolsStarted: false }]; if (before) covers(before.record, r.earlier, dir);
+  const before = settledRows(file); const runs: Earlier[] = [...r.earlier, { id: r.run.id, started: r.started, sha256: sha(data), toolsStarted: false, repos: r.repos }]; if (before) covers(before.record, r.earlier, dir);
   const rows = before?.rows ?? lines(file).filter((x) => x.split === 'heldout');
   const named = (its: { name: string }[]) => its.map((x) => x.name).join();
-  if (r.repos.join() !== named(rows)) return no('its rows are not the ones that the corpus file and its record give');
+  if (!Array.isArray(r.repos) || r.repos.join() !== named(rows)) return no('its rows are not the ones that the corpus file and its record give');
   let all: { rows: Outcome[] }; try { all = json(path.join(dir, 'reference.json')); } catch { return no('its references did not all finish: let the run go on until they have'); }
-  if (named(all.rows) !== r.repos.join() || all.rows.some((o) => !['passed', 'failed'].includes(o.outcome))) return no('its reference.json does not hold one outcome for each row');
+  if (!Array.isArray(all?.rows) || !all.rows.every((o) => o?.outcome === 'passed' || (o?.outcome === 'failed' && !!o.reason)) || named(all.rows) !== r.repos.join()) return no('its reference.json does not hold one outcome for each row');
   const failed = all.rows.filter((o) => o.outcome === 'failed'); if (!failed.length) return no('no reference failed there, so there is nothing to settle');
   return { ...r, run: { ...r.run, ...fresh(), machine }, split: 'reserve', publish: false, subjects: [], repos: [], started: new Date().toISOString(), earlier: undefined, settles: { runs, rounds: before?.record.rounds ?? [], failed } };
 }
@@ -141,7 +149,7 @@ function begin(): RunRecord {
   if (held && !lines(file).some((r) => r.split === 'reserve')) usage(`--split heldout: ${name} registers no reserves, and other held-out runs are not made here yet (#388)`);
   for (const k of ['repo', 'subjects']) if (held && v![k] !== undefined) usage(`--${k} is not for a held-out run: it takes every row and every tool`);
   if (held ? (v!.after !== undefined) === !!v!['first-run'] : v!.after !== undefined || v!['first-run']) usage(held ? 'a held-out run names the one before it, --after ITS DIRECTORY, or says that there is none, --first-run' : '--after and --first-run are for a held-out run');
-  const settled = held ? settledRows(file) : null; const earlier = held ? (v!.after !== undefined ? upTo(path.resolve(v!.after), corpus.sha256) : []) : undefined;
+  const settled = held ? settledRows(file) : null; const earlier = held ? (v!.after !== undefined ? upTo(path.resolve(v!.after), corpus.sha256, settled?.record.runs ?? []) : []) : undefined;
   if (settled) { if (v!['first-run']) usage(`--first-run: ${path.relative(qa, settledFile(file))} rests on earlier runs`); covers(settled.record, earlier!, `--after ${v!.after}`); }
   const subjects = v!.subjects !== undefined ? v!.subjects.split(',') : [...CANONICAL_SUBJECTS];
   if (new Set(subjects).size !== subjects.length || subjects.some((s) => !CANONICAL_SUBJECTS.includes(s))) usage(`--subjects: unknown or repeated (use ${CANONICAL_SUBJECTS.join(',')})`);
@@ -165,6 +173,10 @@ function main(): void {
   const differs = (what: string, is: string, was: string) => { if (is !== was) throw new Stop(`this run began with another ${what} (${was.slice(0, 19)}, now ${is.slice(0, 19)}): one run has one`); };
   differs('machine', machine, run.machine); differs('host script', hostScript, run.hostScript); differs('SPEC', SPEC_VERSION, run.spec);
   const corpusFile = path.join(qa, record.corpus.file); differs('corpus', sha(fs.readFileSync(corpusFile)), record.corpus.sha256);
+  if (isHeldout(record)) {
+    const now = rowsNow(corpusFile); stay([...(record.earlier ?? []), { id: run.id, started: record.started, sha256: null, toolsStarted: record.toolsStarted!, repos: record.repos }], now, corpusFile);
+    if (record.repos.join() !== now.join()) throw new Stop(`the rows were settled after this run began (${record.repos.join()}, now ${now.join()}): begin a new run, with --after ${root}`);
+  }
   // The image's own code makes the parts, and this checkout's says how each one counts: they have to be the same. The finish compares the stages' code.
   const same = [...loaded(SELF), record.corpus.file, path.relative(qa, PINS_FILE)];
   const inside = docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', 'sha256sum', run.image, ...same.map((f) => `${CODE}/${f}`)], true);

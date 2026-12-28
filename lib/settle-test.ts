@@ -19,7 +19,8 @@ try {
   const lines = readRepos(file, ['heldout', 'reserve']);
   const LANGS = Object.fromEntries(LINES);
   const row = (name: string, outcome: string, more = {}): Result => ({ name, sha: commit(name), language: LANGS[name], outcome, ...(outcome === 'failed' ? { reason: `${name} broke` } : {}), ...more });
-  const bad = (...names: string[]) => names.map((x) => row(x, 'failed')); const ok = (...names: string[]) => names.map((x) => row(x, 'passed'));
+  const bad = (...names: string[]) => names.map((x) => row(x, 'failed'));
+  const ok = (...names: string[]) => names.map((x) => row(x, 'passed'));
   const names = (rows: { name: string }[]) => rows.map((r) => r.name).join(' ');
   /** What a round of these outcomes gives: the rows, or what is still missing. */
   const gives = (...rounds: [Result[], Result[]][]) => { const s = settle(lines, rounds.map(([failed, tried]) => ({ failed, tried }))); return s.next ? `next ${s.next.name}` : s.ranOut ? `no ${s.ranOut}` : names(s.rows); };
@@ -43,11 +44,11 @@ try {
   });
   check('a round that does not follow the rule is refused', () => {
     for (const [round, why] of [[[bad('p1'), ok('s3')], /s3 was tried for p1, where s1 is the next unused python reserve/], [[bad('p1'), ok('s2')], /s2 was tried for p1, where s1/], [[ok('p1'), ok('s1')], /p1: no failure with a reason/], [[[row('p1', 'failed', { reason: '' })], ok('s1')], /p1: no failure with a reason/], [[[row('p1', 'failed', { reason: 5 })], ok('s1')], /p1: no failure with a reason/], [[[row('p1', 'passed', { reason: 'x' })], ok('s1')], /p1: no failure with a reason/], [[bad('p1'), [row('s3', 'passed', { sha: commit('s1') })]], /s3 was tried for p1/],
-      [[bad('s1'), ok('s3')], /s1 at \w+ is no row/], [[bad('d1'), ok('s1')], /d1 at \w+ is no row/], [[[row('p1', 'failed', { sha: commit('x') })], ok('s1')], /p1 at \w+ is no row/], [[bad('p1'), [row('s1', 'passed', { sha: commit('x') })]], /s1 was tried for p1/], [[bad('p1', 'p1'), ok('s1', 's3')], /p1 at \w+ is no row/],
+      [[bad('s1'), ok('s3')], /s1 at \w+ is no row/], [[bad('d1'), ok('s1')], /d1 at \w+ is no row/], [[[row('p1', 'failed', { sha: commit('x') })], ok('s1')], /p1 at \w+ is no row/], [[bad('p1'), [row('s1', 'passed', { sha: commit('x') })]], /s1 was tried for p1/], [[bad('p1', 'p1'), ok('s1', 's3')], /p1 is not in the corpus file's order/], [[bad('p1', 's1'), ok('s1', 's3')], /s1 at \w+ is no row/],
       [[bad('p2', 'p1'), ok('s1', 's3')], /p1 is not in the corpus file's order/], [[bad('p1'), ok('s1', 's3')], /s3 was tried, and no row needed it/], [[bad('p1'), [row('s1', 'stopped')]], /s1: no failure with a reason/], [[[], []], /a round in which no row failed/]] as [[Result[], Result[]], RegExp][]) assert.throws(() => gives(round), why);
   });
 
-  const H = ['a', 'b', 'c'].map(sha); const run = (i: number, more = {}) => ({ id: `r${i}`, started: 't', sha256: H[i], toolsStarted: false, ...more });
+  const H = ['a', 'b', 'c'].map(sha); const run = (i: number, more = {}) => ({ id: `r${i}`, started: 't', sha256: H[i], toolsStarted: false, repos: ['p1', 'g1', 'p2'], ...more });
   const round = (i: number, failed: Result[], tried: Result[]) => ({ run: H[i], image: 'img', limits: { cpus: 3 }, failed, tried });
   const corpus = { file: 'corpus/v9.txt', sha256: sha(fs.readFileSync(file)) }; const at = settledFile(file);
   const GOOD = { schema: SETTLED_SCHEMA, corpus, runs: [run(0), run(1), run(2)], rounds: [round(0, bad('p1'), ok('s1')), round(2, bad('s1'), ok('s3'))] };
@@ -57,7 +58,7 @@ try {
   });
   check('a record that a run must not use is refused by name', () => {
     for (const [v, why] of [['{', /v9\.json: /], [{ ...GOOD, schema: 'x' }, /schema is "x"/], [{ ...GOOD, corpus: { ...corpus, sha256: H[0] } }, /another corpus file/], [{ ...GOOD, rounds: [] }, /holds no round/], [{ ...GOOD, runs: [run(0), run(1, { toolsStarted: true }), run(2)] }, /run r1: a tool had started/],
-      [{ ...GOOD, runs: [run(0), { ...run(1), toolsStarted: undefined }, run(2)] }, /run r1: a tool had started, or nobody can tell/], [{ ...GOOD, runs: [run(0), run(1, { sha256: null }), run(2)] }, /run r1/], [{ ...GOOD, runs: [run(0), run(1)] }, /rounds and its runs do not agree/], [{ ...GOOD, runs: [run(2), run(1), run(0)] }, /do not agree/],
+      [{ ...GOOD, runs: [run(0), { ...run(1), toolsStarted: undefined }, run(2)] }, /run r1: a tool had started, or nobody can tell/], [{ ...GOOD, runs: [run(0), run(1, { sha256: null }), run(2)] }, /run r1/], [{ ...GOOD, runs: [run(0), run(1, { repos: null }), run(2)] }, /run r1/], [{ ...GOOD, runs: [null, run(1), run(2)] }, /run unknown/], [{ ...GOOD, runs: [run(0), run(1)] }, /rounds and its runs do not agree/], [{ ...GOOD, runs: [run(2), run(1), run(0)] }, /do not agree/],
       [{ ...GOOD, rounds: [GOOD.rounds[0]] }, /do not agree/], [{ ...GOOD, rounds: [{ ...GOOD.rounds[0], run: sha('z') }, GOOD.rounds[1]] }, /do not agree/], [{ ...GOOD, rounds: [{ ...GOOD.rounds[0], run: H[2] }, GOOD.rounds[1]] }, /do not agree/], [{ ...GOOD, rounds: [round(0, bad('p1'), ok('s1')), { run: H[2] }] }, /a round without its outcomes/], [{ ...GOOD, rounds: [GOOD.rounds[0], round(2, bad('s1'), [])] }, /s3 was not tried/], [{ ...GOOD, rounds: [GOOD.rounds[0], round(2, bad('g1'), bad('s2'))], ranOut: 'go' }, /no go reserve is left/],
       [{ ...GOOD, rounds: [GOOD.rounds[0], round(2, bad('g1'), bad('s2'))] }, /no go reserve is left/], [{ ...GOOD, ranOut: 'go' }, /no go reserve is left/], [{ ...GOOD, rounds: [round(0, bad('p1'), ok('s3')), GOOD.rounds[1]] }, /s3 was tried for p1/]] as [unknown, RegExp][]) assert.throws(() => reads(v), (e: Error) => e.message.startsWith(at) && why.test(e.message), JSON.stringify(v));
   });
