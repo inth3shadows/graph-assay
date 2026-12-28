@@ -76,16 +76,28 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   }
 }
 
-/** Copy the nodes and edges of cbm's store `from` into a new SQLite file `to`. */
+/** Copy the nodes and edges of cbm's store `from` into a new SQLite file `to`. The store is only read: SQLite may write to a database that it
+ * attaches, so it gets a copy of the file and of its write-ahead log, made beside `to` and removed again. */
 export function extract(from: string, to: string) {
-  fs.rmSync(to, { force: true });
-  const db = new DatabaseSync(to);
+  const own = `${to}.store`;
+  const clear = () => { for (const end of ['', '-wal', '-shm', '-journal']) fs.rmSync(own + end, { force: true }); };
+  fs.rmSync(to, { force: true }); clear();
+  // A journal that still has to be rolled back means that the tool's last write was cut off: no finished index. The copy below leaves the journal
+  // out, so it could hold half of that write. SQLite refuses to read such a store through a read-only connection.
+  if (fs.existsSync(`${from}-journal`)) {
+    const db = new DatabaseSync(from, { readOnly: true });
+    try { db.prepare('SELECT count(*) FROM sqlite_master').get(); } finally { db.close(); }
+  }
   try {
-    db.exec(`ATTACH DATABASE '${from.replaceAll("'", "''")}' AS src;
-      CREATE TABLE nodes AS SELECT id, label, name, qualified_name, file_path, start_line, end_line, properties FROM src.nodes;
-      CREATE TABLE edges AS SELECT id, source_id, target_id, type, properties FROM src.edges;
-      DETACH DATABASE src;`);
-  } finally { db.close(); }
+    for (const end of ['', '-wal']) if (!end || fs.existsSync(from + end)) fs.copyFileSync(from + end, own + end, fs.constants.COPYFILE_EXCL);
+    const db = new DatabaseSync(to);
+    try {
+      db.exec(`ATTACH DATABASE '${own.replaceAll("'", "''")}' AS src; BEGIN;
+        CREATE TABLE nodes AS SELECT id, label, name, qualified_name, file_path, start_line, end_line, properties FROM src.nodes;
+        CREATE TABLE edges AS SELECT id, source_id, target_id, type, properties FROM src.edges;
+        COMMIT; DETACH DATABASE src;`);
+    } finally { db.close(); }
+  } finally { clear(); }
 }
 
 /** The release version the binary reports (`codebase-memory-mcp 0.12.1`), or null. */

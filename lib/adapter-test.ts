@@ -821,6 +821,47 @@ check('a missing build is a failed index, not a throw, and leaves no sandbox HOM
   } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+check('codebase-memory-mcp extract: every value byte for byte, also from a write-ahead log; nothing in the directory of the store changes', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-adapter-test-'));
+  try {
+    const home = path.join(tmp, 'home'); const made = path.join(tmp, 'out'); for (const d of [home, made]) fs.mkdirSync(d); const out = path.join(made, 'cbm.db');
+    const columns = { nodes: 'id INTEGER PRIMARY KEY, project TEXT, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER, properties TEXT',
+      edges: 'id INTEGER PRIMARY KEY, project TEXT, source_id INTEGER, target_id INTEGER, type TEXT, properties TEXT' };
+    const tables = Object.entries(columns).map(([t, c]) => `CREATE TABLE ${t}(${c});`).join(' ');
+    const all = (f: string, sql: string) => { const d = new DatabaseSync(f, { readOnly: true }); try { return d.prepare(sql).all().map((r) => Object.values(r)); } finally { d.close(); } };
+    const bytes = () => fs.readdirSync(home).sort().map((f) => [f, fs.readFileSync(path.join(home, f)).toString('base64')]);
+    /** The copy of a store: the directory of the store stays as it was, and beside the copy nothing is left. */
+    const copy = (name: string, fails?: RegExp) => {
+      for (const end of ['', '.store', '.store-wal', '.store-journal']) fs.writeFileSync(out + end, 'left by an earlier run'); const was = bytes(); const run = () => cbm.extract(path.join(home, name), out);
+      if (fails) assert.throws(run, fails); else run();
+      assert.deepEqual(bytes(), was); assert.deepEqual(fs.readdirSync(made).filter((f) => f !== 'cbm.db'), []);
+      if (fails) assert.throws(() => all(out, 'SELECT * FROM nodes'), /no such table|unable to open/, 'no half of a copy, and not the last one');
+    };
+    const w = new DatabaseSync(path.join(home, 'store.db'));
+    w.exec(`PRAGMA journal_mode = WAL; ${tables} INSERT INTO nodes VALUES (9007199254740993, 'p', 'Function', 'é''"', 'p.a', 'a.py', 1, NULL, '{"x":1.5}'), (2, 'p', 'Module', '', 'p', 'a.py', 1.5, 'x', NULL); INSERT INTO edges VALUES (7, 'p', 2, 9007199254740993, 'CALLS', '{}');`);
+    copy('store.db'); // while the store is open, its rows are in the log only
+    const nodes = 'SELECT quote(id), label, name, qualified_name, file_path, quote(start_line), quote(end_line), properties FROM nodes ORDER BY rowid';
+    assert.deepEqual(all(out, nodes), [['2', 'Module', '', 'p', 'a.py', '1.5', "'x'", null], ['9007199254740993', 'Function', 'é\'"', 'p.a', 'a.py', '1', 'NULL', '{"x":1.5}']]);
+    assert.deepEqual(all(out, 'SELECT id, source_id, quote(target_id), type, properties FROM edges'), [[7, 2, '9007199254740993', 'CALLS', '{}']]); w.close();
+    const store = (name: string, sql: string) => { const d = new DatabaseSync(path.join(home, name)); d.exec(sql); d.close(); };
+    const raw = (...cs: string[]) => cs.map((c) => `typeof(${c}), hex(CAST(${c} AS BLOB))`).join();
+    // text that is no UTF-8 or holds a NUL, and empty values
+    store('odd.db', `${tables} INSERT INTO nodes(id, name, qualified_name, file_path, properties) VALUES (1, CAST(x'636166E9' AS TEXT), CAST(x'616200636465' AS TEXT), CAST(x'EDA080' AS TEXT), ''), (2, x'', x'00FF', x'E9', NULL);
+      INSERT INTO edges VALUES (1, 'p', 1, 2, CAST(x'E9' AS TEXT), x'');`); copy('odd.db');
+    assert.deepEqual(all(out, `SELECT ${raw('name', 'qualified_name', 'file_path', 'properties')} FROM nodes ORDER BY id`), [['text', '636166E9', 'text', '616200636465', 'text', 'EDA080', 'text', ''], ['blob', '', 'blob', '00FF', 'blob', 'E9', 'null', '']]);
+    assert.deepEqual(all(out, `SELECT ${raw('type', 'properties')} FROM edges`), [['text', 'E9', 'blob', '']]);
+    // columns of other types keep their values; a journal that a writer left but finished with is no reason to refuse
+    store('typeless.db', `PRAGMA journal_mode = PERSIST; ${tables.replace(/ (?:INTEGER PRIMARY KEY|INTEGER|TEXT)/g, '')} INSERT INTO nodes(id, name, start_line) VALUES (1, 5, 2.0), (2, '5', '2');`);
+    assert(fs.existsSync(path.join(home, 'typeless.db-journal'))); copy('typeless.db'); assert.deepEqual(all(out, 'SELECT quote(name), quote(start_line) FROM nodes ORDER BY id'), [['5', '2.0'], ["'5'", "'2'"]]);
+    // text of another encoding would come out as another text
+    store('wide.db', `PRAGMA encoding = 'UTF-16le'; ${tables} INSERT INTO nodes(id, label) VALUES (1, 'Module');`); copy('wide.db', /same text encoding/);
+    store('half.db', 'CREATE TABLE nodes(id, label, name, qualified_name, file_path, start_line, end_line, properties); INSERT INTO nodes(id) VALUES (1);'); copy('half.db', /no such table: src\.edges/);
+    // a store whose last write was cut off is no finished index, and without its journal a copy would hold half of that write
+    const live = path.join(tmp, 'live.db'); const l = new DatabaseSync(live); l.exec(`${tables} PRAGMA cache_size = 1; INSERT INTO nodes WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 500) SELECT n, 'p', 'Function', 'before', 'p.a', 'a.py', 1, 1, '{}' FROM i; BEGIN; UPDATE nodes SET name = 'a longer name after';`);
+    for (const end of ['', '-journal']) fs.copyFileSync(live + end, path.join(home, `cut.db${end}`)); l.exec('ROLLBACK'); l.close(); copy('cut.db', /readonly/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 check('code-review-graph index: a store extract() cannot read is a failed index, not a crash', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-adapter-test-'));
   try {
