@@ -484,10 +484,11 @@ try {
   const rowLines = (f: string) => fs.readFileSync(path.join(qa, f), 'utf8').split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('#'));
   check('a corpus file can register reserves, which a reader gets only when it asks for them, and an unknown split or a repeated repository is refused (#392)', () => {
     const line = (name: string, split: string, url = `https://github.com/o/${name}.git`) => `${name} ${url} ${'a'.repeat(40)} go MIT ${split} http-client - -`;
-    const f = path.join(tmp, 'reserves.txt'); const names = (split?: string) => readRepos(f, split).map((r) => r.name);
+    const f = path.join(tmp, 'reserves.txt'); const names = (split?: string | string[]) => readRepos(f, split).map((r) => r.name);
     fs.writeFileSync(f, ['# rows', line('d', 'dev'), line('r2', 'reserve'), line('h', 'heldout'), line('r1', 'reserve'), line('g', 'regression'), line('c', 'discovery')].join('\n'));
     assert.deepEqual(names(), ['d', 'h', 'g', 'c']); assert.deepEqual(names('all'), ['d', 'h', 'g', 'c']); assert.deepEqual(names('heldout'), ['h']);
     assert.deepEqual(names('reserve'), ['r2', 'r1'], 'in the order of the file, which is the order of use');
+    assert.deepEqual(names(['reserve', 'heldout']), ['r2', 'h', 'r1'], 'a list of splits: in the order of the file, not of the list'); assert.deepEqual(names(['dev']), ['d']);
     for (const [rows, why] of [[[line('d', 'dev'), line('x', 'reserved')], /x: unknown split reserved/], [[line('x', 'dev'), 'short https://github.com/o/s.git'], /short: unknown split undefined/],
       [[line('x', 'heldout'), line('x', 'reserve', 'https://github.com/o/y.git')], /x is listed twice/],
       [[line('x', 'heldout'), line('y', 'reserve', 'https://github.com/O/X')], /y: https:\/\/github\.com\/O\/X is listed twice/],

@@ -597,12 +597,12 @@ try{
    assert.notEqual(x.status,0,name+': the run went on');const mf=read(path.join(o,'manifest.json'));assert.equal(mf.status,'failed',name);
    assert.match(mf.error,name==='root'?/^gomod-mux: /:/^gomod-mux--(tools|_tools): /,name+': failed for another reason: '+mf.error);}
  });
- check('#392: a held-out run of a corpus with reserves is refused before anything is fetched, as nothing replaces a row yet; a corpus file with an unknown split is refused too',()=>{
+ check('#392: a held-out run of a corpus with reserves is refused before anything is fetched, as only the host script keeps count of the runs; a corpus file with an unknown split is refused too',()=>{
   const ctx=path.join(tmp,'context-reserves');fs.cpSync(context,ctx,{recursive:true});const f=path.join(ctx,'corpus','v4.txt');const good=fs.readFileSync(f,'utf8');
   const go=(split)=>{fs.writeFileSync(f,`${good.trimEnd()}\nspare https://github.com/o/spare.git ${'a'.repeat(40)} go MIT ${split} http-client - -\n`);const out=path.join(tmp,`heldout-${split}`);
    const r=spawnSync(process.execPath,[path.join(ctx,'tools/repro.ts'),'--corpus','v4','--split','heldout','--publish','--out',out],{cwd:ctx,encoding:'utf8',env:{...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0'}});
    assert.notEqual(r.status,0);assert(!fs.existsSync(path.join(out,'repos')),'something was fetched');return r.stderr;};
-  assert.match(go('reserve'),/registers reserves/);assert.match(go('spare'),/spare: unknown split spare/);
+  assert.match(go('reserve'),/registers reserves: its held-out run is one of tools\/repro-host\.ts/);assert.match(go('spare'),/spare: unknown split spare/);
  });
  check('#149: --corpus v4 runs v4\'s held-out rows, records v4\'s sha256 and copies v4 for the tables; v3 is not published; the default stays v1',()=>{
   const V4=path.join(qa,'corpus','v4.txt');const held=readRepos(V4,'heldout').map(r=>r.name).sort();
@@ -730,6 +730,22 @@ try{
   const ctx=path.join(tmp,'context-reserves-ref');fs.cpSync(context,ctx,{recursive:true});fs.appendFileSync(path.join(ctx,'corpus','v4.txt'),`\nspare https://github.com/o/spare.git ${'a'.repeat(40)} go MIT reserve http-client - -\n`);
   const {r,ref,runs}=refRun('ref-reserves',['--split','heldout','--corpus','v4','--reference-only'],{},ctx);assert.equal(r.status,0,r.stdout+r.stderr);
   assert.equal(ref.rows.length,9);assert(![...ref.rows.map(x=>x.name),...runs.map(x=>x.repo)].includes('spare'));
+ });
+ check('#392: the fetch and reference stages take a reserve that is asked for as one; a held-out row or reserve that is gone is its outcome, and one the network could not reach is none',()=>{
+  const ctx=path.join(tmp,'context-reserves-stage');fs.cpSync(context,ctx,{recursive:true});const sha='b'.repeat(40);fs.appendFileSync(path.join(ctx,'corpus','v4.txt'),`\nspare https://github.com/o/spare.git ${sha} python MIT reserve http-client - -\n`);
+  const stage=(name,s,argv,extra={})=>refRun(name,['--stage',s,'--corpus','v4',...argv],{CGQA_FETCH_WAIT_MS:'1',CGQA_TEST_GITLOG:path.join(tmp,'spare-git.log'),...extra},ctx);
+  const f=stage('st-spare','fetch',['--split','reserve','--repo','spare']);assert.equal(f.r.status,0,f.r.stdout+f.r.stderr);assert.deepEqual(f.m.fetched,{name:'spare',sha});assert.equal(f.m.split,'reserve');assert(!('gone' in f.m));
+  const ref=stage('st-spare-ref','reference',['--split','reserve','--repo','spare','--fetched',f.out]);assert.equal(ref.r.status,0,ref.r.stdout+ref.r.stderr);assert.deepEqual(ref.ref.rows.map(x=>[x.name,x.outcome]),[['spare','passed']]);assert.deepEqual(tools(ref.runs),[]);
+  // only when it is asked for by its split, and only by these two stages
+  for(const [argv,say] of [[['--stage','fetch','--repo','spare'],/Unknown dev repo: spare/],[['--stage','fetch','--split','heldout','--repo','spare'],/Unknown heldout repo: spare/],[['--stage','fetch','--split','reserve','--repo','falcon'],/Unknown reserve repo: falcon/],[['--split','reserve'],/Unknown split: reserve/],[['--split','reserve','--reference-only'],/Unknown split: reserve/]] as [string[],RegExp][]){
+   const x=refRun('st-spare-bad',['--corpus','v4',...argv],{},ctx);assert.notEqual(x.r.status,0,argv.join());assert.match(x.r.stderr,say);assert.equal(x.m,null);}
+  const lost='remote: Repository not found.\nfatal: repository not found';
+  for(const [split,repo] of [['reserve','spare'],['heldout','falcon']]){const g=stage(`st-gone-${repo}`,'fetch',['--split',split,'--repo',repo],{CGQA_TEST_GIT_FETCH:JSON.stringify({[repo]:lost})});assert.equal(g.r.status,0,g.r.stdout+g.r.stderr);assert.equal(g.m.status,'complete');
+   assert.equal(g.m.gone.name,repo);assert.match(g.m.gone.reason,/^it cannot be fetched: .*Repository not found/s);assert(!('fetched' in g.m));assert.deepEqual(fs.readdirSync(path.join(g.out,'modules/reference')),[]);
+   // no reference is made on what is not there
+   const n=stage(`st-gone-ref-${repo}`,'reference',['--split',split,'--repo',repo,'--fetched',g.out]);assert.equal(n.r.status,1);assert.match(n.m.error,/not a finished fetch/);}
+  const dev=stage('st-gone-dev','fetch',['--repo','click'],{CGQA_TEST_GIT_FETCH:JSON.stringify({click:lost})});assert.equal(dev.r.status,1,'a dev row that is gone is a fault of the run');assert.equal(dev.m.status,'failed');
+  const net=stage('st-net','fetch',['--split','reserve','--repo','spare'],{CGQA_TEST_GIT_FETCH:JSON.stringify({spare:'fatal: unable to access: Could not resolve host: github.com'})});assert.equal(net.r.status,1);assert.equal(net.m.status,'failed');assert(!('gone' in net.m));
  });
  check('#108: --reference-only runs no tool, asks for no tool\'s version and makes no table; a held-out split needs no --publish for it',()=>{
   // CGQA_TEST_VERSIONS_FAIL would stop the run at the tools' versions

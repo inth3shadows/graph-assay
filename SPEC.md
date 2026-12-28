@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v11.2)
+# Code-graph accuracy: scoring semantics (SPEC v11.3)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-26. Results produced under it record `SPEC v11.2`. Results
-produced under SPEC v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-28. Results produced under it record `SPEC v11.3`. Results
+produced under SPEC v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -164,6 +164,11 @@ number moves, so this is a minor step (§12).
 v11.2 (§8, #388): a scorer that fails on one subject's graph, but not on an empty graph with the same oracle index, is that subject's
 failure; before, it was an oracle failure. The reproduction, which makes every published table, stopped at an oracle failure and published
 nothing. So no published number rests on such a case, none moves, and this is a minor step (§12).
+
+v11.3 (§8, §10, #392): how a registered reserve takes a row's place. The replacement is a step of its own between two held-out runs,
+never part of a run, and it is recorded. A repository that can no longer be fetched counts as an oracle failure for it. A held-out run may
+be repeated before the rows are settled, and names the runs before it. This applies only to a corpus file that registers reserves, and
+none of v1 to v4 does. No verdict, score or table changes, so this is a minor step (§12), as v9.3 was.
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -555,11 +560,21 @@ folders, is indexed through an extra project that extends that config and lists 
 - **A registered reserve replaces a row whose oracle failed** (v9.3), only for a corpus file that registers reserves: an
   ordered list for each language, marked apart from the rows of both splits. It applies to held-out rows only; a dev row is
   never replaced.
-  - In a held-out run, the oracle is tried on every row before any subject starts. Each row on which it fails, in the corpus
-    file's order, is replaced by the next unused reserve of its language on which the oracle finishes. The replaced row is
-    then no part of the run, and the reserve is scored like any other row.
-  - If a language runs out of reserves, the run stops before any subject starts and nothing from it is published.
-  - Once a subject starts on a held-out row, the held-out rows are settled for that corpus version, and every later run uses
+  - In a held-out run, the oracle is tried on every row before any subject starts. A repository that its host says is no longer
+    there counts as an oracle failure here; one that could not be asked for does not. If any row fails, the others are still
+    tried, and the run ends before any subject starts. A run itself never replaces a row (v11.3).
+  - The rows are then settled in a step of its own, in which no subject runs (v11.3). Each row that failed in that run, in the
+    corpus file's order, is replaced by the next unused reserve of its language on which the oracle finishes, under the same
+    limits and by the same image as in the run. A failed row is not tried again. The replaced row is then no part of a later
+    run, and the reserve is scored like any other row.
+  - The step's record is committed before the next run: the held-out runs so far, the failures, and every reserve that was
+    tried, in order, with its outcome. A run takes its rows from the corpus file and that record, and must refuse a record that
+    does not follow this rule.
+  - If a language runs out of reserves, nothing of that corpus version is published.
+  - Every held-out run names the held-out runs of its corpus before it, and says whether a subject had started in one of them
+    (v11.3); where nobody can tell, one counts as started. As long as none had, a run may be repeated without settling, for instance
+    because the image was at fault, and a reserve that took a place can itself fail and be replaced.
+  - Once a subject has started in a held-out run, the held-out rows are settled for that corpus version, and every later run uses
     them. Nothing else brings in a reserve: a subject failure keeps its row and is scored by the first rule.
   - Every table names each replaced row and each reserve that failed, with the reason, and the reserve that took each
     row's place.
@@ -780,7 +795,8 @@ in its manifest or its result files:
 - the scorer's content hash, and the snapshot and expectation schema versions;
 - the subject's name, version, configuration and adapter hash;
 - the oracle tools and their versions;
-- the corpus version and entry (repository and commit), and each row a reserve replaced, with that reserve (§8);
+- the corpus version and entry (repository and commit), each row a reserve replaced, with that reserve, and, where the corpus
+  registers reserves, the held-out runs before it (§8);
 - the platform, the effective timeout, and the labelling-protocol hash where oracle noise is used.
 
 An oracle result also records the graph it scored, as `graphSha256` (v9.2): the sha256 of the snapshot without its

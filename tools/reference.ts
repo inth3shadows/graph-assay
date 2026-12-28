@@ -16,8 +16,8 @@ import { sliceScores } from '../lib/scores.ts';
 import { excludedPaths } from '../lib/vendored.ts';
 import { DRAW, LIST, loadDraw, order, sha256, type Language, type Side } from './corpus-draw.ts';
 
-/** What the check of a drawn candidate runs under (#108): changing one changes which candidates pass. */
-const RULE = { cpus: 3, memory: 6 * 1024 ** 3, seconds: 600, calls: 100 };
+/** What the check of a drawn candidate runs under (#108): changing one changes which candidates pass. A held-out run with reserves takes the same (#392). */
+export const RULE = { cpus: 3, memory: 6 * 1024 ** 3, seconds: 600, calls: 100 };
 /** oracle/run.sh's status when the reference failed on the repository, and `timeout`'s own. */
 const FAILED = 3; const TIMED_OUT = 124; const KILLED = 137;
 /** Below this much free disk a failure would say nothing about the repository. */
@@ -72,10 +72,12 @@ export function candidates(root: string, side: Side): { rows: Record<Language, R
   return { rows: { python: of('python'), go: of('go') }, identity: { file: LIST, sha256: draw.list, draw: { file: DRAW, sha256: sha256(fs.readFileSync(path.join(root, DRAW))) } } };
 }
 
+export const QUIET_GIT = { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
 const fetchWait = () => Number(process.env.CGQA_FETCH_WAIT_MS ?? 10_000);
 const pause = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-/** The candidate's checkout, or why GitHub no longer has it. Throws when GitHub could not be asked. */
-function fetchCandidate(dest: string, row: Row): { dir: string } | { gone: string } {
+/** The candidate's checkout, or why GitHub no longer has it. Throws when GitHub could not be asked. Git must not ask for a password, and must
+ * speak English: `QUIET_GIT` in the environment. */
+export function fetchCandidate(dest: string, row: Row): { dir: string } | { gone: string } {
   for (let t = 1; ; t++) {
     try { return { dir: fetchRepos(dest, [row])[0] }; } catch (e) {
       if (t < FETCHES) { pause(t * fetchWait()); continue; }

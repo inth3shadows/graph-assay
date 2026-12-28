@@ -235,8 +235,9 @@ entry in `lib/conformance.ts`; codegraph, code-graph-rag and CodeGraphContext ha
 | `pins.env`, `tools/pins-args`, `lib/pins.ts` | The reproduction's pins in one file (#10): base image digests, the Debian snapshot date, SCIP tool versions and checksums, the codegraph, PyCG and Jelly commits, the code-graph-rag and codebase-memory-mcp versions and checksums. `KEY=value` lines only. The Dockerfile reads them as build args (`tools/pins-args` prints them, and `--check` makes the build refuse an arg that differs from the file); `tools/setup.sh`, `tools/setup-oracle-tools.sh` and `tools/fetch-benchmarks.sh` read single pins with `tools/pins-args --get KEY`, so no shell sources the file (it must be printable ASCII, every line `KEY=value` with a plain value); `tools/repro.ts` reads it with `lib/pins.ts` and hashes it into the manifest. `tools/repro-test.ts` fails when a commit or sha256, a pin's value or the start of a commit is written in any of those readers, when one names a pin other than to read it its own way (a script's `$KEY` is the caller's environment), when one sources the file, when a Dockerfile `ARG` is not a pin or a `FROM`'s is not above the first `FROM`, when the Dockerfile's pins check is not a `RUN` of its own, when a pin is read by nothing, when the pin table below has a stale row, and when the npm and code-graph-rag locks disagree with it. It is aimed at honest edits (#131): code written to evade it (an `eval` of the file's text, say) is a known limit. |
 | `oracle/step-test.ts` | Hermetic: `oracle/run.sh` in two calls (`ORACLE_STEP`, #388) gives the results of a run in one go, and scores on nothing the tool left beside its graph (one difference: a codegraph store that makes no valid snapshot is a failure of the tool in both, with another reason). A graph the oracle fails on, though not on an empty one, is the tool's failure (SPEC §8), and scoring it again gives the same; an oracle killed from outside gives no result. The score step starts no tool and no indexer, and refuses a directory the index step did not finish, a link in a graph's place and a graph of another commit. |
 | `lib/part.ts`, `lib/part-test.ts` | The record of what one container of a reproduction run left (#388): its run, step, tool, repository, inputs, ending and files, checked by `validatePart`. `takeIndex` and `ending` give each way a container can end one outcome (`done`, `miss`, `reference failed` or `stopped`), a container whose work never began is `stopped`, and a tool's own words are not quoted. `takeFile` takes a file by name from a directory a tool could write: no link, no pipe, nothing over a size limit (200 MB for a graph). `treeHash` is the hash of a directory a fetch left: names, kinds, bytes, link targets and the right to run. `tools/repro-host.ts` starts the containers. |
+| `lib/settle.ts`, `lib/settle-test.ts` | Which reserves stand in for held-out rows whose reference failed (SPEC §8, #392). `settle` works out the rows from the corpus file's lines and the rounds of a record, names the reserve to try next, and throws when a round does not follow the rule; the step and every reader of a record use the same function. `readSettled` reads `corpus/settled/<corpus>.json` and refuses one of another corpus file, one that is not finished, and one that rests on a run in which a tool had started. |
 | `tools/finish.ts`, `tools/finish-test.ts` | The finish of a run made of such parts, for `tools/repro.ts --parts` (#388): `finishRun` checks that they are one whole run and throws `Unfinished` with the problems it finds, `layOut` writes the directory a run in one container leaves. `referenceText` is the one form of `reference.json`, so its hash is the same wherever it is written. |
-| `tools/repro-host.ts`, `tools/repro-host-test.ts` | A reproduction run from the host, one container at a time (#388): starts each step's container with what that step may see, watches its time and disk, and writes the record of what it left (`lib/part.ts`). The test uses a stand-in `docker` and has the real `finishRun` check what the script leaves; what real containers keep apart is tried by hand in the image. |
+| `tools/repro-host.ts`, `tools/repro-host-test.ts` | A reproduction run from the host, one container at a time (#388): starts each step's container with what that step may see, watches its time and disk, and writes the record of what it left (`lib/part.ts`). `--settle` tries the reserves of a held-out run whose references failed (#392). The test uses a stand-in `docker` and has the real `finishRun` check what the script leaves; what real containers keep apart is tried by hand in the image. |
 | `lib/npm-tree.ts`, `tools/setup-oracle-tools.sh`, `tools/setup-oracle-tools-test.ts` | One tree of npm oracle tools per lock (#173). `lib/npm-tree.ts` names it: `npm-` and 16 hex digits of the sha256 over `docker/package.json` and `docker/package-lock.json` as they are on disk (`--lock [root]`), or `ORACLE_NPM_TREE` for a reader inside a run; the name is relative to `ORACLE_TOOLS`, so the directory mounted as `/tools` (edgediff's scored job) still holds it. Setup runs `npm ci` in a fresh `mktemp` directory under `ORACLE_TOOLS` and publishes it with Node's `fs.renameSync`: a name that already holds a tree (ENOTEMPTY or EEXIST) means another setup on the same lock got there first, and the copy is removed. Nothing deletes or writes into a tree that exists, and a name that exists before the rename (or appears during it) is checked, never renamed over; a tree, or an install, whose scip-typescript or scip-python version is not pins.env's is an error naming both, and a directory under the name holding neither is "not an install". The manifest's `tools.npmTree` is the lock's tree, or null when it is not installed. Known limit: each `oracle/run.sh` resolves its own tree, so a lock edited while a reproduction runs gives its later repositories another tree than its earlier ones. A normal exit, an error or SIGTERM, SIGINT or SIGHUP stops `npm ci` and removes the temporary directory; SIGKILL leaves it. The Dockerfile installs into the tree the same helper names. The test stubs npm: a lock change that moves no pin, two worktrees on two locks, a setup killed during `npm ci`, two setups at once, pins that disagree, the image's install step run under a stand-in root, and the directory moved elsewhere. |
 
 ### Oracle buckets
@@ -539,7 +540,7 @@ run's own. It takes no held-out run yet, and with `--corpus v4` it asks no answe
 
 | In DIR | What it is |
 |---|---|
-| `run.json` | The run, fixed when it starts: its id, image, machine, host script's hash, SPEC version and limits, and the corpus, split, tools and repositories |
+| `run.json` | The run, fixed when it starts: its id, image, machine, host script's hash, SPEC version and limits, and the corpus, split, tools and repositories. `toolsStarted` alone changes: it turns true before the first tool starts. A held-out run also names those before it, in `earlier` |
 | `parts/<any name>/part.json` | The record of one container (`lib/part.ts`), one directory for each attempt |
 | `parts/<any name>/files/` | What was taken from that container, by the names in its record. A scoring part holds every tool's results: `out-<tag>.json`, `out-missing-<tag>.json`, and `missing-failed-<tag>.txt` where the scorer failed on a graph |
 | `fetched/<repository>/` | What `--stage fetch` left, PyCG's too (`fetched/pycg/`) |
@@ -554,14 +555,17 @@ has the run and every part under `parts`, and the records are copied to `parts/`
 The compiler reference runs on every repository before any tool (#108). `reference.json` holds each outcome: `passed` or `failed` with
 the reason, the attempts (seconds, and the machine's load when they began), whether Go modules were missing or not asked for, and the calls the reference knows; `stopped` marks the row at which the run ended, which has no outcome. A dev repository on which
 it fails is listed in `manifest.json` under `notRun`; the others are measured, the tables are development tables that name it, the status is
-`incomplete` and the command exits 1. A held-out run stops there instead, before any tool has seen a held-out repository. Nothing replaces a
-row by a reserve yet (SPEC §8): no corpus registers any, and a run with `--publish` of one that does is refused (#392). `--reference-only` stops after the reference, and needs no `--publish`.
+`incomplete` and the command exits 1. A held-out run stops there instead, before any tool has seen a held-out repository. For a corpus
+that registers reserves (SPEC §8) this script refuses `--publish`: its held-out run is one of `tools/repro-host.ts` (below, #392). None does yet. `--reference-only` stops after the reference, and needs no `--publish`.
 
 **Each step in a container of its own** (#388). `tools/repro-host.ts` runs on the host, needs Node and Docker, and starts these stages one at a time:
 
 ```bash
 node tools/repro-host.ts --image graph-assay-repro --dir DIR   # a new run; also --corpus v1|v4, --repo, --subjects, --cpus, --memory (GB)
 node tools/repro-host.ts --dir DIR                             # goes on with a run that stopped
+# a held-out run of a corpus with reserves, and the step that settles its rows (#392)
+node tools/repro-host.ts --image graph-assay-repro --dir DIR --corpus C --split heldout --publish --first-run   # or --after EARLIER
+node tools/repro-host.ts --settle DIR --dir STEP
 ```
 
 The order is: every fetch, every compiler reference, the tools' versions, each tool on each repository, the fixture suites of each tool, the scoring
@@ -574,7 +578,7 @@ ordinary run (`ORACLE_REFERENCE_TIMEOUT_S`), fixed when the run begins.
 A tool that fails, runs out of time or memory, fills the disk, or names another commit than the one it was given misses that repository (SPEC §8). A repository whose
 reference fails is left out before any tool starts, and the run then ends with exit 1 and its tables, as an ordinary run does. Anything else that goes
 wrong stops the run with the reason. The next start keeps what is finished, makes only what is missing, and records every attempt. If the script itself was interrupted, its container
-goes on, and the next start takes it up again. One run at a time per machine; it takes dev repositories only so far. The free disk it asks for before each container
+goes on, and the next start takes it up again. One run at a time per machine. The free disk it asks for before each container
 is 10 GB. The host looks every two seconds, first at the free disk and then at the size of what the container wrote. A tool can write more than the limit of 8 GB
 between two looks, and it can make its files slow to count: a count that takes over 10 seconds is given up until the container has ended. Files it deleted while they are open are not counted.
 When the machine's disk has less than 1.5 GB left, the container is ended and the run stops: that can be another program's doing, so it is no tool's miss.
@@ -582,6 +586,17 @@ The same goes for a power cut, for a container that something else ended, and fo
 Three things can still count against a sound tool: its container is the first to lose a process when the whole machine runs out of memory (the compiler reference's
 too, and a repository whose reference fails on both tries is left out by name), a disk that another program fills and frees again between two looks, and the time
 that the machine is suspended. So a run belongs on a machine that stays awake and does little else. `DIR/host.pid` keeps two starts off one DIR.
+
+**A held-out run and its reserves** (#392, SPEC §8). It is taken only for a corpus file that registers reserves, with every row, every tool and
+the limits the rows were registered under, and so far it ends before the first tool (#388). It names the held-out run before it, `--after` its directory, or says
+`--first-run`. `run.json` keeps the chain of those runs with the sha256 of each one's `run.json`, and `toolsStarted` is true from the start when it was
+true in any of them. A directory without a readable `run.json`, or one whose `run.json` does not say, counts as a run in which a tool had started.
+When a reference fails, or GitHub no longer has a repository, the other references still run and then the run stops.
+`--settle DIR` settles the rows if no tool had started: it uses the image and limits of that run, takes the failures from its `reference.json`, and tries
+the next unused reserve of each row's language until one passes. A network that is down stops it and uses up no reserve; `--dir STEP` goes on. It writes
+`STEP/settled.json`, which is committed as `corpus/settled/<corpus>.json` with an entry in `corpus/ERRATA.md`. The next run takes its
+rows from the corpus file and that record, and has to follow the runs the record names. If a language has no reserve left, the record says so (`ranOut`) and no run takes it.
+A `--first-run` that is not true, or a run that nobody named, is not found out.
 
 `--corpus draw --split discovery --passes 10` takes the repositories from `corpus/draw/` instead of a corpus file: each language's
 candidates in drawn order, until ten pass. Start it with `--cpus 3 --memory 6g --memory-swap 6g`, the limits the check is defined under. The tables are

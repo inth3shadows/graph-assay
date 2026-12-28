@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // A reproduction run whose every step has a container of its own (#388), started from the host, one container at a time:
 //   node tools/repro-host.ts --image IMAGE --dir DIR [--corpus v1|v4] [--repo R] [--subjects a,b] [--cpus N] [--memory GB]
-//   node tools/repro-host.ts --dir DIR              goes on with a run that stopped, with the settings it began with
+//   node tools/repro-host.ts --image IMAGE --dir DIR --corpus C --split heldout --publish (--first-run | --after EARLIER)
+//   node tools/repro-host.ts --settle STOPPED --dir DIR   tries reserves for the rows whose reference failed in a held-out run (SPEC §8, #392)
+//   node tools/repro-host.ts --dir DIR              goes on with a run or a step that stopped, with the settings it began with
 // Only a fetch has a network. A tool sees its own copy of one repository; the fetched source, the compiler's index and every other
 // tool's result are read-only to it or not there at all. DIR holds what `tools/repro.ts --parts` reads (tools/finish.ts says what), `now/` for the
 // container that is running, and `out/`, the finished run. A run that was interrupted leaves its container going, and the next start
-// takes it up again. Finished parts are never made again. Dev runs only so far.
+// takes it up again. Finished parts are never made again. A held-out run is only for a corpus that registers reserves so far, and ends before the
+// first tool. It names the held-out run before it, so that `run.json` tells whether a tool had started in any of them: then no reserve comes in.
+// `--settle` starts no tool. It writes DIR/settled.json, to be committed as corpus/settled/<corpus>.json with an entry in corpus/ERRATA.md.
 // Exit: 0 done; 1 the run stopped, with the reason (start it again to go on), or finished without a repository whose reference failed; 2 usage.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -17,10 +21,11 @@ import { CORPUS, readRepos } from '../differential/builds.ts';
 import { PART_SCHEMA, ending, hashes, takeFile, takeIndex, treeHash, validatePart, GRAPH_LIMIT, type Ended, type Ending, type Part, type Step } from '../lib/part.ts';
 import { PINS_FILE, readPins } from '../lib/pins.ts';
 import { remove } from '../lib/sandbox.ts';
+import { SETTLED_SCHEMA, readSettled, settle, settledFile, type Earlier, type Settled } from '../lib/settle.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { CANONICAL_SUBJECTS, NOISE_SUBJECTS, TAG, workSuffix } from '../lib/subjects/names.ts';
 import { RUN_SCHEMA, referenceText, scoreNames, type RunRecord } from './finish.ts';
-import { LANG, excludeEnv, timeLimit, type Outcome, type Row } from './reference.ts';
+import { LANG, RULE, excludeEnv, timeLimit, type Outcome, type Row } from './reference.ts';
 
 const qa = path.join(import.meta.dirname, '..'); const SELF = 'tools/repro-host.ts'; const LABEL = 'graph-assay.repro-host';
 const CODE = '/opt/graph-assay'; const OUT = '/results'; const FETCHED = '/fetched'; const CGR_MODULES = '/opt/subjects/cgr/gomod';
@@ -42,7 +47,7 @@ const LOOK = Number(process.env.CGQA_HOST_LOOK_MS ?? 10_000);
 /** How often the host looks at a running container, in ms. */
 const POLL = Number(process.env.CGQA_HOST_POLL_MS ?? 2000);
 class Stop extends Error {}
-const HELP = 'node tools/repro-host.ts --image IMAGE --dir DIR [--corpus v1|v4] [--repo R] [--subjects a,b] [--cpus N] [--memory GB]\nnode tools/repro-host.ts --dir DIR   goes on with a run that stopped';
+const HELP = 'node tools/repro-host.ts --image IMAGE --dir DIR [--corpus v1|v4] [--repo R] [--subjects a,b] [--cpus N] [--memory GB]\nnode tools/repro-host.ts --image IMAGE --dir DIR --corpus C --split heldout --publish (--first-run | --after EARLIER)   EARLIER: the directory of the held-out run before it; one without its run.json counts as a run in which a tool had started\nnode tools/repro-host.ts --settle STOPPED --dir DIR   tries reserves for the rows whose reference failed in that held-out run\nnode tools/repro-host.ts --dir DIR   goes on with a run or a step that stopped';
 const usage = (why: string): never => { console.error(`repro-host: ${why}`); process.exit(2); };
 const sha = (d: Buffer | string) => createHash('sha256').update(d).digest('hex');
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -62,9 +67,9 @@ function docker(args: string[], allow = false): { status: number; stdout: string
 }
 
 if (process.argv.includes('--help')) { console.log(HELP); process.exit(0); }
-let v: Record<string, string | undefined>;
+let v: Record<string, string | undefined> & { publish?: boolean; 'first-run'?: boolean };
 try {
-  v = parseArgs({ options: Object.fromEntries(['image', 'dir', 'corpus', 'split', 'repo', 'subjects', 'cpus', 'memory'].map((k) => [k, { type: 'string' as const }])) }).values as typeof v;
+  v = parseArgs({ options: { ...Object.fromEntries(['image', 'dir', 'corpus', 'split', 'repo', 'subjects', 'cpus', 'memory', 'after', 'settle'].map((k) => [k, { type: 'string' as const }])), publish: { type: 'boolean' }, 'first-run': { type: 'boolean' } } }).values as typeof v;
 } catch (e) { usage((e as Error).message); }
 if (!v!.dir) usage('--dir DIR is required');
 const root = path.resolve(v!.dir!); const at = (...p: string[]) => path.join(root, ...p); const NOW = at('now');
@@ -75,7 +80,7 @@ const RUNNING = at('now.json');
 if (/[,":\n\r]/.test(root)) usage(`--dir ${JSON.stringify(root)}: no comma, quote, colon or line break`);
 const resumed = fs.existsSync(at('run.json'));
 if (resumed && Object.keys(v!).some((k) => k !== 'dir')) usage(`${root} holds a run that has begun: it goes on as it began, so give --dir alone`);
-if (!resumed && !v!.image) usage('--image IMAGE is required to begin a run');
+if (!resumed && !v!.image && v!.settle === undefined) usage('--image IMAGE is required to begin a run');
 
 const hostScript = sha(fs.readFileSync(path.join(qa, SELF)));
 /** A file of this checkout and every other that it imports. */
@@ -87,29 +92,76 @@ function loaded(file: string, all = new Set<string>()): Set<string> {
 /** This machine, without its name. */
 const machine = sha(`graph-assay\n${fs.readFileSync(process.env.CGQA_MACHINE_ID ?? '/etc/machine-id', 'utf8')}`).slice(0, 16);
 
+const isRun = (r: any): r is RunRecord => r?.schema === RUN_SCHEMA && !!r.run && !!r.corpus;
+const isHeldout = (r: RunRecord) => r.split === 'heldout' && r.publish === true;
+/** The rows of a held-out run and the reserves, in the corpus file's order. */
+const lines = (file: string): Row[] => readRepos(file, ['heldout', 'reserve']);
+const settledRows = (file: string) => { try { return readSettled(file, lines(file)); } catch (e) { return usage((e as Error).message); } };
+/** Refuses a chain of runs that leaves out one the committed record rests on. */
+const covers = (record: Settled, runs: Earlier[], where: string) => { for (const r of record.runs) if (!runs.some((e) => e.sha256 === r.sha256)) usage(`${where}: the rows were settled after run ${r.id}, which is not among the held-out runs that it follows`); };
+
+/** The held-out runs up to the one in `dir`, as its run.json tells. One that cannot be read counts as a run in which a tool had started: nobody can tell. */
+function upTo(dir: string, corpus: string): Earlier[] {
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) usage(`--after ${dir}: no such directory`);
+  let data: Buffer | null = null; let r: any = null; try { data = fs.readFileSync(path.join(dir, 'run.json')); r = JSON.parse(data.toString('utf8')); } catch { /* missing or damaged */ }
+  if (isRun(r) && (!isHeldout(r) || r.corpus.sha256 !== corpus)) usage(`--after ${dir}: no held-out run of this corpus`);
+  const known = isRun(r) && typeof r.toolsStarted === 'boolean' && Array.isArray(r.earlier);
+  return [...(known ? r.earlier : []), { id: known ? r.run.id : null, started: known ? r.started : null, sha256: data && sha(data), toolsStarted: known ? r.toolsStarted : true }];
+}
+
+/** A step that settles the rows of a held-out run that stopped before any tool. It is made as that run made its references: by the same image and script, under the same limits. */
+function beginStep(): RunRecord {
+  const dir = path.resolve(v!.settle!);
+  const no = (why: string): never => usage(`--settle ${dir}: ${why}`);
+  for (const k of Object.keys(v!)) if (!['dir', 'settle'].includes(k)) usage(`--settle takes no --${k}: the step has the settings of the run that stopped`);
+  if (fs.existsSync(root) && fs.readdirSync(root).length) usage(`${root} is not empty, and holds no run`);
+  let data: Buffer; let r: any; try { data = fs.readFileSync(path.join(dir, 'run.json')); r = JSON.parse(data.toString('utf8')); } catch (e) { return no(`no run.json that can be read (${(e as Error).message})`); }
+  if (!isRun(r) || !isHeldout(r)) return no('no held-out run made for publication');
+  if (r.toolsStarted !== false || !Array.isArray(r.earlier) || r.earlier.some((e) => e.toolsStarted !== false)) return no('a tool had started in that run or in one before it, so its rows stay (SPEC §8): begin the run again, with --after');
+  if (r.run.spec !== SPEC_VERSION || r.run.hostScript !== hostScript) return no('it was made by another version of this script: use the checkout that made it');
+  const file = path.join(qa, 'corpus', path.basename(r.corpus.file)); if (!fs.existsSync(file) || sha(fs.readFileSync(file)) !== r.corpus.sha256) return no(`this checkout has another ${r.corpus.file}`);
+  const before = settledRows(file); const runs: Earlier[] = [...r.earlier, { id: r.run.id, started: r.started, sha256: sha(data), toolsStarted: false }]; if (before) covers(before.record, r.earlier, dir);
+  const rows = before?.rows ?? lines(file).filter((x) => x.split === 'heldout');
+  const named = (its: { name: string }[]) => its.map((x) => x.name).join();
+  if (r.repos.join() !== named(rows)) return no('its rows are not the ones that the corpus file and its record give');
+  let all: { rows: Outcome[] }; try { all = json(path.join(dir, 'reference.json')); } catch { return no('its references did not all finish: let the run go on until they have'); }
+  if (named(all.rows) !== r.repos.join() || all.rows.some((o) => !['passed', 'failed'].includes(o.outcome))) return no('its reference.json does not hold one outcome for each row');
+  const failed = all.rows.filter((o) => o.outcome === 'failed'); if (!failed.length) return no('no reference failed there, so there is nothing to settle');
+  return { ...r, run: { ...r.run, ...fresh(), machine }, split: 'reserve', publish: false, subjects: [], repos: [], started: new Date().toISOString(), earlier: undefined, settles: { runs, rounds: before?.record.rounds ?? [], failed } };
+}
+/** The id of what begins now. */
+const fresh = () => ({ id: `${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}-${randomBytes(4).toString('hex')}` });
+
 function begin(): RunRecord {
   if (fs.existsSync(root) && fs.readdirSync(root).length) usage(`${root} is not empty, and holds no run`);
   const name = v!.corpus ?? 'v1'; if (!['v1', 'v4'].includes(name)) usage(`--corpus: unknown ${name} (use v1 or v4)`);
-  const split = v!.split ?? 'dev'; if (split !== 'dev') usage(`--split ${split}: dev runs only so far (#388)`);
+  const split = v!.split ?? 'dev'; const held = split === 'heldout'; const file = name === 'v1' ? CORPUS : path.join(path.dirname(CORPUS), `${name}.txt`); const corpus = { file: path.relative(qa, file), sha256: sha(fs.readFileSync(file)) };
+  if (!['dev', 'heldout'].includes(split)) usage(`--split: unknown ${split} (use dev or heldout)`);
+  if (held !== !!v!.publish) usage('--split heldout and --publish go together: held-out repositories are indexed only for published tables (SPEC §9)');
+  if (held && !lines(file).some((r) => r.split === 'reserve')) usage(`--split heldout: ${name} registers no reserves, and other held-out runs are not made here yet (#388)`);
+  for (const k of ['repo', 'subjects']) if (held && v![k] !== undefined) usage(`--${k} is not for a held-out run: it takes every row and every tool`);
+  if (held ? (v!.after !== undefined) === !!v!['first-run'] : v!.after !== undefined || v!['first-run']) usage(held ? 'a held-out run names the one before it, --after ITS DIRECTORY, or says that there is none, --first-run' : '--after and --first-run are for a held-out run');
+  const settled = held ? settledRows(file) : null; const earlier = held ? (v!.after !== undefined ? upTo(path.resolve(v!.after), corpus.sha256) : []) : undefined;
+  if (settled) { if (v!['first-run']) usage(`--first-run: ${path.relative(qa, settledFile(file))} rests on earlier runs`); covers(settled.record, earlier!, `--after ${v!.after}`); }
   const subjects = v!.subjects !== undefined ? v!.subjects.split(',') : [...CANONICAL_SUBJECTS];
   if (new Set(subjects).size !== subjects.length || subjects.some((s) => !CANONICAL_SUBJECTS.includes(s))) usage(`--subjects: unknown or repeated (use ${CANONICAL_SUBJECTS.join(',')})`);
   const lacking = NOISE_SUBJECTS.filter((s) => !subjects.includes(s)); if (lacking.length) usage(`--subjects must include ${lacking.join(',')}: the tables' noise gate reads their runs`);
   // what Docker would refuse at the first container is refused here, before the run is fixed
   const number = (k: string, dflt: number, least: number, most: number) => { const n = Number(v![k] ?? dflt); if (!(n >= least && n <= most)) usage(`--${k} takes a number from ${least} to ${most} on this machine; got ${v![k] ?? dflt}`); return n; };
-  const file = name === 'v1' ? CORPUS : path.join(path.dirname(CORPUS), `${name}.txt`);
-  const repos = readRepos(file, split).filter((r: Row) => v!.repo === undefined || r.name === v!.repo).map((r: Row) => r.name); if (!repos.length) usage(`unknown ${split} repo: ${v!.repo}`);
+  const repos = (settled?.rows ?? readRepos(file, split)).filter((r: Row) => v!.repo === undefined || r.name === v!.repo).map((r: Row) => r.name); if (!repos.length) usage(`unknown ${split} repo: ${v!.repo}`);
   let tried = 0; try { tried = timeLimit(); } catch (e) { usage((e as Error).message); }
+  const least = { cpus: RULE.cpus, memory: RULE.memory / 2 ** 30 }; // what the rows were registered under
+  if (held && (tried !== RULE.seconds || Number(v!.cpus ?? least.cpus) !== least.cpus || Number(v!.memory ?? least.memory) !== least.memory)) usage(`a held-out run has the limits its rows were registered under: ${least.cpus} CPUs, ${least.memory} GB and ${RULE.seconds} seconds for a try of the reference`);
   const image = docker(['image', 'inspect', v!.image!, '--format', '{{.Id}}']).stdout;
   const limits = { cpus: number('cpus', 3, 0.1, os.cpus().length), memoryGB: number('memory', 6, 6, Math.floor(os.totalmem() / 2 ** 30)), diskGB: DISK, processes: PROCESSES, scorerSeconds: SCORE_SECONDS, scorerHeapMB: SCORE_HEAP, referenceTrySeconds: tried,
     // each tool's graph has two halves, and each may be made again on an empty graph
     ...Object.fromEntries(Object.entries(SECONDS).map(([k, n]) => [`${k}Seconds`, n + (k === 'score' ? subjects.length * 4 * SCORE_SECONDS : k === 'reference' ? 3 * tried : 0)])) };
-  const started = new Date().toISOString();
-  return { schema: RUN_SCHEMA, run: { id: `${started.slice(0, 19).replace(/\D/g, '')}-${randomBytes(4).toString('hex')}`, image, machine, hostScript, spec: SPEC_VERSION, limits },
-    corpus: { file: path.relative(qa, file), sha256: sha(fs.readFileSync(file)) }, split, publish: false, subjects, repos, started };
+  return { schema: RUN_SCHEMA, run: { ...fresh(), image, machine, hostScript, spec: SPEC_VERSION, limits },
+    corpus, split, publish: held, subjects, repos, started: new Date().toISOString(), toolsStarted: !!earlier?.some((e) => e.toolsStarted), ...(earlier ? { earlier } : {}) };
 }
 
 function main(): void {
-  const record: RunRecord = resumed ? json(at('run.json')) : begin(); const { run } = record; const limit = run.limits;
+  const record: RunRecord = resumed ? json(at('run.json')) : v!.settle !== undefined ? beginStep() : begin(); const { run } = record; const limit = run.limits;
   const differs = (what: string, is: string, was: string) => { if (is !== was) throw new Stop(`this run began with another ${what} (${was.slice(0, 19)}, now ${is.slice(0, 19)}): one run has one`); };
   differs('machine', machine, run.machine); differs('host script', hostScript, run.hostScript); differs('SPEC', SPEC_VERSION, run.spec);
   const corpusFile = path.join(qa, record.corpus.file); differs('corpus', sha(fs.readFileSync(corpusFile)), record.corpus.sha256);
@@ -128,7 +180,7 @@ function main(): void {
   write(lock, String(process.pid)); process.on('exit', () => fs.rmSync(lock, { force: true }));
   // a finish that an interrupted start left: it is made again, and must not go on writing to `out/`
   for (const [name] of here) if (name.startsWith(`graph-assay-${run.id}-finish-`)) docker(['rm', '-f', name], true);
-  const corpusName = path.basename(record.corpus.file, '.txt'); const rows: Row[] = record.repos.map((n) => readRepos(corpusFile, record.split).find((r: Row) => r.name === n));
+  const corpusName = path.basename(record.corpus.file, '.txt'); const heldout = record.split !== 'dev'; const known: Row[] = heldout ? lines(corpusFile) : readRepos(corpusFile, record.split); const rows = record.repos.map((n) => known.find((r) => r.name === n)!);
 
   /** One piece of work. `mounts`: host path -> path inside, read-only. `take`: what the host takes once the container is gone. */
   interface Job { step: Step; repo?: { name: string; sha: string }; subject?: string; reference?: string; inputs: Record<string, string>; command: string[]; env?: Record<string, string>; mounts?: [string, string][];
@@ -248,36 +300,65 @@ function main(): void {
   }));
   const stage = (step: Exclude<Step, 'index'>, dir: string, e: Ended, names: () => Record<string, string>) => { const end = ending(step, e); return { ...end, files: end.outcome === 'done' ? take(dir, names()) : {} }; };
   const repro = (name: Step, ...more: string[]) => ['node', 'tools/repro.ts', '--stage', name, '--corpus', corpusName, '--out', OUT, ...more];
+  /** A row of another split than the stages' default. */
+  const splitOf = (r: { split?: string }) => (r.split && r.split !== 'dev' ? ['--split', r.split] : []);
   const pass = (n: number, of: number, what: string) => console.log(`repro-host: ${what} (${n} of ${of})`);
 
   // 1. What needs a network, one repository at a time. No tool and no indexer runs there.
   const fetches = new Map<string, Part>();
-  for (const [i, repo] of [...rows, { name: 'pycg', sha: readPins().PYCG_COMMIT }].entries()) {
-    pass(i + 1, rows.length + 1, `fetch ${repo.name}`); const into = at('fetched', repo.name);
+  const fetchOne = (repo: { name: string; sha: string; split?: string }) => {
+    const into = at('fetched', repo.name);
     const trees: Record<string, string> = repo.name === 'pycg' ? { pycg: 'pycg' } : { source: `repos/${repo.name}`, 'modules-reference': 'modules/reference', 'modules-cgr': 'modules/cgr' };
-    fetches.set(repo.name, make({ step: 'fetch', repo, inputs: {}, network: true, into, command: repro('fetch', '--repo', repo.name), take: (dir, e) => {
+    fetches.set(repo.name, make({ step: 'fetch', repo, inputs: {}, network: true, into, command: repro('fetch', '--repo', repo.name, ...splitOf(repo)), take: (dir, e) => {
       const r = stage('fetch', dir, e, () => ({ 'manifest.json': 'manifest.json' })); if (r.outcome !== 'done') return r;
-      return { ...r, trees: Object.fromEntries(Object.entries(trees).filter(([k, d]) => k !== 'modules-cgr' || fs.existsSync(path.join(dir, d))).map(([k, d]) => [k, treeHash(path.join(dir, d))])) };
+      const gone = 'gone' in JSON.parse(r.files['manifest.json'].toString('utf8')); // then only the empty directory for its modules is there
+      return { ...r, trees: Object.fromEntries(Object.entries(trees).filter(([k, d]) => (k !== 'source' || !gone) && (k !== 'modules-cgr' || fs.existsSync(path.join(dir, d)))).map(([k, d]) => [k, treeHash(path.join(dir, d))])) };
     } }).part);
-  }
+  };
   const source = (r: Row) => at('fetched', r.name, 'repos', r.name);
 
   // 2. The compiler reference on every repository, before any tool.
   const outcomes: Outcome[] = []; const index = new Map<string, string>(); const references = new Map<string, { dir: string; part: Part }>();
-  for (const [i, r] of rows.entries()) {
-    pass(i + 1, rows.length, `reference ${r.name}`); const trees = fetches.get(r.name)!.trees!;
-    const p = make({ step: 'reference', repo: r, inputs: { source: trees.source, 'modules-reference': trees['modules-reference'] }, mounts: [[at('fetched', r.name), FETCHED]], command: repro('reference', '--repo', r.name, '--fetched', FETCHED),
+  const referTo = (r: Row): Outcome => {
+    const { gone } = json(at('parts', finished(`fetch ${r.name}`)!.dir, 'files/manifest.json')); if (gone) return { name: r.name, sha: r.sha, language: r.language, exclude: r.exclude, attempts: [], outcome: 'failed', reason: gone.reason };
+    const trees = fetches.get(r.name)!.trees!;
+    const p = make({ step: 'reference', repo: r, inputs: { source: trees.source, 'modules-reference': trees['modules-reference'] }, mounts: [[at('fetched', r.name), FETCHED]], command: repro('reference', '--repo', r.name, '--fetched', FETCHED, ...splitOf(r)),
       take: (dir, e) => stage('reference', dir, e, () => ({ 'manifest.json': 'manifest.json', 'reference.json': 'reference.json', ...Object.fromEntries(fs.readdirSync(path.join(dir, 'scip')).filter((f) => f.endsWith('.scip')).map((f) => [f, `scip/${f}`])) })) });
-    outcomes.push(json(at('parts', p.dir, 'files/reference.json')).rows[0]); references.set(r.name, p);
+    references.set(r.name, p);
     index.set(r.name, Object.keys(p.part.files).find((f) => f.startsWith(`${r.name}-${r.sha.slice(0, 12)}-`) && f.endsWith('.scip')) ?? '');
-  }
+    return json(at('parts', p.dir, 'files/reference.json')).rows[0];
+  };
+  /** The step that settles rows: the rule names the reserve to try, until every row has one that passed or a language has none left. */
+  const settleRows = (): void => {
+    const { runs, rounds, failed } = record.settles!; const tried: Outcome[] = []; const file = at('settled.json'); const { cpus, memoryGB, referenceTrySeconds } = limit;
+    const round = { run: runs[runs.length - 1].sha256!, image: run.image, limits: { cpus, memoryGB, referenceTrySeconds }, failed, tried };
+    for (;;) {
+      const { next, ranOut, replaced } = settle(known, [...rounds, round]);
+      if (next) { console.log(`repro-host: try the reserve ${next.name}`); fetchOne(next); const o = referTo(next); tried.push(o); console.log(`repro-host: ${next.name}: ${o.outcome}${o.reason ? ` (${o.reason})` : ''}`); continue; }
+      const done: Settled = { schema: SETTLED_SCHEMA, corpus: record.corpus, runs, rounds: [...rounds, round], ...(ranOut ? { ranOut } : {}) }; write(file, done);
+      if (ranOut) throw new Stop(`no ${ranOut} reserve is left: nothing of this corpus version can be published (SPEC §8). The record says so — ${file}`);
+      for (const r of replaced.filter((x) => failed.some((o) => o.name === x.row))) console.log(`repro-host: ${r.by} takes the place of ${r.row}`);
+      console.log(`repro-host: settled — commit ${file} as ${path.relative(qa, settledFile(corpusFile))}, with an entry in corpus/ERRATA.md`); return;
+    }
+  };
+  if (record.settles) { settleRows(); return; }
+  for (const [i, repo] of [...rows, { name: 'pycg', sha: readPins().PYCG_COMMIT }].entries()) { pass(i + 1, rows.length + 1, `fetch ${repo.name}`); fetchOne(repo); }
+  for (const [i, r] of rows.entries()) { pass(i + 1, rows.length, `reference ${r.name}`); outcomes.push(referTo(r)); }
   const reference = referenceText(run.spec, record.corpus, record.split, outcomes); write(at('reference.json'), reference); const referenceSha = sha(reference);
-  const passed = rows.filter((_, i) => outcomes[i].outcome === 'passed'); if (!passed.length) throw new Stop('the reference failed on every repository: no row is left');
+  const passed = rows.filter((_, i) => outcomes[i].outcome === 'passed');
+  if (heldout) {
+    const lost = outcomes.filter((o) => o.outcome !== 'passed').map((o) => `${o.name} (${o.reason})`).join('; ');
+    if (lost) throw new Stop(`the reference failed on ${lost}: a held-out table needs every row, so no tool was started (SPEC §8). Rule out first that the image is at fault. Then ${record.toolsStarted ? `begin the run again, with --after ${root}: a tool had started in an earlier run, so the rows stay` : `settle the rows: node ${SELF} --settle ${root} --dir A NEW DIRECTORY`}`);
+    throw new Stop('every reference passed, and no tool starts on a held-out repository here yet (#388, #392)');
+  }
+  if (!passed.length) throw new Stop('the reference failed on every repository: no row is left');
   if (record.subjects.includes('code-graph-rag')) for (const r of passed) {
     const lost = (json(at('parts', finished(`fetch ${r.name}`)!.dir, 'files/manifest.json')).goModuleDownloadFailures ?? []).filter((m: any) => m.needed);
     if (lost.length) throw new Stop(`${r.name}: code-graph-rag needs Go modules that nobody can have (${lost.map((m: any) => m.module).join(', ')}), so no tool was started`);
   }
 
+  // From here on a tool has started. It is written first, and outside every directory that a tool can write.
+  if (!record.toolsStarted) { record.toolsStarted = true; write(at('run.json'), record); }
   // 3. The tools: first their versions, then every tool on every repository, one at a time.
   for (const s of record.subjects) make({ step: 'versions', subject: s, inputs: {}, command: repro('versions', '--subjects', s), take: (dir, e) => stage('versions', dir, e, () => ({ 'manifest.json': 'manifest.json' })) });
   const common = { ORACLE_WORK: `${OUT}/work`, ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };

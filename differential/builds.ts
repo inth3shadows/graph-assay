@@ -26,8 +26,9 @@ export const CORPUS = path.join(here, '..', 'corpus', 'v1.txt');
 const SPLITS = ['dev', 'heldout', 'regression', 'discovery', 'reserve'];
 /** The corpus file's repos: {name, url, sha, language, license, split, category, setup, exclude}, optionally
  * one split. `exclude` is the list of vendored/generated path prefixes (SPEC §1); a missing or `-` column is [].
- * A reserve (SPEC §8) is no row yet, and closed to the tools (§9): only `reserve` gives them, in their order of use; no split and `all` leave them out. */
-export function readRepos(file = CORPUS, split = null) {
+ * A reserve (SPEC §8) is no row yet, and closed to the tools (§9): only `reserve` gives them, in their order of use; no split and `all` leave them out.
+ * A list of splits gives the lines of each, in the file's order. */
+export function readRepos(file = CORPUS, split: string | string[] | null = null) {
   const rows = fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     .map((l) => { const [name, url, sha, language, license, sp, category, setup, ex] = l.split(/\s+/);
       return { name, url, sha, language, license, split: sp, category, setup, exclude: !ex || ex === '-' ? [] : ex.split(',').filter(Boolean) }; });
@@ -40,7 +41,7 @@ export function readRepos(file = CORPUS, split = null) {
       seen.add(key);
     }
   }
-  return rows.filter((r) => (!split || split === 'all' ? r.split !== 'reserve' : r.split === split));
+  return rows.filter((r) => (!split || split === 'all' ? r.split !== 'reserve' : [split].flat().includes(r.split)));
 }
 
 function git(args, cwd) {
