@@ -1,11 +1,11 @@
-# Code-graph accuracy: scoring semantics (SPEC v12.1)
+# Code-graph accuracy: scoring semantics (SPEC v13.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-29. Results produced under it record `SPEC v12.1`. Results
+**Status: in force** from 2026-12-29. Results produced under it record `SPEC v13.0`. Results
 produced under SPEC v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
@@ -179,10 +179,12 @@ forward also gave `scip-local-undefined` for `external` and `local-shadow` for `
 index kept from a recorded run holds such a symbol, so none of those runs has a number that is wrong by it. It is a major step because it
 can move a number wherever such a symbol is indexed or called (§12).
 
-v12.1 (§8, #264): a tool's store that graph-assay cannot read within fixed limits is a subject failure. Before, such a store was read
+v13.0 (§8, #264): a tool's store that graph-assay cannot read within fixed limits is a subject failure. Before, such a store was read
 without limits by the process that also ran the adapter, and could end it or fill the disk; a scored run counted the first as the subject's
-failure too. The 206 graph files kept from recorded runs are at most 13.3 MB, far from any limit, and read through the new process they give
-the same snapshots. So no recorded number moves, and this is a minor step (§12), as v11.2 was.
+failure too. No recorded number moves: the 206 graph files kept from recorded runs are at most 13.3 MB, and read through the new process they
+give the same snapshots. A run does not keep codebase-memory-mcp's own store, which is larger than the graph file made from it; made again for
+the four repositories with that tool's largest graph files, it is at most 36.1 MB, against a limit of 1 GiB. It is a major step because it
+changes the failure policy and adds time limits, which can move a number wherever a store reaches a limit (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -567,7 +569,7 @@ folders, is indexed through an extra project that extends that config and lists 
   index. If it fails there too, that is an oracle failure. A scorer that was stopped from outside (by a signal such as KILL or
   TERM, whoever sent it) is neither: it gives no result. One that ends itself, also because its own heap is full, has failed. The
   recorded reason says that it was the scorer, and how it ended.
-- **A store that graph-assay cannot read within its limits is a subject failure** (v12.1). This applies to the subjects whose store
+- **A store that graph-assay cannot read within its limits is a subject failure** (v13.0). This applies to the subjects whose store
   graph-assay reads in a process of its own after the subject has finished (codebase-memory-mcp and code-review-graph). The limits are the
   same on every machine: 120 s, 2 GB of heap and 1 GiB for each file that the process writes. A codebase-memory-mcp store is copied first, so
   it is held to the 1 GiB too. A snapshot that is then taken in a process of its own from what was read has the same 120 s and 2 GB of heap.
