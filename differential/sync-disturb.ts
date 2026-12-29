@@ -42,7 +42,7 @@ export function disturbUpdate(update: Update, build: string, home: string): Resu
     delete env.NODE_OPTIONS;
     const driver = spawnSync(process.execPath, [SCRIPT, 'driver', temp, build, home], {
       env,
-      encoding: 'utf8', timeout: 750_000, // the tool's 600 s, and the 120 s of an adapter that reads its store in a process of its own
+      encoding: 'utf8', timeout: 870_000, // the tool's 600 s, and twice the 120 s of an adapter that reads its store in a process of its own: it tries that process first
       killSignal: 'SIGTERM',
     });
     const driverError = `disturbance driver: ${driver.error?.message ?? oneLine(driver.stderr ?? '')}`;

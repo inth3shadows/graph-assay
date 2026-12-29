@@ -146,17 +146,35 @@ if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[proc
       assert(!fs.existsSync(ran), 'the tool ran'); assert(!fs.existsSync(at(`unread${step}`, `w-t-${tool}`, 'out.json')));
     }
   });
-  check('the snapshot of a tool whose store graph-assay reads is taken by its adapter, within limits; of another tool as before (#264)', () => {
-    const crg = put('crg-plain.mjs', `#!${process.execPath}
-import * as fs from 'node:fs'; import { DatabaseSync } from 'node:sqlite'; const d = process.env.CRG_DATA_DIR; fs.mkdirSync(d, { recursive: true });
-const db = new DatabaseSync(d + '/graph.db'); db.exec('CREATE TABLE nodes (kind, name, qualified_name, file_path, line_start, line_end, language); CREATE TABLE edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier)'); db.close();
+  // a tool that writes an empty store, after `also`
+  const plain = (tool: string, also = '') => put(`plain-${tool}.mjs`, `#!${process.execPath}
+import * as fs from 'node:fs'; import { DatabaseSync } from 'node:sqlite'; const e = process.env; const d = e.CRG_DATA_DIR ?? e.CBM_CACHE_DIR; fs.mkdirSync(d, { recursive: true });
+const time = (e.CBM_ALLOWED_ROOT ?? process.argv[process.argv.indexOf('--repo') + 1]) + '/../index.time';
+${also}const db = new DatabaseSync(d + (e.CRG_DATA_DIR ? '/graph.db' : '/graph-assay.db')); db.exec(e.CRG_DATA_DIR
+  ? 'CREATE TABLE nodes (kind, name, qualified_name, file_path, line_start, line_end, language); CREATE TABLE edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier)'
+  : 'CREATE TABLE nodes (id, label, name, qualified_name, file_path, start_line, end_line, properties); CREATE TABLE edges (id, source_id, target_id, type, properties)'); db.close();
+console.log('{"status":"indexed"}');
 `, 0o755);
+  check('the snapshot of a tool whose store graph-assay reads is taken by its adapter, within limits; of another tool as before (#264)', () => {
     const bin = put('bin-notes/node', `#!/bin/sh\ncase "$*" in *snapshot*) echo "$*" >> ${at('asked')};; esac\nexec ${process.execPath} "$@"\n`, 0o755); const PATH = `${path.dirname(bin)}:${process.env.PATH}`;
     const asked = () => { const t = fs.readFileSync(at('asked'), 'utf8').trim(); fs.rmSync(at('asked')); return t; };
-    good(run('taken-crg', { CGQA_SUBJECT: 'code-review-graph', CGQA_BUILD: crg, PATH, ORACLE_STEP: 'index' }));
-    const w = at('taken-crg', 'w-t-code-review-graph'); assert.match(asked(), /\/code-review-graph\.ts limited-snapshot \. \S+\/snapshot\.json \S+crg-plain\.mjs$/);
-    assert(!fs.existsSync(path.join(w, 'subject-failed'))); assert.equal(JSON.parse(fs.readFileSync(path.join(w, 'snapshot.json'), 'utf8')).subject.name, 'code-review-graph');
+    for (const tool of ['codebase-memory-mcp', 'code-review-graph']) {
+      good(run('taken', { CGQA_SUBJECT: tool, CGQA_BUILD: plain(tool), PATH, ORACLE_STEP: 'index' }));
+      const w = at('taken', `w-t-${tool}`); assert.match(asked(), new RegExp(`/${tool}\\.ts limited-snapshot \\. \\S+/snapshot\\.json \\S+plain-${tool}\\.mjs$`));
+      assert(!fs.existsSync(path.join(w, 'subject-failed'))); assert.equal(JSON.parse(fs.readFileSync(path.join(w, 'snapshot.json'), 'utf8')).subject.name, tool);
+    }
     put('how', 'ok'); good(run('taken-cg', { PATH, ORACLE_STEP: 'index' })); assert.match(asked(), /\/index\.ts codegraph snapshot \. /);
+  });
+  check('a tool that makes the file with its own time unreadable, or huge, is scored without that time (#264)', () => {
+    if (process.getuid?.() === 0) { console.log('note: running as root; modes not checked'); return; }
+    // GNU time has the file open before the tool starts; where there is no GNU time, there is no file
+    for (const [how, also] of [['shut', "if (fs.existsSync(time)) fs.chmodSync(time, 0);\n"], ['huge', "if (fs.existsSync(time)) fs.truncateSync(time, 2 ** 26);\n"]]) {
+      for (const tool of ['codebase-memory-mcp', 'code-review-graph']) {
+        const r = good(run(how, { CGQA_SUBJECT: tool, CGQA_BUILD: plain(tool, also) })); const w = at(how, `w-t-${tool}`);
+        assert.doesNotMatch(r.stdout, /FAILED/); assert(fs.existsSync(path.join(w, 'out.json')));
+        const f = path.join(w, 'index.time'); if (fs.existsSync(f)) assert(fs.statSync(f).size < 300, `${how}: ${fs.statSync(f).size} bytes`); if (how === 'shut') assert(!fs.existsSync(f));
+      }
+    }
   });
   check('a reason that the index step does not write is not quoted', () => {
     index('reason', 'fail');

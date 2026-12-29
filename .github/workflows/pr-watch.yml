@@ -37,6 +37,7 @@ on:
       - lib/main.ts
       - lib/package.json
       - lib/provenance.ts
+      - lib/reader.ts
       - lib/sandbox.ts
       - lib/snapshot.ts
       - lib/spec.ts

@@ -152,11 +152,12 @@ elif [ "$subject" != none ]; then
   CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
   unlock # a directory that the tool left locked where something is removed below
   # A third number on the last line of index.time: the seconds of graph-assay's own process that read the tool's store (the adapter
-  # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there.
+  # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there. A time that cannot be read, as after
+  # a chmod by the tool, is left out: the tool is scored all the same.
   if [ -f "$w/index.time" ] && [ ! -L "$w/index.time" ] && [ -f "$w/reader.time" ] && [ ! -L "$w/reader.time" ]; then
-    rm -rf "$w/index.time.new"
-    awk -v extra="$(head -c 20 "$w/reader.time" | tr -cd '0-9.')" 'NR > 1 { print last } { last = $0 } END { print last, extra }' "$w/index.time" > "$w/index.time.new"
-    mv -f "$w/index.time.new" "$w/index.time"
+    took=$(tail -c 200 "$w/index.time" | tr -d '\0') || took=
+    rm -f "$w/index.time"
+    [ -z "$took" ] || printf '%s %s\n' "$took" "$(head -c 20 "$w/reader.time" | tr -cd '0-9.')" > "$w/index.time"
   fi
   rm -rf "$w/reader.time"
   # what is written below is a new file, never through a link the tool left there

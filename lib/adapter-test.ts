@@ -946,11 +946,17 @@ const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { co
       // oracle/run.sh has asked before; a question to the tool reads no store
       assert.deepEqual(caller({ GRAPH_ASSAY_READER_TIME: path.join(tmp, 'time') }), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 4);
       fs.writeFileSync(broken, ''); assert.deepEqual(caller({}, ['status']), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 0);
-      // PyCG stands for the scorers that call index() themselves: no result, and no snippet with misses
+      // the scorers that call index() themselves: no result, and no row that counts against the tool
       const pycg = path.join(tmp, 'pycg'); const snippet = path.join(pycg, 'micro-benchmark/snippets/x/one'); fs.mkdirSync(snippet, { recursive: true }); fs.writeFileSync(path.join(snippet, 'main.py'), 'def f():\n    pass\nf()\n'); fs.writeFileSync(path.join(snippet, 'callgraph.json'), '{"main": ["main.f"], "main.f": []}');
-      const out = path.join(tmp, 'pycg.json'); const r = spawnSync(process.execPath, ['--no-warnings', path.join(here, '..', 'benchmarks', 'pycg.ts'), '--subject', tool, build, '--json', out],
-        { encoding: 'utf8', env: { ...process.env, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'unshare' } });
-      assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, new RegExp(`cannot read a store of ${tool} here`)); assert(!fs.existsSync(out)); assert.equal(lines(ran), 0); lines(log); fs.rmSync(broken);
+      const qa = path.join(here, '..'); const out = path.join(tmp, 'out.json'); fs.writeFileSync(path.join(tmp, 'docker'), '#!/bin/sh\necho cannot start >&2; exit 125\n', { mode: 0o755 });
+      for (const [file, status, isolation, ...args] of [['benchmarks/pycg.ts', 1, 'unshare'], ['metamorphic/run.ts', 2, 'unshare', snippet],
+        ['fixtures/replay.mts', 2, 'unshare', 'crg10-py-bare-call-own-method', '--root', path.join(qa, 'fixtures/crg-candidates')],
+        ['differential/sync.ts', 2, 'docker', path.join(qa, 'differential/sync-seeds/fx-go-one')], ['differential/sync-history.ts', 2, 'docker', 'ky']] as [string, number, string, ...string[]][]) {
+        const r = spawnSync(process.execPath, ['--no-warnings', path.join(qa, file), '--subject', tool, build, ...args, '--json', out],
+          { encoding: 'utf8', env: { ...process.env, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: isolation, GRAPH_ASSAY_READER_TIME: '', ORACLE_CACHE: path.join(tmp, 'cache'), GIT_ALLOW_PROTOCOL: 'none' } });
+        assert.equal(r.status, status, `${file}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, new RegExp(`cannot read a store of ${tool} here`), file); assert(!fs.existsSync(out), `${file} wrote a result`); assert.equal(lines(ran), 0, file);
+      }
+      lines(log); fs.rmSync(broken);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
