@@ -1,0 +1,16 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "note": "A file whose name holds \"#local \": its symbols are global. In `run(run=None)` the call goes to the parameter, which is no callable of the project. Read as a local, the parameter took the `def run` on its own line for its definition and became a missed call and a pair of its own.",
+ "expect": [
+  { "at": "x#local m.py:6", "name": "run", "key": "missing|found|py|method" },
+  { "at": "x#local m.py:12", "name": "inner", "key": "missing|found|py|method" },
+  { "at": "x#local m.py:2", "name": "run", "absent": true }
+ ],
+ "pairs": {
+  "matched": ["use -> run", "outer -> inner"],
+  "oracle": ["!run -> run"],
+  "disagrees": ["run -> run"]
+ },
+ "pairCounts": { "oracle": 2, "subject": 3, "matched": 2 }
+}

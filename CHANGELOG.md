@@ -305,8 +305,8 @@ All notable changes to this project are recorded here. The format follows
   missing and function-pair tracks dropped its calls, and forward could read a right edge as `wrong-target`, with exit 0 and
   no warning. `isLocal` in `oracle/symbols.ts` now matches only `local N` and the oracle's own `<file>#local N`, each also with
   the suffix an indexer can add (``local 2`<constructor>`().``, `local 3(arg)`). The same holds for a file or folder with
-  `#local ` in its name, in forward and in the pairs. New self-tests `ts-package-local`, `py-package-local`, `ts-local-file`,
-  `ts-local-file-forward` and `ts-local-file-undefined`, and `oracle/symbols-test.ts`. The frozen `answers/pairs-full.ts` and
+  `#local ` in its name, on all three tracks. New self-tests `ts-package-local`, `py-package-local`, `ts-local-file`,
+  `ts-local-file-forward`, `ts-local-file-undefined` and `py-local-file`, and `oracle/symbols-test.ts`. The frozen `answers/pairs-full.ts` and
   `answers/oracle-dump.ts` read symbols through the same code (logged in `answers/PREREGISTRATION.md`). No index kept from a
   recorded run holds such a symbol. Canonical tables refuse v11.x results until they are scored again.
 - **The oracle creates the project files it writes afresh.** `oracle/ts-cover.ts` and `oracle/scip-python.sh` replace a
