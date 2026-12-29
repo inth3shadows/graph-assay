@@ -17,11 +17,11 @@ check('a build that cargo calls complete passes, whatever it printed', () => {
 });
 check('a test, benchmark or example that does not compile is only listed', () => {
   const what = ['lib test', 'bin "a" test', 'example "k" test', 'test "k"', 'bench "k"', 'example "k"'];
-  assert.deepEqual(loadCheck(`warning: x\n${what.map(failed).join('\n')}\nerror: could not compile \`a\` (test "killed")\n\nCaused by:\n  signal: 9`, 101),
-    { refused: [], listed: [...what, 'test "killed"'].map((w) => `a (${w})`) });
+  assert.deepEqual(loadCheck(`warning: x\n${what.map(failed).join('\n')}\n${failed('test "w"')}; 2 warnings emitted\n${failed('lib test').replace('1 previous error', '2 previous errors')}\nerror: could not compile \`a\` (test "killed")\n\nCaused by:\n  signal: 9`, 101),
+    { refused: [], listed: [...what, 'test "w"', 'lib test', 'test "killed"'].map((w) => `a (${w})`) });
 });
 for (const [name, line] of [
-  ['a library', failed('lib')], ['a program', failed('bin "a"')], ['a program named like a test', failed('bin "a test"')], ['a program whose name holds the words for a test', failed('bin "x" test) (bin "y"')], ['a build script that does not compile', failed('build script')],
+  ['a library', failed('lib')], ['a program', failed('bin "a"')], ['a program named like a test', failed('bin "a test"')], ['a program whose name holds the words for a test', failed('bin "x" test) (bin "y"')], ['one whose name goes on as cargo does', failed('bin "x" test) due to (bin "y"')], ['a build script that does not compile', failed('build script')],
   ['a library whose compiler was killed', 'error: could not compile `a` (lib)'],
   ['a build script that fails', 'error: failed to run custom build command for `a v1.0.0 (/work/repo/old)`'],
   ['a build script that reports an error', 'error: dep@0.1.0: no such library'],

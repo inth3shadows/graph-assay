@@ -8,8 +8,8 @@
 # reads `.cargo/config.toml` from the directory it starts in, so it starts in `/`. Inside the repository it would run
 # the repository's own `rustc-wrapper`. Each run has a package directory of its own, deleted after it.
 # rust-analyzer exits 0 when a dependency, a build script or a macro is missing, and then answers less, or something
-# else. So the repository is built first, rust-analyzer's own build is listened to (heard-cargo in the image), and
-# oracle/rust-load.ts decides after each whether the index may be used.
+# else. So the repository is built before and after, rust-analyzer's own build is listened to (heard-cargo in the image),
+# and oracle/rust-load.ts decides after each whether the index may be used.
 # What comes out of the container is data: bounded in size here, and printed as plain text.
 # No index is written, and the reason is printed (exit 1), when: there is no Cargo.toml at the root, or no tracked
 # Cargo.lock; a package cannot be downloaded; that check refuses the build; rust-analyzer would load the project from a
@@ -66,8 +66,11 @@ judge() { # <a build's error output, in the container> <its exit code>
   node "$qa/oracle/rust-load.ts" "$tmp/said" "$2" 2>&1 | tail -n 30 | plain \
     || { tail -n 30 "$tmp/said" | plain; refuse "it did not build (above), so rust-analyzer would answer wrongly without a word"; }
 }
-rc=0; in_box cargo check --quiet --workspace --all-targets --keep-going --locked --offline --message-format=json || rc=$?
-judge /tmp/said "$rc"
+builds() {
+  local rc=0; in_box cargo check --quiet --workspace --all-targets --keep-going --locked --offline --message-format=json || rc=$?
+  judge /tmp/said "$rc"
+}
+builds
 in_box sh -c '[ ! -e rust-project.json ] && [ ! -e .rust-project.json ]' || refuse "rust-analyzer would read its rust-project.json instead of Cargo.toml"
 in_box env CARGO=/usr/local/bin/heard-cargo rust-analyzer scip . --output /tmp/index.scip || { said; refuse "rust-analyzer failed"; }
 # It ran the build scripts that were due again, and does not say when one failed. No build, or more than one, is no
@@ -79,6 +82,9 @@ judge /tmp/heard "$(cat "$tmp/exit")"
 in_box sh -c 'sums() { cd "$1" && git -C /src ls-files -z | sed -z "s|^|./|" | xargs -0 sha256sum 2>&1; }
   sums /src > /tmp/before; sums "$1" > /tmp/after; [ -s /tmp/before ] && diff /tmp/before /tmp/after >&2' sh "$copy" \
   || { said; refuse "its build changed the files above, so the index does not match the source"; }
+# rust-analyzer builds the build scripts and macros only: does the rest build with what they gave it? After the
+# comparison, because this can run a script again, and that can put a changed file back.
+builds
 
 take /tmp/index.scip 2147483648 "$tmp/index.scip"
 [ -s "$tmp/index.scip" ] || refuse "rust-analyzer wrote an empty index"

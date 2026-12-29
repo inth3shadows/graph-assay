@@ -116,6 +116,11 @@ echo 'fn main() { let d = "src/made"; if std::fs::remove_dir_all(d).is_ok() { pa
   std::fs::create_dir(d).unwrap(); std::fs::write("src/made/x", "").unwrap(); println!("cargo::rustc-cfg=made") }' | put build.rs
 commit; refused 'failed to run custom build command for `a v0.1.0'
 
+repo changes-its-answer   # its new file makes rust-analyzer run it again: it ends well then, but without the cfg that the library needs
+package a | put Cargo.toml; lock a; echo '#[cfg(not(made))] compile_error!("no cfg"); #[cfg(made)] pub fn f() {}' | put src/lib.rs
+echo 'fn main() { if std::fs::metadata("made").is_ok() { return } std::fs::write("made", "").unwrap(); println!("cargo::rustc-cfg=made") }' | put build.rs
+commit; refused 'could not compile `a` (lib)'
+
 repo endless-output
 package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs
 echo 'fn main() { for _ in 0..400_000 { eprintln!("text enough, 400,000 times, to go over the limit"); } panic!() }' | put build.rs
