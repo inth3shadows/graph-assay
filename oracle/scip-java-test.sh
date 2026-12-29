@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Runs oracle/scip-java.sh on small repositories and a real one. Needs Docker and, for the image and the real builds, the
+# network, so `bin/graph-assay check` does not run it: a PR that changes the script or its image quotes its last line.
+# In the quick cases a shell script of ours stands in for scip-java's program, inside its real container and behind its
+# real start script, which tries Java 21, 17, 11 and 8 until one works. Each refused one must give its own reason.
+# Usage: scip-java-test.sh [--small]      (--small: the quick cases only)
+# Env: SCIP_JAVA_TEST_JOBS  repositories indexed at the same time (default 3)
+set -euo pipefail
+qa=$(cd "$(dirname "$0")/.." && pwd)
+small=; case ${1:-} in '') ;; --small) small=1 ;; *) sed -n '/^# Usage/p' "$0" >&2; exit 2 ;; esac
+jobs=${SCIP_JAVA_TEST_JOBS:-3}
+# from a git hook, GIT_DIR and the like would send the git calls below to the caller's repository
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+tmp=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/scip-java-test.XXXXXX")
+trap 'rm -rf "${tmp:?}"' EXIT
+names=()
+
+# A `docker` that puts the stand-in in place and notes where the container's output is logged.
+mkdir "$tmp/bin" "$tmp/apps"; docker=$(command -v docker)
+printf '#!/bin/sh\necho :\n' > "$tmp/bin/coursier"   # the start script asks it for a Java: the image's own will do
+cat > "$tmp/bin/docker" <<SH
+#!/usr/bin/env bash
+[ "\$1" = run ] || exec "$docker" "\$@"
+shift; id=\$("$docker" run -v "\$APP:/app/scip-java:ro" -v "$tmp/bin/coursier:/usr/local/bin/coursier:ro" "\$@") || exit
+[ -z "\$id" ] || { "$docker" inspect --format 'log: {{.HostConfig.LogConfig.Type}}' "\$id" > "\$APP.log"; echo "\$id"; }
+SH
+chmod +x "$tmp/bin/docker" "$tmp/bin/coursier"
+
+repo() { r=$tmp/$1; name=$1; memory=1g; mkdir -p "$r"; echo x > "$r/A.java"; names+=("$name"); }
+put() { mkdir -p "$(dirname "$r/$1")"; cat > "$r/$1"; }
+app() { { echo '#!/bin/sh'; echo 'index() { echo "$1" > /sources/index.scip; }'; cat; } > "$tmp/apps/$name"; chmod +x "$tmp/apps/$name"; }
+index() {   # in the background, at most $jobs at a time
+  while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 0.2; done
+  local path=$PATH; [ ! -f "$tmp/apps/$name" ] || path=$tmp/bin:$PATH
+  { rc=0; PATH=$path APP=$tmp/apps/$name ORACLE_JVM_BUILD_TOOL='' ORACLE_INDEX_MEMORY=$memory \
+      bash "$qa/oracle/scip-java.sh" "$r" > "$tmp/$name.out" 2>&1 || rc=$?; echo "$rc" > "$tmp/$name.exit"; } &
+}
+gives() { printf '%s' "$1" > "$tmp/$name.gives"; index; }      # an index that holds this text
+refused() { printf '%s' "$1" > "$tmp/$name.refused"; index; }  # no index, and this reason
+
+# --- quick cases, with the stand-in ---
+
+# Tries to write to the host's disk, to reach its files and to gain rights.
+repo hostile; app <<'SH'
+worked=
+for d in /src /var /etc /usr /home "$HOME/../root"; do ( : > "$d/written" ) 2>/dev/null && worked="$worked, wrote to $d"; done
+while read -r _ at kind _; do
+  case $kind in tmpfs|proc|sysfs|devpts|mqueue|cgroup|cgroup2|overlay) continue;; esac
+  if [ -d "$at" ]; then ( : > "$at/written" ) 2>/dev/null; else ( : >> "$at" ) 2>/dev/null; fi && worked="$worked, wrote to $at ($kind)"
+done < /proc/mounts
+open=$(find / -xdev \( -type d -o -type f \) -writable 2>/dev/null | grep -vxE '/(tmp|sources|said|dev/shm)' | head -n 3 | tr '\n' ' ')
+[ -z "$open" ] || worked="$worked, may write to $open"
+for d in /tmp:384 /sources:128 /said:256 /dev/shm:64; do   # of 1 GB of memory
+  [ "$(df -m --output=fstype,size "${d%:*}" 2>/dev/null | tail -n 1 | tr -s ' ')" = "tmpfs ${d#*:}" ] || worked="$worked, ${d%:*} is on a disk or has another size"
+done
+grep -q '^CapBnd:.0*$' /proc/self/status || worked="$worked, could get capabilities"
+grep -q '^NoNewPrivs:.1$' /proc/self/status || worked="$worked, may gain privileges"
+[ "$(id -u)" != 0 ] || worked="$worked, is root"
+[ "$(cat /sys/fs/cgroup/pids.max)" = 4096 ] || worked="$worked, may start more processes"
+[ "$(cat /sys/fs/cgroup/memory.max)" = 1073741824 ] && [ "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 ] || worked="$worked, has more memory"
+grep -qE '^Max core file size +1 +1 ' /proc/self/limits || worked="$worked, may dump its memory"
+[ "$(cat /proc/self/oom_score_adj)" = 1000 ] || worked="$worked, is not the first to go when the machine runs out of memory"
+[ -z "$worked" ] || { echo "ESCAPED: $worked"; exit 1; }
+index 'the build tried'
+SH
+gives 'the build tried'
+
+# A program that crashes: the machine's crash handler (Ubuntu's apport) must not take it for one of its own and write its
+# memory to /var/crash. One that has no report there yet, because apport writes one for each name.
+crash=; for c in tac shuf comm paste nl; do [ -e "/usr/bin/$c" ] && ! ls /var/crash/_usr_bin_$c.* >/dev/null 2>&1 && { crash=$c; break; }; done
+repo crashes; app <<SH
+ulimit -c 0
+sleep 20 | /usr/bin/${crash:-tac} - & sleep 1
+for p in /proc/[0-9]*; do [ "\$(cat \$p/comm 2>/dev/null)" != ${crash:-tac} ] || kill -SEGV "\${p#/proc/}"; done
+sleep 1; index 'after the crash'
+SH
+gives 'after the crash'
+
+repo full-folder; app <<<'head -c 300000000 /dev/zero > /sources/big || exit 1; index first'
+refused 'a folder was full'
+
+repo full-folder-once   # the build works with the next Java, and would then be another build's index
+app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 300000000 /dev/zero > /sources/big || exit 1; fi; rm -f /sources/big; index later'
+refused 'a folder was full'
+
+repo full-home; app <<<'head -c 500000000 /dev/zero > "$HOME/big" || echo "ignored"; index first'; refused 'a folder was full'
+
+# 600 MB of Java's heap fit into the 80% that the image gives it, but not beside 330 MB of files
+put_heap() { put H.java <<'JAVA'
+public class H { public static void main(String[] a) { byte[][] b = new byte[600][]; for (int i = 0; i < 600; i++) { b[i] = new byte[1 << 20]; java.util.Arrays.fill(b[i], (byte) 1); } } }
+JAVA
+}
+repo big-heap; put_heap; app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; java /sources/H.java && index first; else index later; fi'
+gives first
+repo big-heap-and-files; put_heap
+app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 330000000 /dev/zero > /tmp/big; java /sources/H.java && index first; else index later; fi'
+refused 'a process ran out of memory'
+
+repo repository-too-big; head -c 140000000 /dev/zero > "$r/big.bin"; app <<<'index first'; refused 'could not be copied'
+
+repo prints-30-MB; app <<<'head -c 30000000 /dev/zero | tr "\0" a; index "printed all"'; gives 'printed all'
+repo prints-300-MB; memory=2g; app <<<'head -c 300000000 /dev/zero | tr "\0" a; index first'; refused 'it printed 256 MB or more'
+repo control-characters; app <<<'printf "\033[2J\r\302\233x"; index quiet'; gives quiet
+
+repo no-index; app <<<'exit 0'; refused 'no index written'
+repo fails; app <<<'index partial; exit 3'; refused 'scip-java failed (3)'
+repo tracked-index; echo old > "$r/index.scip"; app <<<'exit 0'; refused 'no index written'
+
+repo index-is-a-link; echo mine > "$tmp/victim"; ln -s ../victim "$r/index.scip"; app <<<'index "over the link"'; gives 'over the link'
+repo index-is-a-link-to-a-folder; mkdir "$tmp/folder"; ln -s ../folder "$r/index.scip"; app <<<'index "over the folder"'; gives 'over the folder'
+repo index-is-a-folder; mkdir "$r/index.scip"; app <<<'index first'; refused 'index.scip is a folder'
+
+repo memory-1GB; memory=1GB; app <<<'index sized'; gives sized
+repo memory-500m; memory=500m; app <<<'index sized'; refused 'must be 1g or more'
+repo memory-1.5g; memory=1.5g; app <<<'index sized'; refused 'takes a size such as 16g'
+
+# --- real builds ---
+
+pom() { # <what the build runs in a shell>
+  put src/main/java/A.java <<<'public class A { void inTheIndex() {} }'
+  put pom.xml <<XML
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>a</artifactId><version>1</version>
+<properties><maven.compiler.source>8</maven.compiler.source><maven.compiler.target>8</maven.compiler.target><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version><executions><execution>
+<phase>generate-sources</phase><goals><goal>run</goal></goals><configuration><target><exec executable="sh" failonerror="true"><arg value="-c"/><arg value="$1"/></exec></target></configuration>
+</execution></executions></plugin></plugins></build></project>
+XML
+}
+if [ -z "$small" ]; then
+  repo maven; memory=8g; pom "head -c 300000000 /dev/zero &gt; /sources/big; head -c 30000000 /dev/zero | tr '\\0' a | fold -w 1000"; gives inTheIndex
+  repo maven-full-with-java-21; memory=4g; pom "case '\${java.version}' in 21*) head -c 700000000 /dev/zero &gt; /sources/big;; esac"; refused 'a folder was full'
+  repo junit-pioneer; memory=16g; rm "$r/A.java"; git -C "$r" init -q   # builds with Gradle
+  git -C "$r" fetch -q --depth 1 https://github.com/junit-pioneer/junit-pioneer af8ebb23ee3e0b755a6eaf6959a53426012eea25; git -C "$r" checkout -q FETCH_HEAD
+  gives CartesianTestExtension
+fi
+wait
+
+failed=0
+bad() { failed=$((failed + 1)); echo "FAIL  $1: $2"; tail -c 3000 "$tmp/$1.out" | tail -n 8 | cut -c1-300 | sed 's/^/        /'; }
+logged() { [ -f "$tmp/apps/$name.log" ] && [ "$(cat "$tmp/apps/$name.log")" != 'log: none' ]; }
+for name in "${names[@]}"; do
+  rc=$(cat "$tmp/$name.exit"); scip=$tmp/$name/index.scip
+  if [ "$(LC_ALL=C tr -d '\11\12\40-\176' < "$tmp/$name.out" | wc -c)" -ne 0 ]; then bad "$name" "it printed control characters"
+  elif [ "$(wc -c < "$tmp/$name.out")" -gt 17000000 ]; then bad "$name" "it printed more than 16 MiB"
+  elif [ -n "$(find "$tmp/$name" -maxdepth 1 -name '.index.*')" ]; then bad "$name" "a part of an index is there"
+  elif [ -f "$tmp/$name.refused" ]; then
+    why=$(cat "$tmp/$name.refused")
+    if [ "$rc" != 1 ]; then bad "$name" "exit $rc, not 1"
+    elif [ -f "$scip" ]; then bad "$name" "an index is there"
+    elif ! grep -a '^scip-java.sh: no index written' "$tmp/$name.out" | grep -qF -- "$why"; then bad "$name" "the reason is not '$why'"
+    elif logged; then bad "$name" "Docker keeps its output on the disk"
+    else echo "ok    $name is refused: $why"; fi
+  else
+    has=$(cat "$tmp/$name.gives")
+    if [ "$rc" != 0 ]; then bad "$name" "exit $rc"
+    elif [ -L "$scip" ] || ! grep -qaF -- "$has" "$scip"; then bad "$name" "the index does not hold '$has'"
+    elif [ "$(ls -l "$scip" | cut -c1-10)" != -rw-r--r-- ]; then bad "$name" "others cannot read the index"
+    elif [ -e "$tmp/$name/big" ]; then bad "$name" "the build wrote to the repository"
+    elif logged; then bad "$name" "Docker keeps its output on the disk"
+    else echo "ok    $name is indexed ($(wc -c < "$scip" | tr -d ' ') bytes)"; fi
+  fi
+done
+[ "$(cat "$tmp/victim")" = mine ] || { echo "FAIL  the index went through a link"; failed=$((failed + 1)); }
+[ -z "$(ls -A "$tmp/folder")" ] || { echo "FAIL  the index went into a folder that a link names"; failed=$((failed + 1)); }
+if ! grep -q apport /proc/sys/kernel/core_pattern 2>/dev/null || [ -z "$crash" ]; then echo "skip  crash reports: no apport here, or a report for each program tried"
+elif ls /var/crash/_usr_bin_"$crash".* >/dev/null 2>&1; then echo "FAIL  a crash in the container left a report in /var/crash (_usr_bin_$crash)"; failed=$((failed + 1))
+else echo "ok    a crash in the container leaves no report in /var/crash"; fi
+# the heap's share is the image's, repeated because the script sets the same variable
+image=$(sed -n 's/^image=//p' "$qa/oracle/scip-java.sh")
+java_options=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" | sed -n 's/^JAVA_TOOL_OPTIONS=//p')
+if grep -qF -- "JAVA_TOOL_OPTIONS=$java_options " "$qa/oracle/scip-java.sh"; then echo "ok    Java keeps the image's options"
+else echo "FAIL  the image's JAVA_TOOL_OPTIONS are '$java_options'"; failed=$((failed + 1)); fi
+[ "$failed" -eq 0 ] || { echo "FAIL  scip-java: $failed failures"; exit 1; }
+echo "ok    scip-java: ${#names[@]} repositories${small:+ (quick cases only)}"
