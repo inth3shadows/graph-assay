@@ -116,7 +116,8 @@ is also a method of `Router`, and each of its calls is on a `Router`.
 
 ## Deviations and additions
 
-- **2026-12-25, the commit the draw runs from (#224).** `88f6345a10eac0b0d2ea42dc227fd99065483f31` on `main`. The sample is drawn with
+- **2026-12-25, the commit the draw runs from (#224).** Replaced by the entry of 2026-12-28, "another commit for the draw".
+  `88f6345a10eac0b0d2ea42dc227fd99065483f31` on `main`. The sample is drawn with
   the command above from a clean checkout of that commit, whatever `main` holds by then. The corpus file did not exist yet at that commit;
   it is passed by path. The commit fixes everything the sampler imports, above all `oracle/`, `lib/` and the reader of the
   corpus file. Its `answers/score.ts` already scores this sample by the caller rule of SPEC v10.
@@ -137,6 +138,21 @@ is also a method of `Router`, and each of its calls is on a `Router`.
   index does not define (SPEC §5, `ok-undefined-class`). Such a definition is unaligned
   where it was wrong. The oracle's own pairs do not change, so the draw, its commit above and the truth sets stay as they are. No
   sample had been drawn when this was written.
+
+- **2026-12-28, another commit for the draw (SPEC v12.0, #412).** `5c4d7bcefb3ec511a9b9d3fd83446dc60da63af2` on `main` replaces the
+  commit named on 2026-12-25. Everything else that entry says holds for the new commit.
+  - **Reason:** at the old commit the oracle takes any symbol with the text `local ` in it for a local variable: every symbol of a package
+    whose name or version ends in "local", and those of a file or folder such as `local tools.py`. The sampler then finds no function there
+    and asks nothing about it, without a warning. On the small package of `oracle/test/py-package-local`, the old commit finds 0 functions
+    to draw from and the new one 6, as many as both find when the package has another name.
+  - **What else differs in the code that the sampler imports:** the scorer's rule `ok-undefined-class` (SPEC v11.0, the entry above), which
+    leaves the oracle's own pairs as they are; the reader of the corpus file, which now refuses an unknown split and a repository listed
+    twice, and gives a held-out draw the same rows; a fifth tool in the list of checkouts, where the reference's still comes first; git
+    calls, which start no hook or file monitor of the checkout; and how a directory is removed, which the sampler does not use.
+    `answers/sample-v5.ts` is unchanged, and `pins.env` names the same `scip` with the same checksum.
+  - **Checked:** a clean checkout of the new commit draws the 26 dev functions described above again, byte for byte the sample that the old
+    commit draws, also inside a reproduction image.
+  - No sample had been drawn when this was written, and the second random value of #108 was not fixed yet.
 
 ## Frozen files (sha256)
 
