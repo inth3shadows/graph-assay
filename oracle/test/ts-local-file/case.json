@@ -1,0 +1,51 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "note": "ts-missing in a file whose name holds \"#local \": its symbols are global, so recall and pairs are those of ts-missing. scip-typescript 0.5.2 writes these symbols for a file of that name.",
+ "expect": [
+  {
+   "at": "x#local shapes.ts:20",
+   "name": "run",
+   "key": "missing|found|ts|method@decl"
+  },
+  {
+   "at": "x#local shapes.ts:28",
+   "name": "run",
+   "key": "missing|wrong-edge|ts|method@decl"
+  },
+  {
+   "at": "x#local shapes.ts:28",
+   "name": "viaIface",
+   "key": "missing|found|ts|method"
+  },
+  {
+   "at": "x#local shapes.ts:14",
+   "name": "run",
+   "absent": true
+  },
+  {
+   "at": "x#local shapes.ts:23",
+   "name": "Box",
+   "absent": true
+  },
+  {
+   "at": "x#local shapes.ts:23",
+   "name": "Inner",
+   "absent": true
+  }
+ ],
+ "pairs": {
+  "matched": [
+   "direct -> viaIface",
+   "viaIface -> run"
+  ],
+  "oracle": [
+   "direct -> run"
+  ]
+ },
+ "pairCounts": {
+  "oracle": 3,
+  "subject": 2,
+  "matched": 2
+ }
+}

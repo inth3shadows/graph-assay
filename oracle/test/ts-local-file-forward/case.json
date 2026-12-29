@@ -1,0 +1,10 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "note": "A file whose name holds \"#local \", read forward: its symbols are global. The frozen index has no definition of Iface.run (edited by hand, so regen.ts would undo the case): a call to it is external, not a local the oracle never defines. An edge to another function than the one called is a wrong target, not a shadowing local.",
+ "patch": [{ "op": "retarget", "at": "x#local shapes.ts:28", "to": { "name": "generic" } }],
+ "expect": [
+  { "at": "x#local shapes.ts:20", "name": "run", "key": "external|calls|instance-method|method>method" },
+  { "at": "x#local shapes.ts:28", "name": "viaIface", "key": "wrong-target|calls|exact-match|function>method" }
+ ]
+}

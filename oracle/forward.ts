@@ -2,7 +2,7 @@
 // refinements are listed in oracle.ts's header).
 import type { Context } from './context.ts';
 import type { Tally } from './report.ts';
-import { reLit, scipKind, segs, unctor } from './symbols.ts';
+import { isLocal, reLit, scipKind, segs, unctor } from './symbols.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { repoPath } from '../lib/scip.ts';
@@ -85,8 +85,8 @@ export function forward(ctx: Context): Tally {
       if (nameMismatch(text.slice(r.start, r.end), r.symbol)) verdict = 'scip-name-mismatch';
       else if (inTarget(d, t, want, scip)) verdict = 'ok';
       else if (on('receiver-fallback') && receiverFallback) verdict = 'receiver-fallback';
-      else if (!d) verdict = r.symbol.includes('#local ') ? 'scip-local-undefined' : 'external';
-      else if (r.symbol.includes('#local ')) {
+      else if (!d) verdict = isLocal(r.symbol) ? 'scip-local-undefined' : 'external';
+      else if (isLocal(r.symbol)) {
         // A local binding: an alias of a module's export when bound from a dynamic import or require;
         // otherwise the subject linked a name the code shadows locally. With `local-module-alias-binding` the
         // local's own declaration is read from the syntax tree (ts-ast.ts): its initializer holds the import and

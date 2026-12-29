@@ -1,0 +1,47 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "note": "py-star-import in a package whose name ends in \"local\": scip-name-mismatch still fires on the misresolved names, and the bucket kinds are the symbols' own. The symbols of the frozen index are edited by hand, so regen.ts would undo the case.",
+ "expect": [
+  {
+   "at": "main.py:8",
+   "name": "Headers",
+   "key": "scip-name-mismatch"
+  },
+  {
+   "at": "main.py:10",
+   "name": "build",
+   "key": "scip-name-mismatch"
+  },
+  {
+   "at": "main.py:7",
+   "name": "Response",
+   "key": "ok|instantiates"
+  },
+  {
+   "at": "main.py:9",
+   "name": "MockTransport",
+   "key": "ok|instantiates"
+  },
+  {
+   "at": "main.py:14",
+   "name": "Reply",
+   "key": "ok|instantiates"
+  },
+  {
+   "at": "main.py:14",
+   "name": "Request",
+   "key": "ok|instantiates"
+  },
+  {
+   "at": "main.py:25",
+   "name": "Chain1",
+   "key": "ok|instantiates"
+  },
+  {
+   "at": "main.py:25",
+   "name": "Chain2",
+   "key": "ok|instantiates"
+  }
+ ]
+}

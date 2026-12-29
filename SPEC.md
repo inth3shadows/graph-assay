@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v11.3)
+# Code-graph accuracy: scoring semantics (SPEC v12.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-28. Results produced under it record `SPEC v11.3`. Results
-produced under SPEC v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-28. Results produced under it record `SPEC v12.0`. Results
+produced under SPEC v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -169,6 +169,15 @@ v11.3 (§8, §10, #392): how a registered reserve takes a row's place. The repla
 never part of a run, and it is recorded. A repository that can no longer be fetched counts as an oracle failure for it. A held-out run may
 be repeated before the rows are settled, and names the runs before it. This applies only to a corpus file that registers reserves, and
 none of v1 to v4 does. No verdict, score or table changes, so this is a minor step (§12), as v9.3 was.
+
+v12.0 (§3, §5): which oracle symbols count as document-local. Only SCIP's `local N` is one, also when the oracle prefixes its file
+(`<file>#local N`) or an indexer adds a suffix (``local 2`<constructor>`().``, `local 3(arg)`). Before, any symbol with the text `local ` in
+it counted as one, so every symbol of a package whose name ends in "local" (npm's `passport-local`, a Go module `example.com/x/local`), or
+whose version does (npm's `0.0.0-local`), lost its name and kind: its calls left recall and the function-pair track, `scip-name-mismatch`
+(§5) could not fire on it, and its bucket keys ended in `>local`. The same went for a file or folder with `#local ` in its name; there,
+forward also gave `scip-local-undefined` for `external` and `local-shadow` for `wrong-target`. No rule is added, removed or renamed. No
+index kept from a recorded run holds such a symbol, so none of those runs has a number that is wrong by it. It is a major step because it
+can move a number wherever such a symbol is indexed or called (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in

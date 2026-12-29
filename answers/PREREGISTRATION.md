@@ -140,6 +140,14 @@ no dev repository holds one.
   files, the sample or its truth sets change, and no answer score moves. The next corpus takes the rule on both tracks. This entry
   merges before any run it affects.
 
+- **2026-12-28, `answers/pairs-full.ts` and `answers/oracle-dump.ts`, through files they import (SPEC v12.0).** Both are unchanged, but
+  SPEC v12.0 corrects `oracle/symbols.ts` and `oracle/context.ts`, so a package whose name ends in "local" no longer reads as local
+  variables. `pairs-full.ts` reads symbols through both, and `oracle-dump.ts` builds its units, pairs and definition sites from
+  `oracle/context.ts`, `oracle/missing.ts` and `pairs-full.ts`, so a dump of a repository with such a package changes. `answers/sample.ts` is
+  left as frozen and still leaves out the functions of such a package, and `pairs-full.ts` still takes a symbol with `#local ` in a file or
+  folder name for a local one. No index of corpus v4 holds either, so the sample, its truth sets and
+  every answer score stay as they are. This entry merges before any run it affects.
+
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
 
