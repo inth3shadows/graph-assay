@@ -90,6 +90,8 @@ on:
       - oracle/sandboxed.ts
       - oracle/scip-java.sh
       - oracle/scip-python.sh
+      - oracle/scip-rust-test.sh
+      - oracle/scip-rust.sh
       - oracle/sources.ts
       - oracle/symbols.ts
       - oracle/ts-ast.ts

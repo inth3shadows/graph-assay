@@ -1,0 +1,13 @@
+# What oracle/scip-rust.sh indexes a Rust repository in: the official image (rustc and cargo, git, make, a C compiler)
+# with rust-analyzer and the standard library's sources of the same release. Rust's own release server keeps every
+# release as it was, and rustup checks what it downloads against that release's manifest.
+# The settings are here rather than in the script, so they are part of the image's name (a hash of this file).
+FROM --platform=linux/amd64 rust:1.101.0@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be
+RUN rustup component add --toolchain 1.101.0-x86_64-unknown-linux-gnu rust-analyzer rust-src && install -d -m 1777 /work
+# Each wins over the repository's own setting (rust-toolchain.toml, .cargo/config.toml): the toolchain, the platform and
+# its linker, and no compiler wrapper (empty is none; a repository that asks for sccache would need it installed).
+ENV RUSTUP_TOOLCHAIN=1.101.0-x86_64-unknown-linux-gnu \
+    CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
+    RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= \
+    CARGO_TERM_COLOR=never CARGO_NET_RETRY=5 CARGO_HOME=/packages HOME=/tmp LC_ALL=C.UTF-8
