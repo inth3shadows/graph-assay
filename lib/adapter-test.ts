@@ -927,6 +927,55 @@ pages.writeUInt32BE(2000 * 2 ** 20 / 4096); fs.writeSync(fd, pages, 0, 4, 28); f
   });
 }
 
+check('codebase-memory-mcp and code-review-graph index: whoever calls it, where the process that reads the store does not start the tool does not run and there is no result (#264)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-'))); const work = path.join(tmp, 'repo'); fs.mkdirSync(work); const log = path.join(tmp, 'log'); const ran = path.join(tmp, 'ran'); const broken = path.join(tmp, 'broken');
+  try {
+    // a stand-in for unshare that notes each start of that process, and while `broken` is there does not start it
+    fs.writeFileSync(path.join(tmp, 'unshare'), `#!/bin/sh\nshift\ncase "$*" in *'.ts read '*) echo x >> ${log}; [ ! -e ${broken} ] || { echo cannot start >&2; exit 127; };; esac\nexec "$@"\n`, { mode: 0o755 });
+    const lines = (f: string) => { const n = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').length : 0; fs.rmSync(f, { force: true }); return n; };
+    for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
+      const build = storeWriter(tmp, tool, storeSql(tool), `fs.appendFileSync(${JSON.stringify(ran)}, 'x');`);
+      // each caller is a process of its own: the check is made once in each
+      const caller = (env: Record<string, string>, args: string[] | null = null) => { const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { subject } from ${JSON.stringify(path.join(here, 'subjects', 'index.ts'))};
+const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { console.log(s.index(${JSON.stringify(work)}, ${JSON.stringify(build)}, { args: ${JSON.stringify(args)} }).ok); } catch (e) { console.log(e.message); }`],
+        { encoding: 'utf8', env: { ...process.env, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'unshare', GRAPH_ASSAY_READER_TIME: '', ...env } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim().split('\n'); };
+      fs.writeFileSync(broken, ''); const none = caller({}); assert.equal(none.length, 2);
+      for (const l of none) assert.match(l, new RegExp(`^graph-assay cannot read a store of ${tool} here, so it was not run: .*own reader did not start: cannot start$`));
+      assert.equal(lines(ran), 0, 'the tool ran'); assert.equal(lines(log), 4, 'tried again: it may start by then'); fs.rmSync(broken);
+      assert.deepEqual(caller({}), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 6, 'one check for two indexes');
+      // oracle/run.sh has asked before; a question to the tool reads no store
+      assert.deepEqual(caller({ GRAPH_ASSAY_READER_TIME: path.join(tmp, 'time') }), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 4);
+      fs.writeFileSync(broken, ''); assert.deepEqual(caller({}, ['status']), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 0);
+      // PyCG stands for the scorers that call index() themselves: no result, and no snippet with misses
+      const pycg = path.join(tmp, 'pycg'); const snippet = path.join(pycg, 'micro-benchmark/snippets/x/one'); fs.mkdirSync(snippet, { recursive: true }); fs.writeFileSync(path.join(snippet, 'main.py'), 'def f():\n    pass\nf()\n'); fs.writeFileSync(path.join(snippet, 'callgraph.json'), '{"main": ["main.f"], "main.f": []}');
+      const out = path.join(tmp, 'pycg.json'); const r = spawnSync(process.execPath, ['--no-warnings', path.join(here, '..', 'benchmarks', 'pycg.ts'), '--subject', tool, build, '--json', out],
+        { encoding: 'utf8', env: { ...process.env, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'unshare' } });
+      assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, new RegExp(`cannot read a store of ${tool} here`)); assert(!fs.existsSync(out)); assert.equal(lines(ran), 0); lines(log); fs.rmSync(broken);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('codebase-memory-mcp and code-review-graph limited-snapshot: the snapshot that snapshot() takes, within the time and the heap of the process that reads the store (#264)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-')); const work = path.join(tmp, 'repo'); fs.mkdirSync(work); const [a, b] = [path.join(tmp, 'a.json'), path.join(tmp, 'b.json')];
+  try {
+    for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
+      const { adapter } = STORES[tool]; const cli = path.join(here, 'subjects', `${tool}.ts`); const r = adapter.index(work, storeWriter(tmp, tool, storeSql(tool))); assert.equal(r.ok, true, r.output);
+      // the build is only asked for its version here
+      const build = path.join(tmp, 'version'); fs.writeFileSync(build, `#!/bin/sh\necho ${tool} 7.8.9\n`, { mode: 0o755 });
+      const ran = spawnSync(process.execPath, ['--no-warnings', cli, 'limited-snapshot', work, a, build], { encoding: 'utf8' }); assert.equal(ran.status, 0, ran.stderr);
+      assert.equal(spawnSync(process.execPath, ['--no-warnings', cli, 'snapshot', work, b, build]).status, 0); assert.equal(fs.readFileSync(a, 'utf8'), fs.readFileSync(b, 'utf8')); assert.match(JSON.parse(fs.readFileSync(a, 'utf8')).subject.version, /7\.8\.9/); fs.rmSync(a);
+      // in a process of its own, so that what Node prints when it ends itself stays out of this one's output
+      const limited = (dir: string, limits = {}) => { const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { limitedSnapshot } from ${JSON.stringify(cli)}; console.log(String(limitedSnapshot(${JSON.stringify(dir)}, ${JSON.stringify(a)}, ${JSON.stringify(build)}, ${JSON.stringify(limits)})));`], { encoding: 'utf8' });
+        assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+      assert.equal(limited(work, { ms: 1 }), 'not done in 0.001 s'); assert(!fs.existsSync(a)); assert.equal(limited(path.join(tmp, 'none')), 'exit 1');
+      // a graph of 40,000 nodes in 20 MB of heap: Node ends that process, not its caller; within the limits as they are, it is taken
+      const many = storeSql(tool, { from: 'WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r WHERE x < 40000) SELECT * FROM r' }).replace(tool === 'codebase-memory-mcp' ? '1 AS id' : "'a.py::f' AS qualified_name", tool === 'codebase-memory-mcp' ? 'x AS id' : "'a.py::f' || x AS qualified_name");
+      const big = adapter.index(work, storeWriter(tmp, tool, many)); assert.equal(big.ok, true, big.output);
+      assert.match(limited(work, { heap: 20 }), /^(killed by SIGABRT|exit 134)$/); assert.equal(limited(work), 'null'); assert(fs.existsSync(a)); fs.rmSync(a);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 check('codebase-memory-mcp and code-review-graph index: the time of the process that reads the store goes where GRAPH_ASSAY_READER_TIME says, and it then leaves the snapshot to its caller (#264)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-')); const file = path.join(tmp, 'reader.time'); const victim = path.join(tmp, 'victim');
   try {

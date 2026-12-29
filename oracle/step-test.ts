@@ -138,13 +138,25 @@ if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[proc
     assert.equal(bad.lines.length, 2); assert.match(bad.lines[0], /non-zero status 1$/); three(bad.lines[1]);
     assert.match(fs.readFileSync(W('whole', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/, 'codegraph starts none');
   });
-  check('a process for reading stores that does not start here is no failure of the tool: the tool does not run, and there is no result (#264)', () => {
-    const ran = at('crg-ran'); const crg = put('crg-ran.mjs', `#!${process.execPath}\nimport * as fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(ran)}, '');\n`, 0o755);
-    const broken = path.dirname(put('no-reader/unshare', "#!/bin/sh\nshift\ncase \"$*\" in *'code-review-graph.ts read '*) echo cannot start >&2; exit 127;; esac\nexec \"$@\"\n", 0o755));
+  for (const tool of ['codebase-memory-mcp', 'code-review-graph']) check(`${tool}: a process for reading stores that does not start here is no failure of the tool: the tool does not run, and there is no result (#264)`, () => {
+    const ran = at(`ran-${tool}`); const stub = put(`ran-${tool}.mjs`, `#!${process.execPath}\nimport * as fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(ran)}, '');\n`, 0o755);
+    const broken = path.dirname(put('no-reader/unshare', "#!/bin/sh\nshift\ncase \"$*\" in *'.ts read '*) echo cannot start >&2; exit 127;; esac\nexec \"$@\"\n", 0o755));
     for (const [step, status] of [['', 1], ['index', 4]] as const) {
-      refused(run(`unread${step}`, { ORACLE_STEP: step, CGQA_SUBJECT: 'code-review-graph', CGQA_BUILD: crg, GRAPH_ASSAY_ISOLATION: 'unshare', PATH: `${broken}:${process.env.PATH}` }), status, /cannot read a store of code-review-graph here, so it was not run/);
-      assert(!fs.existsSync(ran), 'the tool ran'); assert(!fs.existsSync(at(`unread${step}`, 'w-t-code-review-graph', 'out.json')));
+      refused(run(`unread${step}`, { ORACLE_STEP: step, CGQA_SUBJECT: tool, CGQA_BUILD: stub, GRAPH_ASSAY_ISOLATION: 'unshare', PATH: `${broken}:${process.env.PATH}` }), status, new RegExp(`cannot read a store of ${tool} here, so it was not run`));
+      assert(!fs.existsSync(ran), 'the tool ran'); assert(!fs.existsSync(at(`unread${step}`, `w-t-${tool}`, 'out.json')));
     }
+  });
+  check('the snapshot of a tool whose store graph-assay reads is taken by its adapter, within limits; of another tool as before (#264)', () => {
+    const crg = put('crg-plain.mjs', `#!${process.execPath}
+import * as fs from 'node:fs'; import { DatabaseSync } from 'node:sqlite'; const d = process.env.CRG_DATA_DIR; fs.mkdirSync(d, { recursive: true });
+const db = new DatabaseSync(d + '/graph.db'); db.exec('CREATE TABLE nodes (kind, name, qualified_name, file_path, line_start, line_end, language); CREATE TABLE edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier)'); db.close();
+`, 0o755);
+    const bin = put('bin-notes/node', `#!/bin/sh\ncase "$*" in *snapshot*) echo "$*" >> ${at('asked')};; esac\nexec ${process.execPath} "$@"\n`, 0o755); const PATH = `${path.dirname(bin)}:${process.env.PATH}`;
+    const asked = () => { const t = fs.readFileSync(at('asked'), 'utf8').trim(); fs.rmSync(at('asked')); return t; };
+    good(run('taken-crg', { CGQA_SUBJECT: 'code-review-graph', CGQA_BUILD: crg, PATH, ORACLE_STEP: 'index' }));
+    const w = at('taken-crg', 'w-t-code-review-graph'); assert.match(asked(), /\/code-review-graph\.ts limited-snapshot \. \S+\/snapshot\.json \S+crg-plain\.mjs$/);
+    assert(!fs.existsSync(path.join(w, 'subject-failed'))); assert.equal(JSON.parse(fs.readFileSync(path.join(w, 'snapshot.json'), 'utf8')).subject.name, 'code-review-graph');
+    put('how', 'ok'); good(run('taken-cg', { PATH, ORACLE_STEP: 'index' })); assert.match(asked(), /\/index\.ts codegraph snapshot \. /);
   });
   check('a reason that the index step does not write is not quoted', () => {
     index('reason', 'fail');

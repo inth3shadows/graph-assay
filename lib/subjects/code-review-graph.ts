@@ -45,12 +45,13 @@ export const canIsolateNetwork = sandbox.isolated;
  */
 export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, reader = {} as { ms?: number; mb?: number } } = {}) {
   dir = path.resolve(dir); // the tool runs from HOME: a relative dir would name another one there
+  const indexing = !args || args[0] === 'build' || args[0] === 'update';
+  if (indexing) needReader();
   const ownHome = !home;
   const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
   const data = path.join(h, 'crg-data');
   fs.mkdirSync(path.join(h, 'tmp'), { recursive: true });
   const out = path.join(dir, OUT);
-  const indexing = !args || args[0] === 'build' || args[0] === 'update';
   if (indexing) fs.rmSync(out, { recursive: true, force: true });
   const env: Record<string, string> = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => PASS_ENV.test(k))),
@@ -130,8 +131,9 @@ function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb,
   return `[graph-assay] extract failed: ${/^\[reader\] started$/m.test(r.stdout) || took >= ms ? '' : "graph-assay's own reader did not start: "}${why}`;
 }
 
-/** Whether readStore() works on this machine: it reads a small store of graph-assay's own. oracle/run.sh asks before the tool runs, so that where
- * the process cannot start there is no result, and not a failed index of the tool (SPEC §8). Returns why it does not work, or null. */
+/** Whether readStore() works on this machine: it reads a small store of graph-assay's own. Asked before the tool runs (needReader(), and
+ * oracle/run.sh), so that where the process cannot start there is no result, and not a failed index of the tool (SPEC §8). Returns why it does not
+ * work, or null. */
 export function checkReader(): string | null {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-'));
   try {
@@ -142,6 +144,25 @@ export function checkReader(): string | null {
       CREATE TABLE edges (id INTEGER, kind TEXT, source_qualified TEXT, target_qualified TEXT, file_path TEXT, line INTEGER, extra TEXT, confidence_tier TEXT);`); } finally { db.close(); }
     return readStore(store, dir);
   } finally { sandbox.remove(tmp); }
+}
+
+let readerWorks = false;
+/** Throws where checkReader() finds that no store can be read here. index() asks before the tool runs, until the answer was yes once in this process;
+ * oracle/run.sh, which names a file for the time, has asked already. */
+export function needReader() {
+  if (readerWorks || process.env.GRAPH_ASSAY_READER_TIME) return;
+  const why = checkReader(); if (why) throw new Error(`graph-assay cannot read a store of ${name} here, so it was not run: ${why}`);
+  readerWorks = true;
+}
+
+/** `snapshot <dir> <file> <build>` in a process of its own with the time and the heap of READER: oracle/run.sh takes the snapshot apart from the
+ * index, and what the graph holds comes from the tool. Returns how that process ended, or null when it wrote the snapshot. */
+export function limitedSnapshot(dir: string, file: string, build: string | null, { ms = READER.ms, heap = READER.heap } = {}): string | null {
+  const r = spawnSync(process.execPath, ['--no-warnings', `--max-old-space-size=${heap}`, import.meta.filename, 'snapshot', dir, file, ...(build === null ? [] : [build])],
+    { stdio: 'inherit', timeout: ms, killSignal: 'SIGKILL' });
+  if (r.status === 0) return null;
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return `not done in ${ms / 1000} s`;
+  return r.error?.message ?? (r.signal ? `killed by ${r.signal}` : `exit ${r.status}`);
 }
 
 /** Copy the nodes and edges of crg's store `from` into a new SQLite file `to`, with every path
@@ -353,7 +374,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
   }
 }
 
-// CLI: node lib/subjects/code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | check-reader
+// CLI: node lib/subjects/code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | limited-snapshot (the same, within limits) | check-reader
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir) {
@@ -365,6 +386,8 @@ if (isMain(import.meta.url)) {
     writeSnapshot(a, snapshot(dir, { build: b ?? null }));
   } else if (cmd === 'check-reader') {
     const why = checkReader(); if (why) { console.error(why); process.exit(1); }
+  } else if (cmd === 'limited-snapshot' && dir && a) {
+    const why = limitedSnapshot(dir, a, b ?? null); if (why) { console.error(`[graph-assay] snapshot failed: ${why}`); process.exit(1); }
   } else if (cmd === 'read' && dir && a && b) { // what readStore() starts: read <store> <dir> <MB> [trial]
     console.log('[reader] started');
     try {
@@ -372,7 +395,7 @@ if (isMain(import.meta.url)) {
       if (process.argv[6] === 'trial') snapshot(a);
     } catch (e) { console.error(`Error: ${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}`); process.exit(1); }
   } else {
-    console.error('usage: code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | check-reader');
+    console.error('usage: code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | limited-snapshot <dir> <out.json> [binary] | check-reader');
     process.exit(2);
   }
 }

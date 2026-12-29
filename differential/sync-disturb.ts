@@ -249,10 +249,12 @@ if (isMain(import.meta.url)) {
   try {
     if (command === 'driver') {
       if (toolNodeOptions !== undefined) process.env.NODE_OPTIONS = toolNodeOptions;
-      guardDockerRun(temp);
       // The supervisor receives the Docker invocation's environment, including the tool's writable
       // HOME. Load the adapter registry (which reads host config) only in the driver.
       const { SYNC_SUBJECTS } = await import('./sync-subjects.ts');
+      const { subject } = await import('../lib/subjects/index.ts');
+      const adapter = subject(request.subject); if ('needReader' in adapter) adapter.needReader(); // a docker run too, and not the tool's
+      guardDockerRun(temp);
       const [build, home] = args;
       const subj = SYNC_SUBJECTS[request.subject].make(build, null);
       const update = request.mode === 'concurrent' ? subj.updateConcurrent ?? subj.update : subj.update;

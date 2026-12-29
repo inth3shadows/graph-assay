@@ -570,9 +570,11 @@ folders, is indexed through an extra project that extends that config and lists 
 - **A store that graph-assay cannot read within its limits is a subject failure** (v12.1). This applies to the subjects whose store
   graph-assay reads in a process of its own after the subject has finished (codebase-memory-mcp and code-review-graph). The limits are the
   same on every machine: 120 s, 2 GB of heap and 1 GiB for each file that the process writes. A codebase-memory-mcp store is copied first, so
-  it is held to the 1 GiB too. They are fixed in the adapter, whose sha256 every result records. That process is first tried on a store of
-  graph-assay's own, before the subject starts. If it fails there, the subject is not run on that repository, and that is not a failure
-  of the subject.
+  it is held to the 1 GiB too. A snapshot that is then taken in a process of its own from what was read has the same 120 s and 2 GB of heap.
+  The limits are fixed in the adapter, whose sha256 every result records. The process that reads is first tried on a store of graph-assay's
+  own, before the subject starts, whichever track asks. If it fails there, the subject is not run, and that is not a failure of the subject.
+  Once the subject has run, a reading process that ends in any other way fails the subject too, also when something outside stopped it: the
+  two cannot be told apart, and a subject could otherwise turn its failure into no result.
 - **An oracle failure stops that repository's run.** No subject is scored on it, it is listed as
   not run, and every subject's averages leave it out, so subjects are always averaged over the same
   repositories. A canonical table with an oracle failure is invalid, as for any run not made, unless a registered

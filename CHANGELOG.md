@@ -29,8 +29,8 @@ All notable changes to this project are recorded here. The format follows
   is a codebase-memory-mcp store or a copied graph over 1 GiB, one that takes more than 2 GB of heap to read, and one that is not read in 120 s.
   The same graphs come out as before. Each index of these two tools takes 0.3 to 0.9 s longer; `index.time` records that as a third number and
   the tables take it off, so `index s` stays the tool and the copying of its graph, as before. With Docker, Node must now start in the sandbox
-  image for these two tools too, as for codegraph. `oracle/run.sh` tries that process before the tool runs, and stops without a result where
-  it does not work. No published number moves.
+  image for these two tools too, as for codegraph. Every scorer tries that process before the tool runs, and stops without a result where it
+  does not work; a scored run then takes the snapshot within the same time and heap. No published number moves.
 
 ### Added
 - **A container that indexes a Rust repository with rust-analyzer** (`oracle/scip-rust.sh`, #368), the first step towards Rust as a language.

@@ -165,7 +165,10 @@ fi
 # The oracle exports codegraph's store itself; any other subject, and codegraph when it is scored elsewhere, hands it a
 # snapshot (writeSnapshot refuses an invalid one).
 if [ -z "$failed" ] && [ "$step" != score ] && [ "$subject" != none ] && [ "$subject$step" != codegraph ]; then
-  node "$qa/lib/subjects/index.ts" "$subject" snapshot . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || failed="snapshot failed"
+  take=("$qa/lib/subjects/index.ts" "$subject" snapshot)
+  # what the process of these two adapters copied out of the tool's store is read within the same limits (SPEC §8)
+  case $subject in codebase-memory-mcp|code-review-graph) take=("$qa/lib/subjects/$subject.ts" limited-snapshot);; esac
+  node "${take[@]}" . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || failed="snapshot failed"
 fi
 if [ -n "$failed" ]; then
   echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; [ "$step" = score ] || logtail "$w/init.log"

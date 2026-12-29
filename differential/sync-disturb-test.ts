@@ -155,11 +155,11 @@ exec "${process.execPath}" "${path.join(bin, 'docker.cjs')}" "$@"
   const reads = () => { const f = fs.existsSync(readers) ? fs.readFileSync(readers, 'utf8').trim().split('\n').length : 0; fs.rmSync(readers, { force: true }); return f; };
   const store = (mode: 'crash' | 'concurrent', afterMs = 0) => disturbance(mode, 'store', afterMs, 'code-review-graph');
   const struck = store('crash');
-  assert.equal(struck.run.status, 137); assert.deepEqual(struck.observation, { landed: true, overlap: false }); assert.equal(reads(), 0);
+  assert.equal(struck.run.status, 137); assert.deepEqual(struck.observation, { landed: true, overlap: false }); assert.equal(reads(), 1, 'only the start check');
   const late = store('crash', 5000);
-  assert.equal(late.run.ok, true, late.run.output); assert.deepEqual(late.observation, { landed: false, overlap: false }); assert.equal(reads(), 1);
+  assert.equal(late.run.ok, true, late.run.output); assert.deepEqual(late.observation, { landed: false, overlap: false }); assert.equal(reads(), 2);
   const both = store('concurrent');
-  assert.equal(both.run.ok, true, both.run.output); assert.equal(both.observation.overlap, true); assert.equal(both.observation.pair?.length, 2); assert.equal(reads(), 1);
+  assert.equal(both.run.ok, true, both.run.output); assert.equal(both.observation.overlap, true); assert.equal(both.observation.pair?.length, 2); assert.equal(reads(), 2);
 
   // The Docker child receives the tool's environment. It must not load graph-assay's config from it.
   const control = path.join(tmp, 'control');
