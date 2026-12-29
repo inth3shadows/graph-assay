@@ -15,7 +15,7 @@
 import * as fs from 'node:fs';
 import { isMain } from '../lib/main.ts';
 
-const UNUSED = /^error: could not compile `([^`]+)` \(((?:lib|bin "[^"]*"|example "[^"]*") test|(?:test|bench|example) "[^"]*")\)/;
+const UNUSED = /^error: could not compile `([^`]+)` \(((?:lib|bin "[^"]*"|example "[^"]*") test|(?:test|bench|example) "[^"]*")\)(?: due to |$)/;
 
 /** Why the index may not be used (none: it may), and the tests, benchmarks and examples that did not compile. */
 export function loadCheck(stderr: string, exit: number): { refused: string[]; listed: string[] } {
@@ -23,7 +23,7 @@ export function loadCheck(stderr: string, exit: number): { refused: string[]; li
   if (exit !== 101) return { refused: [`cargo check ended with exit ${exit}`], listed: [] };
   const refused: string[] = []; const listed: string[] = [];
   for (const line of stderr.split('\n')) {
-    if (!line.startsWith('error')) continue;
+    if (!/^error(\[\w+\])?: /.test(line)) continue; // not a macro's `errors so far: 0`
     const m = UNUSED.exec(line);
     if (m) listed.push(`${m[1]} (${m[2]})`); else refused.push(line);
   }

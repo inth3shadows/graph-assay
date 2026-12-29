@@ -21,7 +21,7 @@ check('a test, benchmark or example that does not compile is only listed', () =>
     { refused: [], listed: [...what, 'test "killed"'].map((w) => `a (${w})`) });
 });
 for (const [name, line] of [
-  ['a library', failed('lib')], ['a program', failed('bin "a"')], ['a program named like a test', failed('bin "a test"')], ['a build script that does not compile', failed('build script')],
+  ['a library', failed('lib')], ['a program', failed('bin "a"')], ['a program named like a test', failed('bin "a test"')], ['a program whose name holds the words for a test', failed('bin "x" test) (bin "y"')], ['a build script that does not compile', failed('build script')],
   ['a library whose compiler was killed', 'error: could not compile `a` (lib)'],
   ['a build script that fails', 'error: failed to run custom build command for `a v1.0.0 (/work/repo/old)`'],
   ['a build script that reports an error', 'error: dep@0.1.0: no such library'],
@@ -32,6 +32,9 @@ for (const [name, line] of [
     assert.deepEqual(loadCheck(`${failed('lib test')}\n${line}\n`, 101), { refused: [line], listed: ['a (lib test)'] });
   });
 }
+check('a line of a macro that only starts with the word is passed over', () => {
+  assert.deepEqual(loadCheck(`errors so far: 0\nerror-free\n${failed('test "t"')}`, 101), { refused: [], listed: ['a (test "t")'] });
+});
 check('a failure that cargo does not name is refused', () => {
   assert.deepEqual(loadCheck('warning: x\n  error: indented, so quoted from elsewhere', 101).refused, ['cargo check failed and names no failure']);
 });

@@ -4,6 +4,9 @@
 # The settings are here rather than in the script, so they are part of the image's name (a hash of this file).
 FROM --platform=linux/amd64 rust:1.101.0@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be
 RUN rustup component add --toolchain 1.101.0-x86_64-unknown-linux-gnu rust-analyzer rust-src && install -d -m 1777 /work
+# The cargo that rust-analyzer is told to use: a build's error output and exit code stay in /tmp for oracle/scip-rust.sh.
+RUN printf '%s\n' '#!/bin/sh' '[ "$1" = check ] || exec cargo "$@"' 'cargo "$@" 2>> /tmp/heard; code=$?; echo "$code" >> /tmp/heard.exit; exit "$code"' \
+  > /usr/local/bin/heard-cargo && chmod 755 /usr/local/bin/heard-cargo
 # Each wins over the repository's own setting (rust-toolchain.toml, .cargo/config.toml): the toolchain, the platform and
 # its linker, and no compiler wrapper (empty is none; a repository that asks for sccache would need it installed).
 ENV RUSTUP_TOOLCHAIN=1.101.0-x86_64-unknown-linux-gnu \

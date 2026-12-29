@@ -86,7 +86,7 @@ echo 'pub fn f() {}' | put src/lib.rs; commit; refused 'cargo metadata failed'
 
 repo member-build-script
 { package a; printf '[workspace]\nmembers = ["svc"]\n'; } | put Cargo.toml; lock a svc; echo 'pub fn f() {}' | put src/lib.rs
-package svc | put svc/Cargo.toml; echo 'fn main() { panic!("\u{9b}2Jclears the screen") }' | put svc/build.rs
+package svc | put svc/Cargo.toml; echo 'fn main() { panic!("\u{9b}2Jclears the screen\rand hides this") }' | put svc/build.rs
 printf '#[cfg(has)] pub fn pick() {}\n#[cfg(not(has))] pub fn pick() {}\n' | put svc/src/lib.rs
 commit; refused 'failed to run custom build command for `svc v0.1.0'
 
@@ -110,9 +110,10 @@ repo dependency-reports-error   # cargo names it in other words, and only a test
 echo '#[test] fn t() { dep::d() }' | put tests/t.rs; package dep | put dep/Cargo.toml; echo 'pub fn d() {}' | put dep/src/lib.rs
 echo 'fn main() { println!("cargo::error=no such library") }' | put dep/build.rs; commit; refused 'error: dep@0.1.0: no such library'
 
-repo fails-the-second-time   # its new file makes cargo run it again, for rust-analyzer
+repo fails-in-between   # its new file makes rust-analyzer run it again, and only that run fails
 package a | put Cargo.toml; lock a; echo '#[cfg(made)] pub fn f() {}' | put src/lib.rs
-echo 'fn main() { std::fs::create_dir("src/made").unwrap(); std::fs::write("src/made/x", "").unwrap(); println!("cargo::rustc-cfg=made") }' | put build.rs
+echo 'fn main() { let d = "src/made"; if std::fs::remove_dir_all(d).is_ok() { panic!("every second time") }
+  std::fs::create_dir(d).unwrap(); std::fs::write("src/made/x", "").unwrap(); println!("cargo::rustc-cfg=made") }' | put build.rs
 commit; refused 'failed to run custom build command for `a v0.1.0'
 
 repo endless-output
@@ -136,6 +137,12 @@ package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs; commi
 repo changes-source
 package a | put Cargo.toml; lock a; echo 'pub mod made;' | put src/lib.rs; echo 'pub fn before() {}' | put src/made.rs
 echo 'fn main() { std::fs::write("src/made.rs", "pub fn after() {}\n").unwrap() }' | put build.rs
+echo x | put -notes; commit; refused 'its build changed the files above'   # `-notes` is no option to the tool that compares
+
+repo changes-source-in-between   # what rust-analyzer reads is not the source; a build after it would put the source back
+package a | put Cargo.toml; lock a; echo 'pub mod made;' | put src/lib.rs; echo 'pub fn before() {}' | put src/made.rs
+echo 'fn main() { let odd = std::fs::remove_file("odd").is_err(); if odd { std::fs::write("odd", "").unwrap() }
+  std::fs::write("src/made.rs", if odd { "pub fn before() {}\n" } else { "pub fn after() {}\n" }).unwrap() }' | put build.rs
 commit; refused 'its build changed the files above'
 
 repo sccache; package a | put Cargo.toml; lock a; printf '[build]\nrustc-wrapper = "sccache"\n' | put .cargo/config.toml
@@ -180,7 +187,7 @@ if bash "$qa/oracle/scip-rust.sh" "$tmp/gone" "$tmp/gone.scip" 2>/dev/null || [ 
 bad() { failed=$((failed + 1)); echo "FAIL  $1: $2"; tail -n 12 "$tmp/$1.log" | cut -c1-300 | sed 's/^/        /'; }
 for name in "${names[@]}"; do
   rc=$(cat "$tmp/$name.exit"); scip=$tmp/$name.scip
-  if LC_ALL=C grep -q '[^[:print:][:space:]]' "$tmp/$name.log"; then bad "$name" "it printed control characters"
+  if [ "$(LC_ALL=C tr -d '\11\12\40-\176' < "$tmp/$name.log" | wc -c)" -ne 0 ]; then bad "$name" "it printed control characters"
   elif [ -e "$scip.tmp" ]; then bad "$name" "a part of an index is there"
   elif [ -f "$tmp/$name.refused" ]; then
     why=$(cat "$tmp/$name.refused")
