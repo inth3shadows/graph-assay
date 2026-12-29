@@ -32,7 +32,8 @@ Design decisions:
   index_repository`, HOME and `CBM_CACHE_DIR` in a temp dir, `CBM_ALLOWED_ROOT` = the repo, network
   isolated by `lib/sandbox.ts`; its `nodes` and `edges` are copied to `.graph-assay/cbm.db` from a copy of the store, which itself is only read. The adapter
   starts itself once more for that, as a process of its own in the sandbox with limits on its time, its heap and the size of a file, since the
-  tool wrote the store: whatever ends that process is a failed index, #264).
+  tool wrote the store: whatever ends that process is a failed index, #264. `oracle/run.sh` tries that process on a store of graph-assay's own
+  before the tool runs, with the adapter's `check-reader`).
   Its `strategy` becomes `resolvedBy`, and the strategies cbm itself calls weak name-only matches
   (`unique_name`, `suffix_match`, `field_type_hint`, `fuzzy`) become provenance. cbm keeps one edge
   per caller and callee with one site's line, so it declares no site lines and is scored on the

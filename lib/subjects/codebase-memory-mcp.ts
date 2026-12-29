@@ -114,6 +114,20 @@ function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb,
   return `[graph-assay] extract failed: ${/^\[reader\] started$/m.test(r.stdout) || took >= ms ? '' : "graph-assay's own reader did not start: "}${why}`;
 }
 
+/** Whether readStore() works on this machine: it reads a small store of graph-assay's own. oracle/run.sh asks before the tool runs, so that where
+ * the process cannot start there is no result, and not a failed index of the tool (SPEC §8). Returns why it does not work, or null. */
+export function checkReader(): string | null {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-'));
+  try {
+    const dir = path.join(tmp, 'repo'); const store = path.join(tmp, 'store', 'graph-assay.db');
+    fs.mkdirSync(path.join(dir, OUT), { recursive: true }); fs.mkdirSync(path.dirname(store));
+    const db = new DatabaseSync(store);
+    try { db.exec(`CREATE TABLE nodes (id INTEGER, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER, properties TEXT);
+      CREATE TABLE edges (id INTEGER, source_id INTEGER, target_id INTEGER, type TEXT, properties TEXT);`); } finally { db.close(); }
+    return readStore(store, dir);
+  } finally { sandbox.remove(tmp); }
+}
+
 /** Copy the nodes and edges of cbm's store `from` into a new SQLite file `to`. The store is only read: SQLite may write to a database that it
  * attaches, so it gets a copy of the file and of its write-ahead log, made beside `to` and removed again. */
 export function extract(from: string, to: string) {
@@ -340,7 +354,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
   }
 }
 
-// CLI: node lib/subjects/codebase-memory-mcp.ts index <dir> [binary] | snapshot <dir> <out.json> [binary]
+// CLI: node lib/subjects/codebase-memory-mcp.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | check-reader
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir) {
@@ -350,6 +364,8 @@ if (isMain(import.meta.url)) {
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, snapshot(dir, { build: b ?? null }));
+  } else if (cmd === 'check-reader') {
+    const why = checkReader(); if (why) { console.error(why); process.exit(1); }
   } else if (cmd === 'read' && dir && a && b) { // what readStore() starts: read <store> <dir> <MB> [trial]
     console.log('[reader] started');
     try {
@@ -359,7 +375,7 @@ if (isMain(import.meta.url)) {
       if (process.argv[6] === 'trial') snapshot(a);
     } catch (e) { console.error(`Error: ${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}`); process.exit(1); }
   } else {
-    console.error('usage: codebase-memory-mcp.ts index <dir> [binary] | snapshot <dir> <out.json> [binary]');
+    console.error('usage: codebase-memory-mcp.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | check-reader');
     process.exit(2);
   }
 }

@@ -913,7 +913,7 @@ for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
         assert.equal(lines.length, 1, r.output); assert.match(lines[0], /^\[graph-assay\] extract failed: /); assert.match(lines[0], why); assert(lines[0].length < 400);
         assert(!fs.existsSync(out), 'a graph was left behind');
       };
-      const good = index(storeSql(tool)); assert.equal(good.ok, true, good.output); assert.deepEqual(fs.readdirSync(out), [graph]);
+      assert.equal(adapter.checkReader(), null); const good = index(storeSql(tool)); assert.equal(good.ok, true, good.output); assert.deepEqual(fs.readdirSync(out), [graph]);
       const db = new DatabaseSync(path.join(out, graph), { readOnly: true }); assert.deepEqual(db.prepare('SELECT name FROM nodes').all().map((x) => x.name), ['f']); db.close();
       // Node holds no string this long, and what it then does is no error that can be caught
       fails(index(storeSql(tool, { name: 'hex(zeroblob(300000000))' })), /: (# (Fatal JavaScript|Check failed)|FATAL ERROR)/);
@@ -984,6 +984,9 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(build)}, {
       assert.equal(waited.ok, true, waited.output); assert(all - waited.ms >= 2900, `${all} ${waited.ms}`);
       const own = Number(fs.readFileSync(time, 'utf8')); assert(own >= 0.4 && own <= (all - 2500) / 1000 + 0.01, `${own} ${all}`);
       assert(fs.readFileSync(log, 'utf8').trim().split('\n').every((l) => JSON.parse(l).args.includes('nice'))); fs.rmSync(plan);
+      // the same process tried on a store of graph-assay's own, as oracle/run.sh does before the tool runs: here it does not start, below it does
+      const tried = () => withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', GRAPH_ASSAY_SANDBOX_RO: '', PATH: `${bin}:${oldPath}`, TMPDIR: tmp }, () => { sandbox.resetBackend(); return STORES[tool].adapter.checkReader(); });
+      const before = fs.readdirSync(tmp); assert.match(tried()!, /graph-assay's own reader did not start: docker: exec failed/); assert.deepEqual(fs.readdirSync(tmp), before, 'it leaves nothing behind');
     }
   } finally { sandbox.resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });

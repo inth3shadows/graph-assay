@@ -142,10 +142,15 @@ if [ "$step" = score ]; then
     [[ $failed =~ $ours ]] || failed="failed, and gave no reason that can be used"
   fi
 elif [ "$subject" != none ]; then
+  # graph-assay reads these tools' stores in a process of its own. Where that cannot start, the tool has not failed: tried before it runs (SPEC §8)
+  case $subject in codebase-memory-mcp|code-review-graph)
+    node "$qa/lib/subjects/$subject.ts" check-reader >&2 || { echo "$name: graph-assay cannot read a store of $subject here, so it was not run" >&2; exit 1; };;
+  esac
   # what ends the index step before this is no failure of the tool (lib/part.ts)
   trap - EXIT
   GRAPH_ASSAY_READER_TIME="$w/reader.time" \
   CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
+  unlock # a directory that the tool left locked where something is removed below
   # A third number on the last line of index.time: the seconds of graph-assay's own process that read the tool's store (the adapter
   # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there.
   if [ -f "$w/index.time" ] && [ ! -L "$w/index.time" ] && [ -f "$w/reader.time" ] && [ ! -L "$w/reader.time" ]; then
@@ -155,7 +160,7 @@ elif [ "$subject" != none ]; then
   fi
   rm -rf "$w/reader.time"
   # what is written below is a new file, never through a link the tool left there
-  if [ "$step" = index ]; then unlock; rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
+  if [ "$step" = index ]; then rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
 fi
 # The oracle exports codegraph's store itself; any other subject, and codegraph when it is scored elsewhere, hands it a
 # snapshot (writeSnapshot refuses an invalid one).

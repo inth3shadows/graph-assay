@@ -130,6 +130,20 @@ function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb,
   return `[graph-assay] extract failed: ${/^\[reader\] started$/m.test(r.stdout) || took >= ms ? '' : "graph-assay's own reader did not start: "}${why}`;
 }
 
+/** Whether readStore() works on this machine: it reads a small store of graph-assay's own. oracle/run.sh asks before the tool runs, so that where
+ * the process cannot start there is no result, and not a failed index of the tool (SPEC §8). Returns why it does not work, or null. */
+export function checkReader(): string | null {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-'));
+  try {
+    const dir = path.join(tmp, 'repo'); const store = path.join(tmp, 'store', 'graph.db');
+    fs.mkdirSync(path.join(dir, OUT), { recursive: true }); fs.mkdirSync(path.dirname(store));
+    const db = new DatabaseSync(store);
+    try { db.exec(`PRAGMA journal_mode = WAL; CREATE TABLE nodes (kind TEXT, name TEXT, qualified_name TEXT, file_path TEXT, line_start INTEGER, line_end INTEGER, language TEXT);
+      CREATE TABLE edges (id INTEGER, kind TEXT, source_qualified TEXT, target_qualified TEXT, file_path TEXT, line INTEGER, extra TEXT, confidence_tier TEXT);`); } finally { db.close(); }
+    return readStore(store, dir);
+  } finally { sandbox.remove(tmp); }
+}
+
 /** Copy the nodes and edges of crg's store `from` into a new SQLite file `to`, with every path
  * (crg stores absolute ones, also inside qualified names and edge metadata) made relative to `root`. */
 export function extract(from: string, to: string, root: string) {
@@ -339,7 +353,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
   }
 }
 
-// CLI: node lib/subjects/code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary]
+// CLI: node lib/subjects/code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | check-reader
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir) {
@@ -349,6 +363,8 @@ if (isMain(import.meta.url)) {
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, snapshot(dir, { build: b ?? null }));
+  } else if (cmd === 'check-reader') {
+    const why = checkReader(); if (why) { console.error(why); process.exit(1); }
   } else if (cmd === 'read' && dir && a && b) { // what readStore() starts: read <store> <dir> <MB> [trial]
     console.log('[reader] started');
     try {
@@ -356,7 +372,7 @@ if (isMain(import.meta.url)) {
       if (process.argv[6] === 'trial') snapshot(a);
     } catch (e) { console.error(`Error: ${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}`); process.exit(1); }
   } else {
-    console.error('usage: code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary]');
+    console.error('usage: code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | check-reader');
     process.exit(2);
   }
 }
