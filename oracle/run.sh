@@ -123,7 +123,7 @@ for d in . "$@"; do
   if [ -d "$src/$d/node_modules" ] && [ ! -e "$d/node_modules" ]; then ln -s "$src/$d/node_modules" "$d/node_modules"; fi
 done
 
-# index.time: wall seconds and peak RSS (KB) of the subject's index, for the resource columns (SPEC §7)
+# index.time: wall seconds and peak RSS (KB) of the subject's index, for the resource columns (SPEC §7), and for some tools a third number (below)
 # GNU time only (BSD time, as on macOS, rejects -f, which would fail every index).
 timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M' -o "$w/index.time")
 # SPEC §8: a subject that times out, crashes, exits non-zero or writes an invalid snapshot fails this
@@ -144,7 +144,16 @@ if [ "$step" = score ]; then
 elif [ "$subject" != none ]; then
   # what ends the index step before this is no failure of the tool (lib/part.ts)
   trap - EXIT
+  GRAPH_ASSAY_READER_TIME="$w/reader.time" \
   CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
+  # A third number on the last line of index.time: the seconds of graph-assay's own process that read the tool's store (the adapter
+  # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there.
+  if [ -f "$w/index.time" ] && [ ! -L "$w/index.time" ] && [ -f "$w/reader.time" ] && [ ! -L "$w/reader.time" ]; then
+    rm -rf "$w/index.time.new"
+    awk -v extra="$(head -c 20 "$w/reader.time" | tr -cd '0-9.')" 'NR > 1 { print last } { last = $0 } END { print last, extra }' "$w/index.time" > "$w/index.time.new"
+    mv -f "$w/index.time.new" "$w/index.time"
+  fi
+  rm -rf "$w/reader.time"
   # what is written below is a new file, never through a link the tool left there
   if [ "$step" = index ]; then unlock; rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
 fi

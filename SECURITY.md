@@ -31,6 +31,11 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   - Neither (macOS, or no image): codegraph, codebase-memory-mcp and code-review-graph run with
     network access and your file permissions; code-graph-rag and CodeGraphContext refuse to run.
   `GRAPH_ASSAY_ISOLATION=unshare|docker|none` picks one explicitly.
+
+  The stores that codebase-memory-mcp and code-review-graph write are opened in the same sandbox, by a process of its own with limits on its
+  time, its heap and the size of a file (#264); it can write `.graph-assay` and, for code-review-graph, the folder of the store. graph-assay
+  then opens the copy that this process made. With Docker the store so never meets your files; under `unshare`, which cuts only the network, and
+  with no isolation it is opened with your file permissions. The files of codegraph and code-graph-rag are opened by graph-assay itself.
 - **Git in an indexed directory.** Git obeys settings it finds in a repository, and some of them name programs to run
   or put the files elsewhere. A directory without `.git` can be laid out so that git takes it for a repository. The
   measured tools' git (through a `.gitconfig` in the sandbox HOME, which `lib/sandbox.ts` writes before every run) and

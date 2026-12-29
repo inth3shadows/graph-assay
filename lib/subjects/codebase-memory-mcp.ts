@@ -39,7 +39,7 @@ export const canIsolateNetwork = sandbox.isolated;
  * other than the default run as `<build> <args>` in the same sandbox. Returns {ok, status, signal,
  * output, stdout, ms}.
  */
-export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
+export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, reader = {} as { ms?: number; mb?: number } } = {}) {
   dir = path.resolve(dir); // relative dirs would resolve twice once the tool runs with cwd = dir
   const ownHome = !home;
   const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
@@ -56,6 +56,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   const t0 = Date.now();
   try {
     const r = sandbox.run(argv, { cwd: dir, env, timeoutMs, nice, rw: [h], ro: [dir] }); // the repo read-only: cbm writes its store under HOME, nothing in the repo
+    const ms = Date.now() - t0; // the tool's own time, without the reader's
     let output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     let ok = r.status === 0;
     // the tool could write its store (the host writes the output dir): nothing in either may be a link or a special file
@@ -66,14 +67,51 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
       if (!/"status"\s*:\s*"indexed"/.test(r.stdout ?? '') || !fs.existsSync(store)) { ok = false; output += '\n[graph-assay] cbm reported no indexed store'; }
       else {
         // the store and the output dir were writable inside the sandbox: follow no link out of them
-        try { sandbox.confined(h, store); sandbox.confined(dir, out); fs.mkdirSync(out, { recursive: true }); extract(store, sandbox.confined(dir, path.join(out, DB))); }
+        try { sandbox.confined(h, store); sandbox.confined(dir, out); fs.mkdirSync(out, { recursive: true }); const why = readStore(store, dir, { nice, ...reader }); if (why) { ok = false; output += `\n${why}`; } }
         catch (e) { ok = false; output += `\n${e.message}`; }
       }
     }
-    return { ok, status: r.status, signal: r.signal, output, stdout: r.stdout ?? '', ms: Date.now() - t0 };
+    return { ok, status: r.status, signal: r.signal, output, stdout: r.stdout ?? '', ms };
   } finally {
     if (ownHome) sandbox.remove(h);
   }
+}
+
+/** The limits of the process that reads a store (readStore): milliseconds, MB for each file that it writes, MB of heap. The same on every machine,
+ * so that a store is read or refused alike everywhere. */
+const READER = { ms: 120_000, mb: 1024, heap: 2048 };
+/** Starts what follows its first argument (512-byte blocks) with a limit on the size of a file and without core files. Node starts the shell, so that
+ * it is the sandbox's own: as the first program, docker would mount the host's over it. */
+const LIMITED = `const r = require('node:child_process').spawnSync('/bin/sh', ['-c', 'ulimit -c 0 && ulimit -f "$1" && shift && exec "$@"', 'sh', ...process.argv.slice(1)], { stdio: 'inherit' }); process.exit(r.status ?? 1);`;
+
+/**
+ * Copy the graph out of `store` into `dir`/.graph-assay with extract(), in a process of its own in the sandbox: a tool wrote the store, and a
+ * value in it can end Node or fill the disk. Unless the caller takes the snapshot in another process (it then names a file for the time, below),
+ * the process also reads the copy once, as snapshot() will. Returns why it failed, or null; after a failure the output dir is gone.
+ *
+ * GRAPH_ASSAY_READER_TIME (oracle/run.sh) names a file for the seconds that this took beyond extract() itself: they are graph-assay's, and no
+ * part of the tool's index time.
+ */
+function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb, nice = false } = {}): string | null {
+  const out = path.join(dir, OUT); const lib = path.resolve(import.meta.dirname, '..'); const timeFile = process.env.GRAPH_ASSAY_READER_TIME;
+  if (timeFile) fs.rmSync(timeFile, { recursive: true, force: true });
+  const t0 = performance.now();
+  const r = sandbox.run([process.execPath, '-e', LIMITED, String(mb * 2048), process.execPath, '--no-warnings', `--max-old-space-size=${READER.heap}`,
+    import.meta.filename, 'read', store, dir, String(mb), ...(timeFile ? [] : ['trial'])], {
+    // lib/config.ts asks for the home directory, which a user without a passwd entry has only by name
+    cwd: out, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: '/nonexistent' }, timeoutMs: ms, nice,
+    rw: [out], ro: [dir, path.dirname(store), lib, path.join(lib, '..', 'schema')],
+  });
+  const took = performance.now() - t0;
+  if (timeFile) fs.writeFileSync(timeFile, `${(Math.max(0, took - Number(/^\[reader\] (\d+)$/m.exec(r.stdout)?.[1] ?? 0)) / 1000).toFixed(2)}\n`, { flag: 'wx' });
+  const bad = r.status === 0 ? sandbox.vetAll(out) : null;
+  if (r.status === 0 && !bad) return null;
+  sandbox.remove(out);
+  if (bad) return `[graph-assay] extract failed: ${bad}`;
+  // our own error, or what Node says when it ends itself (its first line, `# Fatal error in , line 0`, says nothing)
+  const said = /^(?:Error: |FATAL ERROR: |# (?!Fatal error in)\S).*$/m.exec(r.stderr)?.[0] ?? `${r.stderr} ${r.error?.message ?? ''}`;
+  const why = took >= ms ? `not done in ${ms / 1000} s` : said.replace(/\s+/g, ' ').trim().slice(0, 300) || `exit ${r.status}`;
+  return `[graph-assay] extract failed: ${/^\[reader\] started$/m.test(r.stdout) || took >= ms ? '' : "graph-assay's own reader did not start: "}${why}`;
 }
 
 /** Copy the nodes and edges of cbm's store `from` into a new SQLite file `to`. The store is only read: SQLite may write to a database that it
@@ -312,6 +350,14 @@ if (isMain(import.meta.url)) {
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, snapshot(dir, { build: b ?? null }));
+  } else if (cmd === 'read' && dir && a && b) { // what readStore() starts: read <store> <dir> <MB> [trial]
+    console.log('[reader] started');
+    try {
+      const claims = ['', '-wal'].reduce((n, end) => n + (fs.statSync(dir + end, { throwIfNoEntry: false })?.size ?? 0), 0) / 2 ** 20;
+      if (claims > Number(b)) throw new Error(`the store claims ${Math.round(claims)} MB, over the limit of ${b} MB`); // extract() copies all of it
+      const t0 = performance.now(); extract(dir, path.join(a, OUT, DB)); console.log(`[reader] ${Math.round(performance.now() - t0)}`);
+      if (process.argv[6] === 'trial') snapshot(a);
+    } catch (e) { console.error(`Error: ${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}`); process.exit(1); }
   } else {
     console.error('usage: codebase-memory-mcp.ts index <dir> [binary] | snapshot <dir> <out.json> [binary]');
     process.exit(2);

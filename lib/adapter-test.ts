@@ -292,10 +292,10 @@ fs.writeFileSync(process.env.HOME + '/seen.json', JSON.stringify({ keys: Object.
 });
 
 /** Set env vars for the duration of `fn`, then restore what the caller had. */
-const withEnv = (vars: Record<string, string>, fn: () => void) => {
+const withEnv = <T>(vars: Record<string, string>, fn: () => T): T => {
   const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
   Object.assign(process.env, vars);
-  try { fn(); } finally {
+  try { return fn(); } finally {
     for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 };
@@ -875,6 +875,117 @@ fs.mkdirSync(process.env.CRG_DATA_DIR, { recursive: true }); new DatabaseSync(pr
     assert.match(r.output, /\[graph-assay\] extract failed: /);
     assert(!fs.existsSync(path.join(work, '.graph-assay', 'crg.db')));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+/** Stand-ins for the two tools whose store graph-assay reads in a process of its own: a program that writes a store with `sql` and then runs `after`
+ * (with `f`, the path of the store). */
+const STORES = {
+  'codebase-memory-mcp': { adapter: cbm, graph: 'cbm.db', store: "process.env.CBM_CACHE_DIR + '/graph-assay.db'",
+    nodes: ['id INTEGER, label TEXT, name TEXT, qualified_name TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER, properties TEXT', (name: string) => `1 AS id, 'Function' AS label, ${name} AS name, 'p.a.f' AS qualified_name, 'a.py' AS file_path, 1 AS start_line, 2 AS end_line, '{}' AS properties`],
+    edges: 'id INTEGER, source_id INTEGER, target_id INTEGER, type TEXT, properties TEXT' },
+  'code-review-graph': { adapter: crg, graph: 'crg.db', store: "process.env.CRG_DATA_DIR + '/graph.db'",
+    nodes: ['kind TEXT, name TEXT, qualified_name TEXT, file_path TEXT, line_start INTEGER, line_end INTEGER, language TEXT', (name: string) => `'Function' AS kind, ${name} AS name, 'a.py::f' AS qualified_name, 'a.py' AS file_path, 1 AS line_start, 2 AS line_end, 'python' AS language`],
+    edges: 'id INTEGER, kind TEXT, source_qualified TEXT, target_qualified TEXT, file_path TEXT, line INTEGER, extra TEXT, confidence_tier TEXT' },
+} as const;
+const storeWriter = (tmp: string, tool: keyof typeof STORES, sql: string, after = '') => {
+  const p = path.join(tmp, `${tool}.mjs`);
+  fs.writeFileSync(p, `#!${process.execPath}
+import * as fs from 'node:fs'; import * as path from 'node:path'; import { DatabaseSync } from 'node:sqlite';
+const f = ${STORES[tool].store}; fs.mkdirSync(path.dirname(f), { recursive: true });
+const db = new DatabaseSync(f); db.exec(${JSON.stringify(sql)}); db.close(); ${after}
+console.log('{"status":"indexed"}');\n`, { mode: 0o755 });
+  return p;
+};
+/** The SQL of a store: its nodes are a table with one row, or a view when `from` or a name that is computed is given. */
+const storeSql = (tool: keyof typeof STORES, { name = "'f'", from = '' } = {}) => {
+  const { nodes: [columns, row], edges } = STORES[tool]; const plain = name === "'f'" && !from;
+  return `${plain ? `CREATE TABLE nodes(${columns}); INSERT INTO nodes SELECT ${row(name)};` : `CREATE VIEW nodes AS ${from.includes('RECURSIVE') ? from.replace('SELECT *', () => `SELECT ${row(name)}`) : `SELECT ${row(name)}`};`} CREATE TABLE edges(${edges});`;
+};
+
+for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
+  check(`${tool} index: a store that would end this process, fill the disk or never end is a failed index (#264)`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-')); const { adapter, graph } = STORES[tool];
+    try {
+      const work = path.join(tmp, 'repo'); fs.mkdirSync(work); fs.writeFileSync(path.join(work, 'a.py'), 'def f():\n    pass\n'); const out = path.join(work, '.graph-assay');
+      const index = (sql: string, { after = '', reader = {} } = {}) => adapter.index(work, storeWriter(tmp, tool, sql, after), { reader });
+      const fails = (r: ReturnType<typeof index>, why: RegExp) => {
+        assert.equal(r.ok, false, r.output); const lines = r.output.split('\n').filter((l) => l.includes('extract failed'));
+        assert.equal(lines.length, 1, r.output); assert.match(lines[0], /^\[graph-assay\] extract failed: /); assert.match(lines[0], why); assert(lines[0].length < 400);
+        assert(!fs.existsSync(out), 'a graph was left behind');
+      };
+      const good = index(storeSql(tool)); assert.equal(good.ok, true, good.output); assert.deepEqual(fs.readdirSync(out), [graph]);
+      const db = new DatabaseSync(path.join(out, graph), { readOnly: true }); assert.deepEqual(db.prepare('SELECT name FROM nodes').all().map((x) => x.name), ['f']); db.close();
+      // Node holds no string this long, and what it then does is no error that can be caught
+      fails(index(storeSql(tool, { name: 'hex(zeroblob(300000000))' })), /: (# (Fatal JavaScript|Check failed)|FATAL ERROR)/);
+      const endless = (rest = '') => `WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT * FROM r${rest}`;
+      fails(index(storeSql(tool, { from: endless(), name: "printf('%.*c', 1000, 'x')" }), { reader: { mb: 8 } }), /: Error: /);
+      fails(index(storeSql(tool, { from: endless(' WHERE x < 0') }), { reader: { ms: 4000 } }), /not done in 4 s/);
+      // the store of #264, with the limits as they are: a header that claims 2,000 MB, over a file with a hole
+      if (tool === 'codebase-memory-mcp') fails(index(storeSql(tool), { after: `const fd = fs.openSync(f, 'r+'); fs.ftruncateSync(fd, 2000 * 2 ** 20); const pages = Buffer.alloc(4);
+pages.writeUInt32BE(2000 * 2 ** 20 / 4096); fs.writeSync(fd, pages, 0, 4, 28); fs.closeSync(fd);` }), /the store claims 2000 MB, over the limit of 1024 MB/);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
+check('codebase-memory-mcp and code-review-graph index: the time of the process that reads the store goes where GRAPH_ASSAY_READER_TIME says, and it then leaves the snapshot to its caller (#264)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-')); const file = path.join(tmp, 'reader.time'); const victim = path.join(tmp, 'victim');
+  try {
+    const work = path.join(tmp, 'repo'); fs.mkdirSync(work);
+    for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
+      const { adapter } = STORES[tool];
+      const timed = (sql: string) => {
+        fs.rmSync(file, { force: true }); fs.writeFileSync(victim, 'host file'); fs.symlinkSync(victim, file); // as a tool could leave it
+        const r = withEnv({ GRAPH_ASSAY_READER_TIME: file }, () => adapter.index(work, storeWriter(tmp, tool, sql), {}));
+        assert.equal(fs.readFileSync(victim, 'utf8'), 'host file'); assert(!fs.lstatSync(file).isSymbolicLink()); const text = fs.readFileSync(file, 'utf8'); assert.match(text, /^\d+\.\d\d\n$/); assert(Number(text) > 0); return r;
+      };
+      const r = timed(storeSql(tool)); assert.equal(r.ok, true, r.output); assert.equal(timed('CREATE TABLE x(y)').ok, false);
+    }
+    // what extract() copies and snapshot() cannot take, a number too large and a node of no kind: found at once by whoever takes the snapshot in this process
+    for (const [tool, from, to, why] of [['codebase-memory-mcp', 'SELECT 1 AS id', 'SELECT 9007199254740993 AS id', /too large/], ['code-review-graph', "'Function' AS kind", 'NULL AS kind', /of null/]] as const) {
+      const { adapter } = STORES[tool]; const build = storeWriter(tmp, tool, storeSql(tool).replace(from, to));
+      const now = adapter.index(work, build); assert.equal(now.ok, false, now.output); assert.match(now.output, /extract failed: Error: /); assert.match(now.output, why);
+      assert.equal(withEnv({ GRAPH_ASSAY_READER_TIME: file }, () => adapter.index(work, build)).ok, true); assert.throws(() => adapter.snapshot(work), why);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('codebase-memory-mcp and code-review-graph index: what the process that reads the store sees, and what is said when it does not start (#264)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-'))); const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); const log = path.join(tmp, 'log');
+  const work = path.join(tmp, 'repo'); fs.mkdirSync(work); const out = path.join(work, '.graph-assay'); const lib = path.resolve(here); const oldPath = process.env.PATH; const plan = path.join(tmp, 'plan'); const time = path.join(tmp, 'reader.time');
+  try {
+    for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
+      const build = storeWriter(tmp, tool, storeSql(tool)); const home = path.join(tmp, `home-${tool}`); fs.rmSync(log, { force: true });
+      // a stub docker: notes each `run`; the first one, the tool's, runs the tool here, and the second ends as docker does when it cannot start a program
+      fs.writeFileSync(path.join(bin, 'docker'), `#!${process.execPath}
+const fs = require('node:fs'); const first = !fs.existsSync(${JSON.stringify(log)}); if (process.argv[2] !== 'run') process.exit(0);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), home: process.env.HOME }) + '\\n');
+const how = fs.existsSync(${JSON.stringify(plan)}) ? fs.readFileSync(${JSON.stringify(plan)}, 'utf8') : '';
+if (!first && !how) { console.error('docker: exec failed'); process.exit(127); }
+if (!first) { console.log('[reader] started'); if (how === 'link') fs.symlinkSync('/etc/passwd', ${JSON.stringify(path.join(out, STORES[tool].graph))}); else { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); console.log('[reader] 2500'); } process.exit(0); }
+process.exit(require('node:child_process').spawnSync(${JSON.stringify(build)}, { stdio: 'inherit' }).status);\n`, { mode: 0o755 });
+      const index = (env = {}, nice = false) => withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', GRAPH_ASSAY_SANDBOX_RO: '', PATH: `${bin}:${oldPath}`, ...env }, () => { sandbox.resetBackend(); return STORES[tool].adapter.index(work, build, { home, nice }); });
+      const next = (what: string) => { fs.rmSync(log); fs.rmSync(home, { recursive: true }); fs.writeFileSync(plan, what); };
+      const r = index();
+      assert.equal(r.ok, false); assert.match(r.output, /^\[graph-assay\] extract failed: graph-assay's own reader did not start: docker: exec failed$/m);
+      const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)); assert.equal(calls.length, 2); const { args, home: seen } = calls[1];
+      const mounts = args.filter((_: string, i: number) => args[i - 1] === '--mount'); const target = (x: string) => /target=([^,]*)/.exec(x)![1];
+      const writable = mounts.filter((x: string) => !x.endsWith(',readonly')).map(target).sort(); const readable = mounts.filter((x: string) => x.endsWith(',readonly')).map(target).sort();
+      const data = path.join(home, tool === 'codebase-memory-mcp' ? 'cbm-cache' : 'crg-data'); const fixed = [work, lib, path.join(lib, '..', 'schema'), fs.realpathSync(process.execPath)];
+      assert.deepEqual(writable, tool === 'codebase-memory-mcp' ? [out] : [out, data].sort()); assert.deepEqual(readable, (tool === 'codebase-memory-mcp' ? [...fixed, data] : fixed).sort());
+      assert.equal(args[args.indexOf('--network') + 1], 'none'); assert.equal(args[args.indexOf('--workdir') + 1], out); assert.equal(seen, '/nonexistent', 'a user without a passwd entry has no other home');
+      // its limits: 120 s (docker's own `timeout` ends 5 s after them), no core file, 1 GiB for a file in blocks of 512 bytes, 2 GB of heap
+      const run = args.slice(args.indexOf(sandbox.SANDBOX_IMAGE) + 1); assert.deepEqual(run.slice(0, 4), ['timeout', '-k', '10', '125']); assert.equal(run[5], '-e');
+      assert.match(run[6], /'ulimit -c 0 && ulimit -f "\$1" && shift && exec "\$@"'/); assert.equal(run[7], '2097152'); assert(run.includes('--max-old-space-size=2048'));
+      assert.deepEqual(args.filter((_: string, i: number) => args[i - 1] === '--env').map((x: string) => x.split('=')[0]).sort(), ['HOME', 'PATH']);
+      // whatever it leaves beside the graph, or in its place, is looked at before this process opens it
+      next('link'); const planted = index(); assert.equal(planted.ok, false); assert.match(planted.output, /extract failed: .*is a link/); assert(!fs.existsSync(out));
+      // it waits 3 s and says that 2.5 of them were the copying: `ms` is the tool's alone, and the recorded seconds are the rest
+      next('wait'); const t0 = performance.now(); const waited = index({ GRAPH_ASSAY_READER_TIME: time }, true); const all = performance.now() - t0;
+      assert.equal(waited.ok, true, waited.output); assert(all - waited.ms >= 2900, `${all} ${waited.ms}`);
+      const own = Number(fs.readFileSync(time, 'utf8')); assert(own >= 0.4 && own <= (all - 2500) / 1000 + 0.01, `${own} ${all}`);
+      assert(fs.readFileSync(log, 'utf8').trim().split('\n').every((l) => JSON.parse(l).args.includes('nice'))); fs.rmSync(plan);
+    }
+  } finally { sandbox.resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 check('code-review-graph extract: leading repo prefix only, given or resolved path, also inside edge metadata', () => {

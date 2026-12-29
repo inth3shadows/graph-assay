@@ -120,6 +120,23 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     fs.rmSync(at('given')); good(score('slow', { PATH, ORACLE_SCORE_SECONDS: '60', ORACLE_SCORE_HEAP: '1024' })); assert.deepEqual(fs.readFileSync(at('given'), 'utf8').trim().split('\n'), Array(2).fill('--max-old-space-size=1024')); const [fwd] = results('slow'); assert.equal(fwd.subjectFailed, undefined);
     fs.rmSync(at('given')); good(score('slow', { PATH })); assert(fs.readFileSync(at('given'), 'utf8').trim().split('\n').every((x) => x.endsWith('/oracle/oracle.ts'))); assert.deepEqual(results('slow')[0], fwd, 'the limits change no score');
   });
+  check('index.time: the seconds of the process that reads a tool\'s store are a third number, in one go, in two steps and when it fails; other tools have none (#264)', () => {
+    // a stand-in for code-review-graph, whose adapter starts such a process, and one for unshare that makes the second program it starts wait
+    const crg = put('crg.mjs', `#!${process.execPath}
+import * as fs from 'node:fs'; import { DatabaseSync } from 'node:sqlite'; const d = process.env.CRG_DATA_DIR; fs.mkdirSync(d, { recursive: true });
+if (!process.env.PATH.includes('no-store')) { const db = new DatabaseSync(d + '/graph.db'); db.exec('CREATE TABLE nodes (kind, name, qualified_name, file_path, line_start, line_end, language); CREATE TABLE edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier);'); db.close(); } else fs.writeFileSync(d + '/graph.db', 'no store');
+if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[process.argv.indexOf('--repo') + 1] + '/..'; for (const f of ['index.time.new', 'reader.time']) fs.symlinkSync(${JSON.stringify(at('plant'))}, w + '/' + f); }
+`, 0o755);
+    const slow = path.dirname(put('slow-reader/unshare', `#!/bin/sh\nshift\nif [ -e ${at('tool-started')} ]; then sleep 2; else : > ${at('tool-started')}; fi\nexec "$@"\n`, 0o755)); fs.mkdirSync(at('no-store'));
+    const as = (work: string, extra = {}) => { fs.rmSync(at('tool-started'), { force: true }); const r = good(run(work, { CGQA_SUBJECT: 'code-review-graph', CGQA_BUILD: crg, GRAPH_ASSAY_ISOLATION: 'unshare', PATH: `${slow}:${process.env.PATH}`, ...extra })); const w = at(work, 'w-t-code-review-graph');
+      assert(!fs.existsSync(path.join(w, 'reader.time'))); return { r, lines: fs.readFileSync(path.join(w, 'index.time'), 'utf8').trim().split('\n') }; };
+    const three = (line: string) => { const x = line.split(' ').map(Number); assert.equal(x.length, 3, line); assert(x[2] >= 2 && x[2] <= x[0] && x[1] > 1000, line); };
+    for (const step of ['', 'index']) { const { lines } = as(`timed${step}`, { ORACLE_STEP: step }); assert.equal(lines.length, 1); three(lines[0]); }
+    put('plant', 'host'); three(as('timed-links').lines[0]); assert.equal(fs.readFileSync(at('plant'), 'utf8'), 'host', 'a link the tool left there is not written through'); fs.rmSync(at('plant'));
+    const bad = as('timed-bad', { PATH: `${slow}:${at('no-store')}:${process.env.PATH}` }); assert.match(bad.r.stdout, /code-review-graph FAILED \(index exited 1\)/);
+    assert.equal(bad.lines.length, 2); assert.match(bad.lines[0], /non-zero status 1$/); three(bad.lines[1]);
+    assert.match(fs.readFileSync(W('whole', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/, 'codegraph starts none');
+  });
   check('a reason that the index step does not write is not quoted', () => {
     index('reason', 'fail');
     const none = 'failed, and gave no reason that can be used';
