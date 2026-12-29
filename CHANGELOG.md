@@ -29,8 +29,8 @@ All notable changes to this project are recorded here. The format follows
 - **A container that indexes a Rust repository with rust-analyzer** (`oracle/scip-rust.sh`, #368), the first step towards Rust as a language.
   Nothing scores such an index yet: `oracle/run.sh` still refuses `rust`, and no score changes. The packages are downloaded where none of
   the repository's code runs. The build scripts and macros run without a network, on a copy that goes away with the container.
-  rust-analyzer exits 0 on a repository that did not build and then answers less, or something else, so `oracle/rust-load.ts` reads what
-  cargo said about the build and refuses such an index.
+  rust-analyzer exits 0 on a repository that did not build and then answers less, or something else. So cargo builds it before and after,
+  and `oracle/rust-load.ts` refuses the index when anything but a test, a benchmark or an example failed.
 - **`sync`, `sync-history` and `sync-fleet` run codebase-memory-mcp** (#405). They skipped it, for a reason that was wrong: the pinned 0.12.1
   keeps its old graph when only a definition's body changed. The tool does not say how an update ran, so the check reads it from the result and
   the node ids. Those signs were measured on 0.12.1, so with a build of any other version a step can read DRIFT but never SAME, and

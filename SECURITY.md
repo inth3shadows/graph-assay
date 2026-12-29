@@ -90,11 +90,12 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   **rust-analyzer runs the project's build scripts and procedural macros** (`oracle/scip-rust.sh`, which nothing calls
   yet). It runs only in a Docker image built from one pinned by digest (`docker/scip-rust.Dockerfile`), as your uid, with no
   network, no capabilities, no new privileges and the same limits. The repository and the downloaded packages are mounted
-  read-only, and the work happens on a copy inside the container, so the host has nothing it can write to; the host reads
-  the build's messages and the index as data. The packages are downloaded first, in a second container with a network and
-  the same limits. cargo starts outside the repository there, because it would otherwise read the repository's
-  `.cargo/config.toml` and run the compiler or wrapper that names. That container can reach what the host's network can, at
-  the addresses the repository's manifests name. `oracle/scip-rust-test.sh` runs a package that tries each of these ways out.
+  read-only, and the work happens on a copy inside the container, so no file of the host is open to it. What the host
+  takes back, cargo's error output and the index, is bounded in size, read as data and printed without control characters.
+  The packages are downloaded first, in a second container with a network and the same limits. cargo starts outside the
+  repository there, because it would otherwise read the repository's `.cargo/config.toml` and run the compiler or wrapper
+  that names. That container can reach what the host's network can, at the addresses the repository's manifests name.
+  `oracle/scip-rust-test.sh` runs a package that tries each of these ways out.
   A repository can still forge its own index, as a Maven plugin can with scip-java: a reference is no evidence against
   a repository that sets out to deceive it.
 - **The fixture check's JavaScript parse** (`tools/shrink.ts --check`) reads every JS file of a candidate
