@@ -174,8 +174,10 @@ v12.0 (§3, §5): which oracle symbols count as document-local. Only SCIP's `loc
 (`<file>#local N`) or an indexer adds a suffix (``local 2`<constructor>`().``, `local 3(arg)`). Before, any symbol with the text `local ` in
 it counted as one, so every symbol of a package whose name ends in "local" (npm's `passport-local`, a Go module `example.com/x/local`) lost
 its name and kind: its calls left recall and the function-pair track, `scip-name-mismatch` (§5) could not fire on it, and its bucket keys
-ended in `>local`. No rule is added, removed or renamed. No index of a recorded run holds such a package, so no recorded number is wrong by
-it. It is a major step because it can move a number wherever such a package is indexed or called (§12).
+ended in `>local`. The same went for a file or folder with `#local ` in its name; there, forward also gave `scip-local-undefined` for
+`external` and `local-shadow` for `wrong-target`. No rule is added, removed or renamed. No index kept from a recorded run holds such a
+symbol, so none of those runs has a number that is wrong by it. It is a major step because it can move a number wherever such a symbol is
+indexed or called (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in

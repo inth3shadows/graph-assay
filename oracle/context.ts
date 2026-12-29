@@ -182,7 +182,7 @@ export function createContext(opts: Options) {
         const list = defs.get(sym) ?? [];
         list.push({ file, line: line + 1 });
         defs.set(sym, list);
-        if (b === undefined && (sym.includes('#local ') || sym.endsWith(':'))) {
+        if (b === undefined && (isLocal(sym) || sym.endsWith(':'))) {
           // a quoted property name (`'q': () => 1`) is its text without the quotes
           localNames.set(sym, lineOf(file, line + 1).slice(start, a).replace(/^(['"`])(.*)\1$/s, '$2'));
           localDefs.set(sym, [...(localDefs.get(sym) ?? []), { file, line: line + 1, col: start }]);
@@ -507,7 +507,7 @@ export function createContext(opts: Options) {
   };
   const callableDef = new Map<string, string | null>();
   const nestedCallable = (sym: string): string | null => {
-    if (!sym.includes('#local ') && !sym.endsWith(':')) return null;
+    if (!isLocal(sym) && !sym.endsWith(':')) return null;
     const known = callableDef.get(sym);
     if (known !== undefined) return known;
     const name = localNames.get(sym);
@@ -558,7 +558,7 @@ export function createContext(opts: Options) {
   const localType = new Map<string, boolean>();
   const typeSymbol = (r: { symbol: string }, name: string) => {
     if (scipKind(r.symbol) === 'type') return true;
-    if (!r.symbol.includes('#local ')) return false;
+    if (!isLocal(r.symbol)) return false;
     let v = localType.get(r.symbol);
     if (v == null) localType.set(r.symbol, v = (defs.get(r.symbol) ?? []).some((d) => go.declaresType(d.file, d.line, name)));
     return v;

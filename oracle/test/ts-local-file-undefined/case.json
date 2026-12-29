@@ -1,0 +1,12 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "note": "ts-local-file-forward's inputs, for the pairs: the oracle names Iface.run at line 20 with a global symbol that it does not define, so it answers there and the edge to Impl.run is wrong. Read as an undefined local, it would be silent.",
+ "inputs": "ts-local-file-forward",
+ "patch": [{ "op": "retarget", "at": "x#local shapes.ts:20", "to": { "name": "run", "start": 32 } }],
+ "expect": [],
+ "pairs": {
+  "matched": ["direct -> viaIface"],
+  "disagrees": ["viaIface -> run"]
+ }
+}

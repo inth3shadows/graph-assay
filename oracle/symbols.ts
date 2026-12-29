@@ -14,8 +14,8 @@ export const rangeOf = (o): number[] => {
 export const reLit = (s: unknown) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A document-local symbol: SCIP's `local N`, or `<file>#local N` as the oracle keys it. The id can carry more (scip-typescript's
- * ``local 2`<constructor>`().``, scip-python's `local 3(arg)`). A global symbol is never one, whatever its package or a
- * backticked name holds (`npm passport-local 1.0.0 ...`). */
+ * ``local 2`<constructor>`().``, scip-python's `local 3(arg)`). A global symbol is not one, also when its package or a
+ * backticked name holds that text (`npm passport-local 1.0.0 ...`, ``src/`x#local a.ts`/f().``). */
 export const isLocal = (s: string) => /^(?:[^`]*#)?local \S+$/.test(s);
 
 /** The kind of a SCIP symbol, from its last descriptor's suffix. */
