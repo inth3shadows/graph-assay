@@ -274,7 +274,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 - `docker/package.json` overrides glob to 15.0.5 instead of 14.0.6 (GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq: ignore patterns
-  that miss; osv-scanner fails CI's security scan on them), the first version without all three. In the lock, path-scurry goes from 3.0.3 to 4.1.2, and
+  that miss, or hide too much; osv-scanner fails CI's security scan on them), the first version without all three. In the lock, path-scurry goes from 3.0.3 to 4.1.2, and
   minipass and lru-cache are gone. Unreachable before and after: scip-python asks for glob and does not load it. Licenses are unchanged, and so are
   indexes and scores. A host gets a new tool tree for this lock from `tools/setup-oracle-tools.sh`.
 - `docker/package-lock.json` moves minimatch from 11.0.10 to 11.0.25 (GHSA-p9q2-3w37-w9wr, slow compilation of crafted patterns; osv-scanner
