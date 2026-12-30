@@ -242,7 +242,8 @@ check('scip-java runs without capabilities or new privileges, with bounded proce
   const s = commands('scip-java.sh').join('\n');
   for (const f of ['--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096', '--memory "$mem" --memory-swap "$mem"',
     '"$repo":/src:ro', '--read-only', '--log-driver none', '--ulimit core=1', '--cgroup-parent graph-assay.slice',
-    '"/tmp:size=$((mib * 3 / 8))m,', '"/sources:size=$((mib / 8))m,', '"/said:size=256m,']) assert.ok(s.includes(f), f);
+    '"/tmp:size=$((mib * 3 / 8))m,', '"/sources:size=$((mib / 8))m,', '"/said:size=256m,',
+    'look() { docker exec -w / --user 65534:65534 "$box" "$@"; }']) assert.ok(s.includes(f), f);
   assert.equal(s.split('docker run ').length, 2, 'one container, so one place for these');
   assert.match(s, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
 });

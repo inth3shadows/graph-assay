@@ -13,7 +13,7 @@ jobs=${SCIP_JAVA_TEST_JOBS:-3}
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
 tmp=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/scip-java-test.XXXXXX")
-trap 'rm -rf "${tmp:?}"' EXIT
+trap 'chmod -R u+w "${tmp:?}"; rm -rf "${tmp:?}"' EXIT
 names=()
 
 # A `docker` that puts the stand-in in place and notes where the container's output is logged.
@@ -21,7 +21,10 @@ mkdir "$tmp/bin" "$tmp/apps"; docker=$(command -v docker)
 printf '#!/bin/sh\necho :\n' > "$tmp/bin/coursier"   # the start script asks it for a Java: the image's own will do
 cat > "$tmp/bin/docker" <<SH
 #!/usr/bin/env bash
+case " \$* " in *'grep '*) [ ! -e "\$APP.no-grep" ] || exit 137;; esac
 [ "\$1" = run ] || exec "$docker" "\$@"
+[ ! -e "\$APP.root" ] || { set -- "\${@//$(id -u):$(id -g)/0:0}"; set -- "\${@//uid=$(id -u),gid=$(id -g)/uid=0,gid=0}"
+  shift; set -- run -e PATH=/usr/local/bin:/opt/java/openjdk/bin:/usr/bin:/bin "\$@"; }   # root has a coursier of its own, first in its PATH
 shift; id=\$("$docker" run -v "\$APP:/app/scip-java:ro" -v "$tmp/bin/coursier:/usr/local/bin/coursier:ro" "\$@") || exit
 [ -z "\$id" ] || { "$docker" inspect --format 'log: {{.HostConfig.LogConfig.Type}}' "\$id" > "\$APP.log"; echo "\$id"; }
 SH
@@ -86,6 +89,42 @@ refused 'a folder was full'
 
 repo full-home; app <<<'head -c 500000000 /dev/zero > "$HOME/big" || echo "ignored"; index first'; refused 'a folder was full'
 
+repo full-folder-mapped   # written through mapped memory: the error has another text
+put M.java <<'JAVA'
+import java.nio.*; import java.nio.channels.*; import java.nio.file.*;
+public class M { public static void main(String[] a) throws Exception {
+  try (FileChannel c = FileChannel.open(Path.of("/sources/big"), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+    MappedByteBuffer b = c.map(FileChannel.MapMode.READ_WRITE, 0, 300_000_000); for (int i = 0; i < 300_000_000; i += 4096) b.put(i, (byte) 1); } } }
+JAVA
+app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; java /sources/M.java || exit 1; fi; rm -f /sources/big; index later'
+refused 'a folder was full'
+
+repo full-folder-crash   # or Java itself crashes, with a report of its own
+put S.java <<<'public class S { public static void main(String[] a) throws Exception { new java.io.File("/tmp/up").createNewFile(); Thread.sleep(60000); } }'
+app <<'SH'
+[ ! -e /tmp/up ] || { index later; exit; }
+java /sources/S.java & while [ ! -e /tmp/up ]; do sleep 0.2; done; kill -BUS $!; wait $!; exit 1
+SH
+refused 'a folder was full'
+repo words-like-it; app <<'SH'
+echo "Main.java:3: warning: [removal] ModbusBus error in SigBusTest"; echo "Modbus error"; echo "  Event Bus error handler"; echo "bus error rate"; echo "SIGBUS handler"
+echo "12:00:01.123 [main] ERROR c.example.EventBus - Bus error: subscriber threw"; echo "Bus errors are now logged"; echo "java.lang.IllegalStateException: Bus error"
+index healthy
+SH
+gives healthy
+
+repo full-folder-search-fails; touch "$tmp/apps/$name.no-grep"   # the search for the text is ended
+app <<<'echo "No space left on device"; index later'; refused 'its output could not be searched'
+
+repo too-many-processes; memory=4g; app <<'SH'
+if [ ! -e /tmp/once ]; then
+  touch /tmp/once; setsid -w sh -c 'echo $$ > /tmp/group; while :; do sleep 100 & done'
+  read -r group < /tmp/group; kill -9 "-$group"; sleep 2; exit 1
+fi
+index later
+SH
+refused 'it reached the limit of 4096 processes'
+
 # 600 MB of Java's heap fit into the 80% that the image gives it, but not beside 330 MB of files
 put_heap() { put H.java <<'JAVA'
 public class H { public static void main(String[] a) { byte[][] b = new byte[600][]; for (int i = 0; i < 600; i++) { b[i] = new byte[1 << 20]; java.util.Arrays.fill(b[i], (byte) 1); } } }
@@ -95,7 +134,9 @@ repo big-heap; put_heap; app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; ja
 gives first
 repo big-heap-and-files; put_heap
 app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 330000000 /dev/zero > /tmp/big; java /sources/H.java && index first; else index later; fi'
-refused 'a process ran out of memory'
+refused 'It had 1g of memory'
+
+repo out-of-memory; app <<<'head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; exit 1'; refused 'It had 1g of memory'   # it may take the whole container with it, which then cannot say why
 
 repo repository-too-big; head -c 140000000 /dev/zero > "$r/big.bin"; app <<<'index first'; refused 'could not be copied'
 
@@ -109,10 +150,12 @@ repo tracked-index; echo old > "$r/index.scip"; app <<<'exit 0'; refused 'no ind
 
 repo index-is-a-link; echo mine > "$tmp/victim"; ln -s ../victim "$r/index.scip"; app <<<'index "over the link"'; gives 'over the link'
 repo index-is-a-link-to-a-folder; mkdir "$tmp/folder"; ln -s ../folder "$r/index.scip"; app <<<'index "over the folder"'; gives 'over the folder'
+repo folder-not-writable; chmod a-w "$r"; app <<<'chmod u+w /sources; index first'; refused 'cannot be written'
+repo run-as-root; touch "$tmp/apps/$name.root"; app <<<'[ "$(id -u)" = 0 ] && index "as root"'; gives 'as root'   # the files stay ours
 repo index-is-a-folder; mkdir "$r/index.scip"; app <<<'index first'; refused 'index.scip is a folder'
 
 repo memory-1GB; memory=1GB; app <<<'index sized'; gives sized
-repo memory-500m; memory=500m; app <<<'index sized'; refused 'must be 1g or more'
+repo memory-500m; memory=500m; echo old > "$r/index.scip"; app <<<'index sized'; refused 'must be 1g or more'
 repo memory-1.5g; memory=1.5g; app <<<'index sized'; refused 'takes a size such as 16g'
 
 # --- real builds ---
@@ -137,6 +180,10 @@ fi
 wait
 
 failed=0
+mkdir "$tmp/locked"; echo old > "$tmp/locked/index.scip"; chmod a-w "$tmp/locked"   # the old index cannot go, but nothing calls it a new one
+said=$(bash "$qa/oracle/scip-java.sh" "$tmp/locked" 2>&1) || true
+if [[ $said == *"no index written: "*" cannot be written" ]]; then echo "ok    a folder that cannot be written, with an old index, is refused"
+else echo "FAIL  a folder that cannot be written, with an old index"; failed=1; fi
 bad() { failed=$((failed + 1)); echo "FAIL  $1: $2"; tail -c 3000 "$tmp/$1.out" | tail -n 8 | cut -c1-300 | sed 's/^/        /'; }
 logged() { [ -f "$tmp/apps/$name.log" ] && [ "$(cat "$tmp/apps/$name.log")" != 'log: none' ]; }
 for name in "${names[@]}"; do
