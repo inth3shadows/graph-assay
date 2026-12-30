@@ -4,8 +4,9 @@
 //   - with that name and that range, where the index gives the reference a range: rust-analyzer writes the range of the
 //     definition it resolved beside each reference in the definition's own file;
 //   - with that name, for a reference in another file, unless that definition lies in anything but modules and traits (a
-//     function, a constant's value, a macro's text for another function): nothing outside can call it, so the reference
-//     means one that the index does not have.
+//     function, a constant's value, a macro's call): nothing outside can be known to call it, so the reference can mean one
+//     that the index does not have.
+// And never behind a `#[cfg]` in a body: the index does not say whether that is switched off.
 // Every other reference to a function of the project keeps its place and gets the symbol NO_ANSWER, which has no definition.
 // Functions that share a name get SCIP's own mark for that, `name(+1).`, `name(+2).`, by file and position: the order of the
 // files in an index differs from run to run.
@@ -20,10 +21,11 @@ export const NO_ANSWER = 'local no-answer';
  * Why there is no certain answer. `no-definition`: the project has none of that name (`#[derive]` or a macro wrote it).
  * `other-crate`: the same, but another crate has that function (a file that two programs include has the name that one of
  * them gives it, and the other one's calls use its own). `ambiguous`: it has
- * some, and none or several of them can be the one meant. `no-caller`: a call that lies in no function, `const` or `static` of the
- * index (a field's type, a variant's value, a `const _`, an attribute's argument), or in a function that `#[cfg]` switches off.
+ * some, and none or several of them can be the one meant. `cfg`: it stands in a body behind a `#[cfg]`, which may have
+ * switched it off. `no-caller`: a call that lies in no function, `const` or `static` of the index (a field's type, a variant's
+ * value, a `const _`, an attribute's argument, a function that `#[cfg]` switched off).
  */
-export type Reason = 'no-definition' | 'other-crate' | 'ambiguous' | 'no-caller';
+export type Reason = 'no-definition' | 'other-crate' | 'ambiguous' | 'cfg' | 'no-caller';
 
 export type Occurrence = { symbol: string; symbol_roles?: number; range: number[]; enclosing_range?: number[] | null; noAnswer?: Reason; was?: string };
 type Doc = { relative_path: string; position_encoding?: number; occurrences?: Occurrence[] };
@@ -78,28 +80,30 @@ export function isCalled(lines: string[], line: number, end: number): boolean {
 }
 
 /**
- * What the index has no name for, read from the code: each `const _`, up to its `;`, and each `fn` that is not in `named`,
- * which holds where the names of the index's functions start (`#[cfg]` switches it off), up to the end of its body.
+ * What the index does not say, read from the code. `hidden`: each `const _` up to its `;`, and what stands in a macro's call,
+ * which can write one: nothing in them is known to be visible from outside. `cfg`: in one of `bodies`, what follows a
+ * `#[cfg]` up to the statement's `;` or the end of the block around it. When it is switched off, rust-analyzer still gives the
+ * names in there an answer, without the variables and functions that are switched off too.
  */
-function unnamed(lines: string[], named: ReadonlySet<number>): { consts: Span[]; off: Span[] } {
+function unsaid(lines: string[], bodies: Span[]): { hidden: Span[]; cfg: Span[] } {
   const code = lines.join('\n'); const starts = [0]; for (const l of lines) starts.push(starts.at(-1) + l.length + 1);
   const at = (offset: number) => { let lo = 0; let hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= offset) lo = m; else hi = m - 1; } return point(lo, offset - starts[lo]); };
-  // the first `;` outside every bracket that opens after `from`, or for a function the `}` of its body, or the file's end
-  const end = (from: number, body: boolean) => {
-    for (let i = from, depth = 0; i < code.length; i++) {
-      if ('([{'.includes(code[i])) depth++;
-      else if (')]}'.includes(code[i])) { if (--depth < 0 || (depth === 0 && body && code[i] === '}')) return i; }
-      else if (code[i] === ';' && depth === 0) return i;
-    }
-    return code.length;
+  const spans = (what: RegExp, stop: string, wanted: (from: Span[]) => boolean[]): Span[] => {
+    const from = [...code.matchAll(what)].map((m) => [m.index, m.index + m[0].length]); const take = wanted(from.map((f) => [at(f[0]), at(f[0])])); const found: Span[] = []; let i = 0;
+    from.forEach(([first, next], k) => {
+      if (!take[k] || first < i) return; // it lies in the one before
+      let depth = 0; for (i = next; i < code.length; i++) {
+        if ('([{'.includes(code[i])) depth++; else if (')]}'.includes(code[i])) { if (--depth < 0) break; } else if (depth === 0 && stop === code[i]) break;
+      }
+      found.push([at(first), at(i)]);
+    });
+    return found;
   };
-  const consts: Span[] = []; const off: Span[] = [];
-  for (const m of code.matchAll(/\bconst\s+_\s*:|\bfn\s+(?:r#)?(?=\w)/g)) {
-    const next = m.index + m[0].length;
-    if (m[0].startsWith('const')) consts.push([at(m.index), at(end(next, false))]);
-    else if (!named.has(at(next))) off.push([at(m.index), at(end(next, true))]);
-  }
-  return { consts, off };
+  const all = (from: Span[]) => from.map(() => true);
+  return {
+    hidden: [...spans(/\bconst\s+_\s*:/g, ';', all), ...spans(/[\w\x80-\xff]!\s*[([{]/g, '', all)],
+    cfg: spans(/#\s*!?\s*(?=\[\s*cfg(?:_attr)?\b)/g, ';', (from) => inside(from, bodies)),
+  };
 }
 
 /** For each of `spans`, whether it lies in one of `around` that is not the same span. */
@@ -124,15 +128,15 @@ function inside(spans: Span[], around: Span[]): boolean[] {
 export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: string, tracked: ReadonlySet<string>) {
   const listed = index.documents ?? [];
   const documents = index.documents = listed.filter((d) => tracked.has(d.relative_path));
-  const noAnswer: Record<Reason, number> = { 'no-definition': 0, 'other-crate': 0, ambiguous: 0, 'no-caller': 0 }; let toldApart = 0;
-  const read = new Map<string, { lines: string[]; callers: Span[]; off: Span[] }>();
+  const noAnswer: Record<Reason, number> = { 'no-definition': 0, 'other-crate': 0, ambiguous: 0, cfg: 0, 'no-caller': 0 }; let toldApart = 0;
+  const read = new Map<string, { lines: string[]; callers: Span[]; cfg: Span[] }>();
   const byName = new Map<string, Definition[]>(); const packages = new Set<string>();
   const crates = { whole: new Map<string, Set<string>>(), end: new Map<string, Set<string>>() }; // of a path in its crate, and of one without its first modules
 
   for (const d of documents) {
     if (d.position_encoding !== 1) throw new Error(`[graph-assay] ${d.relative_path}: a rust-analyzer index counts its columns in UTF-8 bytes, this one does not say so`);
     const lines = codeOf(fs.readFileSync(path.join(repo, d.relative_path))).split('\n');
-    const functions: Occurrence[] = []; const callers: Span[] = []; const around: Span[] = [];
+    const functions: Occurrence[] = []; const callers: Span[] = []; const bodies: Span[] = []; const around: Span[] = [];
     for (const o of d.occurrences ?? []) {
       // a raw name is the name (`r#async` is `async`), and its token starts after the mark
       o.symbol = o.symbol.replace(/`r#(\w+)`/g, '$1');
@@ -144,10 +148,10 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
       const kind = scipKind(o.symbol); const before = lines[o.range[0]]?.slice(0, o.range[1]) ?? '';
       if (kind !== 'namespace' && !(kind === 'type' && /\btrait\s+$/.test(before))) around.push(span(o.enclosing_range));
       // a field has the kind and, in a trait, the name of a constant
-      if (kind === 'method' || (kind === 'term' && !(/#[\w`]+\.$/.test(o.symbol) && !/\bconst\s+$/.test(before)))) callers.push(span(o.enclosing_range));
+      if (kind === 'method' || (kind === 'term' && !(/#[\w`]+\.$/.test(o.symbol) && !/\bconst\s+$/.test(before)))) { callers.push(span(o.enclosing_range)); bodies.push([span(o.range)[1], span(o.enclosing_range)[1]]); }
     }
-    const { consts, off } = unnamed(lines, new Set(functions.map((o) => point(o.range[0], o.range[1])))); read.set(d.relative_path, { lines, callers, off });
-    const spans = functions.map((o) => span(o.enclosing_range ?? o.range)); const nested = inside(spans, [...around, ...consts]);
+    const { hidden, cfg } = unsaid(lines, bodies); read.set(d.relative_path, { lines, callers, cfg });
+    const spans = functions.map((o) => span(o.enclosing_range ?? o.range)); const nested = inside(spans, [...around, ...hidden]);
     functions.forEach((o, i) => {
       const [crate, paths] = crateAndPaths(o.symbol);
       paths.forEach((p, k) => { for (const m of k ? [crates.end] : [crates.whole, crates.end]) (m.get(p) ?? m.set(p, new Set()).get(p)).add(crate); });
@@ -163,9 +167,9 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
     return [crates.end.get(paths[0]), ...paths.map((p) => crates.whole.get(p))].some((of) => [...of ?? []].some((c) => c !== crate));
   };
   for (const d of documents) {
-    const { lines, callers, off } = read.get(d.relative_path);
+    const { lines, callers, cfg } = read.get(d.relative_path);
     const refs = (d.occurrences ?? []).filter((o) => !isDef(o) && isFunction(o) && packages.has(packageOf(o.symbol)));
-    const at = refs.map((o) => span(o.range)); const switchedOff = inside(at, off); const held = inside(at, callers).map((x, i) => x && !switchedOff[i]);
+    const at = refs.map((o) => span(o.range)); const held = inside(at, callers); const unsure = inside(at, cfg);
     refs.forEach((o, i) => {
       const called = isCalled(lines, o.range[0], o.range[o.range.length - 1]);
       const same = byName.get(o.symbol) ?? [];
@@ -173,7 +177,7 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
         ? same.filter((x) => x.file === d.relative_path && x.at === span(o.enclosing_range)[0] && x.end === span(o.enclosing_range)[1])
         : same.length === 1 && same[0].file !== d.relative_path && !same[0].inside ? same : [];
       const why: Reason | null = same.length === 0 ? (elsewhere(o.symbol) ? 'other-crate' : 'no-definition')
-        : means.length !== 1 ? 'ambiguous' : called && !held[i] ? 'no-caller' : null;
+        : means.length !== 1 ? 'ambiguous' : unsure[i] ? 'cfg' : called && !held[i] ? 'no-caller' : null;
       if (why) {
         if (called) noAnswer[why]++;
         o.noAnswer = why; o.was = o.symbol; o.symbol = NO_ANSWER;

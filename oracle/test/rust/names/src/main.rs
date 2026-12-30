@@ -25,6 +25,7 @@ fn main() {
         other::past_the_hidden_ones(),
         around(),
         platform(),
+        behind_cfg(None),
         FOUR,
         *LAZY,
     ];

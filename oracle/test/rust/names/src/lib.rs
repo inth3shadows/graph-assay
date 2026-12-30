@@ -101,6 +101,7 @@ macro_rules! outside_too { () => {
     pub fn in_closure() -> i32 { 7 }
     pub fn on_next_line() -> i32 { 7 }
     pub fn after_brace() -> i32 { 7 }
+    pub fn in_wrapped() -> i32 { 7 }
 }; }
 outside_too!();
 pub const CONSTANT: i32 = { const fn in_constant() -> i32 { 70 } in_constant() };
@@ -117,13 +118,34 @@ const _: () =
 };
 #[allow(dead_code)]
 const _: () = { const OPEN: char = '}'; /* } */ const TEXT: &str = "}"; pub fn after_brace() -> i32 { 70 } };
+macro_rules! wrapped { ($($text:tt)*) => { #[allow(dead_code)] const _: () = { $($text)* }; }; }
+wrapped! { pub fn in_wrapped() -> i32 { 70 } }
 
-// more calls without a caller: in a field's type, and in a function that is off inside one that is not
+// one more call without a caller, in a field's type
 pub struct Field { pub four: [u8; four() as usize] }
+
+// behind a `#[cfg]` in a body: in switched-off code rust-analyzer answers without the variables and functions that are off too
 pub fn platform() -> i32 {
     #[cfg(not(windows))]
     fn imp() -> i32 { helper() }
     #[cfg(windows)]
     fn imp() -> i32 { helper() + 1 }
     imp()
+}
+pub fn build() -> i32 { 1 }
+pub fn behind_cfg(x: Option<i32>) -> i32 {
+    let a = match x {
+        #[cfg(windows)]
+        Some(build) => build(),
+        _ => 1,
+    };
+    #[cfg(windows)]
+    {
+        let build = || 5;
+        return build();
+    }
+    #[cfg(windows)]
+    fn imp() -> [i32; { 3 }] { [helper(), 0, 0] }
+    let b = plain();
+    a + b + build()
 }

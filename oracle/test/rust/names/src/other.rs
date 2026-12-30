@@ -15,4 +15,5 @@ pub fn past_the_hidden_ones() -> i32 {
         + crate::in_closure()
         + crate::on_next_line()
         + crate::after_brace()
+        + crate::in_wrapped()
 }
