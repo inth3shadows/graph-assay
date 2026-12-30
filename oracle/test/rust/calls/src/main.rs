@@ -147,6 +147,10 @@ fn with_type_arguments() -> i32 {
 fn r#async() -> i32 { 7 }
 fn raw_name() -> i32 { r#async() }
 
+#[path = "../../names/src/across.rs"]
+mod across;
+fn mine() -> i32 { 1000 }
+
 fn main() {
     let store = Store::new();
     let pair = Pair(A, B);
@@ -191,6 +195,7 @@ fn main() {
         nested(),
         with_type_arguments(),
         raw_name(),
+        across::home(),
     ];
     let text = formatted();
     assert!(all.len() + text.len() > 0);

@@ -46,7 +46,8 @@ try {
   const out = [['run', '-p', 'calls'], ['run', '-p', 'names'], ['test', '-p', 'names', '--tests', '--', '--nocapture', '--test-threads=1']].map((a) => run('cargo', [a[0], '-q', '--offline', ...a.slice(1)], told, { RUSTFLAGS: '-C collapse-macro-debuginfo=yes' })).join('\n'); // what a macro wrote has the line of its call
   const ran = new Set<string>();
   const here = (f: string) => ['', 'names'].map((d) => path.join(told, d, f)).find((p) => fs.existsSync(p)); // a test runs in its package's folder
-  for (const [, self, stack] of out.matchAll(/ran (\S+) (.*)/g)) {
+  for (const [, place, stack] of out.matchAll(/ran (\S+) (.*)/g)) {
+    const self = path.normalize(place); // `#[path]` can lead out of a package and back
     // the first line of the programs is the function itself, the second its caller
     const lines = stack.split('|').map((l) => /^\s+at (.+):(\d+):\d+$/.exec(l)).filter(Boolean).filter(([, f]) => f.startsWith('./')).map(([, f, n]) => `${path.relative(told, here(f))}:${n}`);
     if (lines[0]?.split(':')[0] !== self.split(':')[0] || !lines[1]) throw new Error(`no caller for ${self}: ${stack}`);

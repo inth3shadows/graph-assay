@@ -1,5 +1,7 @@
-use names::{off, other, *};
+use names::{off, other, through, *};
 mod both;
+#[path = "under/mod.rs"]
+mod another_name;
 fn mine() -> i32 { 100 }
 fn main() {
     let all = [
@@ -36,8 +38,17 @@ fn main() {
         off::Wrapped.go(),
         off::Wrapped.after(),
         off::removed(),
+        names::across::home(),
         both::twice(),
         names::both::twice(),
+        another_name::inner(),
+        names::under::inner(),
+        through::by_type(),
+        through::hidden_cfg(),
+        through::in_a_function(),
+        through::kept(),
+        through::kept_too(),
+        through::moved(),
         FOUR,
         *LAZY,
     ];
