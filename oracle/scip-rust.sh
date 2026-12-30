@@ -34,11 +34,10 @@ mib=${BASH_REMATCH[1]}; case ${BASH_REMATCH[2]} in [gG]) mib=$((mib * 1024));; [
 room="It had $mem of memory (ORACLE_INDEX_MEMORY raises it)" tmp=''
 # shellcheck source=oracle/container.sh
 . "$qa/oracle/container.sh"   # starts the container, ends it at the first limit it reaches, and removes it
-tidy() { [ -z "$tmp" ] || rm -rf "${tmp:?}"; rm -f -- "$out.tmp"; }
+tidy() { rm -f -- "$out.tmp"; }
 get_image "$image" docker build -q --force-rm --platform linux/amd64 -t "$image" - < "$qa/docker/scip-rust.Dockerfile"
 
-tmp=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/scip-rust.XXXXXX")
-mkdir "$tmp/packages"
+tmp=$dir/files; mkdir -p "$tmp/packages"
 
 # The offline container.
 start_box --platform linux/amd64 --network none -e CARGO_NET_OFFLINE=true -v "$repo":/src:ro -v "$tmp/packages":/packages:ro "$image"

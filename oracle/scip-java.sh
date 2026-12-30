@@ -80,13 +80,14 @@ start_box -v "$repo":/src:ro -w /sources -e HOME=/tmp \
 rc=0
 docker exec --user "$me" "$box" sh -c 'cp -a --no-preserve=ownership /src/. /sources/ 2> /said/out' & wait $! || rc=$?
 within_limits
-[ "$rc" -eq 0 ] || { look tail -n 3 /said/out | plain; refuse "the repository could not be copied; cp's last lines are above. $room"; }
+[ "$rc" -eq 0 ] || { look tail -n 3 /said/out | plain & wait $! || :; refuse "the repository could not be copied; cp's last lines are above. $room"; }
 docker exec --user "$me" "$box" sh -c 'exec nice -n 10 "$@" > /said/out 2>&1' sh \
   scip-java index --output /sources/index.scip ${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"} & wait $! || rc=$?
 # scip-java tries the next older Java when one fails, so a build that ran out of room can still end well: as another build
 within_limits
 look tail -c 16777216 /said/out | head -c 16777216 | LC_ALL=C tr -cd '\11\12\40-\176' & wait $! || { within_limits; refuse "its output could not be read. $room"; }
-[ "$(look stat -c %s /said/out)" -lt 268435456 ] || refuse "it printed 256 MB or more"
+look stat -c %s /said/out > "$dir/size" & wait $! || { within_limits; refuse "its output could not be read. $room"; }
+[ "$(cat "$dir/size")" -lt 268435456 ] || refuse "it printed 256 MB or more"
 # A program that writes to a full folder through mapped memory gets a bus error instead. Only Java's own two messages for
 # it count: the bare words "Bus error" are in the output of sound builds too. grep's two results are printed, so that a
 # `docker exec` that failed is none.
@@ -95,11 +96,12 @@ look sh -c 'grep -qi "no space left on device" /said/out; a=$?
 case $(cat "$dir/full") in
   11) ;;
   0?|?0) refuse "a folder was full, or the build itself prints \"No space left on device\" or Java's message for a bus error. $room" ;;
-  *) refuse "its output could not be searched. $room" ;;
+  *) within_limits; refuse "its output could not be searched. $room" ;;
 esac
 [ "$rc" -eq 0 ] || refuse "scip-java failed ($rc)"
 
-tmp=$(mktemp "$repo/.index.XXXXXX" 2>/dev/null) || refuse "$repo cannot be written"
+tmp=$repo/.index.${box#*.}   # known before it is there
+(set -C; : > "$tmp") 2>/dev/null || { tmp=''; refuse "$repo cannot be written"; }
 # read as the build's own user, because /sources has the repository's mode; so nothing but the bounded index is taken
 docker exec --user "$me" "$box" sh -c '[ ! -e /sources/index.scip ] || cat /sources/index.scip' 2>/dev/null | head -c 2147483648 > "$tmp" & wait $! || rc=$?
 within_limits
