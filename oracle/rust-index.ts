@@ -19,7 +19,8 @@ import { scipKind } from './symbols.ts';
 export const NO_ANSWER = 'local no-answer';
 
 /**
- * Why there is no certain answer. `no-definition`: the index has none of that name in the project (`#[derive]` or a macro wrote it).
+ * Why there is no certain answer. `no-definition`: the index has none of that name in the project (`#[derive]` or a macro wrote it),
+ * or only what an `extern` block declares: the function that runs is another one, of the project or not.
  * `other-crate`: a file that two programs include is in the index once, under the name that one of them gives it: a call into it
  * by the other one's name for it, or a call out of it, which can mean another function in each. `ambiguous`: it has some, and
  * none or several of them can be the one meant. `no-caller`: it lies in no function, `const` or `static` of the index (a field's
@@ -31,9 +32,11 @@ export type Reason = 'no-definition' | 'other-crate' | 'ambiguous' | 'no-caller'
 
 export type Occurrence = { symbol: string; symbol_roles?: number; range: number[]; enclosing_range?: number[] | null; noAnswer?: Reason; was?: string };
 type Doc = { relative_path: string; position_encoding?: number; occurrences?: Occurrence[] };
-type Definition = { file: string; at: number; end: number; o: Occurrence; inside: boolean };
+type Definition = { file: string; at: number; end: number; o: Occurrence; inside: boolean; declared: boolean };
 type Span = [number, number];
 
+/** The last name of a module's symbol; one that is not ASCII stands between two marks. */
+const nameOf = (o: Occurrence) => /([^/ `]*)`?\/$/.exec(o.symbol)[1];
 const isDef = (o: Occurrence) => ((o.symbol_roles ?? 0) & 1) === 1;
 const isFunction = (o: Occurrence) => scipKind(o.symbol) === 'method';
 /** `name!`, and `name:` for one that a package exports to be an attribute. */
@@ -138,7 +141,7 @@ const body = ({ offset, at, past }: ReturnType<typeof placed>, range: number[]):
  * is known to be visible from outside. `off`: what a `#[cfg]` may switch off, from the attribute to the `;` of its statement, or to
  * the end of the brackets around it (always so in a macro's call, which can put it anywhere, and for `#![cfg]`, which is about the
  * block it stands in). rust-analyzer still gives the names in there an answer, without the variables and functions that are
- * switched off too. `uses`: each `use`.
+ * switched off too. `uses`: each `use`. `calls`: the call of any macro. `foreign`: each `extern` block.
  */
 function unsaid({ code, at, close, stop, item }: ReturnType<typeof placed>, macros: ReadonlyMap<number, boolean>) {
   const spans = (rule: RegExp, end: (m: RegExpExecArray) => number) => [...code.matchAll(rule)].map((m): Span => [at(m.index), at(end(m))]);
@@ -152,6 +155,7 @@ function unsaid({ code, at, close, stop, item }: ReturnType<typeof placed>, macr
   return {
     written, hidden: [...spans(/\bconst\s+_\s*:/g, (m) => stop[m.index]), ...calls.map((c) => c.span), ...behind],
     off: marks.map((m, i): Span => [at(m.index), at((m[1] || inCall[i] >= 0 ? close : stop)[m.index])]), uses: spans(/\buse\s[^;]*/g, (m) => m.index + m[0].length),
+    calls: calls.map((c) => c.span), foreign: spans(/\bextern\s*\{/g, (m) => close[m.index + m[0].length]),
   };
 }
 
@@ -189,13 +193,18 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
   for (const [n, d] of documents.entries()) {
     if (d.position_encoding !== 1) throw new Error(`[graph-assay] ${d.relative_path}: a rust-analyzer index counts its columns in UTF-8 bytes, this one does not say so`);
     const text = placed(codes[n]); const lines = codes[n].split('\n'); let module = '';
-    const functions: Occurrence[] = []; const callers: Span[] = []; const bodies: Span[] = []; const around: Span[] = []; const macros = new Map<number, boolean>();
+    const functions: Occurrence[] = []; const unknown: Occurrence[] = []; const callers: Span[] = []; const bodies: Span[] = []; const around: Span[] = []; const macros = new Map<number, boolean>();
     for (const o of d.occurrences ?? []) {
       // a raw name's token starts after the mark
       if (o.range.length === 3 && lines[o.range[0]]?.slice(o.range[1], o.range[1] + 2) === 'r#') o.range = [o.range[0], o.range[1] + 2, o.range[2]];
       const kind = scipKind(o.symbol); const before = lines[o.range[0]]?.slice(0, o.range[1]) ?? '';
       // a file that two programs have is in the index under one of them: the other one's module has no definition, or has it at its `mod x;`
-      if (kind === 'namespace' && packages.has(packageOf(o.symbol)) && (isDef(o) ? /\bmod\s+(?:r#)?$/.test(before) && /^\s*;/.test(lines[o.range[0]].slice(o.range[2])) : !modules.has(o.symbol))) missing.add(/([^/ ]*)\/$/.exec(o.symbol)[1]);
+      if (kind === 'namespace' && packages.has(packageOf(o.symbol)) && (isDef(o) || !modules.has(o.symbol))) {
+        const after = lines[o.range[0]]?.slice(o.range[2]) ?? '';
+        if (/\bmod\s+(?:r#)?$/.test(before)) { if (!isDef(o) || /^\s*;/.test(after)) missing.add(nameOf(o)); }
+        // or a macro gets its name. A path is no sign of a file: a macro can write `mod x { .. }`
+        else if (!isDef(o) && !/::\s*(?:r#)?$/.test(before) && !/^\s*::/.test(after)) unknown.push(o);
+      }
       if (!isDef(o) && isMacro(o)) macros.set(span(o.range)[0], macros.get(span(o.range)[0]) || packages.has(packageOf(o.symbol)));
       if (!isDef(o) || kind === 'local') continue;
       if (kind === 'namespace' && o.range[0] === 0 && o.range[1] === 0) module = o.symbol; // a file's own module stands at its start
@@ -205,13 +214,14 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
       // a field has the kind and, in a trait, the name of a constant
       if (kind === 'method' || (kind === 'term' && !(/#[\w`]+\.$/.test(o.symbol) && !/\bconst\s+$/.test(before)))) { callers.push(span(o.enclosing_range)); bodies.push(body(text, o.enclosing_range)); }
     }
-    const says = unsaid(text, macros); read.set(d.relative_path, { lines, callers, bodies, module, unsaid: says });
-    const spans = functions.map((o) => span(o.enclosing_range?.length ? o.enclosing_range : o.range)); const nested = innermost(spans, [...around, ...says.hidden]);
+    const says = unsaid(text, macros); innermost(unknown.map((o) => span(o.range)), says.calls).forEach((call, i) => { if (call >= 0) missing.add(nameOf(unknown[i])); });
+    read.set(d.relative_path, { lines, callers, bodies, module, unsaid: says });
+    const spans = functions.map((o) => span(o.enclosing_range?.length ? o.enclosing_range : o.range)); const nested = innermost(spans, [...around, ...says.hidden]); const foreign = innermost(spans, says.foreign);
     functions.forEach((o, i) => {
       const [crate, paths] = crateAndPaths(o.symbol);
-      paths.forEach((p, k) => { for (const m of k ? [crates.end] : [crates.whole, crates.end]) (m.get(p) ?? m.set(p, new Set()).get(p)).add(crate); });
+      if (foreign[i] < 0) paths.forEach((p, k) => { for (const m of k ? [crates.end] : [crates.whole, crates.end]) (m.get(p) ?? m.set(p, new Set()).get(p)).add(crate); });
       const same = byName.get(o.symbol) ?? []; byName.set(o.symbol, same);
-      same.push({ file: d.relative_path, at: spans[i][0], end: spans[i][1], o, inside: nested[i] >= 0 });
+      same.push({ file: d.relative_path, at: spans[i][0], end: spans[i][1], o, inside: nested[i] >= 0, declared: foreign[i] >= 0 });
     });
   }
   for (const same of byName.values()) same.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.o.range[0] - b.o.range[0] || a.o.range[1] - b.o.range[1]));
@@ -222,11 +232,15 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
     return [crates.end.get(paths[0]), ...paths.map((p) => crates.whole.get(p))].some((of) => [...of ?? []].some((c) => c !== crate));
   };
   // The files that two programs can have: that of such a module, and one that an `include!` names. Only by the end of the path: at
-  // worst it is one file more.
+  // worst it is another file of that name too, with the modules in it.
   const named = [...missing].flatMap((name) => [`${name}.rs`, `${name}/mod.rs`]);
-  for (const text of texts.map((t) => t.toString('utf8'))) {
-    for (const m of text.matchAll(/\bpath\s*=\s*"([^"\n]+)"[^;{]{0,500}?\bmod\s+(?:r#)?([^\s;]+)\s*;/g)) if (missing.has(m[2])) named.push(m[1]);
-    for (const m of text.matchAll(/\binclude!\s*[([{][^;]{0,500}?"([^"\n]+\.rs)"/g)) named.push(m[1]);
+  for (const [n, bytes] of texts.entries()) {
+    for (const m of codes[n].matchAll(/\bmod\s+(?:r#)?([\w\x80-\xff]+)\s*;/g)) {
+      if (!missing.has(Buffer.from(m[1], 'latin1').toString())) continue;
+      const from = Math.max(...[';', '{', '}'].map((c) => codes[n].lastIndexOf(c, m.index))) + 1; // its attributes
+      for (const [, file] of bytes.toString('utf8', from, m.index).matchAll(/\bpath\s*=\s*"([^"\n]+)"/g)) named.push(file);
+    }
+    for (const m of bytes.toString('utf8').matchAll(/\binclude!\s*[([{][^;]{0,500}?"([^"\n]+\.rs)"/g)) named.push(m[1]);
   }
   const ends = named.map((f) => `/${path.posix.normalize(f).replace(/^(?:\.\.\/|\/)+/, '')}`);
   const shared = new Set(documents.map((d) => d.relative_path).filter((f) => ends.some((e) => `/${f}`.endsWith(e))));
@@ -238,12 +252,12 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
     const at = refs.map((o) => span(o.range)); const [held, inUse, made, mark, inBody] = [callers, uses, written, off, bodies].map((x) => innermost(at, x));
     refs.forEach((o, i) => {
       const called = isCalled(lines, o.range[0], o.range[o.range.length - 1]);
-      const same = byName.get(o.symbol) ?? [];
+      const same = byName.get(o.symbol) ?? []; const defined = same.filter((x) => !x.declared);
       const means = o.enclosing_range?.length
-        ? same.filter((x) => x.file === d.relative_path && x.at === span(o.enclosing_range)[0] && x.end === span(o.enclosing_range)[1])
+        ? defined.filter((x) => x.file === d.relative_path && x.at === span(o.enclosing_range)[0] && x.end === span(o.enclosing_range)[1])
         : same.length === 1 && same[0].file !== d.relative_path && !same[0].inside ? same : [];
-      const why: Reason | null = same.length === 0 ? (elsewhere(o.symbol) ? 'other-crate' : 'no-definition')
-        : twice && !own.some((m) => o.symbol.startsWith(m)) && same.some((x) => x.file !== d.relative_path) ? 'other-crate'
+      const why: Reason | null = defined.length === 0 ? (elsewhere(o.symbol) ? 'other-crate' : 'no-definition')
+        : twice && !(own.length > 0 && own.every((m) => o.symbol.startsWith(m))) && same.some((x) => x.file !== d.relative_path) ? 'other-crate'
         : means.length !== 1 ? 'ambiguous' : held[i] < 0 && inUse[i] < 0 ? 'no-caller'
         // what is in front of the innermost function around it is about all of that function, and the index has it: it is on
         : mark[i] >= 0 && inBody[i] >= 0 && off[mark[i]][0] >= bodies[inBody[i]][0] ? 'cfg' : made[i] >= 0 ? 'macro' : null;
