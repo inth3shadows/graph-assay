@@ -194,6 +194,8 @@ fi
 wait
 
 failed=0
+mkdir "$tmp/id"; printf '#!/bin/sh\necho 0\n' > "$tmp/id/id"; chmod +x "$tmp/id/id"   # stands for root
+if said=$(PATH=$tmp/id:$PATH bash "$qa/oracle/scip-rust.sh" "$tmp/sccache" "$tmp/root.scip" 2>&1) || [ "${said#*ordinary user}" = "$said" ]; then echo "FAIL  root can run it: $said"; failed=1; fi
 echo stale > "$tmp/gone.scip"
 if bash "$qa/oracle/scip-rust.sh" "$tmp/gone" "$tmp/gone.scip" 2>/dev/null || [ -e "$tmp/gone.scip" ]; then echo "FAIL  a folder that is not there keeps the old index"; failed=1; fi
 bad() { failed=$((failed + 1)); echo "FAIL  $1: $2"; tail -n 12 "$tmp/$1.log" | cut -c1-300 | sed 's/^/        /'; }

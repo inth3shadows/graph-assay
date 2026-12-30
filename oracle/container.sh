@@ -18,25 +18,36 @@ box='' names=() dir='' sig='' fetching='' main=''
 tidy() { :; }
 plain() { LC_ALL=C tr -cd '\11\12\40-\176' >&2; }   # what a container printed is data
 
-on_signal() { trap '' INT TERM HUP; sig=$1; exit 1; }   # further signals first: a second one would skip the clean-up
-on_exit() {
+# Removes what is Docker's. A client that is still starting its container makes one that is not there yet: so again until
+# each client has ended, and once more, because a client can also end before its container.
+clean() {
   trap '' INT TERM HUP
-  local clients cleaner i
-  clients=$(jobs -p)
-  [ -z "$fetching" ] || kill -- "-$fetching" 2>/dev/null || true
-  # A client that is still starting its container makes one that is not there yet: so again until each client has ended,
-  # and once more, because a client can also end before its container.
-  (
-    gone() { local n; for n in ${names[@]+"${names[@]}"}; do docker rm -f "$n" || true; done; }
-    for c in $clients; do while kill -0 "$c"; do gone; sleep 0.1; done; done
-    gone
-  ) > /dev/null 2>&1 & cleaner=$!
-  for ((i = 0; i < 80; i++)); do kill -0 "$cleaner" 2>/dev/null || break; sleep 0.1; done
-  ! kill -0 "$cleaner" 2>/dev/null || echo "Docker does not answer; it may still hold these containers: ${names[*]-}" >&2
-  tidy
-  [ -z "$dir" ] || rm -rf "${dir:?}"
-  [ -z "$sig" ] || { trap - "$sig"; kill -s "$sig" $$; }
+  gone() { local n; for n in ${names[@]+"${names[@]}"}; do docker rm -f "$n"; done; }
+  local c; SECONDS=0   # a client that never ends keeps this for ten minutes, not for ever
+  for c in $clients; do while [ "$SECONDS" -lt 600 ] && kill -0 "$c"; do [ -z "$fetching" ] || kill -- "-$c"; gone; sleep 0.1; done; done
+  gone; exit 0
 }
+files() { trap '' INT TERM HUP; tidy; [ -z "$dir" ] || rm -rf "${dir:?}"; exit 0; }
+on_exit() {
+  [ "${BASHPID:-$$}" = $$ ] || return 0   # a program that is just being started is a copy of this script, with its traps, for a moment
+  # From here on a signal is only noted, for the last line. One that comes before this line ends in on_signal, which runs
+  # this function again, from its start.
+  trap 'sig=${sig:-INT}' INT; trap 'sig=${sig:-TERM}' TERM; trap 'sig=${sig:-HUP}' HUP
+  set +e
+  local clients='' c cleaner='' i
+  [ -z "$dir" ] || { jobs -p > "$dir/clients"; while read -r c; do clients="$clients $c"; done < "$dir/clients"; }   # `$( )` is a process that a signal can end
+  for ((i = 0; i < (${#sig} ? 80 : 600); i++)); do   # after a signal someone waits: 8 s; else a busy Docker gets a minute
+    # a signal to the whole group can end it before its first line: then again
+    if [ -z "$cleaner" ]; then clean > /dev/null 2>&1 & cleaner=$!; fi
+    kill -0 "$cleaner" 2>/dev/null || { wait "$cleaner" && cleaner=ended && break; cleaner=''; }
+    sleep 0.1
+  done
+  [ "$cleaner" = ended ] || echo "Docker does not answer; it may still hold these containers: ${names[*]-}" >&2
+  (files) || (files) || (files)
+  trap - EXIT INT TERM HUP
+  [ -z "$sig" ] || kill -s "$sig" $$
+}
+on_signal() { sig=$1; on_exit; exit 1; }   # by the signal, unless the caller has it ignored
 trap on_exit EXIT; trap 'on_signal INT' INT; trap 'on_signal TERM' TERM; trap 'on_signal HUP' HUP
 dir=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/graph-assay.XXXXXX") || refuse "no temporary folder"
 
@@ -44,8 +55,8 @@ dir=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/graph-assay.XXXXXX") || refus
 get_image() {
   local rc=0 image=$1; shift
   docker image inspect "$image" > /dev/null 2>&1 & wait $! && return
-  set -m; "$@" > /dev/null 2> "$dir/docker" & set +m
-  fetching=$!; wait "$fetching" || rc=$?; fetching=
+  fetching=1; set -m; "$@" > /dev/null 2> "$dir/docker" & set +m
+  wait $! || rc=$?; fetching=
   [ "$rc" -eq 0 ] || { tail -n 5 "$dir/docker" | plain; refuse "its image is not there: Docker's last lines are above"; }
 }
 
@@ -71,7 +82,8 @@ look() { docker exec -w / --user "$other" "$box" "$@"; }
 # why the container ended: its first process says so
 stopped() {
   local rc=0 i
-  for ((i = 0; i < 20; i++)); do kill -0 "$main" 2>/dev/null || break; sleep 0.1; done   # a step in it ends a little earlier
+  # a step in it ends earlier than its client, which waits until the container's memory is given back: seconds, for a full one
+  for ((i = 0; i < 300; i++)); do kill -0 "$main" 2>/dev/null || break; sleep 0.1; done
   ! kill -0 "$main" 2>/dev/null || refuse "its container does not say whether it reached a limit. $room"
   wait "$main" || rc=$?
   case $rc in

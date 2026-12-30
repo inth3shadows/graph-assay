@@ -11,7 +11,7 @@
 # else. So the repository is built before and after, rust-analyzer's own build is listened to (heard-cargo in the image),
 # and oracle/rust-load.ts decides after each whether the index may be used.
 # What comes out of the container is data: bounded in size here, and printed as plain text.
-# No index is written, and the reason is printed (exit 1), when: there is no Cargo.toml at the root, or no tracked
+# No index is written, and the reason is printed (exit 1), when: root runs it; there is no Cargo.toml at the root, or no tracked
 # Cargo.lock; a package cannot be downloaded; that check refuses the build; rust-analyzer would load the project from a
 # rust-project.json; or the build changed a tracked file, so that the index would not match the source. Settled in #368; nothing scores these indexes yet (oracle/run.sh).
 # Usage: scip-rust.sh <repo dir, with its own .git> <out.scip>
@@ -23,6 +23,7 @@ refuse() { echo "scip-rust.sh: no index: $*" >&2; exit 1; }
 qa=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$1" && pwd) || refuse "no such folder"
 mem=${ORACLE_INDEX_MEMORY:-16g}
+[ "$(id -u)" != 0 ] || refuse "run it as an ordinary user: a build gets the caller's user, and for root its container is not closed enough"
 [ -f "$repo/Cargo.toml" ] || refuse "no Cargo.toml at the repository's root"
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-12; }

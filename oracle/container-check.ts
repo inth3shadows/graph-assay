@@ -27,6 +27,7 @@ if [ "$1" = run ]; then
   [ -z "\${SHORT:-}" ] || set -- "\${@//21600/2}"
   set -- run --label "ga-check=$CASE" \${ODD:-} "$@"
 fi
+if [ "$1" = rm ] && [ -n "\${LATE:-}" ] && [ ! -e "$CASE.late" ]; then : > "$CASE.late"; sleep 9; fi
 exec ${docker} "$@"
 `);
 // A script that uses container.sh as the two indexers do, and says which phase it is in.
@@ -34,7 +35,7 @@ write(path.join(tmp, 'steps.sh'), `set -euo pipefail
 refuse() { echo "refused: $*"; exit 1; }
 mem=\${MEM:-1g} mib=$((\${MEM:-1g} * 1024)) room="It had $mem of memory"
 . ${path.join(here, 'container.sh')}
-tidy() { rm -f "$CASE.own"; }; touch "$CASE.own"
+tidy() { [ -z "\${SLOW:-}" ] || { echo phase=clean-up; sleep 1; }; rm -f "$CASE.own"; }; touch "$CASE.own"
 echo phase=image; get_image "\${PULL:-${image}}" docker pull "\${PULL:-${image}}"
 echo phase=start; start_box --network none --log-driver none --cgroup-parent graph-assay.slice --oom-score-adj 1000 ${image}
 echo phase=download; names+=("$box-get")
@@ -45,6 +46,32 @@ within_limits; [ "$rc" = 0 ] || refuse "the build failed ($rc)"
 echo phase=read; docker exec --user "$me" "$box" cat /tmp/out & wait $! || refuse "it could not be read"
 within_limits; echo finished
 `.replaceAll('$((${MEM:-1g} * 1024))', '$((${mem%g} * 1024))'));
+// Two moments that are too short to hit from outside, so the script itself sends the signal there: the script has begun to
+// end, but on_exit has not run its first line; and the client that gets the image runs, but no line after it did.
+write(path.join(tmp, 'ending.sh'), `set -euo pipefail
+refuse() { exit 1; }; mem=1g mib=1024 room=''
+. ${path.join(here, 'container.sh')}
+tidy() { rm -f "$CASE.own"; }; touch "$CASE.own"
+trap 'kill -s TERM $$; on_exit' EXIT
+exit 0
+`);
+write(path.join(tmp, 'fetching.sh'), `set -euo pipefail
+refuse() { exit 1; }; mem=1g mib=1024 room=''
+. ${path.join(here, 'container.sh')}
+touch "$CASE.own"; tidy() { ! kill -0 "$(cat "$CASE.pull")" 2>/dev/null || return 0; rm -f "$CASE.own"; }   # its own file stays when the client does
+set() { builtin set "$@"; [ "$1" != +m ] || { until [ -s "$CASE.pull" ]; do sleep 0.01; done; kill -s TERM $$; }; }
+get_image localhost:1/none:1 sh -c 'echo $$ > "$CASE.pull"; exec sleep 60'
+`);
+// Both parts of the clean-up are processes that a signal to the whole group reaches too: each gets one before it can ignore
+// signals, and one at each of its steps.
+write(path.join(tmp, 'cleaning.sh'), `set -euo pipefail
+refuse() { exit 1; }; mem=1g mib=1024 room=''
+. ${path.join(here, 'container.sh')}
+names=(none); touch "$CASE.own"; docker() { kill -s TERM $BASHPID; : > "$CASE.removed"; }
+tidy() { kill -s TERM $BASHPID; rm -f "$CASE.own"; [ ! -e "$CASE.removed" ] || echo cleaned; }
+trap() { [ -n "$1" ] || [ -e "$CASE.\${FUNCNAME[1]}" ] || { : > "$CASE.\${FUNCNAME[1]}"; kill -s TERM $BASHPID; }; builtin trap "$@"; }
+exit 0
+`);
 // A caller two levels up, as oracle/run-all.sh is.
 write(path.join(tmp, 'one.sh'), 'bash "$@" > "$CASE.log" 2>&1 || { echo FAILED; exit 3; }\n');
 write(path.join(tmp, 'all.sh'), `echo phase=build; for i in a b; do bash ${tmp}/one.sh "$@" || echo "FAILED $i"; done; echo DONE\n`);
@@ -65,7 +92,7 @@ const blocks = rust('rust-blocks', `fn main() { std::process::Command::new("sh")
 const again = 'i=0; while [ $i -lt 300 ]; do sleep 100 & i=$((i + 1)); done; while :; do head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; done';
 
 interface Case { name: string; env?: Record<string, string>; run?: string[]; phase?: string; after?: number; signal?: NodeJS.Signals; group?: boolean; 
-  act?: 'kill client' | 'kill box'; says?: RegExp; within?: number; code?: number }
+  act?: 'kill client' | 'kill box'; says?: RegExp; within?: number; code?: number; self?: boolean }
 const steps = [path.join(tmp, 'steps.sh')];
 const cases: Case[] = [
   { name: 'sound', code: 0, says: /built\nfinished/ },
@@ -78,6 +105,7 @@ const cases: Case[] = [
   { name: 'ended from outside', env: { BUILD: 'sleep 60' }, phase: 'build', act: 'kill box', says: /refused: its container was ended, most likely/ },
   { name: 'does not start', env: { ODD: '--no-such-option' }, says: /no-such-option[\s\S]*refused: its container did not start/ },
   { name: 'more memory than asked for', env: { MORE: '1' }, says: /refused: its container does not have the memory limit/ },
+  { name: 'Docker takes long to remove it', env: { LATE: '1', BUILD: 'exit 1' }, says: /^(?![\s\S]*Docker does not answer)[\s\S]*refused: the build failed/ },
   { name: 'no such image', env: { PULL: 'localhost:1/none:1' }, says: /refused: its image is not there/ },
   // interrupted
   ...[['SIGTERM', false], ['SIGINT', true]].flatMap(([signal, group]) => [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6, 0.8, 1.2].map((after) => (
@@ -85,6 +113,11 @@ const cases: Case[] = [
   ...[['image', { PULL: 'silent' }], ['download', { GET: '60' }], ['build', { BUILD: 'sleep 60' }], ['read', { BUILD: 'mkfifo /tmp/out' }]].flatMap(([phase, env]) =>
     ([['SIGTERM', false], ['SIGINT', true], ['SIGHUP', true]] as [NodeJS.Signals, boolean][]).map(([signal, group]) => (
       { name: `${signal} during the ${phase}`, signal, group, phase: phase as string, after: 0.7, env: env as Record<string, string> }))),
+  ...([['SIGTERM', false], ['SIGINT', true]] as [NodeJS.Signals, boolean][]).map(([signal, group]) => (
+    { name: `${signal} during the clean-up`, signal, group, phase: 'clean-up', after: 0.3, env: { BUILD: 'exit 1', SLOW: '1' } })),
+  { name: 'signals to the clean-up itself', run: [path.join(tmp, 'cleaning.sh')], code: 0, says: /^(?![\s\S]*Docker does not answer)[\s\S]*cleaned/ },
+  { name: 'as the script begins to end', run: [path.join(tmp, 'ending.sh')], signal: 'SIGTERM', self: true },
+  { name: 'as the image is being fetched', run: [path.join(tmp, 'fetching.sh')], signal: 'SIGTERM', self: true },
   { name: 'after its client was killed', signal: 'SIGTERM', phase: 'build', act: 'kill client', env: { BUILD: 'sleep 60' } },
   { name: 'between two steps, after its client was killed', signal: 'SIGTERM', phase: 'idle', after: 0.1, act: 'kill client', env: { IDLE: '1' } },
   { name: 'a run over several', run: [path.join(tmp, 'all.sh'), ...steps], signal: 'SIGINT', group: true, after: 3, env: { BUILD: 'sleep 60' } },
@@ -112,13 +145,16 @@ async function one(c: Case, i: number, registry: string): Promise<void> {
   const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => { p.on('close', (code, signal) => { r({ code, signal }); }); });
   const giveUp = setTimeout(() => { out += '\nSTILL THERE AFTER 60 s'; try { process.kill(-p.pid!, 'SIGKILL'); } catch { /* gone */ } }, 60_000);
   let sent = Date.now();
-  if (c.signal || c.act) {
+  if ((c.signal || c.act) && !c.self) {
     while (c.phase && !marked && p.exitCode === null) await sleep(5);
     await sleep((c.after ?? 1) * 1000);
     if (c.act === 'kill client') { process.kill(Number(fs.readFileSync(`${id}.client`, 'utf8')), 'SIGKILL'); await sleep(300); }
     if (c.act === 'kill box') execFileSync(docker, ['kill', ...left(id).split('\n')]);
     sent = Date.now();
     if (c.signal) try { process.kill(c.group ? -p.pid! : p.pid!, c.signal); } catch { /* it had ended: the check below says so */ }
+    // bash loses a Ctrl-C that comes while it runs a program of a few milliseconds (1 in 8 when it does nothing else, with
+    // or without a trap), and a script starts with some of those: whoever sent it sends it again
+    if (c.signal === 'SIGINT' && !c.phase && !c.run) { await Promise.race([ended, sleep(3000)]); if (p.exitCode === null && p.signalCode === null) try { process.kill(-p.pid!, 'SIGINT'); } catch { /* just now */ } }
   }
   const { code, signal } = await ended; clearTimeout(giveUp);
   const took = (Date.now() - sent) / 1000;
@@ -166,16 +202,40 @@ async function manySignals(times: number): Promise<void> {
   else console.log(`ok    many signals at once (${times} times)`);
 }
 
+// One signal to the whole group, as `kill -TERM -<group>` sends it, at a random moment of the first 60 ms. A program that the
+// script is just starting is still a copy of the script then, and must not begin a clean-up of its own.
+async function firstMoments(times: number): Promise<void> {
+  const script = path.join(tmp, 'first.sh');
+  write(script, `set -euo pipefail\nrefuse() { exit 1; }; docker() { sleep 0.01; }\n. ${path.join(here, 'container.sh')}\nfor ((i = 0; i < 60; i++)); do sleep 0.05 & wait $!; done; echo went on\n`);
+  let n = 0; const bad = new Map<string, number>();
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (n++ < times) {
+      const p = spawn('bash', [script], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, TMPDIR: tmp } }); let out = '';
+      p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
+      const ended = new Promise((r) => { p.on('close', (code, s) => { r(s ?? code); }); });
+      await sleep(Math.random() * 60); const sent = Date.now();
+      try { process.kill(-p.pid!, 'SIGTERM'); } catch { /* the check below says so */ }
+      const giveUp = setTimeout(() => { try { process.kill(-p.pid!, 'SIGKILL'); } catch { /* gone */ } }, 6000);
+      const how = await ended; clearTimeout(giveUp); const slow = Date.now() - sent > 4000;
+      const why = how !== 'SIGTERM' && !out.includes('unexpected EOF') ? `ended with ${String(how)}` : slow ? 'took more than 4 s' : '';
+      if (why) bad.set(why, (bad.get(why) ?? 0) + 1);
+    }
+  }));
+  if (bad.size) { failed++; console.log(`FAIL  a signal in the first moments: ${[...bad].map(([why, k]) => `${k} of ${times} ${why}`).join(', ')}`); }
+  else console.log(`ok    a signal in the first moments (${times} times)`);
+}
+
 const silent = net.createServer(() => { /* a registry that never answers */ });
 await new Promise<void>((r) => { silent.listen(0, '127.0.0.1', r); });
 const registry = `127.0.0.1:${(silent.address() as net.AddressInfo).port}/x:1`;
 const part = process.argv[2] ?? '';
-const chosen = cases.filter((c) => c.name.includes(part)); const many = 'many signals at once'.includes(part);
+const chosen = cases.filter((c) => c.name.includes(part)); const many = 'many signals at once'.includes(part); const first = 'a signal in the first moments'.includes(part);
 try {
   if (many) await manySignals(120);
+  if (first) await firstMoments(480);
   const queue = chosen.map((c, i) => [c, i] as const);
   await Promise.all(Array.from({ length: Number(process.env.CONTAINER_CHECK_JOBS ?? 4) }, async () => { for (let q = queue.shift(); q; q = queue.shift()) await one(q[0], q[1], registry); }));
 } finally { silent.close(); (silent as unknown as { closeAllConnections?: () => void }).closeAllConnections?.(); fs.rmSync(tmp, { recursive: true, force: true }); }
-const count = chosen.length + Number(many);
+const count = chosen.length + Number(many) + Number(first);
 console.log(failed ? `FAIL  containers: ${failed} of ${count} cases` : `ok    containers: ${count} cases`);
 process.exit(failed ? 1 : 0);
