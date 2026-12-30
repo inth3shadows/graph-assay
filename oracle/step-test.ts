@@ -133,9 +133,7 @@ if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[proc
     const as = (work: string, extra = {}) => { const r = good(run(work, { CGQA_SUBJECT: 'code-review-graph', CGQA_BUILD: crg, GRAPH_ASSAY_ISOLATION: 'unshare', PATH: `${slow}:${process.env.PATH}`, ...extra })); const w = at(work, 'w-t-code-review-graph');
       assert(!fs.existsSync(path.join(w, 'reader.time'))); return { r, lines: fs.readFileSync(path.join(w, 'index.time'), 'utf8').trim().split('\n') }; };
     const three = (line: string) => { const x = line.split(' ').map(Number); assert.equal(x.length, 3, line); assert(x[2] >= 2 && x[2] <= x[0] && x[1] > 1000, line); };
-    put('mine', 'mine');
-    for (const step of ['', 'index']) { const { lines } = as(`timed${step}`, { ORACLE_STEP: step, GRAPH_ASSAY_READER_TIME: at('mine') }); assert.equal(lines.length, 1); three(lines[0]); }
-    assert.equal(fs.readFileSync(at('mine'), 'utf8'), 'mine', "a file that the caller's shell names is written to");
+    for (const step of ['', 'index']) { const { lines } = as(`timed${step}`, { ORACLE_STEP: step }); assert.equal(lines.length, 1); three(lines[0]); }
     put('plant', 'host'); three(as('timed-links').lines[0]); assert.equal(fs.readFileSync(at('plant'), 'utf8'), 'host', 'a link the tool left there is not written through'); fs.rmSync(at('plant'));
     const bad = as('timed-bad', { PATH: `${slow}:${at('no-store')}:${process.env.PATH}` }); assert.match(bad.r.stdout, /code-review-graph FAILED \(index exited 1\)/);
     assert.equal(bad.lines.length, 2); assert.match(bad.lines[0], /non-zero status 1$/); three(bad.lines[1]);

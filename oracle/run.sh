@@ -143,15 +143,14 @@ if [ "$step" = score ]; then
   fi
 elif [ "$subject" != none ]; then
   # graph-assay reads these tools' stores in a process of its own. Where that cannot start, the tool has not failed: tried before it runs (SPEC §8)
-  own_reader=; unset GRAPH_ASSAY_READER_TIME # one from the caller's shell names a file of theirs
+  own_reader=
   case $subject in codebase-memory-mcp|code-review-graph)
     own_reader=1
     node "$qa/lib/subjects/$subject.ts" check-reader >&2 || { echo "$name: graph-assay cannot read a store of $subject here, so it was not run" >&2; exit 1; };;
   esac
   # what ends the index step before this is no failure of the tool (lib/part.ts)
   trap - EXIT
-  GRAPH_ASSAY_READER_TIME="$w/reader.time" \
-  CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
+  CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" ${own_reader:+"$w/reader.time"} > "$w/init.log" 2>&1 || failed="index exited $?"
   unlock # a directory that the tool left locked where something is removed below
   # A third number on the last line of index.time: the seconds of graph-assay's own process that read the tool's store (the adapter
   # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there. A time that cannot be read, as after

@@ -39,9 +39,9 @@ export const canIsolateNetwork = sandbox.isolated;
  * other than the default run as `<build> <args>` in the same sandbox. Returns {ok, status, signal,
  * output, stdout, ms}.
  */
-export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, reader = {} as { ms?: number; mb?: number } } = {}) {
+export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, reader = {} as { ms?: number; mb?: number }, timeFile = null as string | null } = {}) {
   dir = path.resolve(dir); // relative dirs would resolve twice once the tool runs with cwd = dir
-  if (!args) needReader();
+  if (!args && !timeFile) needReader(); // who gives a file for the time (oracle/run.sh) has asked already
   const ownHome = !home;
   const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
   const cache = path.join(h, 'cbm-cache');
@@ -57,7 +57,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   const t0 = Date.now();
   try {
     const r = sandbox.run(argv, { cwd: dir, env, timeoutMs, nice, rw: [h], ro: [dir] }); // the repo read-only: cbm writes its store under HOME, nothing in the repo
-    const ms = Date.now() - t0; readerTime(); // the tool's own time, without the reader's
+    const ms = Date.now() - t0; writeTime(timeFile); // the tool's own time, without the reader's
     let output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     let ok = r.status === 0;
     // the tool could write its store (the host writes the output dir): nothing in either may be a link or a special file
@@ -68,7 +68,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
       if (!/"status"\s*:\s*"indexed"/.test(r.stdout ?? '') || !fs.existsSync(store)) { ok = false; output += '\n[graph-assay] cbm reported no indexed store'; }
       else {
         // the store and the output dir were writable inside the sandbox: follow no link out of them
-        try { sandbox.confined(h, store); sandbox.confined(dir, out); fs.mkdirSync(out, { recursive: true }); const why = readStore(store, dir, { nice, ...reader }); if (why) { ok = false; output += `\n${why}`; } }
+        try { sandbox.confined(h, store); sandbox.confined(dir, out); fs.mkdirSync(out, { recursive: true }); const why = readStore(store, dir, { nice, timeFile, ...reader }); if (why) { ok = false; output += `\n${why}`; } }
         catch (e) { ok = false; output += `\n${e.message}`; }
       }
     }
@@ -90,20 +90,19 @@ const LIMITED = `const r = require('node:child_process').spawnSync('/bin/sh', ['
  * value in it can end Node or fill the disk. Unless the caller takes the snapshot in another process (it then names a file for the time, below),
  * the process also reads the copy once, as snapshot() will. Returns why it failed, or null; after a failure the output dir is gone.
  *
- * GRAPH_ASSAY_READER_TIME (oracle/run.sh) names a file for the seconds that this took beyond extract() itself: they are graph-assay's, and no
- * part of the tool's index time.
+ * `timeFile`: a file for the seconds that this took beyond extract() itself: they are graph-assay's, and no part of the tool's index time.
  */
-function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb, nice = false } = {}): string | null {
+function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb, nice = false, timeFile = null as string | null } = {}): string | null {
   const out = path.join(dir, OUT); const lib = path.resolve(import.meta.dirname, '..');
   const t0 = performance.now();
   const r = sandbox.run([process.execPath, '-e', LIMITED, String(mb * 2048), process.execPath, '--no-warnings', `--max-old-space-size=${READER.heap}`,
-    import.meta.filename, 'read', store, dir, String(mb), ...(process.env.GRAPH_ASSAY_READER_TIME ? [] : ['trial'])], {
+    import.meta.filename, 'read', store, dir, String(mb), ...(timeFile ? [] : ['trial'])], {
     // lib/config.ts asks for the home directory, which a user without a passwd entry has only by name
     cwd: out, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: '/nonexistent' }, timeoutMs: ms, nice,
     rw: [out], ro: [dir, path.dirname(store), lib, path.join(lib, '..', 'schema')],
   });
   const took = performance.now() - t0;
-  readerTime((Math.max(0, took - Number(/^\[reader\] (\d+)$/m.exec(r.stdout)?.[1] ?? 0)) / 1000).toFixed(2));
+  writeTime(timeFile, (Math.max(0, took - Number(/^\[reader\] (\d+)$/m.exec(r.stdout)?.[1] ?? 0)) / 1000).toFixed(2));
   const bad = r.status === 0 ? sandbox.vetAll(out) : null;
   if (r.status === 0 && !bad) return null;
   sandbox.remove(out);
@@ -114,10 +113,10 @@ function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb,
   return `[graph-assay] extract failed: ${/^\[reader\] started$/m.test(r.stdout) || took >= ms ? '' : "graph-assay's own reader did not start: "}${why}`;
 }
 
-/** Puts `seconds` in the file that GRAPH_ASSAY_READER_TIME names, as a new file; without them, only removes what the tool left there, which would
+/** Puts `seconds` in `file`, where one is given, as a new file; without them, only removes what the tool left there, which would
  * be taken off its time. A folder is never removed: there is no time then. */
-function readerTime(seconds?: string) {
-  const file = process.env.GRAPH_ASSAY_READER_TIME; if (!file) return;
+function writeTime(file: string | null, seconds?: string) {
+  if (!file) return;
   const dir = path.dirname(file); try { fs.chmodSync(dir, (fs.statSync(dir).mode & 0o7777) | 0o700); } catch { /* another user's: the tool cannot have locked it */ }
   try { fs.unlinkSync(file); } catch { /* none there, or a folder */ }
   if (seconds) try { fs.writeFileSync(file, `${seconds}\n`, { flag: 'wx' }); } catch { /* the tool's time then holds the reader's */ }
@@ -140,9 +139,9 @@ export function checkReader(): string | null {
 
 let readerWorks = false;
 /** Throws where checkReader() finds that no store can be read here. index() asks before the tool runs, until the answer was yes once in this process;
- * oracle/run.sh, which names a file for the time, has asked already, and so has whoever says `asked`. */
+ * whoever says `asked` has done so in another process. */
 export function needReader(asked = false) {
-  readerWorks ||= asked; if (readerWorks || process.env.GRAPH_ASSAY_READER_TIME) return;
+  readerWorks ||= asked; if (readerWorks) return;
   const why = checkReader(); if (why) throw new Error(`graph-assay cannot read a store of ${name} here, so it was not run: ${why}`);
   readerWorks = true;
 }

@@ -936,16 +936,16 @@ check('codebase-memory-mcp and code-review-graph index: whoever calls it, where 
     for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
       const build = storeWriter(tmp, tool, storeSql(tool), `fs.appendFileSync(${JSON.stringify(ran)}, 'x');`);
       // each caller is a process of its own: the check is made once in each
-      const caller = (env: Record<string, string>, args: string[] | null = null) => { const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { subject } from ${JSON.stringify(path.join(here, 'subjects', 'index.ts'))};
-const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { console.log(s.index(${JSON.stringify(work)}, ${JSON.stringify(build)}, { args: ${JSON.stringify(args)} }).ok); } catch (e) { console.log(e.message); }`],
-        { encoding: 'utf8', env: { ...process.env, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'unshare', GRAPH_ASSAY_READER_TIME: '', ...env } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim().split('\n'); };
-      fs.writeFileSync(broken, ''); const none = caller({}); assert.equal(none.length, 2);
+      const caller = (opts: { args?: string[]; timeFile?: string } = {}) => { const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { subject } from ${JSON.stringify(path.join(here, 'subjects', 'index.ts'))};
+const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { console.log(s.index(${JSON.stringify(work)}, ${JSON.stringify(build)}, ${JSON.stringify(opts)}).ok); } catch (e) { console.log(e.message); }`],
+        { encoding: 'utf8', env: { ...process.env, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'unshare' } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim().split('\n'); };
+      fs.writeFileSync(broken, ''); const none = caller(); assert.equal(none.length, 2);
       for (const l of none) assert.match(l, new RegExp(`^graph-assay cannot read a store of ${tool} here, so it was not run: .*own reader did not start: cannot start$`));
       assert.equal(lines(ran), 0, 'the tool ran'); assert.equal(lines(log), 4, 'tried again: it may start by then'); fs.rmSync(broken);
-      assert.deepEqual(caller({}), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 6, 'one check for two indexes');
+      assert.deepEqual(caller(), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 6, 'one check for two indexes');
       // oracle/run.sh has asked before; a question to the tool reads no store
-      assert.deepEqual(caller({ GRAPH_ASSAY_READER_TIME: path.join(tmp, 'time') }), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 4);
-      fs.writeFileSync(broken, ''); assert.deepEqual(caller({}, ['status']), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 0);
+      assert.deepEqual(caller({ timeFile: path.join(tmp, 'time') }), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 4);
+      fs.writeFileSync(broken, ''); assert.deepEqual(caller({ args: ['status'] }), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 0);
       // the scorers that call index() themselves: no result, and no row that counts against the tool
       const pycg = path.join(tmp, 'pycg'); const snippet = path.join(pycg, 'micro-benchmark/snippets/x/one'); fs.mkdirSync(snippet, { recursive: true }); fs.writeFileSync(path.join(snippet, 'main.py'), 'def f():\n    pass\nf()\n'); fs.writeFileSync(path.join(snippet, 'callgraph.json'), '{"main": ["main.f"], "main.f": []}');
       const qa = path.join(here, '..'); const out = path.join(tmp, 'out.json'); fs.writeFileSync(path.join(tmp, 'docker'), '#!/bin/sh\necho cannot start >&2; exit 125\n', { mode: 0o755 });
@@ -953,7 +953,7 @@ const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { co
         ['fixtures/replay.mts', 2, 'unshare', 'crg10-py-bare-call-own-method', '--root', path.join(qa, 'fixtures/crg-candidates')],
         ['differential/sync.ts', 2, 'docker', path.join(qa, 'differential/sync-seeds/fx-go-one')], ['differential/sync-history.ts', 2, 'docker', 'ky']] as [string, number, string, ...string[]][]) {
         const r = spawnSync(process.execPath, ['--no-warnings', path.join(qa, file), '--subject', tool, build, ...args, '--json', out],
-          { encoding: 'utf8', env: { ...process.env, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: isolation, GRAPH_ASSAY_READER_TIME: status === 2 ? path.join(tmp, 'time') : '', /* left in the caller's shell */ ORACLE_CACHE: path.join(tmp, 'cache'), GIT_ALLOW_PROTOCOL: 'none' } });
+          { encoding: 'utf8', env: { ...process.env, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: isolation, ORACLE_CACHE: path.join(tmp, 'cache'), GIT_ALLOW_PROTOCOL: 'none' } });
         assert.equal(r.status, status, `${file}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, new RegExp(`cannot read a store of ${tool} here`), file); assert(!fs.existsSync(out), `${file} wrote a result`); assert.equal(lines(ran), 0, file);
       }
       lines(log); fs.rmSync(broken);
@@ -982,7 +982,7 @@ check('codebase-memory-mcp and code-review-graph limited-snapshot: the snapshot 
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-check('codebase-memory-mcp and code-review-graph index: the time of the process that reads the store goes where GRAPH_ASSAY_READER_TIME says, and it then leaves the snapshot to its caller (#264)', () => {
+check('codebase-memory-mcp and code-review-graph index: the time of the process that reads the store goes into the file that the caller gives, and it then leaves the snapshot to its caller (#264)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-reader-')); const file = path.join(tmp, 'reader.time'); const victim = path.join(tmp, 'victim');
   try {
     const work = path.join(tmp, 'repo'); fs.mkdirSync(work);
@@ -990,23 +990,23 @@ check('codebase-memory-mcp and code-review-graph index: the time of the process 
       const { adapter } = STORES[tool];
       const timed = (sql: string) => {
         fs.rmSync(file, { force: true }); fs.writeFileSync(victim, 'host file'); fs.symlinkSync(victim, file); // as a tool could leave it
-        const r = withEnv({ GRAPH_ASSAY_READER_TIME: file }, () => adapter.index(work, storeWriter(tmp, tool, sql), {}));
+        const r = adapter.index(work, storeWriter(tmp, tool, sql), { timeFile: file });
         assert.equal(fs.readFileSync(victim, 'utf8'), 'host file'); assert(!fs.lstatSync(file).isSymbolicLink()); const text = fs.readFileSync(file, 'utf8'); assert.match(text, /^\d+\.\d\d\n$/); assert(Number(text) > 0); return r;
       };
       const r = timed(storeSql(tool)); assert.equal(r.ok, true, r.output); assert.equal(timed('CREATE TABLE x(y)').ok, false);
       // a folder with that name stays as it is, and there is no time; what a tool that then failed wrote there is gone
       const folder = path.join(tmp, 'folder'); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'mine'), 'x');
-      for (const named of [folder, path.join(tmp, 'link')]) { if (named !== folder) fs.symlinkSync(folder, named); const x = withEnv({ GRAPH_ASSAY_READER_TIME: named }, () => adapter.index(work, storeWriter(tmp, tool, storeSql(tool)), {})); assert.equal(x.ok, true, x.output); assert.deepEqual(fs.readdirSync(folder), ['mine']); }
+      for (const named of [folder, path.join(tmp, 'link')]) { if (named !== folder) fs.symlinkSync(folder, named); const x = adapter.index(work, storeWriter(tmp, tool, storeSql(tool)), { timeFile: named }); assert.equal(x.ok, true, x.output); assert.deepEqual(fs.readdirSync(folder), ['mine']); }
       assert.match(fs.readFileSync(path.join(tmp, 'link'), 'utf8'), /^\d+\.\d\d\n$/); fs.rmSync(path.join(tmp, 'link'));
       const mine = path.join(tmp, `locked-${tool}`, 'reader.time'); fs.mkdirSync(path.dirname(mine));
-      const own = withEnv({ GRAPH_ASSAY_READER_TIME: mine, GRAPH_ASSAY_ISOLATION: 'none' }, () => { sandbox.resetBackend(); return adapter.index(work, storeWriter(tmp, tool, storeSql(tool), `fs.writeFileSync(${JSON.stringify(mine)}, '99'); fs.chmodSync(${JSON.stringify(path.dirname(mine))}, 0o555); process.exit(3);`), {}); }); sandbox.resetBackend();
+      const own = withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => { sandbox.resetBackend(); return adapter.index(work, storeWriter(tmp, tool, storeSql(tool), `fs.writeFileSync(${JSON.stringify(mine)}, '99'); fs.chmodSync(${JSON.stringify(path.dirname(mine))}, 0o555); process.exit(3);`), { timeFile: mine }); }); sandbox.resetBackend();
       const left = fs.existsSync(mine); fs.chmodSync(path.dirname(mine), 0o700); assert.equal(own.status, 3, own.output); assert(!left, 'a time that the tool wrote was left');
     }
     // what extract() copies and snapshot() cannot take, a number too large and a node of no kind: found at once by whoever takes the snapshot in this process
     for (const [tool, from, to, why] of [['codebase-memory-mcp', 'SELECT 1 AS id', 'SELECT 9007199254740993 AS id', /too large/], ['code-review-graph', "'Function' AS kind", 'NULL AS kind', /of null/]] as const) {
       const { adapter } = STORES[tool]; const build = storeWriter(tmp, tool, storeSql(tool).replace(from, to));
       const now = adapter.index(work, build); assert.equal(now.ok, false, now.output); assert.match(now.output, /extract failed: Error: /); assert.match(now.output, why);
-      assert.equal(withEnv({ GRAPH_ASSAY_READER_TIME: file }, () => adapter.index(work, build)).ok, true); assert.throws(() => adapter.snapshot(work), why);
+      assert.equal(adapter.index(work, build, { timeFile: file }).ok, true); assert.throws(() => adapter.snapshot(work), why);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -1025,7 +1025,7 @@ const how = fs.existsSync(${JSON.stringify(plan)}) ? fs.readFileSync(${JSON.stri
 if (!first && !how) { console.error('docker: exec failed'); process.exit(127); }
 if (!first) { console.log('[reader] started'); if (how === 'link') fs.symlinkSync('/etc/passwd', ${JSON.stringify(path.join(out, STORES[tool].graph))}); else { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); console.log('[reader] 2500'); } process.exit(0); }
 process.exit(require('node:child_process').spawnSync(${JSON.stringify(build)}, { stdio: 'inherit' }).status);\n`, { mode: 0o755 });
-      const index = (env = {}, nice = false) => withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', GRAPH_ASSAY_SANDBOX_RO: '', PATH: `${bin}:${oldPath}`, ...env }, () => { sandbox.resetBackend(); return STORES[tool].adapter.index(work, build, { home, nice }); });
+      const index = (opts = {}) => withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', GRAPH_ASSAY_SANDBOX_RO: '', PATH: `${bin}:${oldPath}` }, () => { sandbox.resetBackend(); return STORES[tool].adapter.index(work, build, { home, ...opts }); });
       const next = (what: string) => { fs.rmSync(log); fs.rmSync(home, { recursive: true }); fs.writeFileSync(plan, what); };
       const r = index();
       assert.equal(r.ok, false); assert.match(r.output, /^\[graph-assay\] extract failed: graph-assay's own reader did not start: docker: exec failed$/m);
@@ -1042,7 +1042,7 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(build)}, {
       // whatever it leaves beside the graph, or in its place, is looked at before this process opens it
       next('link'); const planted = index(); assert.equal(planted.ok, false); assert.match(planted.output, /extract failed: .*is a link/); assert(!fs.existsSync(out));
       // it waits 3 s and says that 2.5 of them were the copying: `ms` is the tool's alone, and the recorded seconds are the rest
-      next('wait'); const t0 = performance.now(); const waited = index({ GRAPH_ASSAY_READER_TIME: time }, true); const all = performance.now() - t0;
+      next('wait'); const t0 = performance.now(); const waited = index({ timeFile: time, nice: true }); const all = performance.now() - t0;
       assert.equal(waited.ok, true, waited.output); assert(all - waited.ms >= 2900, `${all} ${waited.ms}`);
       const own = Number(fs.readFileSync(time, 'utf8')); assert(own >= 0.4 && own <= (all - 2500) / 1000 + 0.01, `${own} ${all}`);
       assert(fs.readFileSync(log, 'utf8').trim().split('\n').every((l) => JSON.parse(l).args.includes('nice'))); fs.rmSync(plan);

@@ -34,7 +34,7 @@ Design decisions:
   starts itself once more for that, as a process of its own in the sandbox with limits on its time, its heap and the size of a file, since the
   tool wrote the store: whatever ends that process is a failed index, #264. That process is tried on a store of graph-assay's own before the
   tool runs, once in each process that indexes (`needReader`; `oracle/run.sh` asks with `check-reader`), and where it does not work nothing is
-  scored. `oracle/run.sh` takes the snapshot with `limited-snapshot`, within the same time and heap).
+  scored. `oracle/run.sh` also gives `index` a file for the seconds of that process, and adds them to `index.time`. `oracle/run.sh` takes the snapshot with `limited-snapshot`, within the same time and heap).
   Its `strategy` becomes `resolvedBy`, and the strategies cbm itself calls weak name-only matches
   (`unique_name`, `suffix_match`, `field_type_hint`, `fuzzy`) become provenance. cbm keeps one edge
   per caller and callee with one site's line, so it declares no site lines and is scored on the
@@ -434,7 +434,6 @@ None. Everything runs locally; every subject indexes isolated where it can (`lib
 | `ORACLE_SUBJECT_FAILED` | `oracle/oracle.ts` | Set by `run.sh` when the subject timed out, crashed, exited non-zero or wrote an invalid snapshot; the oracle then runs against an empty snapshot (every SCIP site a miss) and records `subjectFailed` in both outputs, which the tables score as misses and list (SPEC §8) | unset |
 | `ORACLE_TARGETS` | `differential/shadow.ts` | Targets file for repo names in `questions.json` | `oracle/targets.txt` (git-ignored; see `oracle/targets.example.txt`) |
 | `GRAPH_ASSAY_ISOLATION` | `lib/sandbox.ts` | How subjects index: `unshare`, `docker` or `none` | the first that works, in that order |
-| `GRAPH_ASSAY_READER_TIME` | the codebase-memory-mcp and code-review-graph adapters | A file for the seconds that their process for reading the tool's store took beyond the copying itself (#264). `oracle/run.sh` sets it, adds the number to `index.time`, and takes the snapshot in a process of its own, so the adapter then leaves out its trial read of the graph and does not ask whether a store can be read here. Only for `oracle/run.sh`: `tools/repro.ts` and the runners that ask first (`lib/reader.ts`) drop one from your shell, and the others would leave out the question and the trial read. A folder with that name is left as it is, and there is no time then | unset: no file, with the trial read |
 | `GRAPH_ASSAY_SANDBOX_RO` | `lib/sandbox.ts` | Extra read-only mounts (`:`-separated) for the docker backend, e.g. the prefix of a venv's Python | none |
 | `GRAPH_ASSAY_SETUP_PYTHON` | `tools/setup.sh` | The Python the code-graph-rag, code-review-graph and CodeGraphContext venvs are made from (the test uses a stand-in) | `/usr/bin/python3.12` if present, else `python3` |
 | `GRAPH_ASSAY_LABEL_SANDBOX=1` | `labels/run.ts` | Declares that labellers run in a container or VM; needed only where bubblewrap does not work: without it (or `--unsafe-host`) the run then refuses to start (SECURITY.md) | unset |
