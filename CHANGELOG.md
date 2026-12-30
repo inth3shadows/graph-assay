@@ -269,6 +269,10 @@ All notable changes to this project are recorded here. The format follows
   strict tables still refuse such a run.
 
 ### Security
+- `docker/package-lock.json` moves minimatch from 11.0.10 to 11.0.25 (GHSA-p9q2-3w37-w9wr, slow compilation of crafted patterns; osv-scanner
+  fails CI's security scan on it), with the brace-expansion 5.1.6 and @isaacs/nonrecursive-glob-match 1.1.13 that it asks for. Unreachable before
+  and after: only scip-python's unused glob loads it. Licenses are unchanged, and so are indexes and scores. A host gets a new tool tree for
+  this lock from `tools/setup-oracle-tools.sh`.
 - **The oracle's own git starts no file monitor, hook or filter that an indexed checkout's `.git` names** (#388). A tool that a repository took over could,
   under `unshare`, write settings there that the scorer's git then obeyed. No repository is known to do this. No score changes.
 - **Clearing old output changes no file's permissions outside it.** To delete a folder a tool had locked, graph-assay ran
