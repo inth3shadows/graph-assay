@@ -953,7 +953,7 @@ const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { co
         ['fixtures/replay.mts', 2, 'unshare', 'crg10-py-bare-call-own-method', '--root', path.join(qa, 'fixtures/crg-candidates')],
         ['differential/sync.ts', 2, 'docker', path.join(qa, 'differential/sync-seeds/fx-go-one')], ['differential/sync-history.ts', 2, 'docker', 'ky']] as [string, number, string, ...string[]][]) {
         const r = spawnSync(process.execPath, ['--no-warnings', path.join(qa, file), '--subject', tool, build, ...args, '--json', out],
-          { encoding: 'utf8', env: { ...process.env, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: isolation, GRAPH_ASSAY_READER_TIME: '', ORACLE_CACHE: path.join(tmp, 'cache'), GIT_ALLOW_PROTOCOL: 'none' } });
+          { encoding: 'utf8', env: { ...process.env, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: isolation, GRAPH_ASSAY_READER_TIME: status === 2 ? path.join(tmp, 'time') : '', /* left in the caller's shell */ ORACLE_CACHE: path.join(tmp, 'cache'), GIT_ALLOW_PROTOCOL: 'none' } });
         assert.equal(r.status, status, `${file}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, new RegExp(`cannot read a store of ${tool} here`), file); assert(!fs.existsSync(out), `${file} wrote a result`); assert.equal(lines(ran), 0, file);
       }
       lines(log); fs.rmSync(broken);
@@ -994,6 +994,12 @@ check('codebase-memory-mcp and code-review-graph index: the time of the process 
         assert.equal(fs.readFileSync(victim, 'utf8'), 'host file'); assert(!fs.lstatSync(file).isSymbolicLink()); const text = fs.readFileSync(file, 'utf8'); assert.match(text, /^\d+\.\d\d\n$/); assert(Number(text) > 0); return r;
       };
       const r = timed(storeSql(tool)); assert.equal(r.ok, true, r.output); assert.equal(timed('CREATE TABLE x(y)').ok, false);
+      // a folder with that name stays as it is, and there is no time; what a tool that then failed wrote there is gone
+      const folder = path.join(tmp, 'folder'); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'mine'), 'x');
+      for (const named of [folder, path.join(tmp, 'link')]) { if (named !== folder) fs.symlinkSync(folder, named); const x = withEnv({ GRAPH_ASSAY_READER_TIME: named }, () => adapter.index(work, storeWriter(tmp, tool, storeSql(tool)), {})); assert.equal(x.ok, true, x.output); assert.deepEqual(fs.readdirSync(folder), ['mine']); }
+      assert.match(fs.readFileSync(path.join(tmp, 'link'), 'utf8'), /^\d+\.\d\d\n$/); fs.rmSync(path.join(tmp, 'link'));
+      const own = withEnv({ GRAPH_ASSAY_READER_TIME: file, GRAPH_ASSAY_ISOLATION: 'none' }, () => { sandbox.resetBackend(); return adapter.index(work, storeWriter(tmp, tool, storeSql(tool), `fs.writeFileSync(${JSON.stringify(file)}, '99'); process.exit(3);`), {}); }); sandbox.resetBackend();
+      assert.equal(own.status, 3, own.output); assert(!fs.existsSync(file), 'a time that the tool wrote was left');
     }
     // what extract() copies and snapshot() cannot take, a number too large and a node of no kind: found at once by whoever takes the snapshot in this process
     for (const [tool, from, to, why] of [['codebase-memory-mcp', 'SELECT 1 AS id', 'SELECT 9007199254740993 AS id', /too large/], ['code-review-graph', "'Function' AS kind", 'NULL AS kind', /of null/]] as const) {

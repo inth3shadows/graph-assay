@@ -28,9 +28,9 @@ const fs=require('node:fs');const a=process.argv;fs.appendFileSync(${JSON.string
       { ...occ(6, 4, 5, H, 1), enclosing_range: [6, 0, 7, 14] }, occ(7, 11, 12, F)] }] }));
   const scip = put('scip', `#!/bin/sh\ncat ${at('index.json')}\n`, 0o755);
   // HOW: ok; fail exits 1; invalid leaves an edge to a node there is not; plant and plant-fail leave links where the index step
-  // writes; lock leaves a locked directory there
+  // writes; lock leaves a locked directory there; time writes a reader's time of its own
   const build = put('codegraph/codegraph.js', `const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');
-const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how==='lock'){fs.mkdirSync('../snapshot.json/x',{recursive:true});fs.chmodSync('../snapshot.json',0o500);fs.mkdirSync('../reader.time/x',{recursive:true});fs.writeFileSync('../reader.time/x/f','');fs.chmodSync('../reader.time/x',0);}if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
+const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how==='time')fs.writeFileSync('../reader.time','0.01');if(how==='lock'){fs.mkdirSync('../snapshot.json/x',{recursive:true});fs.chmodSync('../snapshot.json',0o500);fs.mkdirSync('../reader.time/x',{recursive:true});fs.writeFileSync('../reader.time/x/f','');fs.chmodSync('../reader.time/x',0);}if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
 fs.mkdirSync('.codegraph',{recursive:true});const db=new DatabaseSync('.codegraph/codegraph.db');
 db.exec(\`CREATE TABLE nodes (id,kind,name,qualified_name,file_path,language,start_line,end_line);CREATE TABLE edges (kind,source,target,line,col,provenance,metadata);
 CREATE TABLE unresolved_refs (from_node_id,file_path,line,col,reference_name,reference_kind);
@@ -126,6 +126,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     const crg = put('crg.mjs', `#!${process.execPath}
 import * as fs from 'node:fs'; import { DatabaseSync } from 'node:sqlite'; const d = process.env.CRG_DATA_DIR; fs.mkdirSync(d, { recursive: true });
 if (!process.env.PATH.includes('no-store')) { const db = new DatabaseSync(d + '/graph.db'); db.exec('CREATE TABLE nodes (kind, name, qualified_name, file_path, line_start, line_end, language); CREATE TABLE edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier);'); db.close(); } else fs.writeFileSync(d + '/graph.db', 'no store');
+if (fs.existsSync(${JSON.stringify(at('own'))})) { fs.writeFileSync(process.argv[process.argv.indexOf('--repo') + 1] + '/../reader.time', '0.01'); process.exit(3); }
 if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[process.argv.indexOf('--repo') + 1] + '/..'; for (const f of ['index.time.new', 'reader.time']) fs.symlinkSync(${JSON.stringify(at('plant'))}, w + '/' + f); }
 `, 0o755);
     const slow = path.dirname(put('slow-reader/unshare', `#!/bin/sh\nshift\ncase "$*" in *'code-review-graph.ts read '*) sleep 2;; esac\nexec "$@"\n`, 0o755)); fs.mkdirSync(at('no-store'));
@@ -137,6 +138,9 @@ if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[proc
     const bad = as('timed-bad', { PATH: `${slow}:${at('no-store')}:${process.env.PATH}` }); assert.match(bad.r.stdout, /code-review-graph FAILED \(index exited 1\)/);
     assert.equal(bad.lines.length, 2); assert.match(bad.lines[0], /non-zero status 1$/); three(bad.lines[1]);
     assert.match(fs.readFileSync(W('whole', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/, 'codegraph starts none');
+    // one that the tool wrote is not taken off its time: from a tool whose adapter writes none, and from one that then failed
+    index('own-time', 'time'); assert.match(fs.readFileSync(W('own-time', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/); assert(!fs.existsSync(W('own-time', 'reader.time')));
+    put('own', ''); const own = as('timed-own'); assert.match(own.r.stdout, /code-review-graph FAILED \(index exited 3\)/); assert.match(own.lines.at(-1)!, /^[\d.]+ \d+$/); fs.rmSync(at('own'));
   });
   for (const tool of ['codebase-memory-mcp', 'code-review-graph']) check(`${tool}: a process for reading stores that does not start here is no failure of the tool: the tool does not run, and there is no result (#264)`, () => {
     const ran = at(`ran-${tool}`); const stub = put(`ran-${tool}.mjs`, `#!${process.execPath}\nimport * as fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(ran)}, '');\n`, 0o755);

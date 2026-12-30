@@ -143,7 +143,9 @@ if [ "$step" = score ]; then
   fi
 elif [ "$subject" != none ]; then
   # graph-assay reads these tools' stores in a process of its own. Where that cannot start, the tool has not failed: tried before it runs (SPEC §8)
+  own_reader=
   case $subject in codebase-memory-mcp|code-review-graph)
+    own_reader=1
     node "$qa/lib/subjects/$subject.ts" check-reader >&2 || { echo "$name: graph-assay cannot read a store of $subject here, so it was not run" >&2; exit 1; };;
   esac
   # what ends the index step before this is no failure of the tool (lib/part.ts)
@@ -153,8 +155,8 @@ elif [ "$subject" != none ]; then
   unlock # a directory that the tool left locked where something is removed below
   # A third number on the last line of index.time: the seconds of graph-assay's own process that read the tool's store (the adapter
   # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there. A time that cannot be read, as after
-  # a chmod by the tool, is left out: the tool is scored all the same.
-  if [ -f "$w/index.time" ] && [ ! -L "$w/index.time" ] && [ -f "$w/reader.time" ] && [ ! -L "$w/reader.time" ]; then
+  # a chmod by the tool, is left out: the tool is scored all the same. For another tool, a reader.time is one that the tool wrote.
+  if [ -n "$own_reader" ] && [ -f "$w/index.time" ] && [ ! -L "$w/index.time" ] && [ -f "$w/reader.time" ] && [ ! -L "$w/reader.time" ]; then
     took=$(tail -c 200 "$w/index.time" | tr -d '\0') || took=
     rm -f "$w/index.time"
     [ -z "$took" ] || printf '%s %s\n' "$took" "$(head -c 20 "$w/reader.time" | tr -cd '0-9.')" > "$w/index.time"
