@@ -126,21 +126,24 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     const crg = put('crg.mjs', `#!${process.execPath}
 import * as fs from 'node:fs'; import { DatabaseSync } from 'node:sqlite'; const d = process.env.CRG_DATA_DIR; fs.mkdirSync(d, { recursive: true });
 if (!process.env.PATH.includes('no-store')) { const db = new DatabaseSync(d + '/graph.db'); db.exec('CREATE TABLE nodes (kind, name, qualified_name, file_path, line_start, line_end, language); CREATE TABLE edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier);'); db.close(); } else fs.writeFileSync(d + '/graph.db', 'no store');
-if (fs.existsSync(${JSON.stringify(at('own'))})) { fs.writeFileSync(process.argv[process.argv.indexOf('--repo') + 1] + '/../reader.time', '0.01'); process.exit(3); }
+if (fs.existsSync(${JSON.stringify(at('own'))})) { const w = process.argv[process.argv.indexOf('--repo') + 1] + '/..'; fs.writeFileSync(w + '/reader.time', '0.01'); fs.chmodSync(w, 0o555); const e = Number(fs.readFileSync(${JSON.stringify(at('own'))}, 'utf8')); if (e) process.exit(e); }
 if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[process.argv.indexOf('--repo') + 1] + '/..'; for (const f of ['index.time.new', 'reader.time']) fs.symlinkSync(${JSON.stringify(at('plant'))}, w + '/' + f); }
 `, 0o755);
     const slow = path.dirname(put('slow-reader/unshare', `#!/bin/sh\nshift\ncase "$*" in *'code-review-graph.ts read '*) sleep 2;; esac\nexec "$@"\n`, 0o755)); fs.mkdirSync(at('no-store'));
     const as = (work: string, extra = {}) => { const r = good(run(work, { CGQA_SUBJECT: 'code-review-graph', CGQA_BUILD: crg, GRAPH_ASSAY_ISOLATION: 'unshare', PATH: `${slow}:${process.env.PATH}`, ...extra })); const w = at(work, 'w-t-code-review-graph');
       assert(!fs.existsSync(path.join(w, 'reader.time'))); return { r, lines: fs.readFileSync(path.join(w, 'index.time'), 'utf8').trim().split('\n') }; };
     const three = (line: string) => { const x = line.split(' ').map(Number); assert.equal(x.length, 3, line); assert(x[2] >= 2 && x[2] <= x[0] && x[1] > 1000, line); };
-    for (const step of ['', 'index']) { const { lines } = as(`timed${step}`, { ORACLE_STEP: step }); assert.equal(lines.length, 1); three(lines[0]); }
+    put('mine', 'mine');
+    for (const step of ['', 'index']) { const { lines } = as(`timed${step}`, { ORACLE_STEP: step, GRAPH_ASSAY_READER_TIME: at('mine') }); assert.equal(lines.length, 1); three(lines[0]); }
+    assert.equal(fs.readFileSync(at('mine'), 'utf8'), 'mine', "a file that the caller's shell names is written to");
     put('plant', 'host'); three(as('timed-links').lines[0]); assert.equal(fs.readFileSync(at('plant'), 'utf8'), 'host', 'a link the tool left there is not written through'); fs.rmSync(at('plant'));
     const bad = as('timed-bad', { PATH: `${slow}:${at('no-store')}:${process.env.PATH}` }); assert.match(bad.r.stdout, /code-review-graph FAILED \(index exited 1\)/);
     assert.equal(bad.lines.length, 2); assert.match(bad.lines[0], /non-zero status 1$/); three(bad.lines[1]);
     assert.match(fs.readFileSync(W('whole', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/, 'codegraph starts none');
     // one that the tool wrote is not taken off its time: from a tool whose adapter writes none, and from one that then failed
     index('own-time', 'time'); assert.match(fs.readFileSync(W('own-time', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/); assert(!fs.existsSync(W('own-time', 'reader.time')));
-    put('own', ''); const own = as('timed-own'); assert.match(own.r.stdout, /code-review-graph FAILED \(index exited 3\)/); assert.match(own.lines.at(-1)!, /^[\d.]+ \d+$/); fs.rmSync(at('own'));
+    // the tool locks the directory too, so that its file stays
+    put('own', '0'); three(as('timed-own-ok').lines[0]); put('own', '3'); const own = as('timed-own'); assert.match(own.r.stdout, /code-review-graph FAILED \(index exited 3\)/); assert.match(own.lines.at(-1)!, /^[\d.]+ \d+$/); fs.rmSync(at('own'));
   });
   for (const tool of ['codebase-memory-mcp', 'code-review-graph']) check(`${tool}: a process for reading stores that does not start here is no failure of the tool: the tool does not run, and there is no result (#264)`, () => {
     const ran = at(`ran-${tool}`); const stub = put(`ran-${tool}.mjs`, `#!${process.execPath}\nimport * as fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(ran)}, '');\n`, 0o755);

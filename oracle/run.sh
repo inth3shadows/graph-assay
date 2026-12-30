@@ -143,7 +143,7 @@ if [ "$step" = score ]; then
   fi
 elif [ "$subject" != none ]; then
   # graph-assay reads these tools' stores in a process of its own. Where that cannot start, the tool has not failed: tried before it runs (SPEC §8)
-  own_reader=
+  own_reader=; unset GRAPH_ASSAY_READER_TIME # one from the caller's shell names a file of theirs
   case $subject in codebase-memory-mcp|code-review-graph)
     own_reader=1
     node "$qa/lib/subjects/$subject.ts" check-reader >&2 || { echo "$name: graph-assay cannot read a store of $subject here, so it was not run" >&2; exit 1; };;

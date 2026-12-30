@@ -134,6 +134,7 @@ function readStore(store: string, dir: string, { ms = READER.ms, mb = READER.mb,
  * be taken off its time. A folder is never removed: there is no time then. */
 function readerTime(seconds?: string) {
   const file = process.env.GRAPH_ASSAY_READER_TIME; if (!file) return;
+  const dir = path.dirname(file); try { fs.chmodSync(dir, (fs.statSync(dir).mode & 0o7777) | 0o700); } catch { /* another user's: the tool cannot have locked it */ }
   try { fs.unlinkSync(file); } catch { /* none there, or a folder */ }
   if (seconds) try { fs.writeFileSync(file, `${seconds}\n`, { flag: 'wx' }); } catch { /* the tool's time then holds the reader's */ }
 }

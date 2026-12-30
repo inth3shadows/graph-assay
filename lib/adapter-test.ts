@@ -998,8 +998,9 @@ check('codebase-memory-mcp and code-review-graph index: the time of the process 
       const folder = path.join(tmp, 'folder'); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'mine'), 'x');
       for (const named of [folder, path.join(tmp, 'link')]) { if (named !== folder) fs.symlinkSync(folder, named); const x = withEnv({ GRAPH_ASSAY_READER_TIME: named }, () => adapter.index(work, storeWriter(tmp, tool, storeSql(tool)), {})); assert.equal(x.ok, true, x.output); assert.deepEqual(fs.readdirSync(folder), ['mine']); }
       assert.match(fs.readFileSync(path.join(tmp, 'link'), 'utf8'), /^\d+\.\d\d\n$/); fs.rmSync(path.join(tmp, 'link'));
-      const own = withEnv({ GRAPH_ASSAY_READER_TIME: file, GRAPH_ASSAY_ISOLATION: 'none' }, () => { sandbox.resetBackend(); return adapter.index(work, storeWriter(tmp, tool, storeSql(tool), `fs.writeFileSync(${JSON.stringify(file)}, '99'); process.exit(3);`), {}); }); sandbox.resetBackend();
-      assert.equal(own.status, 3, own.output); assert(!fs.existsSync(file), 'a time that the tool wrote was left');
+      const mine = path.join(tmp, `locked-${tool}`, 'reader.time'); fs.mkdirSync(path.dirname(mine));
+      const own = withEnv({ GRAPH_ASSAY_READER_TIME: mine, GRAPH_ASSAY_ISOLATION: 'none' }, () => { sandbox.resetBackend(); return adapter.index(work, storeWriter(tmp, tool, storeSql(tool), `fs.writeFileSync(${JSON.stringify(mine)}, '99'); fs.chmodSync(${JSON.stringify(path.dirname(mine))}, 0o555); process.exit(3);`), {}); }); sandbox.resetBackend();
+      const left = fs.existsSync(mine); fs.chmodSync(path.dirname(mine), 0o700); assert.equal(own.status, 3, own.output); assert(!left, 'a time that the tool wrote was left');
     }
     // what extract() copies and snapshot() cannot take, a number too large and a node of no kind: found at once by whoever takes the snapshot in this process
     for (const [tool, from, to, why] of [['codebase-memory-mcp', 'SELECT 1 AS id', 'SELECT 9007199254740993 AS id', /too large/], ['code-review-graph', "'Function' AS kind", 'NULL AS kind', /of null/]] as const) {
