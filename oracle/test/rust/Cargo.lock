@@ -3,9 +3,16 @@
 version = 4
 
 [[package]]
+name = "attributes"
+version = "0.1.0"
+
+[[package]]
 name = "calls"
 version = "0.1.0"
 
 [[package]]
 name = "names"
 version = "0.1.0"
+dependencies = [
+ "attributes",
+]

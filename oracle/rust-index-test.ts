@@ -29,7 +29,7 @@ function answers(index: Read) {
 const index = read(); const { given, none } = answers(index);
 const recorded = fs.readFileSync(path.join(dir, 'recorded.txt'), 'utf8').trim().split('\n');
 const lineOf = (text: string, file: string) => { const i = fs.readFileSync(path.join(dir, file), 'utf8').split('\n').findIndex((l) => l.includes(text)); assert.ok(i >= 0, text); return `${file}:${i + 1}`; };
-const main = (text: string) => lineOf(text, 'calls/src/main.rs'); const lib = (text: string) => lineOf(text, 'names/src/lib.rs'); const other = (text: string) => lineOf(text, 'names/src/other.rs');
+const main = (text: string) => lineOf(text, 'calls/src/main.rs'); const lib = (text: string) => lineOf(text, 'names/src/lib.rs'); const other = (text: string) => lineOf(text, 'names/src/other.rs'); const off = (text: string) => lineOf(text, 'names/src/off.rs');
 
 check('what ran is what the index answers, or it gives a declaration or no answer by a rule', () => {
   const name = main('fn name(&self) -> i32;'); const dog = main('fn name(&self) -> i32 { 1 }'); const cat = main('fn name(&self) -> i32 { 2 }');
@@ -52,6 +52,16 @@ check('nothing it answers for a line that ran is another function than the one t
   const name = main('fn name(&self) -> i32;');
   assert.deepEqual([...given].filter((g: string) => { const [at, fn] = g.split(' '); return ran.has(at) && !ran.get(at).has(fn) && fn !== name; }), []);
 });
+check('an answer on a line that never ran is one of these: switched-off code never runs, and a wrong answer there shows nowhere else', () => {
+  const ran = new Set(recorded.map((r) => r.split(' ')[0])); const b = lineOf('pub fn free', 'calls/src/b.rs');
+  assert.deepEqual([...given].filter((g: string) => !ran.has(g.split(' ')[0])).sort(), [
+    `${lineOf('bodies(g.stream()', 'attributes/src/lib.rs')} ${lineOf('fn bodies(', 'attributes/src/lib.rs')}`, // in the compiler
+    `${main('use b::')} ${b}`, `${main('let f: fn() -> i32 = free')} ${b}`, // a name without a call
+    `${lineOf('assert!(shared()', 'names/build.rs')} ${lineOf('fn shared', 'names/src/shared.rs')}`,
+    `${lib('pub const FOUR')} ${lib('const fn four')}`, `${lib('pub const CONSTANT')} ${lib('pub const CONSTANT')}`, `${lib('pub static STATIC')} ${lib('pub static STATIC')}`, // while compiling
+    `${lineOf('        around(),', 'names/src/main.rs')} ${lib('named!(around')}`,
+  ].sort());
+});
 check('every reference without an answer has its reason', () => {
   assert.deepEqual([...none].sort(), [
     `${lib('in_function!();').replace(/\d+$/, (d) => `${+d + 1}`)} ambiguous helper`, // written by a macro inside the function: its range is the macro call
@@ -59,17 +69,21 @@ check('every reference without an answer has its reason', () => {
     `${lib('    Config::default().n')} ambiguous default`, // the derived one has the name of the written one
     `${lib('pub fn switched_off')} no-caller helper`,
     // behind a `#[cfg]` in a body, on or off, up to the `;` or the end of the block
-    `${lib('fn imp() -> i32 { helper() }')} cfg helper`, `${lib('helper() + 1')} cfg helper`, `${lib('    imp()')} cfg imp`,
+    `${lib('helper() + 1')} cfg helper`, `${lib('    imp()')} cfg imp`,
     `${lib('Some(build) => build()')} cfg build`, `${lib('return build();')} cfg build`, `${lib('fn imp() -> [i32')} cfg helper`, `${lib('let b = plain()')} cfg plain`,
+    // `off.rs`: what a macro or an attribute may switch off, and what it leaves on up to the end of the brackets around it
+    ...['on_windows! { let', 'through! { let', 'fn first()', 'fn second()', '#![cfg(windows)] let build = || 8', 'let build = || 10', 'pub fn go(&self) -> i32 { build() }', 'pub fn after(', 'let build = || 11'].map((text) => `${off(text)} cfg build`),
+    `${off('let build = || 11').replace(/\d+$/, (d) => `${+d + 1}`)} cfg build`,
+    `${lineOf('crate::mine()', 'names/src/both.rs')} other-crate mine`, `${lineOf('        both::twice()', 'names/src/main.rs')} other-crate twice`, // the program's own `both` and `mine`
     `${lib('shared::shared()')} other-crate shared`, `${lineOf('common::setup()', 'names/tests/two.rs')} other-crate setup`, // a file of two programs has the name that one gives it
     `${lib('written::written()')} no-definition written`, // in a file that is not in the commit
     `${lineOf('        walk(2)', 'names/src/main.rs')} ambiguous walk`, `${other('crate::helper()')} ambiguous helper`, `${other('crate::hidden()')} ambiguous hidden`, // from another file, a name that several have
     // from another file, a name whose only function in the index lies where nothing outside can call it
     ...['in_constant', 'in_static', 'in_variant', 'in_macro', 'after_attribute', 'in_closure', 'on_next_line', 'after_brace', 'in_wrapped'].map((name) => `${other(`crate::${name}()`)} ambiguous ${name}`),
-    `${lib('pub struct Field')} no-caller four`, // in a field's type
+    `${lib('pub struct Field')} no-caller four`, `${lineOf('fn wrap(', 'attributes/src/lib.rs')} no-caller bodies`, // in a field's type; in the function of a macro
     `${lib('pub enum Variant')} no-caller in_variant`, `${lib('fn in_closure() -> i32 { 70 }')} no-caller in_closure`, // in a variant's value; in a `const _`
   ].sort());
-  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 3, 'other-crate': 2, ambiguous: 14, cfg: 7, 'no-caller': 4 }, 1]);
+  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 3, 'other-crate': 4, ambiguous: 14, cfg: 16, 'no-caller': 5 }, 1]);
   assert.deepEqual(occurrences(index).filter(({ o }) => o.noAnswer && o.symbol !== NO_ANSWER), []);
 });
 
@@ -143,21 +157,46 @@ try {
     const mention = document('src/b.rs', ['use a::f; // f('], [], [{ symbol: 'lib/f().', line: 0 }]); mention.occurrences[0].range = [0, 7, 8];
     assert.deepEqual(became([document('src/a.rs', ['fn f() {}'], [F], []), mention]), ['lib/f().']);
   });
-  check('what follows a `#[cfg]` in a body has no answer, up to the end of its statement or of the block around it', () => {
-    const a = document('src/a.rs', ['fn f() {}'], [F], []);
+  check('what follows a `#[cfg]` in a body has no answer, up to the end of its statement or of the brackets around it; nor has the call of a macro that writes one', () => {
+    // in this order: a macro is known only by one that stands after it
+    const a = document('src/a.rs', ['fn f() {}', 'macro_rules! by_two { ($e:expr) => { by_another!($e) }; }', 'macro_rules! by_another { ($e:expr) => { cfg_no!($e) }; }', 'macro_rules! cfg_no { ($($t:tt)*) => { #[cfg(no)] { $($t)* } }; }',
+      'macro_rules! w { ($(#[$a:meta])* $($t:tt)*) => { #[allow(b)] { $(#[$a])* $($t)* } }; }', 'cfg_no_more! { #[cfg(no)] }'], [F], []);
     const g = (...lines: string[]) => { const last = lines.length - 1;
       return became([a, document('src/b.rs', lines, [{ symbol: 'lib/g().', line: 0, item: [0, 0, last, Buffer.byteLength(lines[last])] }], [{ symbol: 'lib/f().', line: last }])]); };
     for (const text of ['#[cfg(no)] f()', '#[cfg(no)] #[allow(b)] return f();', '#[cfg(no)] { a(); f() }', '#[cfg(no)] for f in x { f() }', 'match x { #[cfg(no)] Some(y) => f(), _ => 1 }', '#[cfg(no)] fn h() { f() }',
-      '#[cfg(no)] fn h() -> A<{ 3 }> { f() }', '#[cfg(no)] fn h() -> [u8; 3] { f() }', '#[cfg(no)] fn \u00fcber() { f() }', 'let x = S { #[cfg(no)] a: 1, b: f() };', '{ #![cfg(no)] f() }', '# [ cfg(no) ] f()', '#[cfg_attr(a, cfg(no))] f()', '#[cfg(a = "]")] f()'])
+      '#[cfg(no)] fn h() -> A<{ 3 }> { f() }', '#[cfg(no)] fn h() -> [u8; 3] { f() }', '#[cfg(no)] fn \u00fcber() { f() }', 'let x = S { #[cfg(no)] a: 1, b: f() };', '{ #![cfg(no)] f() }', '# [ cfg(no) ] f()', '#[cfg_attr(a, cfg(no))] f()', '#[a::before(1)] fn h() { f() }', '#[testing::before(1)] fn h() { f() }', '{ #![cfg(no)] a(); f() }', 'w!(#[cfg(no)] a(); f())', 'cfg_no! { a(); f() }', 'by_another!(f())', 'by_two!(f())', 'w! { cfg_no!(f()); }', '#[cfg(a = "]")] f()'])
       assert.deepEqual(g(`fn g() { ${text} }`), ['cfg'], text);
     assert.deepEqual(g('fn g() { #[cfg(any(', 'a, b))] f() }'), ['cfg'], 'over two lines');
-    for (const text of ['#[cfg(no)] a(); f()', '#[cfg(no)] { a(); }; f()', '{ #[cfg(no)] a() } f()', '#[allow(cfg)] f()', '#[cfg_if] f()', '"#[cfg(no)]"; f()', '/* #[cfg(no)] */ f()', 'if cfg!(no) { f() }', 'S { #[cfg(no)] a: 1 }; f()'])
+    for (const text of ['#[cfg(no)] a(); f()', '#[cfg(no)] { a(); }; f()', '{ #[cfg(no)] a() } f()', '#[allow(cfg)] f()', '#[inline] fn h() { f() }', '# [ rustfmt::skip ] f()', 'cfg_no!(a()); f()', 'w!(f())', 'w!(a); #[cfg(no)] b(); f()', 'cfg_no_more!(f())', 'x[#[cfg(no)] 1]; f()', '"#[cfg(no)]"; f()', '/* #[cfg(no)] */ f()', 'if cfg!(no) { f() }', 'S { #[cfg(no)] a: 1 }; f()'])
       assert.deepEqual(g(`fn g() { ${text} }`), ['lib/f().'], text);
-    assert.deepEqual(g('#[cfg(yes)] fn g() { f() }'), ['lib/f().'], 'before the function itself: the index has it, so it is on');
+    // what is in the index is on: a mark counts from inside the innermost function around the call
+    for (const text of ['#[cfg(yes)] fn g() { f() }', `#[a::since(1)] ${' '.repeat(300)} # [cfg(yes)] pub(crate) unsafe fn g() { f() }`, '#[cfg(yes)] #[wrap] impl S { fn g() { f() } }', '#[cfg(yes)] w! { fn g() { f() } }']) assert.deepEqual(g(text), ['lib/f().'], text);
+    for (const text of ['#[wrap] impl S { #[cfg(no)] fn h() { f() } fn g() {} }', 'w! { #[cfg(no)] fn h() { f() } fn g() {} }', '#[cfg(yes)] w! { #[cfg(no)] fn h() { f() } fn g() {} }']) assert.deepEqual(g(text), ['cfg'], text); // the range of the whole
+    const within = (text: string) => { const from = text.indexOf('#['); const d = document('src/b.rs', [text], [{ symbol: 'lib/g().', line: 0 }, { symbol: 'lib/h().', line: 0, item: [0, from, text.indexOf('}') + 1] }], [{ symbol: 'lib/f().', line: 0 }]); return became([a, d]); };
+    assert.deepEqual(within('fn g() { #[cfg(yes)] fn h() { f() } }'), ['lib/f().']); assert.deepEqual(within('fn g() { #[inline] fn h() { #[cfg(no)] f() } }'), ['cfg']); assert.deepEqual(within('fn g() { #[cfg(yes)] fn h() { 1 } f() }'), ['cfg'], 'after it, on the way to a `;`');
     const n = document('src/b.rs', ['const N: i32 = { #[cfg(no)] f() };'], [], [{ symbol: 'lib/f().', line: 0 }]);
     n.occurrences.push({ symbol: `${PKG}lib/N.`, symbol_roles: 1, range: [0, 6, 7], enclosing_range: [0, 0, 34] }); assert.deepEqual(became([a, n]), ['cfg'], 'in a constant');
     const uses = document('src/b.rs', ['fn g() { #[cfg(no)] x(f, f()) }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }, { symbol: 'lib/f().', line: 0 }]); uses.occurrences[1].range = [0, 22, 23];
     const both = all([a, uses]); assert.deepEqual([both.noAnswer.cfg, occurrences(both as Read).filter(({ o }) => o.noAnswer === 'cfg').length], [1, 2], 'a mention has none either, and is not counted');
+  });
+  check('in a file that two programs have, a call out of it has no answer', () => {
+    const module = (symbol: string, last: number) => ({ symbol: PKG + symbol, symbol_roles: 1, range: [0, 0, last, 0], enclosing_range: [0, 0, last, 0] });
+    const says = (symbol: string, line: number) => ({ symbol: PKG + symbol, symbol_roles: 0, range: [line, 4, 5], enclosing_range: [] as number[] });
+    const of = (other: string, target = 'lib/f().', more: string[] = [], pkg = PKG) => {
+      const lib = document('src/lib.rs', ['mod m;', 'fn f() {}'], [{ ...F, line: 1 }], []); lib.occurrences.push(module('lib/', 1), says('lib/m/', 0));
+      const m = document('src/m.rs', ['fn g() { f(); }', 'fn h() {}'], [{ symbol: 'lib/m/g().', line: 0 }, { symbol: 'lib/m/h().', line: 1 }], [{ symbol: 'lib/f().', line: 0 }]);
+      m.occurrences.unshift(module('lib/m/', 1)); Object.assign(m.occurrences.at(-1), { symbol: PKG + target, enclosing_range: target === 'lib/m/h().' ? [1, 0, 9] : [] });
+      const bin = document('src/main.rs', [other], [], []); bin.occurrences.push(module('bin/x/', 0), ...more.map((s) => module(s, 0)), { ...says('', 0), symbol: `${pkg}bin/x/m/`, range: [0, other.search(/(r#)?m;/), other.indexOf(';')] });
+      return became([lib, m, bin, document('src/bin/y.rs', ['fn f() {}'], [{ symbol: 'bin/y/f().', line: 0 }], [])]).filter((x) => !x.endsWith('/'));
+    };
+    for (const text of ['mod m;', 'pub mod r#m;']) assert.deepEqual(of(text), ['other-crate'], text);
+    assert.deepEqual(of('use m;'), ['lib/f().'], 'no module of its own'); assert.deepEqual(of('mod m;', 'lib/f().', ['bin/x/m/']), ['lib/f().'], 'its own file');
+    assert.deepEqual(of('mod m;', 'lib/f().', [], 'rust-analyzer cargo q 0.1.0 '), ['lib/f().'], 'of another package');
+    assert.deepEqual(of('mod m;', 'lib/m/h().'), ['lib/m/h().'], 'not out of it'); assert.deepEqual(of('mod m;', 'bin/y/f().'), ['bin/y/f().'], 'to a third one, the same for both');
+    // a module written in a file is not that file
+    const lib = document('src/lib.rs', ['mod m {}', 'fn g() { f() }'], [{ symbol: 'lib/g().', line: 1 }], [{ symbol: 'lib/a/f().', line: 1 }]); lib.occurrences.unshift(module('lib/', 1), { ...module('lib/m/', 0), range: [0, 4, 5] });
+    const bin = document('src/main.rs', ['mod m;'], [], []); bin.occurrences.push(module('bin/x/', 0), says('bin/x/m/', 0));
+    assert.deepEqual(became([lib, document('src/a.rs', ['fn f() {}'], [{ symbol: 'lib/a/f().', line: 0 }], []), bin]).filter((x) => !x.endsWith('/')), ['lib/a/f().']);
   });
   check('a function in the call of a macro is not known to be visible from another file', () => {
     const of = (...lines: string[]) => { const line = lines.findIndex((l) => l.includes('fn f()')); const c = lines[line].indexOf('fn f()');
@@ -175,6 +214,10 @@ try {
       const out = certainAnswers({ documents: structuredClone(both) }, work, new Set(['src/b.rs']));
       assert.deepEqual([out.documents.map((x) => x.relative_path), out.untrackedDocuments, out.noAnswer['no-definition']], [['src/b.rs'], 1, 1]);
     }
+  });
+  check('a definition with an empty range has only its name', () => {
+    const d = document('src/a.rs', ['fn f() {}'], [F], []); d.occurrences[0].enclosing_range = [];
+    assert.deepEqual(became([d, document('src/b.rs', ['fn g() { f() }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }])]), ['lib/f().']);
   });
   check('columns count bytes, and a raw name is the name without its mark', () => {
     const f = document('src/a.rs', ['fn f() {}'], [F], []);
@@ -199,6 +242,7 @@ try {
   check('a `(` after the name, or after its type arguments, makes a call', () => {
     const called = (text: string) => { const c = text.indexOf('f') + 1; return isCalled(codeOf(Buffer.from(text)).split('\n'), 0, c); };
     for (const t of ['f()', 'f ()', 'f::<A>()', 'f::<Vec<A>>()', 'f::<fn() -> A>()', 'f :: < A > ( )', 'f\n  ()', 'f::<\n  A,\n>()', 'f /* ( */ ()', 'f // why\n()']) assert.ok(called(t), t);
+    assert.ok(!isCalled(['p == (q)'], 0, 4), 'the `eq` of an operator');
     for (const t of ['f', 'f;', 'f, ()', 'f::<A>', 'f::<A', 'f::g()', 'f.g()', 'f)()']) assert.ok(!called(t), t);
   });
   check('only calls are counted, also where another mention gets no answer', () => {

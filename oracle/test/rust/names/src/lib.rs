@@ -1,4 +1,6 @@
 // Functions that share a name in the index, or have none there. `recorded.txt` says what ran (oracle/test/rust-regen.ts).
+pub mod both;
+pub mod off;
 pub mod other;
 pub mod shared;
 pub mod written;
@@ -149,3 +151,5 @@ pub fn behind_cfg(x: Option<i32>) -> i32 {
     let b = plain();
     a + b + build()
 }
+
+pub fn mine() -> i32 { 1 }

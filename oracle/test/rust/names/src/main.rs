@@ -1,4 +1,6 @@
-use names::{other, *};
+use names::{off, other, *};
+mod both;
+fn mine() -> i32 { 100 }
 fn main() {
     let all = [
         plain(),
@@ -26,6 +28,16 @@ fn main() {
         around(),
         platform(),
         behind_cfg(None),
+        off::by_a_macro(),
+        off::by_two_macros(),
+        off::second(),
+        off::third(),
+        off::inner(),
+        off::Wrapped.go(),
+        off::Wrapped.after(),
+        off::removed(),
+        both::twice(),
+        names::both::twice(),
         FOUR,
         *LAZY,
     ];
