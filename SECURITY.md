@@ -84,9 +84,11 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   `GOPATH`, telemetry counters under `~/.config/go`). The interpreters scip-python consults are asked for their prefixes with
   `-I -S`, so no path file's code runs on the host.
   **scip-java builds the project**, which runs that project's build plugins. It therefore runs only inside
-  its own Docker image, pinned by digest, as your uid, with the repository mounted, no capabilities, no
-  new privileges, bounded processes and the same memory limit. It keeps network access, because Maven and
-  Gradle download the project's dependencies.
+  its own Docker image, pinned by digest, as your uid, with the repository mounted read-only, no capabilities, no
+  new privileges, bounded processes and the same memory limit. The work happens on a copy, and every folder the
+  build can write to is in memory and has a size, so it writes nothing to your disk; the index, the only file taken
+  out, is bounded too. A build that runs out of room gives no index. It keeps network access, because Maven and
+  Gradle download the project's dependencies. Tried with Docker Engine on Linux with systemd only.
   **rust-analyzer runs the project's build scripts and procedural macros** (`oracle/scip-rust.sh`, which nothing calls
   yet). It runs only in a Docker image built from one pinned by digest (`docker/scip-rust.Dockerfile`), as your uid, with no
   network, no capabilities, no new privileges and the same limits. The repository and the downloaded packages are mounted

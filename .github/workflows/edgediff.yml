@@ -89,6 +89,7 @@ on:
       - oracle/run.sh
       - oracle/sandboxed.ts
       - oracle/scip-java.sh
+      - oracle/scip-java-test.sh
       - oracle/scip-python.sh
       - oracle/scip-rust-test.sh
       - oracle/scip-rust.sh

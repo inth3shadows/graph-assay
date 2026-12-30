@@ -21,6 +21,10 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Changed
+- **A Java build is bounded in what it writes** (`oracle/scip-java.sh`). The container's folders are in memory now, with sizes that come out of
+  `ORACLE_INDEX_MEMORY`; the repository is mounted read-only and built as a copy. A build that ran out of room gives no index and says why: before,
+  scip-java could go on with an older Java. The index itself is the same, so no score changes. Very large repositories may need a higher
+  `ORACLE_INDEX_MEMORY`.
 - **A graph that the scorer fails on is a failure of that tool** (SPEC v11.2, §8, #388), when the scorer finishes on an empty graph with
   the same reference: the repository's calls are then misses, and the reason says how the scorer ended. Before, the run stopped there and
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
