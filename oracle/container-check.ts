@@ -12,6 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// it makes repositories: a caller's GIT_DIR would send their commits into the caller's own
+for (const v of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n')) delete process.env[v];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-container-')));
 const docker = execFileSync('bash', ['-c', 'command -v docker'], { encoding: 'utf8' }).trim();
@@ -26,6 +28,7 @@ if [ "$1" = run ]; then
   [ -z "\${MORE:-}" ] || set -- "\${@/#1g/2g}"
   [ -z "\${SHORT:-}" ] || set -- "\${@//21600/2}"
   set -- run --label "ga-check=$CASE" \${ODD:-} "$@"
+  [ -z "\${ASKED:-}" ] || [[ " $* " == *-get* ]] || exec node ${path.join(tmp, 'asked.mjs')} "$@"
 fi
 if [ "$1" = image ] && [ -n "\${HANGS:-}" ]; then echo $$ > "$CASE.client"; exec sleep 60; fi
 [ -z "\${CROWD:-}" ] || [[ "$*" != *" scip-java index "* ]] || exec ${docker} exec "$2" "$3" "$4" sh -c 'echo built > /said/out'   # a build that takes no time
@@ -35,6 +38,12 @@ if [ "$1" = exec ] && [ -n "\${CROWD:-}" ] && [[ "$*" == *"$CROWD"* ]] && [ ! -e
 fi
 if [ "$1" = rm ] && [ -n "\${LATE:-}" ] && [ ! -e "$CASE.late" ]; then : > "$CASE.late"; sleep "$LATE"; fi
 exec ${docker} "$@"
+`);
+// Docker goes on with what a client asked for, also when Ctrl-C has ended the client. Not in bash: like the real client this
+// one gets a Ctrl-C that the shell which started it had set to be ignored.
+write(path.join(tmp, 'asked.mjs'), `import { spawn } from 'node:child_process';
+const made = spawn('sh', ['-c', 'sleep 1; exec "$@"', 'sh', '${docker}', ...process.argv.slice(2)], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+process.on('SIGINT', () => process.exit(130)); made.on('exit', (code) => process.exit(code ?? 1));
 `);
 // A script that uses container.sh as the two indexers do, and says which phase it is in.
 write(path.join(tmp, 'steps.sh'), `set -euo pipefail
@@ -143,7 +152,8 @@ const cases: Case[] = [
       { name: `${signal} during the ${phase}`, signal, group, phase: phase as string, after: 0.7, env: env as Record<string, string> }))),
   ...([['SIGTERM', false], ['SIGINT', true]] as [NodeJS.Signals, boolean][]).map(([signal, group]) => (
     { name: `${signal} during the clean-up`, signal, group, phase: 'clean-up', after: 0.3, env: { BUILD: 'exit 1', SLOW: '1' } })),
-  ...(['SIGALRM', 'SIGUSR1', 'SIGUSR2'] as const).map((signal) => ({ name: `${signal} during the build`, signal, phase: 'build', after: 0.7, env: { BUILD: 'sleep 60' } })),
+  ...(['SIGALRM', 'SIGUSR1', 'SIGUSR2', 'SIGQUIT', 'SIGABRT', 'SIGXCPU', 'SIGXFSZ', 'SIGVTALRM', 'SIGPROF'] as const).map((signal) => ({ name: `${signal} during the build`, signal, phase: 'build', after: 0.7, env: { BUILD: 'sleep 60' } })),
+  { name: 'SIGINT before Docker has made its container', signal: 'SIGINT', group: true, phase: 'start', after: 0.3, env: { ASKED: '1', BUILD: 'sleep 60' } },
   { name: 'whoever reads its output has ended', signal: 'SIGPIPE', act: 'end reader', phase: 'build', env: { BUILD: 'sleep 2; exit 1' } },
   { name: 'signals to the clean-up itself', run: [path.join(tmp, 'cleaning.sh')], code: 0, says: /^(?![\s\S]*Docker does not answer)[\s\S]*cleaned/ },
   { name: 'as the script sets its traps', run: [path.join(tmp, 'traps.sh')], signal: 'SIGTERM', self: true },
@@ -187,7 +197,7 @@ async function one(c: Case, i: number, registry: string): Promise<void> {
     if (c.act === 'end reader') { p.stdout.destroy(); p.stderr.destroy(); } else if (c.signal) try { process.kill(c.group ? -p.pid! : p.pid!, c.signal); } catch { /* it had ended: the check below says so */ }
     // bash loses a Ctrl-C that comes while it runs a program of a few milliseconds (1 in 8 when it does nothing else, with
     // or without a trap), and a script starts with some of those: whoever sent it sends it again
-    if (c.signal === 'SIGINT' && !c.phase && !c.run) { await Promise.race([ended, sleep(3000)]); if (p.exitCode === null && p.signalCode === null) try { process.kill(-p.pid!, 'SIGINT'); } catch { /* just now */ } }
+    if (c.signal === 'SIGINT' && (!c.phase || c.phase === 'start') && !c.run) { await Promise.race([ended, sleep(3000)]); if (p.exitCode === null && p.signalCode === null) try { process.kill(-p.pid!, 'SIGINT'); } catch { /* just now */ } }
   }
   let over = 0; p.on('exit', () => { over = Date.now(); });
   const { code, signal } = await ended; clearTimeout(giveUp);
@@ -200,7 +210,8 @@ async function one(c: Case, i: number, registry: string): Promise<void> {
   const files = fs.readdirSync(`${id}.tmp`); if (files.length) wrong.push(`left ${files.join(', ')}`);
   if (c.signal) {
     // bash 5.2 can fail to read its own trap when a signal comes at a bad moment: it says so, and cleans up
-    if (signal !== c.signal && !(code === 2 && /trap: line \d+: unexpected EOF/.test(out))) wrong.push(`ended with ${signal ?? code}`);
+    // and it ignores SIGQUIT for itself, so the script cannot end by that one
+    if (signal !== c.signal && !(c.signal === 'SIGQUIT' && code === 1) && !(code === 2 && /trap: line \d+: unexpected EOF/.test(out))) wrong.push(`ended with ${signal ?? code}`);
     if (took > 10) wrong.push(`${took} s after the signal`);
     if (/finished|FAILED|DONE/.test(out)) wrong.push('went on');
     if (/Docker does not answer/.test(out) !== Boolean(c.gaveUp)) wrong.push(c.gaveUp ? 'does not say that Docker did not answer' : 'gave up on Docker');

@@ -98,9 +98,9 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   The packages are downloaded first, in a second container with a network and the same limits. cargo starts outside the
   repository there, because it would otherwise read the repository's `.cargo/config.toml` and run the compiler or wrapper
   that names. That container can reach what the host's network can, at the addresses the repository's manifests name.
-  Both containers that run a repository's build (`oracle/container.sh`) end at the first limit they reach and after six
-  hours, a build cannot stop what watches them, and they are removed when the script ends, also after Ctrl-C or
-  `kill`. `kill -9` of the script leaves its container for up to six hours.
+  Both containers that run a repository's build (`oracle/container.sh`) end when a process runs out of memory, when the
+  limit on processes is reached, and after six hours. A build cannot stop what watches them, and they are removed when
+  the script ends, also after Ctrl-C or `kill`. `kill -9` of the script leaves its container for up to six hours.
   `oracle/scip-rust-test.sh` runs a package that tries each of these ways out.
   A repository can still forge its own index, as a Maven plugin can with scip-java: a reference is no evidence against
   a repository that sets out to deceive it.

@@ -7,7 +7,7 @@
 # Gradle download the project's dependencies (SECURITY.md).
 # Nothing in there can write to a disk: every folder that takes a file is in
 # memory, and has a size. A build that ran out of room gives no index.
-# oracle/container.sh starts the container, ends it at the first limit it reaches, and removes it.
+# oracle/container.sh starts the container, ends it when memory or processes run out, and removes it.
 # The build tool is scip-java's own pick, unless ORACLE_JVM_BUILD_TOOL names one
 # (maven, gradle, ..., any case); a repo with a pom.xml and another build scip-java
 # detects (Gradle, sbt, Mill, Bazel) gets maven, because scip-java refuses to pick.

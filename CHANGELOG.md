@@ -26,7 +26,7 @@ All notable changes to this project are recorded here. The format follows
   scip-java could go on with an older Java. The index itself is the same, so no score changes. Very large repositories may need a higher
   `ORACLE_INDEX_MEMORY`.
 - **The containers that build Java and Rust repositories end when they should** (`oracle/container.sh`). A container ends within about a second
-  of the first limit it reaches, instead of letting the build go on, and the message says which limit it was. Ctrl-C and `kill` leave no
+  when a process runs out of memory or the limit on processes is reached, instead of letting the build go on, and the message says which. Ctrl-C and `kill` leave no
   container behind, at any moment, and Ctrl-C during such a build stops `oracle/run-all.sh`, which used to report a failure and go on with the
   next repository.
   A Rust build that ran out of memory and hid it gives no index now. Indexes are the same as before, so no score changes.

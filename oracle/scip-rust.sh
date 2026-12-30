@@ -33,7 +33,7 @@ image=graph-assay-scip-rust:$(sha256 < "$qa/docker/scip-rust.Dockerfile")
 mib=${BASH_REMATCH[1]}; case ${BASH_REMATCH[2]} in [gG]) mib=$((mib * 1024));; [tT]) mib=$((mib * 1048576));; esac
 room="It had $mem of memory (ORACLE_INDEX_MEMORY raises it)" tmp=''
 # shellcheck source=oracle/container.sh
-. "$qa/oracle/container.sh"   # starts the container, ends it at the first limit it reaches, and removes it
+. "$qa/oracle/container.sh"   # starts the container, ends it when memory or processes run out, and removes it
 tidy() { rm -f -- "$out.tmp"; }
 get_image "$image" docker build -q --force-rm --platform linux/amd64 -t "$image" - < "$qa/docker/scip-rust.Dockerfile"
 

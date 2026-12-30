@@ -15,7 +15,9 @@ me=$(id -u):$(id -g)      # the build's user, in the container too
 other=65534; [ "$(id -u)" != "$other" ] || other=65533
 other=$other:$other       # a user that is not the build's
 box='' names=() dir='' sig='' fetching='' main=''
-signals='INT TERM HUP PIPE QUIT ALRM USR1 USR2 XCPU'   # PIPE: whoever reads what the script prints has ended
+# PIPE: whoever reads what the script prints has ended. One that is not here has no clean-up, or one of a minute: what a
+# broken program gets (SEGV and the like), what Linux alone has (PWR, IO, STKFLT), and KILL.
+signals='INT TERM HUP PIPE QUIT ALRM USR1 USR2 ABRT XCPU XFSZ VTALRM PROF'
 tidy() { :; }
 plain() { LC_ALL=C tr -cd '\11\12\40-\176' >&2; }   # what a container printed is data
 
@@ -50,7 +52,7 @@ on_exit() {
   trap - EXIT $signals
   [ -z "$sig" ] || kill -s "$sig" $$
 }
-on_signal() { sig=$1; on_exit; exit 1; }   # by the signal, unless the caller has it ignored
+on_signal() { sig=$1; on_exit; exit 1; }   # by the signal, unless the caller has it ignored, or bash itself: QUIT, always
 # EXIT last: a signal that has no trap yet would run on_exit with bash already ending by it, and each `wait` in there would fail
 # shellcheck disable=SC2064
 for s in $signals; do trap "on_signal $s" "$s"; done
