@@ -27,25 +27,29 @@ mem=${ORACLE_INDEX_MEMORY:-16g}
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-12; }
 image=graph-assay-scip-rust:$(sha256 < "$qa/docker/scip-rust.Dockerfile")
-docker image inspect "$image" >/dev/null 2>&1 \
-  || docker build -q --platform linux/amd64 -t "$image" - < "$qa/docker/scip-rust.Dockerfile" >/dev/null || refuse "its image could not be built"
+# the sizes that docker's --memory takes, as oracle/sandboxed.ts reads them: 16g, 16GB, 1t
+[[ $mem =~ ^([1-9][0-9]*)([mMgGtT])[bB]?$ ]] || refuse "ORACLE_INDEX_MEMORY takes a size such as 16g; got $mem"
+mib=${BASH_REMATCH[1]}; case ${BASH_REMATCH[2]} in [gG]) mib=$((mib * 1024));; [tT]) mib=$((mib * 1048576));; esac
+room="It had $mem of memory (ORACLE_INDEX_MEMORY raises it)" tmp=''
+# shellcheck source=oracle/container.sh
+. "$qa/oracle/container.sh"   # starts the container, ends it at the first limit it reaches, and removes it
+tidy() { [ -z "$tmp" ] || rm -rf "${tmp:?}"; rm -f -- "$out.tmp"; }
+get_image "$image" docker build -q --force-rm --platform linux/amd64 -t "$image" - < "$qa/docker/scip-rust.Dockerfile"
 
 tmp=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/scip-rust.XXXXXX")
-box=
-trap '[ -z "$box" ] || docker rm -f "$box" >/dev/null 2>&1 || true; rm -rf "${tmp:?}"; rm -f -- "$out.tmp"' EXIT
 mkdir "$tmp/packages"
-limits=(--platform linux/amd64 --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
-  --pids-limit 4096 --memory "$mem" --memory-swap "$mem")
-plain() { LC_ALL=C tr -cd '\11\12\40-\176' >&2; }
 
-# The offline container. `sleep` bounds its life if this script is killed before it can remove it.
-box=$(docker run -d --rm --init "${limits[@]}" --network none -e CARGO_NET_OFFLINE=true \
-  -v "$repo":/src:ro -v "$tmp/packages":/packages:ro "$image" sleep 6h)
+# The offline container.
+start_box --platform linux/amd64 --network none -e CARGO_NET_OFFLINE=true -v "$repo":/src:ro -v "$tmp/packages":/packages:ro "$image"
 copy=/work/repo at=/
 # run a command in there; what it prints stays there, in /tmp/said
-in_box() { docker exec -w "$at" "$box" sh -c 'exec nice -n 10 "$@" > /dev/null 2> /tmp/said' sh "$@"; }
+in_box() {
+  local rc=0; docker exec -w "$at" --user "$me" "$box" sh -c 'exec nice -n 10 "$@" > /dev/null 2> /tmp/said' sh "$@" & wait $! || rc=$?
+  within_limits; return "$rc"
+}
 take() { # <file in the container> <size limit> <file here>
-  local rc=0; docker exec "$box" cat "$1" | head -c "$2" > "$3" || rc=$?
+  local rc=0; docker exec --user "$me" "$box" cat "$1" | head -c "$2" > "$3" & wait $! || rc=$?
+  within_limits
   [ "$(wc -c < "$3")" -lt "$2" ] || refuse "$1 in the container has $2 bytes or more"
   [ "$rc" -eq 0 ] || refuse "$1 could not be read from the container"
 }
@@ -54,8 +58,12 @@ said() { take /tmp/said 16777216 "$tmp/said"; tail -n 30 "$tmp/said" | plain; }
 # git runs in there too, where the repository's own git settings can do no harm
 in_box git -C /src ls-files --error-unmatch Cargo.lock || refuse "Cargo.lock is not tracked"
 
-docker run --rm "${limits[@]}" -v "$repo":/src:ro -v "$tmp/packages":/packages -w / "$image" \
-  cargo fetch --quiet --locked --manifest-path /src/Cargo.toml 2>&1 | tail -n 30 | plain || refuse "its packages could not be downloaded"
+# none of the repository's code runs in this one, so it has no limit to watch, only a time
+names+=("$box-get"); set -m
+docker run --rm --init --name "$box-get" --platform linux/amd64 --user "$me" --cap-drop ALL --security-opt no-new-privileges \
+  --pids-limit 4096 --memory "$mem" --memory-swap "$mem" -v "$repo":/src:ro -v "$tmp/packages":/packages -w / "$image" \
+  timeout 6h cargo fetch --quiet --locked --manifest-path /src/Cargo.toml 2>&1 | { head -c 65536; cat > /dev/null; } > "$tmp/get" & set +m
+wait $! || { tail -n 30 "$tmp/get" | plain; refuse "its packages could not be downloaded"; }
 
 in_box cp -a /src "$copy" || { said; refuse "it could not be copied"; }
 at=$copy

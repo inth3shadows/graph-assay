@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// Interrupts and overloads the containers of oracle/container.sh, in every phase of a run, and looks at what is left.
+// Needs Docker, the images of oracle/scip-java.sh and docker/scip-rust.Dockerfile, and the network for a first pull, so
+// `bin/graph-assay check` does not run it (its name does not end in -test): a PR that changes oracle/container.sh or how
+// a script uses it quotes the last line.
+// Usage: node oracle/container-check.ts [<part of a case's name>]
+// Env: CONTAINER_CHECK_JOBS  cases at the same time (default 4)
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ga-container-')));
+const docker = execFileSync('bash', ['-c', 'command -v docker'], { encoding: 'utf8' }).trim();
+const image = /^image=(\S+)$/m.exec(fs.readFileSync(path.join(here, 'scip-java.sh'), 'utf8'))![1]!;
+const sleep = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode: 0o755 }); };
+
+// A `docker` that labels what a case starts, notes the client of the build's container, and can alter how that starts.
+write(path.join(tmp, 'bin/docker'), `#!/usr/bin/env bash
+if [ "$1" = run ]; then
+  shift; [[ " $* " == *-get* ]] || echo $$ > "$CASE.client"
+  [ -z "\${MORE:-}" ] || set -- "\${@/#1g/2g}"
+  [ -z "\${SHORT:-}" ] || set -- "\${@//21600/2}"
+  set -- run --label "ga-check=$CASE" \${ODD:-} "$@"
+fi
+exec ${docker} "$@"
+`);
+// A script that uses container.sh as the two indexers do, and says which phase it is in.
+write(path.join(tmp, 'steps.sh'), `set -euo pipefail
+refuse() { echo "refused: $*"; exit 1; }
+mem=\${MEM:-1g} mib=$((\${MEM:-1g} * 1024)) room="It had $mem of memory"
+. ${path.join(here, 'container.sh')}
+tidy() { rm -f "$CASE.own"; }; touch "$CASE.own"
+echo phase=image; get_image "\${PULL:-${image}}" docker pull "\${PULL:-${image}}"
+echo phase=start; start_box --network none --log-driver none --cgroup-parent graph-assay.slice --oom-score-adj 1000 ${image}
+echo phase=download; names+=("$box-get")
+set -m; docker run --rm --init --name "$box-get" --network none --log-driver none --entrypoint sleep ${image} "\${GET:-0}" & set +m; wait $!
+echo phase=build; rc=0; docker exec --user "$me" "$box" sh -c "\${BUILD:-echo built > /tmp/out}" & wait $! || rc=$?
+[ -z "\${IDLE:-}" ] || { echo phase=idle; sleep 2; }
+within_limits; [ "$rc" = 0 ] || refuse "the build failed ($rc)"
+echo phase=read; docker exec --user "$me" "$box" cat /tmp/out & wait $! || refuse "it could not be read"
+within_limits; echo finished
+`.replaceAll('$((${MEM:-1g} * 1024))', '$((${mem%g} * 1024))'));
+// A caller two levels up, as oracle/run-all.sh is.
+write(path.join(tmp, 'one.sh'), 'bash "$@" > "$CASE.log" 2>&1 || { echo FAILED; exit 3; }\n');
+write(path.join(tmp, 'all.sh'), `echo phase=build; for i in a b; do bash ${tmp}/one.sh "$@" || echo "FAILED $i"; done; echo DONE\n`);
+
+const java = path.join(tmp, 'java');
+write(path.join(java, 'src/main/java/A.java'), 'public class A {}\n');
+write(path.join(java, 'pom.xml'), '<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>a</artifactId><version>1</version></project>\n');
+const rust = (name: string, build: string) => {
+  const d = path.join(tmp, name);
+  write(path.join(d, 'Cargo.toml'), '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n');
+  write(path.join(d, 'Cargo.lock'), 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n');
+  write(path.join(d, 'src/lib.rs'), 'pub fn f() {}\n'); write(path.join(d, 'build.rs'), build);
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']]) execFileSync('git', ['-C', d, ...a]);
+  return [path.join(here, 'scip-rust.sh'), d, path.join(tmp, `${name}.scip`)];
+};
+const sleeps = rust('rust-sleeps', 'fn main() { std::thread::sleep(std::time::Duration::from_secs(60)) }\n');
+const blocks = rust('rust-blocks', `fn main() { std::process::Command::new("sh").arg("-c").arg("rm -f /tmp/said; mkfifo /tmp/said").status().unwrap(); }\n`);
+const again = 'i=0; while [ $i -lt 300 ]; do sleep 100 & i=$((i + 1)); done; while :; do head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; done';
+
+interface Case { name: string; env?: Record<string, string>; run?: string[]; phase?: string; after?: number; signal?: NodeJS.Signals; group?: boolean; 
+  act?: 'kill client' | 'kill box'; says?: RegExp; within?: number; code?: number }
+const steps = [path.join(tmp, 'steps.sh')];
+const cases: Case[] = [
+  { name: 'sound', code: 0, says: /built\nfinished/ },
+  // refused, with the reason that the container's first process gives
+  { name: 'runs out of memory again and again', env: { BUILD: again }, says: /refused: a process ran out of memory. It had 1g/, within: 6 },
+  { name: 'cannot stop the first process', env: { BUILD: `for p in /proc/[0-9]*; do [ "$p" = /proc/$$ ] || { kill -STOP "\${p#/proc/}"; kill -KILL "\${p#/proc/}"; }; done 2>/dev/null; ${again}` }, says: /refused: a process ran out of memory/, within: 6 },
+  { name: 'too many processes', env: { MEM: '4g', BUILD: 'while :; do sleep 100 & done' }, says: /refused: it reached the limit of 4096 processes/, within: 15 },
+  { name: 'runs out once and hides it', env: { BUILD: 'head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; echo built > /tmp/out' }, says: /refused: (a process|its container).* ran out of memory/ },
+  { name: 'takes longer than it may', env: { SHORT: '1', BUILD: 'sleep 60' }, says: /refused: it was not done after six hours/ },
+  { name: 'ended from outside', env: { BUILD: 'sleep 60' }, phase: 'build', act: 'kill box', says: /refused: its container was ended, most likely/ },
+  { name: 'does not start', env: { ODD: '--no-such-option' }, says: /no-such-option[\s\S]*refused: its container did not start/ },
+  { name: 'more memory than asked for', env: { MORE: '1' }, says: /refused: its container does not have the memory limit/ },
+  { name: 'no such image', env: { PULL: 'localhost:1/none:1' }, says: /refused: its image is not there/ },
+  // interrupted
+  ...[['SIGTERM', false], ['SIGINT', true]].flatMap(([signal, group]) => [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6, 0.8, 1.2].map((after) => (
+    { name: `${signal} after ${after} s`, signal: signal as NodeJS.Signals, group: group as boolean, after, env: { BUILD: 'sleep 60' } }))),
+  ...[['image', { PULL: 'silent' }], ['download', { GET: '60' }], ['build', { BUILD: 'sleep 60' }], ['read', { BUILD: 'mkfifo /tmp/out' }]].flatMap(([phase, env]) =>
+    ([['SIGTERM', false], ['SIGINT', true], ['SIGHUP', true]] as [NodeJS.Signals, boolean][]).map(([signal, group]) => (
+      { name: `${signal} during the ${phase}`, signal, group, phase: phase as string, after: 0.7, env: env as Record<string, string> }))),
+  { name: 'after its client was killed', signal: 'SIGTERM', phase: 'build', act: 'kill client', env: { BUILD: 'sleep 60' } },
+  { name: 'between two steps, after its client was killed', signal: 'SIGTERM', phase: 'idle', after: 0.1, act: 'kill client', env: { IDLE: '1' } },
+  { name: 'a run over several', run: [path.join(tmp, 'all.sh'), ...steps], signal: 'SIGINT', group: true, after: 3, env: { BUILD: 'sleep 60' } },
+  // the two indexers
+  ...[0.3, 1.5, 6].flatMap((after) => [
+    { name: `scip-java.sh after ${after} s`, run: [path.join(here, 'scip-java.sh'), java], signal: 'SIGTERM' as const, after },
+    { name: `scip-rust.sh after ${after} s`, run: sleeps, signal: 'SIGTERM' as const, after }]),
+  { name: 'scip-java.sh in a run over several', run: [path.join(tmp, 'all.sh'), path.join(here, 'scip-java.sh'), java], signal: 'SIGINT', group: true, after: 5 },
+  { name: 'scip-rust.sh in a run over several', run: [path.join(tmp, 'all.sh'), ...sleeps], signal: 'SIGINT', group: true, after: 5 },
+  { name: 'scip-rust.sh reading a file that never ends', run: blocks, signal: 'SIGTERM', after: 12 },
+];
+
+const log = '/var/log/kern.log';
+const logSize = () => { try { fs.accessSync(log, fs.constants.R_OK); return fs.statSync(log).size; } catch { return null; } };
+const left = (id: string) => execFileSync(docker, ['ps', '-aq', '--filter', `label=ga-check=${id}`], { encoding: 'utf8' }).trim();
+let failed = 0;
+async function one(c: Case, i: number, registry: string): Promise<void> {
+  const id = path.join(tmp, `case-${i}`);
+  const env: Record<string, string | undefined> = { ...process.env, ORACLE_INDEX_MEMORY: '2g', ORACLE_JVM_BUILD_TOOL: '', ...c.env, CASE: id, PATH: `${tmp}/bin:${process.env.PATH}` };
+  if (env.PULL === 'silent') env.PULL = registry;
+  const p = spawn('bash', c.run ?? steps, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });   // detached: a process group of its own
+  let out = ''; let marked = 0; const before = logSize();
+  const seen = (d: Buffer) => { out += d; if (!marked && c.phase && out.includes(`phase=${c.phase}\n`)) marked = Date.now(); };
+  p.stdout.on('data', seen); p.stderr.on('data', seen);
+  const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => { p.on('close', (code, signal) => { r({ code, signal }); }); });
+  const giveUp = setTimeout(() => { out += '\nSTILL THERE AFTER 60 s'; try { process.kill(-p.pid!, 'SIGKILL'); } catch { /* gone */ } }, 60_000);
+  let sent = Date.now();
+  if (c.signal || c.act) {
+    while (c.phase && !marked && p.exitCode === null) await sleep(5);
+    await sleep((c.after ?? 1) * 1000);
+    if (c.act === 'kill client') { process.kill(Number(fs.readFileSync(`${id}.client`, 'utf8')), 'SIGKILL'); await sleep(300); }
+    if (c.act === 'kill box') execFileSync(docker, ['kill', ...left(id).split('\n')]);
+    sent = Date.now();
+    if (c.signal) try { process.kill(c.group ? -p.pid! : p.pid!, c.signal); } catch { /* it had ended: the check below says so */ }
+  }
+  const { code, signal } = await ended; clearTimeout(giveUp);
+  const took = (Date.now() - sent) / 1000;
+  await sleep(1200);   // Docker may still be starting one
+  const wrong: string[] = [];
+  const rest = left(id); if (rest) { wrong.push(`left ${rest.split('\n').length} containers`); execFileSync(docker, ['rm', '-f', ...rest.split('\n')]); }
+  if (fs.existsSync(`${id}.own`)) wrong.push('left its own file');
+  if (c.signal) {
+    // bash 5.2 can fail to read its own trap when a signal comes at a bad moment: it says so, and cleans up
+    if (signal !== c.signal && !(code === 2 && /trap: line \d+: unexpected EOF/.test(out))) wrong.push(`ended with ${signal ?? code}`);
+    if (took > 10) wrong.push(`${took} s after the signal`);
+    if (/finished|FAILED|DONE/.test(out)) wrong.push('went on');
+    if (/Docker does not answer/.test(out)) wrong.push('gave up on Docker');
+  } else {
+    if (code !== (c.code ?? 1)) wrong.push(`exit ${signal ?? code}`);
+    if (!c.says!.test(out)) wrong.push(`does not say ${c.says}`);
+    if (c.within && took > c.within + 4) wrong.push(`took ${took} s`);   // 4 s to start and to clean up
+    const grown = before === null ? 0 : logSize()! - before;
+    if (c.within && grown > 1_000_000) wrong.push(`the kernel's log grew by ${grown} bytes`);
+  }
+  if (wrong.length) { failed++; console.log(`FAIL  ${c.name}: ${wrong.join('; ')}\n${out.trim().split('\n').slice(-6).map((l) => `        ${l.slice(0, 300)}`).join('\n')}`); }
+  else console.log(`ok    ${c.name} (${took.toFixed(1)} s)`);
+}
+
+// More signals within microseconds of the first, as `timeout` sends two: they must not skip the clean-up. The moment is
+// short, so 20 signals and many times, without a container. (Without the trap that ignores them: a quarter of the times.)
+async function manySignals(times: number): Promise<void> {
+  const script = path.join(tmp, 'many.sh');
+  write(script, `set -euo pipefail\nrefuse() { exit 1; }\n. ${path.join(here, 'container.sh')}\ntidy() { echo tidied; }\necho up; while :; do sleep 0.1 & wait $!; done\n`);
+  let n = 0; let lost = 0; let other = ''; const pause = () => { for (const t = process.hrtime.bigint(); process.hrtime.bigint() - t < 40_000n;); };
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (n++ < times) {
+      const p = spawn('bash', [script], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: tmp } }); let out = '';
+      p.stderr.on('data', (d) => { out += d; });
+      p.stdout.on('data', (d) => {
+        const first = !out.includes('up'); out += d; if (!first) return;
+        for (let i = 0; i < 20; i++) { p.kill('SIGTERM'); pause(); }
+      });
+      const signal = await new Promise((r) => { p.on('close', (_, s) => { r(s); }); });
+      if (!out.includes('tidied')) lost++;
+      else if (signal !== 'SIGTERM' && !out.includes('unexpected EOF')) other = String(signal);
+    }
+  }));
+  if (lost || other) { failed++; console.log(`FAIL  many signals at once: ${lost} of ${times} times without the clean-up${other ? `, ended with ${other}` : ''}`); }
+  else console.log(`ok    many signals at once (${times} times)`);
+}
+
+const silent = net.createServer(() => { /* a registry that never answers */ });
+await new Promise<void>((r) => { silent.listen(0, '127.0.0.1', r); });
+const registry = `127.0.0.1:${(silent.address() as net.AddressInfo).port}/x:1`;
+const part = process.argv[2] ?? '';
+const chosen = cases.filter((c) => c.name.includes(part)); const many = 'many signals at once'.includes(part);
+try {
+  if (many) await manySignals(120);
+  const queue = chosen.map((c, i) => [c, i] as const);
+  await Promise.all(Array.from({ length: Number(process.env.CONTAINER_CHECK_JOBS ?? 4) }, async () => { for (let q = queue.shift(); q; q = queue.shift()) await one(q[0], q[1], registry); }));
+} finally { silent.close(); (silent as unknown as { closeAllConnections?: () => void }).closeAllConnections?.(); fs.rmSync(tmp, { recursive: true, force: true }); }
+const count = chosen.length + Number(many);
+console.log(failed ? `FAIL  containers: ${failed} of ${count} cases` : `ok    containers: ${count} cases`);
+process.exit(failed ? 1 : 0);
