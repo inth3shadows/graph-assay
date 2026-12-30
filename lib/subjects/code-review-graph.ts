@@ -381,11 +381,11 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
   }
 }
 
-// CLI: node lib/subjects/code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | limited-snapshot (the same, within limits) | check-reader
+// CLI: node lib/subjects/code-review-graph.ts index <dir> [binary [file for the reader's seconds]] | snapshot <dir> <out.json> [binary] | limited-snapshot (the same, within limits) | check-reader
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir) {
-    const r = index(dir, a ?? defaultBuild(), { nice: process.env.CGQA_NICE === '1' });
+    const r = index(dir, a ?? defaultBuild(), { nice: process.env.CGQA_NICE === '1', timeFile: b ?? null });
     process.stdout.write(r.output);
     process.exit(r.ok ? 0 : (r.status || 1));
   } else if (cmd === 'snapshot' && dir && a) {
@@ -402,7 +402,7 @@ if (isMain(import.meta.url)) {
       if (process.argv[6] === 'trial') snapshot(a);
     } catch (e) { console.error(`Error: ${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}`); process.exit(1); }
   } else {
-    console.error('usage: code-review-graph.ts index <dir> [binary] | snapshot <dir> <out.json> [binary] | limited-snapshot <dir> <out.json> [binary] | check-reader');
+    console.error('usage: code-review-graph.ts index <dir> [binary [time file]] | snapshot <dir> <out.json> [binary] | limited-snapshot <dir> <out.json> [binary] | check-reader');
     process.exit(2);
   }
 }

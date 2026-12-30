@@ -167,6 +167,7 @@ console.log('{"status":"indexed"}');
       good(run('taken', { CGQA_SUBJECT: tool, CGQA_BUILD: plain(tool), PATH, ORACLE_STEP: 'index' }));
       const w = at('taken', `w-t-${tool}`); assert.match(asked(), new RegExp(`/${tool}\\.ts limited-snapshot \\. \\S+/snapshot\\.json \\S+plain-${tool}\\.mjs$`));
       assert(!fs.existsSync(path.join(w, 'subject-failed'))); assert.equal(JSON.parse(fs.readFileSync(path.join(w, 'snapshot.json'), 'utf8')).subject.name, tool);
+      if (fs.existsSync(path.join(w, 'index.time'))) assert.match(fs.readFileSync(path.join(w, 'index.time'), 'utf8'), /^[\d.]+ \d+ [\d.]+\n$/); // no GNU time, no file
     }
     put('how', 'ok'); good(run('taken-cg', { PATH, ORACLE_STEP: 'index' })); assert.match(asked(), /\/index\.ts codegraph snapshot \. /);
   });
