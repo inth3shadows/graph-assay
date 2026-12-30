@@ -90,3 +90,40 @@ pub static LAZY: std::sync::LazyLock<i32> = std::sync::LazyLock::new(|| helper()
 
 pub fn shared_file() -> i32 { shared::shared() }
 pub fn written_file() -> i32 { written::written() }
+
+// a function in anything but modules and traits, beside one of its name that a macro wrote outside: `other.rs` calls that one
+macro_rules! outside_too { () => {
+    pub fn in_constant() -> i32 { 7 }
+    pub fn in_static() -> i32 { 7 }
+    pub fn in_variant() -> i32 { 7 }
+    pub fn in_macro() -> i32 { 7 }
+    pub fn after_attribute() -> i32 { 7 }
+    pub fn in_closure() -> i32 { 7 }
+    pub fn on_next_line() -> i32 { 7 }
+    pub fn after_brace() -> i32 { 7 }
+}; }
+outside_too!();
+pub const CONSTANT: i32 = { const fn in_constant() -> i32 { 70 } in_constant() };
+pub static STATIC: i32 = { const fn in_static() -> i32 { 70 } in_static() };
+pub enum Variant { One = { const fn in_variant() -> isize { 70 } in_variant() } }
+macro_rules! named { ($n:ident, $body:block) => { pub fn $n() -> i32 $body }; }
+named!(around, { fn in_macro() -> i32 { 70 } in_macro() });
+#[allow(dead_code)] const _: () = { pub fn after_attribute() -> i32 { 70 } };
+const _: fn() -> i32 = || { fn in_closure() -> i32 { 70 } in_closure() };
+const _: () =
+{
+    #[allow(dead_code)]
+    pub fn on_next_line() -> i32 { 70 }
+};
+#[allow(dead_code)]
+const _: () = { const OPEN: char = '}'; /* } */ const TEXT: &str = "}"; pub fn after_brace() -> i32 { 70 } };
+
+// more calls without a caller: in a field's type, and in a function that is off inside one that is not
+pub struct Field { pub four: [u8; four() as usize] }
+pub fn platform() -> i32 {
+    #[cfg(not(windows))]
+    fn imp() -> i32 { helper() }
+    #[cfg(windows)]
+    fn imp() -> i32 { helper() + 1 }
+    imp()
+}

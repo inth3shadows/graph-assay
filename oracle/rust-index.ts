@@ -3,8 +3,9 @@
 // outside, and a method that a macro wrote has the name of a written one. An answer is certain when it is the one definition
 //   - with that name and that range, where the index gives the reference a range: rust-analyzer writes the range of the
 //     definition it resolved beside each reference in the definition's own file;
-//   - with that name, for a reference in another file, unless that definition lies in a function or a `const _` block:
-//     nothing outside can call it, so the reference means one that the index does not have.
+//   - with that name, for a reference in another file, unless that definition lies in anything but modules and traits (a
+//     function, a constant's value, a macro's text for another function): nothing outside can call it, so the reference
+//     means one that the index does not have.
 // Every other reference to a function of the project keeps its place and gets the symbol NO_ANSWER, which has no definition.
 // Functions that share a name get SCIP's own mark for that, `name(+1).`, `name(+2).`, by file and position: the order of the
 // files in an index differs from run to run.
@@ -20,13 +21,14 @@ export const NO_ANSWER = 'local no-answer';
  * `other-crate`: the same, but another crate has that function (a file that two programs include has the name that one of
  * them gives it, and the other one's calls use its own). `ambiguous`: it has
  * some, and none or several of them can be the one meant. `no-caller`: a call that lies in no function, `const` or `static` of the
- * index (code that `#[cfg]` switches off, an attribute's argument).
+ * index (a field's type, a variant's value, a `const _`, an attribute's argument), or in a function that `#[cfg]` switches off.
  */
 export type Reason = 'no-definition' | 'other-crate' | 'ambiguous' | 'no-caller';
 
 export type Occurrence = { symbol: string; symbol_roles?: number; range: number[]; enclosing_range?: number[] | null; noAnswer?: Reason; was?: string };
 type Doc = { relative_path: string; position_encoding?: number; occurrences?: Occurrence[] };
 type Definition = { file: string; at: number; end: number; o: Occurrence; inside: boolean };
+type Span = [number, number];
 
 const isDef = (o: Occurrence) => ((o.symbol_roles ?? 0) & 1) === 1;
 const isFunction = (o: Occurrence) => scipKind(o.symbol) === 'method';
@@ -41,26 +43,32 @@ function crateAndPaths(symbol: string): [string, string[]] {
 }
 /** A position as one number, to compare. */
 const point = (line: number, column: number) => line * 2 ** 26 + column;
-const span = (r: number[]): [number, number] => [point(r[0], r[1]), r.length === 4 ? point(r[2], r[3]) : point(r[0], r[2])];
-/** Whether a macro call starts there: the range of what a macro wrote is the whole call. */
-const MACRO_CALL = /^(?:\w+::)*\w+!\s*[({[]/;
+const span = (r: number[]): Span => [point(r[0], r[1]), r.length === 4 ? point(r[2], r[3]) : point(r[0], r[2])];
 
-/** A file's lines as bytes, since the index counts its columns in bytes. */
-function linesOf(file: string): Buffer[] {
-  const text = fs.readFileSync(file); const lines: Buffer[] = [];
-  for (let from = 0; from <= text.length;) {
-    const nl = text.indexOf(10, from); const to = nl < 0 ? text.length : nl;
-    lines.push(text.subarray(from, to)); from = to + 1;
+/**
+ * A file's code: one character per byte, since the index counts its columns in bytes, and spaces for what a comment, a
+ * string or a character literal holds, so that a brace or a word in one of them is none.
+ */
+export function codeOf(bytes: Buffer): string {
+  const text = bytes.toString('latin1'); let code = ''; let from = 0;
+  const token = /\/\/[^\n]*|\/\*|\b[bc]?r(#*)"[^]*?"\1|"[^"\\]*(?:\\[^][^"\\]*)*"|'(?:\\[^][^'\n]*|[^\\'\n\x80-\xff]|[\x80-\xff]{2,4})'/g;
+  for (let m: RegExpExecArray | null; (m = token.exec(text));) {
+    if (m[0] === '/*') { // a comment in a comment ends on its own
+      const mark = /\/\*|\*\//g; mark.lastIndex = m.index; let depth = 0; let end = text.length;
+      for (let k: RegExpExecArray | null; (k = mark.exec(text));) if ((depth += k[0] === '/*' ? 1 : -1) === 0) { end = mark.lastIndex; break; }
+      token.lastIndex = end;
+    }
+    code += text.slice(from, m.index) + text.slice(m.index, token.lastIndex).replace(/[^\n]/g, ' '); from = token.lastIndex;
   }
-  return lines;
+  return code + text.slice(from);
 }
 
-/** The text from a position on, over at most `more` further lines, one character per byte. */
-const textFrom = (lines: Buffer[], line: number, column: number, more: number) =>
-  [lines[line]?.subarray(column), ...lines.slice(line + 1, line + 1 + more)].map((b) => b?.toString('latin1') ?? '').join('\n');
+/** The text from a position on, over at most `more` further lines. */
+const textFrom = (lines: string[], line: number, column: number, more: number) =>
+  [lines[line]?.slice(column) ?? '', ...lines.slice(line + 1, line + 1 + more)].join('\n');
 
 /** Whether the token that ends there is called: a `(` follows it, after type arguments (`f::<T>(x)`) if it has any. */
-export function isCalled(lines: Buffer[], line: number, end: number): boolean {
+export function isCalled(lines: string[], line: number, end: number): boolean {
   const text = textFrom(lines, line, end, 12); const rest = /^\s*(::\s*<)?/.exec(text); let i = rest[0].length;
   if (rest[1]) for (let depth = 1; depth > 0; i++) {
     if (i >= text.length) return false;
@@ -69,21 +77,33 @@ export function isCalled(lines: Buffer[], line: number, end: number): boolean {
   return /^\s*\(/.test(text.slice(i));
 }
 
-/** The `const _: … = { … }` blocks: the index has no name for them, so they are read from the text. */
-function unnamedConsts(lines: Buffer[]): [number, number][] {
-  const found: [number, number][] = [];
-  lines.forEach((l, start) => {
-    if (!/^\s*const\s+_\s*:[^=]*=\s*\{/.test(l.toString('latin1'))) return;
-    for (let i = start, depth = 0; i < lines.length; i++) {
-      for (const b of lines[i]) if (b === 123) depth++; else if (b === 125) depth--;
-      if (depth <= 0) { found.push([point(start, 0), point(i, lines[i].length)]); return; }
+/**
+ * What the index has no name for, read from the code: each `const _`, up to its `;`, and each `fn` that is not in `named`,
+ * which holds where the names of the index's functions start (`#[cfg]` switches it off), up to the end of its body.
+ */
+function unnamed(lines: string[], named: ReadonlySet<number>): { consts: Span[]; off: Span[] } {
+  const code = lines.join('\n'); const starts = [0]; for (const l of lines) starts.push(starts.at(-1) + l.length + 1);
+  const at = (offset: number) => { let lo = 0; let hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= offset) lo = m; else hi = m - 1; } return point(lo, offset - starts[lo]); };
+  // the first `;` outside every bracket that opens after `from`, or for a function the `}` of its body, or the file's end
+  const end = (from: number, body: boolean) => {
+    for (let i = from, depth = 0; i < code.length; i++) {
+      if ('([{'.includes(code[i])) depth++;
+      else if (')]}'.includes(code[i])) { if (--depth < 0 || (depth === 0 && body && code[i] === '}')) return i; }
+      else if (code[i] === ';' && depth === 0) return i;
     }
-  });
-  return found;
+    return code.length;
+  };
+  const consts: Span[] = []; const off: Span[] = [];
+  for (const m of code.matchAll(/\bconst\s+_\s*:|\bfn\s+(?:r#)?(?=\w)/g)) {
+    const next = m.index + m[0].length;
+    if (m[0].startsWith('const')) consts.push([at(m.index), at(end(next, false))]);
+    else if (!named.has(at(next))) off.push([at(m.index), at(end(next, true))]);
+  }
+  return { consts, off };
 }
 
 /** For each of `spans`, whether it lies in one of `around` that is not the same span. */
-function inside(spans: [number, number][], around: [number, number][]): boolean[] {
+function inside(spans: Span[], around: Span[]): boolean[] {
   const all = [...spans.map((s, i) => ({ s, i })), ...around.map((s) => ({ s, i: -1 }))].sort((a, b) => a.s[0] - b.s[0] || b.s[1] - a.s[1]);
   const result = spans.map(() => false); let reach = -1; // how far the spans that started so far go, those equal to this one left out
   for (let k = 0; k < all.length;) {
@@ -105,25 +125,29 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
   const listed = index.documents ?? [];
   const documents = index.documents = listed.filter((d) => tracked.has(d.relative_path));
   const noAnswer: Record<Reason, number> = { 'no-definition': 0, 'other-crate': 0, ambiguous: 0, 'no-caller': 0 }; let toldApart = 0;
-  const text = new Map<string, Buffer[]>();
+  const read = new Map<string, { lines: string[]; callers: Span[]; off: Span[] }>();
   const byName = new Map<string, Definition[]>(); const packages = new Set<string>();
   const crates = { whole: new Map<string, Set<string>>(), end: new Map<string, Set<string>>() }; // of a path in its crate, and of one without its first modules
 
   for (const d of documents) {
     if (d.position_encoding !== 1) throw new Error(`[graph-assay] ${d.relative_path}: a rust-analyzer index counts its columns in UTF-8 bytes, this one does not say so`);
-    const lines = linesOf(path.join(repo, d.relative_path)); text.set(d.relative_path, lines);
-    const functions: Occurrence[] = [];
+    const lines = codeOf(fs.readFileSync(path.join(repo, d.relative_path))).split('\n');
+    const functions: Occurrence[] = []; const callers: Span[] = []; const around: Span[] = [];
     for (const o of d.occurrences ?? []) {
       // a raw name is the name (`r#async` is `async`), and its token starts after the mark
       o.symbol = o.symbol.replace(/`r#(\w+)`/g, '$1');
-      if (o.range.length === 3 && lines[o.range[0]]?.subarray(o.range[1], o.range[1] + 2).toString('latin1') === 'r#') o.range = [o.range[0], o.range[1] + 2, o.range[2]];
+      if (o.range.length === 3 && lines[o.range[0]]?.slice(o.range[1], o.range[1] + 2) === 'r#') o.range = [o.range[0], o.range[1] + 2, o.range[2]];
       if (!isDef(o) || scipKind(o.symbol) === 'local') continue;
       packages.add(packageOf(o.symbol));
       if (isFunction(o)) functions.push(o);
+      if (!o.enclosing_range) continue;
+      const kind = scipKind(o.symbol); const before = lines[o.range[0]]?.slice(0, o.range[1]) ?? '';
+      if (kind !== 'namespace' && !(kind === 'type' && /\btrait\s+$/.test(before))) around.push(span(o.enclosing_range));
+      // a field has the kind and, in a trait, the name of a constant
+      if (kind === 'method' || (kind === 'term' && !(/#[\w`]+\.$/.test(o.symbol) && !/\bconst\s+$/.test(before)))) callers.push(span(o.enclosing_range));
     }
-    const spans = functions.map((o) => span(o.enclosing_range ?? o.range));
-    const own = spans.filter((_, i) => { const r = functions[i].enclosing_range; return r && !MACRO_CALL.test(textFrom(lines, r[0], r[1], 1)); });
-    const nested = inside(spans, [...own, ...unnamedConsts(lines)]);
+    const { consts, off } = unnamed(lines, new Set(functions.map((o) => point(o.range[0], o.range[1])))); read.set(d.relative_path, { lines, callers, off });
+    const spans = functions.map((o) => span(o.enclosing_range ?? o.range)); const nested = inside(spans, [...around, ...consts]);
     functions.forEach((o, i) => {
       const [crate, paths] = crateAndPaths(o.symbol);
       paths.forEach((p, k) => { for (const m of k ? [crates.end] : [crates.whole, crates.end]) (m.get(p) ?? m.set(p, new Set()).get(p)).add(crate); });
@@ -139,11 +163,9 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
     return [crates.end.get(paths[0]), ...paths.map((p) => crates.whole.get(p))].some((of) => [...of ?? []].some((c) => c !== crate));
   };
   for (const d of documents) {
-    const lines = text.get(d.relative_path);
-    // where a call has a caller: the functions, constants and statics of the index
-    const callers = (d.occurrences ?? []).filter((o) => isDef(o) && o.enclosing_range && ['method', 'term'].includes(scipKind(o.symbol))).map((o) => span(o.enclosing_range));
+    const { lines, callers, off } = read.get(d.relative_path);
     const refs = (d.occurrences ?? []).filter((o) => !isDef(o) && isFunction(o) && packages.has(packageOf(o.symbol)));
-    const held = inside(refs.map((o) => span(o.range)), callers);
+    const at = refs.map((o) => span(o.range)); const switchedOff = inside(at, off); const held = inside(at, callers).map((x, i) => x && !switchedOff[i]);
     refs.forEach((o, i) => {
       const called = isCalled(lines, o.range[0], o.range[o.range.length - 1]);
       const same = byName.get(o.symbol) ?? [];

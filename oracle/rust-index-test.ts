@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { loadScip } from '../lib/scip.ts';
-import { certainAnswers, isCalled, NO_ANSWER, type Occurrence, type Reason } from './rust-index.ts';
+import { certainAnswers, codeOf, isCalled, NO_ANSWER, type Occurrence, type Reason } from './rust-index.ts';
 
 let n = 0;
 const check = (name: string, fn: () => void) => { fn(); n++; console.log(`ok    ${name}`); };
@@ -61,8 +61,12 @@ check('every reference without an answer has its reason', () => {
     `${lib('shared::shared()')} other-crate shared`, `${lineOf('common::setup()', 'names/tests/two.rs')} other-crate setup`, // a file of two programs has the name that one gives it
     `${lib('written::written()')} no-definition written`, // in a file that is not in the commit
     `${lineOf('        walk(2)', 'names/src/main.rs')} ambiguous walk`, `${other('crate::helper()')} ambiguous helper`, `${other('crate::hidden()')} ambiguous hidden`, // from another file, a name that several have
+    // from another file, a name whose only function in the index lies where nothing outside can call it
+    ...['in_constant', 'in_static', 'in_variant', 'in_macro', 'after_attribute', 'in_closure', 'on_next_line', 'after_brace'].map((name) => `${other(`crate::${name}()`)} ambiguous ${name}`),
+    `${lib('pub struct Field')} no-caller four`, `${lib('helper() + 1')} no-caller helper`, // in a field's type; in a function that is off
+    `${lib('pub enum Variant')} no-caller in_variant`, `${lib('fn in_closure() -> i32 { 70 }')} no-caller in_closure`, // in a variant's value; in a `const _`
   ].sort());
-  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 3, 'other-crate': 2, ambiguous: 5, 'no-caller': 1 }, 1]);
+  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 3, 'other-crate': 2, ambiguous: 13, 'no-caller': 5 }, 1]);
   assert.deepEqual(occurrences(index).filter(({ o }) => o.noAnswer && o.symbol !== NO_ANSWER), []);
 });
 
@@ -106,7 +110,12 @@ try {
     const made = [0, 0, 11]; const by = document('src/a.rs', ['make!(f, h); // f( h('], [{ ...F, item: made }, { symbol: 'lib/h().', line: 0, item: made }], []);
     assert.deepEqual(became([by, user()]), ['lib/f().'], 'beside another of its macro');
     const longer = document('src/a.rs', ['make!(f, h); // f( h('], [{ ...F, item: [0, 6, 7] }, { symbol: 'lib/h().', line: 0, item: made }], []);
-    assert.deepEqual(became([longer, user()]), ['lib/f().'], 'inside the range of a macro call');
+    assert.deepEqual(became([longer, user()]), ['ambiguous'], 'in the text of the macro call that wrote another');
+    // what may lie around it: a module and a trait, nothing else that has a name
+    const around = (symbol: string, text: string) => { const d = document('src/a.rs', [text, 'fn f() {}', '}'], [{ ...F, line: 1 }], []); const at = text.indexOf('N');
+      d.occurrences.push({ symbol: `${PKG}lib/${symbol}`, symbol_roles: 1, range: [0, at, at + 1], enclosing_range: [0, 0, 2, 1] }); return became([d, user()]); };
+    for (const [symbol, text] of [['N/', 'mod N {'], ['N#', 'pub trait N {']]) assert.deepEqual(around(symbol, text), ['lib/f().'], text);
+    for (const [symbol, text] of [['N.', 'const N: i32 = {'], ['N.', 'static N: i32 = {'], ['N#', 'struct N([u8; {'], ['N#', 'type N = [u8; {'], ['E#N#', 'N = {']]) assert.deepEqual(around(symbol, text), ['ambiguous'], text);
   });
   check('a function that the project has only under the name of another crate is told from one it does not have', () => {
     const use = (symbol: string) => document('src/b.rs', ['fn g() { f() }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol, line: 0 }]);
@@ -122,6 +131,16 @@ try {
     const d = document('src/b.rs', ['const N: i32 = f();'], [], [{ symbol: 'lib/f().', line: 0 }]);
     d.occurrences.push({ symbol: `${PKG}lib/N.`, symbol_roles: 1, range: [0, 6, 7], enclosing_range: [0, 0, 19] });
     assert.deepEqual(became([document('src/a.rs', ['fn f() {}'], [F], []), d]), ['lib/f().']);
+    // a field is no caller, a constant of a trait or of a type is one
+    const term = (symbol: string, text: string) => { const x = document('src/b.rs', [text], [], [{ symbol: 'lib/f().', line: 0 }]); const at = text.indexOf('N');
+      x.occurrences.push({ symbol: `${PKG}lib/${symbol}`, symbol_roles: 1, range: [0, at, at + 1], enclosing_range: [0, 0, text.length] }); return became([document('src/a.rs', ['fn f() {}'], [F], []), x]); };
+    assert.deepEqual(term('S#N.', 'pub N: [u8; f()]'), ['no-caller']);
+    for (const symbol of ['T#N.', 'impl#[S]N.']) assert.deepEqual(term(symbol, 'const N: i32 = f();'), ['lib/f().'], symbol);
+    assert.deepEqual(term('impl#[S]N.', 'constant!(N, f());'), ['lib/f().']);
+    // a function that the index does not have, in one that it has
+    const g = (text: string) => at(text, [{ symbol: 'lib/g().', line: 0 }]);
+    for (const text of ['fn g() { fn quiet() { f() } }', 'fn g() { fn r#quiet<T>(x: [u8; 3]) -> T where T: A { if x { f() } } }']) assert.deepEqual(g(text), ['no-caller'], text);
+    for (const text of ['fn r#g() { f() }', 'fn g() { fn quiet() {} f() }', 'fn g() { fn quiet(); f() }', 'fn g() { fn quiet(x: [u8; 3]) { {} } f() }', 'fn g() { /* fn quiet() { */ f() }', 'fn g() { let x: fn(i32) = f(); }']) assert.deepEqual(g(text), ['lib/f().'], text);
     const mention = document('src/b.rs', ['use a::f; // f('], [], [{ symbol: 'lib/f().', line: 0 }]); mention.occurrences[0].range = [0, 7, 8];
     assert.deepEqual(became([document('src/a.rs', ['fn f() {}'], [F], []), mention]), ['lib/f().']);
   });
@@ -144,9 +163,21 @@ try {
     for (const [i, range] of [[0, [0, 3, 10]], [2, [0, 25, 32]]] as const) { raw.occurrences[i].range = [...range]; raw.occurrences[i].symbol = `${PKG}lib/\`r#async\`().`; }
     assert.deepEqual(all([raw]).documents[0].occurrences.map((o) => [o.symbol.slice(PKG.length), o.range]), [['lib/async().', [0, 5, 10]], ['lib/g().', [0, 19, 20]], ['lib/async().', [0, 27, 32]]]);
   });
+  check('a comment, a string and a character hold no code, and each keeps its place', () => {
+    const code = (text: string) => codeOf(Buffer.from(text)); const gone = (n: number) => ' '.repeat(n);
+    for (const [text, end] of [['a // b', gone(4)], ['a /* b /* c */ d */ e', `${gone(18)} e`.slice(1)], ['a /**/ b', `${gone(4)} b`], ['a /* b', gone(4)], ['a "b\\"c" d', `${gone(6)} d`], ['a "b\nc" d', `${gone(2)}\n${gone(2)} d`],
+      ['a r"b\\" c', `${gone(5)} c`], ['a br#"b"c"# d', `${gone(9)} d`], ["a '{' b", `${gone(3)} b`], ["a '\\'' b", `${gone(4)} b`], ["a '\\u{1F}' b", `${gone(8)} b`], ["a b'\\\\' b", `b${gone(4)} b`], ["a '→' b", `${gone(5)} b`]])
+      assert.equal(code(text), `a ${end}`, text);
+    for (const text of ["f<'a, 'b>(x: &'a T)", "'a: loop { break 'a; }", 'r#fn(a)', 'a / b * c']) assert.equal(code(text), text, text);
+  });
+  check('a `const _` ends at its `;`, however it is written, and without one it takes the rest of the file', () => {
+    const of = (...lines: string[]) => { const line = lines.findIndex((l) => l.includes('fn f()')); const c = lines[line].indexOf('fn f()'); return became([document('src/a.rs', lines, [{ ...F, line, item: [line, c, c + 9] }], []), document('src/b.rs', ['fn g() { f() }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }])])[0]; };
+    for (const lines of [['#[a] const _: () = {', 'fn f() {}', '};'], ['const _: () =', '{ fn f() {} };'], ['const _: fn() = || {', 'fn f() {}', '};'], ['const _: () = if A { } else {', 'fn f() {}', '};'], ["const _: () = { '}'; \"}\"; /* } */", 'fn f() {}', '};'], ['const  _ : () = {', 'fn f() {}']]) assert.equal(of(...lines), 'ambiguous', lines[0]);
+    for (const lines of [['const _: () = {', '};', 'fn f() {}'], ['const _: [u8; 2] = [0; 2];', 'fn f() {}'], ['// const _: () = {', 'fn f() {}'], ['const _A: () = {', 'fn f() {} };']]) assert.equal(of(...lines), 'lib/f().', lines[0]);
+  });
   check('a `(` after the name, or after its type arguments, makes a call', () => {
-    const called = (text: string) => { const c = text.indexOf('f') + 1; return isCalled(text.split('\n').map((l) => Buffer.from(l)), 0, c); };
-    for (const t of ['f()', 'f ()', 'f::<A>()', 'f::<Vec<A>>()', 'f::<fn() -> A>()', 'f :: < A > ( )', 'f\n  ()', 'f::<\n  A,\n>()']) assert.ok(called(t), t);
+    const called = (text: string) => { const c = text.indexOf('f') + 1; return isCalled(codeOf(Buffer.from(text)).split('\n'), 0, c); };
+    for (const t of ['f()', 'f ()', 'f::<A>()', 'f::<Vec<A>>()', 'f::<fn() -> A>()', 'f :: < A > ( )', 'f\n  ()', 'f::<\n  A,\n>()', 'f /* ( */ ()', 'f // why\n()']) assert.ok(called(t), t);
     for (const t of ['f', 'f;', 'f, ()', 'f::<A>', 'f::<A', 'f::g()', 'f.g()', 'f)()']) assert.ok(!called(t), t);
   });
   check('only calls are counted, also where another mention gets no answer', () => {

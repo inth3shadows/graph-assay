@@ -22,6 +22,9 @@ fn main() {
         other::a_local_one_elsewhere(),
         other::one_in_a_block(),
         other::of_a_macro(),
+        other::past_the_hidden_ones(),
+        around(),
+        platform(),
         FOUR,
         *LAZY,
     ];
