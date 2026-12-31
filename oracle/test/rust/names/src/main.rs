@@ -1,0 +1,58 @@
+use names::{off, other, through, *};
+mod both;
+#[path = "under/mod.rs"]
+mod another_name;
+fn mine() -> i32 { 100 }
+fn main() {
+    let all = [
+        plain(),
+        both(),
+        wraps_the_outer(),
+        two_blocks(true),
+        two_blocks(false),
+        walk(2),
+        local_type(),
+        other_local_type(),
+        uses_made(),
+        uses_one_of_a_macro(),
+        uses_twin(),
+        outer(),
+        derived(),
+        written_default(),
+        derived_default(),
+        shared_file(),
+        written_file(),
+        other::from_another_file(),
+        other::a_local_one_elsewhere(),
+        other::one_in_a_block(),
+        other::of_a_macro(),
+        other::past_the_hidden_ones(),
+        around(),
+        platform(),
+        behind_cfg(None),
+        calls_c(),
+        in_rust::calls_its_own(),
+        off::by_a_macro(),
+        off::by_two_macros(),
+        off::second(),
+        off::third(),
+        off::inner(),
+        off::Wrapped.go(),
+        off::Wrapped.after(),
+        off::removed(),
+        names::across::home(),
+        both::twice(),
+        names::both::twice(),
+        another_name::inner(),
+        names::under::inner(),
+        through::by_type(),
+        through::hidden_cfg(),
+        through::in_a_function(),
+        through::kept(),
+        through::kept_too(),
+        through::moved(),
+        FOUR,
+        *LAZY,
+    ];
+    assert!(all.len() > 0);
+}
