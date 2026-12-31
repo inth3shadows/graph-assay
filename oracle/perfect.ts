@@ -20,6 +20,27 @@ import { defName, scipKind } from './symbols.ts';
 type Node = { id: string; kind: string; language: string; name: string; qname: string; file: string; start: number; end: number };
 type Options = { wrong?: number; columns?: boolean };
 
+/** The path that a name ends, as the line has it: `x.f`, `<P as T>::f`, `Any::<i32>::f`, with the name's own type arguments (`f::<i32>`). */
+function pathAt(line: string, start: number, end: number): string {
+  const back = (i: number) => { while (i > 0 && /\s/.test(line[i - 1])) i--; return i; };
+  let from = start;
+  for (let i = start; ;) {
+    if (line.slice(i - 2, i) === 'r#') { i -= 2; from = i; }
+    i = back(i);
+    if (line.slice(i - 2, i) === '::') i = back(i - 2); else if (line[i - 1] === '.') i = back(i - 1); else break;
+    if (line[i - 1] === '>') { // up to its `<`, past the `>` of `->`
+      let depth = 0;
+      do { i--; if (line[i] === '>' && line[i - 1] !== '-') depth++; else if (line[i] === '<') depth--; } while (i > 0 && depth > 0);
+      if (line.slice(i - 2, i) === '::') i -= 2;
+      from = i;
+    }
+    const word = i; while (/[\w\x80-\xff]/.test(line[i - 1] ?? '')) i--;
+    if (i < word) from = i; else if (from !== word) break;
+  }
+  const own = /^::<[^()]*?>(?=\()/.exec(line.slice(end))?.[0] ?? '';
+  return line.slice(from, end) + own;
+}
+
 /** The graph, and how many of its edges are right and how many must stay unscored. */
 export function perfectGraph(index: any, repo: string, { wrong = 0, columns = true }: Options = {}) {
   certainAnswers(index, repo, new Set(repoFiles(repo)));
@@ -44,12 +65,13 @@ export function perfectGraph(index: any, repo: string, { wrong = 0, columns = tr
       const kind = scipKind(o.symbol); const [l, a] = o.range; const token = Buffer.from(text[l].slice(a, o.range.at(-1)), 'latin1').toString();
       const range = o.enclosing_range?.length ? o.enclosing_range : o.range;
       if (kind === 'local') { // a closure with a name: a tool can have a node for it, as a target and as a caller
-        if (!/^\s*(?::[^=]*)?=\s*(?:async\s+)?(?:move\s+)?\|/.test(code[l].slice(o.range.at(-1)))) continue;
+        const [bound] = code.slice(l, l + 9).join(' ').slice(o.range.at(-1)).split(/\blet\b/);
+        if (!/^\s*(?::.*)?=[\s&]*(?:mut\s+|async\s+|move\s+)*\|/.test(bound)) continue;
         const n = node('function', token, file, l + 1, l + 1); defined.set(`${file} ${o.symbol}`, n);
         const end = code[l].lastIndexOf(';'); if (end > 0) here.callers.push({ from: at(l, o.range.at(-1)), to: at(l, end), node: n });
         continue;
       }
-      const is = kind === 'method' ? 'function' : kind === 'type' ? 'struct' : kind === 'term' ? 'constant' : o.symbol.endsWith('!') ? 'macro' : null;
+      const is = kind === 'method' ? 'function' : kind === 'type' ? 'struct' : kind === 'term' ? 'constant' : /[!:]$/.test(o.symbol) ? 'macro' : null;
       if (!is) continue;
       const n = node(is, token, file, l + 1, lastLine(range)); defined.set(o.symbol, n);
       if (kind === 'method') (named.get(token) ?? named.set(token, []).get(token)).push(n);
@@ -61,7 +83,7 @@ export function perfectGraph(index: any, repo: string, { wrong = 0, columns = tr
   const switchedOff = (file: string, line: number): Node | null => {
     const { code, off } = read.get(file);
     for (let l = line; l >= 0 && l > line - 200; l--) {
-      const m = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|unsafe|async)\s+)*fn\s+(\w+)/.exec(code[l]);
+      const m = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|unsafe|async)\s+)*fn\s+(?:r#)?(\w+)/.exec(code[l]);
       if (m) return off.get(l) ?? off.set(l, node('function', m[1], file, l + 1, line + 3)).get(l);
     }
     return null;
@@ -76,12 +98,11 @@ export function perfectGraph(index: any, repo: string, { wrong = 0, columns = tr
       const called = isCalled(code, l, z); if (silent && called) none++;
       if (!target) continue;
       const isRight = !silent && called && (kind === 'method' || kind === 'local');
-      const isNot = (silent && called) || (kind === 'type' && /^\s*[({]/.test(code[l].slice(z))) || o.symbol.endsWith('!');
+      const isNot = (silent && called) || (kind === 'type' && /^\s*[({]/.test(code[l].slice(z))) || /[!:]$/.test(o.symbol);
       if (!isRight && !isNot) continue;
       const here = callers.filter((c) => c.from <= at(l, a) && at(l, a) <= c.to).sort((x, y) => (x.to - x.from) - (y.to - y.from))[0]?.node
         ?? (called ? switchedOff(file, l) : null) ?? whole; // `impl Point {` names a type, and is in no function
-      const before = Buffer.from(text[l].slice(0, z), 'latin1').toString();
-      const ref = /((?:[\p{L}\p{N}_]+(?:::<[^()]*>)?\s*(?:::|\.)\s*)*(?:r#)?[\p{L}\p{N}_]+)$/u.exec(before)?.[1].replace(/r#|::<[^()]*>|\s/g, '') ?? target.name;
+      const ref = Buffer.from(pathAt(text[l], a, z), 'latin1').toString();
       let to = target;
       if (isRight && ++right === wrong) { to = nodes.find((n) => n.kind === 'function' && n.name !== target.name); moved = `${file}:${l + 1} ${target.name} -> ${to.name}`; }
       if (isNot) unscored++;

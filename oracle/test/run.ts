@@ -43,6 +43,8 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { loadSnapshot } from '../../lib/snapshot.ts';
+import { graphSha256 } from '../graph-digest.ts';
 import { oracleRules } from './rules.ts';
 import { otherOrders, ordersToTry } from './orders.ts';
 import * as sandbox from '../../lib/sandbox.ts';
@@ -176,6 +178,8 @@ function checkOne(name, snapshot, disable) {
   if (dump) for (const s of sites) console.log(`  ${s.site.padEnd(22)} ${s.name.padEnd(16)} ${s.key}`);
   if (dump && result.pairs) { const { sets, list, ...counts } = result.pairs; console.log(`  pairs ${JSON.stringify(counts)}`); for (const [k, v] of Object.entries<string[]>(sets ?? {})) console.log(`  pairs.${k}: ${v.join(' | ')}`); }
   const fails = [];
+  // SPEC §10: the hash is of the snapshot as it was given, whatever a rule reads differently in it
+  if (result.graphSha256 !== graphSha256(loadSnapshot(snapshot))) fails.push('graphSha256: not the hash of the snapshot');
   // `waterfall`: expected SPEC §7 file counts (a subset of out.json's waterfall)
   for (const [k, v] of Object.entries(spec.waterfall ?? {})) if (result.waterfall?.[k] !== v) fails.push(`waterfall.${k}: expected ${v}, got ${result.waterfall?.[k]}`);
   if (result.pairs) fails.push(...pairListProblems(result.pairs));

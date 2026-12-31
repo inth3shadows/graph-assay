@@ -39,9 +39,10 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     n = n.replace(/^<(?:get|set)>/, '').replace(/^<(?:constructor|init)>$/, 'constructor');
     return sym.endsWith(':') ? n.replace(/\d+$/, '') : n;
   };
-  const nameOk = (sym, n) => { const d = name(sym); return d === n || (CTOR.has(d) && CTOR.has(n)); };
+  const isCtor = (n) => !rust && CTOR.has(n); // in Rust `constructor` is a name like any other
+  const nameOk = (sym, n) => { const d = name(sym); return d === n || (isCtor(d) && isCtor(n)); };
   // A constructor's symbol (`X#__init__().`, TS `X#`<constructor>`().` before unctor) becomes its class's.
-  const canon = (sym) => { const s = unctor(sym); if (!CTOR.has(name(s))) return s; const c = s.replace(/[^#]+$/, ''); return c.endsWith('#') ? c : s; };
+  const canon = (sym) => { const s = unctor(sym); if (!isCtor(name(s))) return s; const c = s.replace(/[^#]+$/, ''); return c.endsWith('#') ? c : s; };
   const { braceRange, lineStarts } = ctx.lex;
   const containers = new Map();
   const callerRanges = { enclosing: 0, braces: 0 };
@@ -74,7 +75,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
       callerRanges[src]++;
       const around = on('py-signature-scope') && PY && (kind === 'method' || kind === 'type') ? signatureSpans(pyCode(file), range[1], l0 + 1, b === undefined ? a : b, kind === 'type') : [];
       if (!around) unreadSignatures++;
-      (containers.get(file) ?? containers.set(file, []).get(file)).push({ sym: o.symbol, line: l0 + 1, s: l0 + 1, e: range[1], around: around ?? [], span: rust ? rust.span(file, er) : null });
+      (containers.get(file) ?? containers.set(file, []).get(file)).push({ sym: o.symbol, line: l0 + 1, s: rust ? range[0] : l0 + 1, e: range[1], around: around ?? [], span: rust ? rust.span(file, er) : null });
     }
   }
   const fileId = (f) => `file:${f}`;
@@ -122,10 +123,13 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
       if (on('ok-overload-set') && PY && nm) for (const l of overloadSet(x.file, x.line, nm)) here.push({ sym, line: l });
     }
   }
+  const isFunction = (sym: string) => scipKind(sym) === 'method' || !!nestedCallable(sym);
   const mapTarget = (e) => {
     if (!scipFiles.has(e.tfile)) return null;
     const held = (defsIn.get(e.tfile) ?? []).filter((x) => inWindow(x.line, e.tfile, e.tname, e.tstart, e.tend) && nameOk(x.sym, e.tname));
-    return held.length ? canon(nearest(held, e.tstart).sym) : null;
+    // SPEC §1, Rust: only a function is called, so one goes before a field of its name that stands nearer to the node's first line.
+    const functions = rust ? held.filter((x) => isFunction(x.sym)) : [];
+    return held.length ? canon(nearest(functions.length ? functions : held, e.tstart).sym) : null;
   };
   const key = (c, d) => `${c}\u0000${d}`;
   // SPEC §4: a pair only decorator sites carry is scored in the decorators column, never the headline.
@@ -177,7 +181,7 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     if (!d) { unmappedEdges.target++; continue; }
     if (e.prov != null) { guessed.add(key(c, d)); continue; }
     // SPEC §1, Rust: only a function, or a closure with a name, is called.
-    if (rust && on('rust-not-a-call') && scipKind(d) !== 'method' && !nestedCallable(d)) { skippedEdges['rust-not-a-call'] = (skippedEdges['rust-not-a-call'] ?? 0) + 1; continue; }
+    if (rust && on('rust-not-a-call') && !isFunction(d)) { skippedEdges['rust-not-a-call'] = (skippedEdges['rust-not-a-call'] ?? 0) + 1; continue; }
     // SPEC §5: a read of a Python property is no pair. Without a site line, a pair the oracle has is a call.
     if (propertyRead(e) && (e.line != null || !oracle.has(key(c, d)))) { skippedEdges['skip-property-read'] = (skippedEdges['skip-property-read'] ?? 0) + 1; continue; }
     subject.set(key(c, d), [c, d]);

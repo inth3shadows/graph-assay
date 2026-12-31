@@ -81,3 +81,63 @@ pub fn handed() -> i32 { make(Some(1).map_or(0, make)) }
 impl Depth { pub fn depth(&self) -> i32 { self.depth } }
 pub fn mentioned() -> i32 { let n = other::helper(); #[cfg(windows)] let _f = helper; n }
 pub fn r#loop() -> i32 { r#match() }
+
+// a closure on the line after its name
+pub fn wrapped() -> i32 {
+    let thrice =
+        move |n: i32| n * 3;
+    let less: fn(i32) -> i32 = |n| n - 1;
+    thrice(less(2))
+}
+// a function handed over, whatever follows it
+pub fn tried() -> Option<i32> { Some(Some(1).map(make)?) }
+pub fn chained() -> i32 { Some(1).map(make).unwrap_or(0) }
+pub fn matched() -> i32 { match Some(1).map(make) { Some(n) => n, None => 0 } }
+// `constructor` is a name like any other
+impl P { pub fn constructor() -> i32 { 1 } }
+impl Q { pub fn constructor() -> i32 { fn deep() -> i32 { 2 } deep() } }
+pub fn constructs() -> i32 { P::constructor() + Q::constructor() }
+// a path with type arguments, or with its type in `<>`
+pub fn qualified(q: &Q) -> i32 { q.parse(<P>::parse(1)) }
+pub fn as_trait(p: &dyn Speak) -> i32 { p.name() + <dyn Speak as Speak>::name(p) }
+// a module, a macro and a function of one name
+pub mod two { macro_rules! two { () => { 2 } } pub(crate) use two; }
+pub mod twos { pub fn two(n: i32) -> i32 { n } }
+pub fn by_macro() -> i32 { two::two!() }
+pub fn by_both() -> i32 { two::two!() + twos::two(1) }
+pub fn by_column() -> i32 { two::two!() + twos::two(1) }
+// a call without an answer by another name, beside a certain one of a function with the same name
+pub use helper as aliased;
+pub fn by_alias() -> i32 { #[cfg(windows)] return aliased(); other::helper() }
+// a macro call that ends in `;` writes a function with a body
+outside::functions!( fn written() { other::helper() } );
+pub fn calls_written() -> i32 { written() }
+
+// text that is longer in bytes than in columns, before the place that matters
+pub fn narrow() -> &'static str { "ääääääääääääääääääääääääääääääääääääääää" } pub fn wide() -> i32 { other::helper() }
+pub fn shaded(d: &Depth) -> (i32, &'static str, i32) { let depth = |n: i32| n; (d.depth(), "ääää", depth(1)) }
+// a raw name that is switched off, and a name that another one begins or ends with
+#[cfg(windows)]
+pub fn r#try() -> i32 { make(1) }
+pub fn prefixed() -> i32 { let run = || { fn runner() -> i32 { 1 } make(runner()) }; run() }
+pub fn beside() -> i32 { 0 } pub fn suffixed() -> i32 { let n = || make(2); n() }
+// a declaration over several lines
+pub trait Long {
+    fn long(
+        &self,
+    ) -> i32;
+}
+pub fn calls_long(l: &dyn Long) -> i32 { l.long() }
+// a field right above a method of its name, whose node starts at the comment
+pub struct Size { size: usize }
+impl Size {
+    /// A comment
+    /// of two lines.
+    pub fn size(&self) -> usize { self.size }
+}
+pub fn sized(s: &Size) -> usize { s.size() }
+// a closure behind `&`
+pub fn borrowed() -> i32 { let lent: &dyn Fn([i32; 1], &dyn Iterator<Item = i32>) -> i32 = &|n, _| n[0]; lent([3], &(0..1)) }
+// a function with the name of a macro that is defined far above it
+pub mod far { pub fn two(n: i32) -> i32 { n } }
+pub fn by_far() -> i32 { two::two!() + far::two(1) }

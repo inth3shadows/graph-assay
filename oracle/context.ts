@@ -9,7 +9,7 @@ import * as codegraph from '../lib/subjects/codegraph.ts';
 import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
 import { certainAnswers } from './rust-index.ts';
-import { rustRules } from './rust-rules.ts';
+import { plainPath, rustRules } from './rust-rules.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
 import { CTOR, defName, isLocal, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
@@ -82,12 +82,12 @@ export function createContext(opts: Options) {
   const index = loadScip(opts.scipFile, repo);
   // Rust: only the certain answers of the index, and only of files at the commit (rust-index.ts)
   const certain = lang === 'rust' ? certainAnswers(index, repo, new Set(repoFiles(repo))) : null;
-  const snap = opts.snapshot ? loadSnapshot(opts.snapshot) : codegraph.snapshot(repo);
-  // SPEC §4, Rust: `r#async` is the name `async`, as the index has it, however the subject writes it.
-  if (certain && on('rust-raw-name')) {
-    for (const n of snap.nodes) n.name = n.name.replace(/^r#/, '');
-    for (const e of snap.edges) if (e.ref) e.ref = e.ref.replace(/(?<![\p{L}\p{N}_])r#/gu, '');
-  }
+  const loaded = opts.snapshot ? loadSnapshot(opts.snapshot) : codegraph.snapshot(repo);
+  // SPEC §5, Rust: `r#async` is the name `async`, as the index has it, and `<P as T>::f` the path `P::f`, however the subject writes it.
+  const snap = !certain || !on('rust-raw-name') ? loaded : { ...loaded,
+    nodes: loaded.nodes.map((n) => ({ ...n, name: plainPath(n.name) })),
+    edges: loaded.edges.map((e) => ({ ...e, ref: e.ref && plainPath(e.ref) })),
+    unresolved: loaded.unresolved.map((u) => ({ ...u, name: plainPath(u.name) })) };
   const allEdges = joinedEdges(snap);
   // The innermost class whose span holds `line` in `file` (from spans, not qualified names).
   const classAround = (file, line) => snap.nodes.filter((n) => n.kind === 'class' && n.file === file && n.start <= line && line <= n.end)
@@ -205,7 +205,7 @@ export function createContext(opts: Options) {
     }
   }
 
-  const rust = certain ? rustRules({ index, fileText, lineOf, range16, refsAt }) : null;
+  const rust = certain ? rustRules({ index, fileText, lineOf, range16 }) : null;
 
   // `dts-sibling-impl` (above): the declaration's sites are the implementation's too, after the implementation's
   // own (so a missing-direction unit is not tagged `@decl`), and the declaration symbol no longer stands alone.
@@ -255,7 +255,7 @@ export function createContext(opts: Options) {
   // SPEC §4 constructor: a constructor node stands for its class, and a class node for a constructor.
   const sameCallee = (e, name, sym) => {
     const callee = defName(sym);
-    return e.tname === name || e.tname === callee || CTOR.has(e.tname) || (CTOR.has(callee) && e.tkind === 'class');
+    return e.tname === name || e.tname === callee || (!rust && (CTOR.has(e.tname) || (CTOR.has(callee) && e.tkind === 'class')));
   };
   // codegraph starts `const x =\n  (...) =>` at the arrow's line; SCIP at the declaration's.
   // So a same-named definition up to two lines above the target's start is the same symbol
@@ -523,7 +523,7 @@ export function createContext(opts: Options) {
     if (known !== undefined) return known;
     const name = localNames.get(sym);
     const n = name ? reLit(name) : null;
-    const value = `(?:async\\s+)?(?:${GO_LIKE ? 'func' : 'function'}\\b|(?:<[^>]*>)?\\([^)]*\\)[^=]*=>|[\\w$]+\\s*=>${rust ? '|(?:move\\s+)?\\|' : ''})`;
+    const value = `(?:async\\s+)?(?:${GO_LIKE ? 'func' : 'function'}\\b|(?:<[^>]*>)?\\([^)]*\\)[^=]*=>|[\\w$]+\\s*=>)`;
     const re = !n ? null : PY ? new RegExp(`^\\s*(?:async\\s+)?(?:def|class)\\s+${n}\\b`)
       : new RegExp([
         `\\b${GO_LIKE ? 'func' : 'function\\s*\\*?'}\\s*${n}\\s*[<(]`,
@@ -537,7 +537,7 @@ export function createContext(opts: Options) {
       ].join('|'));
     // TS/JS definitions are read from the syntax tree; Go and Python ones by the patterns above
     const ds = localDefs.get(sym) ?? [];
-    const v = re && ds.length > 0 && ds.every((d) => TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
+    const v = re && ds.length > 0 && ds.every((d) => rust ? rust.bindsClosure(d.file, d.line, d.col, name) : TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
       : /\.go$/.test(d.file) ? (goBinding(d.file, d.line, d.col) ?? (re.test(lineOf(d.file, d.line)) ? 'callable' : 'value')) === 'callable'
       : re.test(lineOf(d.file, d.line))) ? name : null;
     callableDef.set(sym, v);
@@ -652,7 +652,7 @@ export function createContext(opts: Options) {
   };
 
   return {
-    opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
+    opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
     fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }

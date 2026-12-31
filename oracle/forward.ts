@@ -59,21 +59,25 @@ export function forward(ctx: Context): Tally {
     // The called name, or (a chain broken over lines) the target's own name.
     let cands = onLine.filter((r) => text.slice(r.start, r.end) === want);
     if (cands.length === 0) cands = onLine.filter((r) => text.slice(r.start, r.end) === t.tname);
-    // SPEC §1, Rust: `Some(x)`, `Point { x }` and `m!(..)` are no calls.
-    if (rust && on('rust-not-a-call') && cands.length > 0 && cands.every(rust.notCalled) && skip('rust-not-a-call')) continue;
+    // SPEC §5, Rust: a field, a variable or a module of the name beside the call is not what the edge means (`depth: opts.depth()`).
+    if (rust && on('rust-callable')) cands = rust.callable(e.sfile, e.line, cands);
     // SPEC §4, Rust: after `::` the name is matched by its own path (`h.parse(P::parse(1))`).
     const ofPath = rust && on('rust-path') ? rust.ofPath(cands, text, e.ref) : null;
     if (ofPath) cands = ofPath;
+    // SPEC §1, Rust: `Some(x)`, `Point { x }` and `m!(..)` are no calls. The column says which one is meant when a function has that name too.
+    if (rust && on('rust-not-a-call') && cands.length > 0) {
+      const at = columnOf(e);
+      if (at == null ? cands.every(rust.notCalled) : rust.notCalled(cands.reduce((x, y) => (Math.abs(y.start - at) < Math.abs(x.start - at) ? y : x)))) { skip('rust-not-a-call'); continue; }
+      cands = cands.filter((r) => !rust.notCalled(r));
+    }
     // A member call: the occurrence right after a `.` (not a receiver of the same name).
-    else if (parts.length > 1 && cands.length > 0) {
+    if (!ofPath && parts.length > 1 && cands.length > 0) {
       const dotted = cands.filter((r) => (rust ? /[.?]\s*(?:r#)?$/ : /[.?]\s*$/).test(text.slice(0, r.start)));
       if (dotted.length > 0) cands = dotted;
       // The member is on this line but SCIP left it unresolved: don't compare against a
       // same-named argument (`idx.lexical.query(query)`).
       else if (text.includes(`.${member}`)) cands = [];
     }
-    // SPEC §5, Rust: a field or a variable of the name beside the call is not what the edge means (`depth: opts.depth()`).
-    if (rust && on('rust-callable')) cands = rust.callable(e.sfile, e.line, cands);
     let verdict;
     let scip = null;
     if (cands.length === 0) {
@@ -105,7 +109,7 @@ export function forward(ctx: Context): Tally {
       // not a call. With no column, only when every reference to the target on the line is one
       // (`apply(double, 2), double(2)` keeps `ok`).
       const target = (c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol));
-      const asValue = (c) => on('wrong-value-use') && valueUse(e.sfile, e.line, c.start, c.end, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol));
+      const asValue = (c) => on('wrong-value-use') && (rust ? !rust.calledAt(e.sfile, e.line, c) : valueUse(e.sfile, e.line, c.start, c.end, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol)));
       // SPEC §5, Rust: with no column, a call of that name without an answer on the line can be the edge's.
       if (rust && on('rust-no-answer') && verdict !== 'ok' && col == null && cands.some(rust.noAnswer)) verdict = 'scip-local-undefined';
       if (verdict === 'ok' && (col != null ? [r] : cands.filter(target)).every(asValue)) verdict = 'wrong-value-use';

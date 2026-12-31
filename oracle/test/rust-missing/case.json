@@ -5,9 +5,12 @@
  "patch": [
   { "op": "span", "node": { "name": "match" }, "name": "r#match" },
   { "op": "span", "node": { "name": "loop" }, "name": "r#loop" },
+  { "op": "span", "node": { "name": "size", "kind": "function" }, "start": 134 },
   { "op": "add", "from": { "name": "src/lib.rs", "kind": "file" }, "to": { "name": "first" }, "line": 27, "ref": "first" },
   { "op": "span", "node": { "name": "off" }, "start": 28 },
   { "op": "add", "from": { "name": "either" }, "to": { "name": "helper", "start": 3 }, "line": 19, "ref": "helper" },
+  { "op": "drop", "at": "src/lib.rs:111" },
+  { "op": "add", "from": { "name": "by_alias" }, "to": { "name": "helper", "start": 3 }, "line": 111, "ref": "aliased" },
   { "op": "retarget", "at": "src/lib.rs:59", "to": { "name": "ready" } }
  ],
  "expect": [
@@ -19,10 +22,15 @@
   { "at": "src/lib.rs:36", "name": "again", "key": "missing|found|rs|method" },
   { "at": "src/lib.rs:40", "name": "ready", "key": "missing|found|rs|method" },
   { "at": "src/lib.rs:46", "name": "match", "key": "missing|found|rs|method" },
+  { "at": "src/lib.rs:90", "name": "less", "key": "missing|found|rs|local" },
+  { "at": "src/lib.rs:90", "name": "thrice", "key": "missing|found|rs|local" },
+  { "at": "src/lib.rs:99", "name": "constructor", "key": "missing|found|rs|method", "all": true },
+  { "at": "src/lib.rs:114", "name": "written", "key": "missing|found|rs|method", "all": true },
   { "at": "src/lib.rs:83", "name": "match", "key": "missing|found|rs|method" },
   { "at": "src/lib.rs:48", "name": "with_types", "key": "missing|found|rs|method" },
   { "at": "src/lib.rs:51", "name": "twice", "key": "missing|found|rs|local" },
   { "at": "src/lib.rs:57", "name": "name", "key": "missing|found|rs|method@decl" },
+  { "at": "src/lib.rs:130", "name": "long", "key": "missing|found|rs|method@decl" },
   { "at": "src/lib.rs:74", "name": "LIMIT", "absent": true },
   { "at": "src/lib.rs:59", "name": "hello", "key": "missing|wrong-edge|rs|method>" }
  ],
@@ -38,12 +46,20 @@
    "closure -> twice",
    "hello -> name",
    "raw -> match",
-   "loop -> match"
+   "loop -> match",
+   "wrapped -> thrice",
+   "constructs -> constructor",
+   "calls_written -> written",
+   "wide -> helper",
+   "prefixed -> make",
+   "suffixed -> make",
+   "sized -> size",
+   "borrowed -> lent"
   ],
-  "oracle": ["!made -> helper", "!made_too -> helper", "!made_too -> first", "!off -> second", "!pointer -> POINTER"],
-  "subject": ["!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
-  "silent": ["either -> helper", "speaks -> ready", "file:src/lib.rs -> first"],
+  "oracle": ["!made -> helper", "!made_too -> helper", "!made_too -> first", "!off -> second", "!try -> make", "!pointer -> POINTER"],
+  "subject": ["!file:src/lib.rs -> make", "!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
+  "silent": ["by_alias -> helper", "either -> helper", "speaks -> ready", "file:src/lib.rs -> first"],
   "disagrees": ["!either -> helper"]
  },
- "pairCounts": { "callerUnknown": 2 }
+ "pairCounts": { "callerUnknown": 2, "unmappedEdges": { "caller": 4, "target": 6 } }
 }
