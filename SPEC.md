@@ -302,7 +302,7 @@ TECHNICAL.md and are not part of this specification.
   `static` is no caller: a call in one belongs to the function around it, else to the file. Functions that one macro call makes share one
   range, so a call there has no known caller: it is scored on the call-site track, forms no pair and is counted (`callerUnknown`,
   `rust-shared-range`). A subject's node for a function that the index does not have, such as one that a `#[cfg]` switches off, is
-  no caller either (`rust-inactive-caller`).
+  no caller either (`rust-inactive-caller`). Nor is one whose name is not in the text, on a line where two functions start (`rust-caller-column`).
 - **Node identity across runs** (metamorphic relations, build and mode diffs): file, kind and line
   span, never a qualified or simple name. Subjects encode position in names (code-graph-rag 0.5.0
   calls a second `setup` in a file `setup@26`), so a diff keyed on names would report a renamed
@@ -541,7 +541,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `skip-external-module-binding` | missing, not Python | the definition is a binding of an installed package's `require` (TS/JS only in practice) |
 | `skip-module-member-alias` | missing, not Python | the definition is a binding to a member of a required module, where the oracle stops (TS/JS only in practice) |
 | `decorator-column` | missing, not Rust | decorator sites are scored in the decorators column (§4), out of the headline |
-| `rust-not-a-call` | forward and function pairs, Rust | §1: an edge is skipped when the reference of its name nearest to its column is to a type, a variant or a macro, or, where the column does not compare, when all of them on the line are. On the function-pair track an edge forms no pair when its target is neither a function nor a closure with a name; where the target's node holds a function and something else of its name (a field), it is the function |
+| `rust-not-a-call` | forward and function pairs, Rust | §1: an edge is skipped when the reference of its name nearest to its column is to a type, a variant or a macro, or, where the column does not compare, when all of them on the line are. On the function-pair track such an edge forms no pair, nor does one when its target is neither a function nor a closure with a name; where the target's node holds a function and something else of its name (a field), it is the function |
 | `rust-raw-name` | every track, Rust | names and paths are compared as plain names, however the subject writes them: `r#async` is `async`, as the index has it, and `P::<i32>::f`, `P::f::<i32>`, `<P>::f` and `<P as T>::f` are `P::f` |
 | `rust-callable` | forward, Rust | a field, a variable, a parameter or a module that is not itself called is left out of the references of the name on the line, unless it is all there is: in `depth: opts.depth()` the edge is compared with the method |
 | `rust-path` | forward, Rust | after `::` the name is matched by its own path: of the references of the name on the line, only those behind the last path segment that the subject's own reference names (`P::parse` in `h.parse(P::parse(1))` is the second `parse`), or all of them when none is |

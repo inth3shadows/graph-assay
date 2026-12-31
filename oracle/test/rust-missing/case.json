@@ -16,7 +16,12 @@
   { "op": "span", "node": { "name": "each" }, "name": "anonymous_168_60" },
   { "op": "drop", "at": "src/lib.rs:171" },
   { "op": "add", "from": { "name": "every" }, "to": { "name": "make", "start": 68 }, "line": 171, "ref": "make" },
-  { "op": "span", "node": { "name": "every" }, "name": "anonymous_170_84" }
+  { "op": "span", "node": { "name": "every" }, "name": "anonymous_170_84" },
+  { "op": "add", "from": { "name": "by_macro", "kind": "function" }, "to": { "name": "two", "start": 105, "kind": "function" }, "line": 106, "ref": "two" },
+  { "op": "span", "node": { "name": "own" }, "name": "anonymous_187_47" },
+  { "op": "span", "node": { "name": "within" }, "name": "anonymous_190_21" },
+  { "op": "span", "node": { "name": "held" }, "name": "anonymous_196_71" },
+  { "op": "add", "from": { "name": "pointer", "kind": "function" }, "to": { "name": "POINTER" }, "line": 23, "ref": "POINTER" }
  ],
  "expect": [
   { "at": "src/lib.rs:9", "name": "Wrap", "absent": true },
@@ -50,7 +55,9 @@
   { "at": "src/lib.rs:163", "name": "distant", "key": "missing|found|rs|local", "all": true },
   { "at": "src/lib.rs:165", "name": "set", "key": "missing|found|rs|local", "all": true },
   { "at": "src/lib.rs:173", "name": "gen", "key": "missing|found|rs|local", "all": true },
-  { "at": "src/lib.rs:183", "name": "farther", "absent": true }
+  { "at": "src/lib.rs:183", "name": "farther", "absent": true },
+  { "at": "src/lib.rs:186", "name": "self", "absent": true },
+  { "at": "src/lib.rs:186", "name": "double", "key": "missing|found|rs|local", "all": true }
  ],
  "pairs": {
   "matched": [
@@ -75,12 +82,15 @@
    "borrowed -> lent",
    "given -> half",
    "apart -> distant",
-   "unnamed -> make"
+   "unnamed -> make",
+   "in_method -> make",
+   "deep_down -> make",
+   "by_both -> two"
   ],
   "oracle": ["!given -> keep", "!made -> helper", "!made_too -> helper", "!made_too -> first", "!off -> second", "!try -> make", "!pointer -> POINTER"],
-  "subject": ["!file:src/lib.rs -> make", "!calls_it -> make", "!hands_it -> make", "!made_too -> first", "!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
+  "subject": ["!file:src/lib.rs -> make", "!calls_it -> make", "!hands_it -> make", "!by_macro -> two", "!pointer -> POINTER", "!after_it -> make", "!attributed -> make", "!made_too -> first", "!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
   "silent": ["by_alias -> helper", "either -> helper", "speaks -> ready", "file:src/lib.rs -> first"],
   "disagrees": ["!either -> helper"]
  },
- "pairCounts": { "callerUnknown": 2, "unmappedEdges": { "caller": 6, "target": 6 } }
+ "pairCounts": { "callerUnknown": 2, "unmappedEdges": { "caller": 7, "target": 9 } }
 }

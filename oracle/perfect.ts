@@ -60,7 +60,7 @@ export function perfectGraph(index: any, repo: string, { wrong = 0, columns = tr
     const text = bytes.toString('latin1').split('\n'); const code = codeOf(bytes).split('\n');
     files.push({ path: file, language: 'rust' });
     const here = { text, code, file: node('file', file, file, 1, text.length), callers: [], off: new Map() }; read.set(file, here);
-    const parameters = new Set((d.symbols ?? []).filter((s) => s.kind === 37).map((s) => s.symbol)); // SCIP's `Parameter`
+    const parameters = new Set((d.symbols ?? []).filter((s) => s.kind === 37 || s.kind === 44).map((s) => s.symbol)); // SCIP's `Parameter` and `SelfParameter`
     for (const o of d.occurrences ?? []) {
       if (!isDef(o)) continue;
       const kind = scipKind(o.symbol); const [l, a] = o.range; const token = Buffer.from(text[l].slice(a, o.range.at(-1)), 'latin1').toString();

@@ -50,9 +50,9 @@ export function rustRules({ index, fileText, lineOf, range16 }: {
     for (const symbols of byRange.values()) if (symbols.length > 1) for (const s of symbols) shared.add(s);
   }
 
-  /** The parameters of functions and closures: the index says which locals they are (SCIP's kind `Parameter`). The text does not: `|f: F| f(1) != "a" || ..`. */
+  /** The parameters of functions and closures: the index says which locals they are (SCIP's kinds `Parameter` and `SelfParameter`). The text does not: `|f: F| f(1) != "a" || ..`. */
   const parameters = new Set<string>();
-  for (const doc of index.documents) for (const s of doc.symbols ?? []) if (s.kind === 37) parameters.add(`${doc.relative_path}#${s.symbol}`);
+  for (const doc of index.documents) for (const s of doc.symbols ?? []) if (s.kind === 37 || s.kind === 44) parameters.add(`${doc.relative_path}#${s.symbol}`);
 
   /** The names without an answer, by file: nothing says where a call of one goes. */
   const silent = new Map<string, { line: number; name: string }[]>();

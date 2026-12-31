@@ -53,6 +53,7 @@
   { "op": "add", "from": { "name": "mentioned" }, "to": { "name": "helper", "start": 3 }, "line": 82, "ref": "helper" },
   { "op": "drop", "at": "src/lib.rs:167" },
   { "op": "add", "from": { "name": "handed_beside" }, "to": { "name": "make", "start": 68 }, "line": 167, "ref": "make" },
+  { "op": "add", "from": { "name": "typed", "kind": "function" }, "to": { "name": "with_types", "kind": "function" }, "line": 48, "ref": "another_name" },
   { "op": "add", "from": { "name": "handed_beside" }, "to": { "name": "make", "start": 68 }, "line": 167, "col": 60, "ref": "make" }
  ],
  "expect": [
@@ -97,6 +98,7 @@
   { "at": "src/lib.rs:111", "name": "aliased", "key": "scip-local-undefined|calls", "all": true },
   { "at": "src/lib.rs:114", "name": "written", "key": "ok|calls", "all": true },
   { "at": "src/lib.rs:167", "name": "make", "key": "scip-local-undefined|calls" },
+  { "at": "src/lib.rs:48", "name": "another_name", "key": "ok|calls" },
   { "at": "src/lib.rs:167", "name": "make", "key": "wrong-value-use|calls" }
  ]
 }

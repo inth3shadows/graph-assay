@@ -91,7 +91,7 @@ if(how==='lock'){const d=path.join(path.dirname(out),'left/x');fs.mkdirSync(d,{r
     assert.equal(refused.status, 3, refused.stdout + refused.stderr); assert.match(refused.stdout, /r: rust-analyzer FAILED\n.*did not build/); assert.deepEqual(fs.readdirSync(cache), []);
     const r = of('[ -d "$1/.git" ] && [ -f "$1/Cargo.toml" ] && echo index > "$2"\n'); assert.equal(r.status, 0, r.stdout + r.stderr);
     const missing = JSON.parse(fs.readFileSync(path.join(tmp, 'work', 'w-r-reference', 'out-missing.json'), 'utf8'));
-    assert.deepEqual([missing.total, missing.buckets, missing.noAnswer.cfg, missing.noAnswer['no-caller'], missing.pairs.callerUnknown], [70, { 'missing|file-not-indexed|rs|method': 48, 'missing|file-not-indexed|rs|method@decl': 4, 'missing|file-not-indexed|rs|local': 18 }, 4, 2, 2]);
+    assert.deepEqual([missing.total, missing.buckets, missing.noAnswer.cfg, missing.noAnswer['no-caller'], missing.pairs.callerUnknown], [78, { 'missing|file-not-indexed|rs|method': 52, 'missing|file-not-indexed|rs|method@decl': 4, 'missing|file-not-indexed|rs|local': 22 }, 4, 2, 2]);
     // the script is part of the index's name in the cache; an index of the same script is taken from there
     assert.match(of('[ -d "$1/.git" ] && [ -f "$1/Cargo.toml" ] && echo index > "$2"\n').stdout, /r: SCIP cache hit \([0-9a-f]{12}, rust rust:[0-9.]+-[0-9a-f]{12}\)/);
     assert.equal(of('echo index > "$2" # another script\n').status, 0); assert.equal(fs.readdirSync(cache).length, 2);

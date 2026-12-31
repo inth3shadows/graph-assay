@@ -182,3 +182,16 @@ pub fn too_far() -> i32 {
         |n: i32| n;
     farther(1)
 }
+// `self` is a parameter too
+pub trait Put: Fn(i32) -> i32 { fn put(self: Box<Self>, n: i32) -> i32 { let double = |x: i32| x * 2; self(double(n)) } }
+// closures whose nodes have a name that is not in the text: in a method, in a function inside another, and beside a function with an attribute
+impl P { pub fn in_method() -> i32 { let own = |x: i32| make(x); own(1) } }
+pub fn outer() -> i32 {
+    fn deep_down() -> i32 {
+        let within = || make(1);
+        within()
+    }
+    deep_down()
+}
+#[inline]
+pub fn attributed() -> i32 { 0 } pub fn after_it() -> i32 { let held = || make(1); held() }

@@ -589,6 +589,25 @@ export function createContext(opts: Options) {
     return refs.some((r) => typeSymbol(r, name) && go.inLiteralType(e.sfile, e.line, r.s) && !go.inSignature(e.sfile, e.line, r.s));
   };
 
+  /** The references on its line that a Rust edge can mean, whether its own path chose them, and whether it stands where no call is: then it is in neither track. */
+  const rustPlace = (e: { sfile: string; line: number; col?: number | null; ref?: string | null; tname: string }) => {
+    const text = lineOf(e.sfile, e.line); const onLine = refsAt.get(`${e.sfile}:${e.line}`) ?? [];
+    const named = (name: string) => onLine.filter((r) => text.slice(r.start, r.end) === name);
+    let refs = named(segs(e.ref ?? e.tname).at(-1)); if (refs.length === 0) refs = named(e.tname);
+    // SPEC §5: a field, a variable or a module of the name beside the call is not what the edge means (`depth: opts.depth()`).
+    if (on('rust-callable')) refs = rust.callable(e.sfile, e.line, refs);
+    // SPEC §4: after `::` the name is matched by its own path (`h.parse(P::parse(1))`).
+    const byPath = on('rust-path') ? rust.ofPath(refs, text, e.ref) : null; refs = byPath ?? refs;
+    // SPEC §1: `Some(x)`, `Point { x }` and `m!(..)` are no calls. The column says which one is meant when a function has that name too.
+    let noCall = false;
+    if (on('rust-not-a-call') && refs.length > 0) {
+      const at = columnOf(e);
+      noCall = at == null ? refs.every(rust.notCalled) : rust.notCalled(refs.reduce((x, y) => (Math.abs(y.start - at) < Math.abs(x.start - at) ? y : x)));
+      refs = refs.filter((r) => !rust.notCalled(r));
+    }
+    return { refs, byPath: !!byPath, noCall };
+  };
+
   // SPEC §5 `wrong-value-use`: the reference at `start`..`end` of `file`'s `line` is plainly a value, not a call:
   // a function passed, listed, stored, assigned or returned (`invoke(handler)`, `[f, g]`, `{ fetch: f }`,
   // `cb = f`, `return f`). The test is narrow and two-sided on the raw line, and every case it does not
@@ -653,7 +672,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, lex, valueUse,
   };
 }
 

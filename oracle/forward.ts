@@ -9,7 +9,7 @@ import { repoPath } from '../lib/scip.ts';
 
 export function forward(ctx: Context): Tally {
   const { on, rust, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
-    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, undefinedClass, compositeLiteral, bindsModule, valueUse } = ctx;
+    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, undefinedClass, compositeLiteral, rustPlace, bindsModule, valueUse } = ctx;
   const ALLSITES = ctx.opts.allSites;
   for (const e of allEdges) {
     if (!CALL_KINDS.has(e.kind) || !LANGS.has(e.slang)) continue;
@@ -59,19 +59,11 @@ export function forward(ctx: Context): Tally {
     // The called name, or (a chain broken over lines) the target's own name.
     let cands = onLine.filter((r) => text.slice(r.start, r.end) === want);
     if (cands.length === 0) cands = onLine.filter((r) => text.slice(r.start, r.end) === t.tname);
-    // SPEC §5, Rust: a field, a variable or a module of the name beside the call is not what the edge means (`depth: opts.depth()`).
-    if (rust && on('rust-callable')) cands = rust.callable(e.sfile, e.line, cands);
-    // SPEC §4, Rust: after `::` the name is matched by its own path (`h.parse(P::parse(1))`).
-    const ofPath = rust && on('rust-path') ? rust.ofPath(cands, text, e.ref) : null;
-    if (ofPath) cands = ofPath;
-    // SPEC §1, Rust: `Some(x)`, `Point { x }` and `m!(..)` are no calls. The column says which one is meant when a function has that name too.
-    if (rust && on('rust-not-a-call') && cands.length > 0) {
-      const at = columnOf(e);
-      if (at == null ? cands.every(rust.notCalled) : rust.notCalled(cands.reduce((x, y) => (Math.abs(y.start - at) < Math.abs(x.start - at) ? y : x)))) { skip('rust-not-a-call'); continue; }
-      cands = cands.filter((r) => !rust.notCalled(r));
-    }
+    const place = rust ? rustPlace(e) : null;
+    if (place?.noCall) { skip('rust-not-a-call'); continue; }
+    if (place) cands = place.refs;
     // A member call: the occurrence right after a `.` (not a receiver of the same name).
-    if (!ofPath && parts.length > 1 && cands.length > 0) {
+    if (!place?.byPath && parts.length > 1 && cands.length > 0) {
       const dotted = cands.filter((r) => (rust ? /[.?]\s*(?:r#)?$/ : /[.?]\s*$/).test(text.slice(0, r.start)));
       if (dotted.length > 0) cands = dotted;
       // The member is on this line but SCIP left it unresolved: don't compare against a
