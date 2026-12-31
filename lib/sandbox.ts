@@ -20,6 +20,24 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+/** The entries of a search path that start at the root. Any other entry (`.`, `node_modules/.bin`, an empty one) means the folder that a
+ * program stands in, and graph-assay's programs often stand in the repository under test. */
+const rooted = (list: string, by: string | RegExp) => list.split(by).filter((p) => p.startsWith('/')).join(':');
+// Loading this file drops the others, for this process and all that it starts. Every script that can start a program loads it (lib/sandbox-test.ts).
+process.env.PATH = rooted(process.env.PATH ?? '', ':') || '/usr/bin:/bin';
+if (process.env.LD_LIBRARY_PATH !== undefined) {
+  process.env.LD_LIBRARY_PATH = rooted(process.env.LD_LIBRARY_PATH, /[:;]/); // ld.so takes both
+  if (!process.env.LD_LIBRARY_PATH) delete process.env.LD_LIBRARY_PATH;
+}
+/** Where graph-assay's own PATH has the program `name`, or null. Never the PATH that a tool gets, which can start with the tool's own folder. */
+function own(name: string): string | null {
+  for (const d of rooted(process.env.PATH ?? '', ':').split(':')) {
+    const p = `${d}/${name}`; // not path.join: it would shorten `link/../bin` to another folder than the one that the system opens
+    try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* the next one */ }
+  }
+  return null;
+}
+
 export const SANDBOX_IMAGE = 'graph-assay-sandbox:1';
 export const BACKENDS = ['unshare', 'docker', 'none'] as const;
 export type Backend = (typeof BACKENDS)[number];
@@ -137,19 +155,21 @@ export function prepareHome(home: string | undefined, rw: string[]): string | nu
 /** Run `argv` (absolute executable first) under the chosen isolation. */
 export function run(argv: string[], o: RunOptions): RunResult {
   const how = backend();
-  const nice = o.nice ? ['nice', '-n', '10'] : [];
+  const at = Object.fromEntries([...(o.nice && how !== 'docker' ? ['nice'] : []), ...(how === 'none' ? [] : [how])].map((n) => [n, own(n)]));
+  const lost = Object.keys(at).find((n) => !at[n]); if (lost) return failed(how, `${lost} is not on PATH`);
+  const nice = at.nice ? [at.nice, '-n', '10'] : [];
   if (how === 'none' && o.require) return failed(how, 'refusing to run without isolation: unshare -rn does not work here and the sandbox image is not built (tools/setup.sh); see SECURITY.md');
   // a relative HOME is the caller's: the tool can run in another directory, where it would name another one
   if (o.env.HOME) o = { ...o, env: { ...o.env, HOME: path.resolve(o.env.HOME) } };
   const home = prepareHome(o.env.HOME, o.rw);
   if (home) return failed(how, home);
-  if (how === 'unshare') return { ...runBounded([...nice, 'unshare', '-rn', ...argv], o), isolation: how };
+  if (how === 'unshare') return { ...runBounded([...nice, at.unshare!, '-rn', ...argv], o), isolation: how };
   if (how === 'none') return { ...runBounded([...nice, ...argv], o), isolation: how };
   const plan = dockerPlan(argv, o, `graph-assay-${process.pid}-${randomBytes(4).toString('hex')}`);
   if ('error' in plan) return failed(how, plan.error);
-  const r = spawn(['docker', ...plan.args], { ...o, env: plan.clientEnv });
+  const r = spawn([at.docker!, ...plan.args], { ...o, env: plan.clientEnv });
   // A timeout kills the docker client, not the container: remove it (the inner timeout bounds it anyway).
-  if (r.signal || r.error) spawnSync('docker', ['rm', '-f', plan.name], { stdio: 'ignore', env: dockerEnv(), timeout: 30_000 });
+  if (r.signal || r.error) spawnSync(at.docker!, ['rm', '-f', plan.name], { stdio: 'ignore', env: dockerEnv(), timeout: 30_000 });
   return { ...r, isolation: how };
 }
 

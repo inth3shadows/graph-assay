@@ -132,8 +132,8 @@ function pinRules(file:(f:string)=>string,pins:Record<string,string>){
 }
 const write=(f,s)=>{fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,s);};
 const read=f=>JSON.parse(fs.readFileSync(f,'utf8'));
-// The caller's own code-graph-rag Go settings and CGQA_BUILD never reach a check, in this process or a run under test (PR #167 G5): each check sets what it needs.
-for(const k of ['CGQA_CGR_GO','CGQA_CGR_GOMODCACHE','CGQA_CGR_GO_FRONTEND','CGQA_BUILD'])delete process.env[k];
+// The caller's own code-graph-rag Go settings, CGQA_BUILD and choice of isolation never reach a check, in this process or a run under test (PR #167 G5): each check sets what it needs.
+for(const k of ['CGQA_CGR_GO','CGQA_CGR_GOMODCACHE','CGQA_CGR_GO_FRONTEND','CGQA_BUILD','GRAPH_ASSAY_ISOLATION'])delete process.env[k];
 const baseEnv: Record<string, string | undefined>={...process.env,XDG_CONFIG_HOME:tmp,XDG_CACHE_HOME:tmp,NODE_NO_WARNINGS:'1',CGQA_TEST_SPEC:SPEC_VERSION};
 try{
  const rules=fs.readFileSync(path.join(qa,'.dockerignore'),'utf8').split('\n').filter(s=>s.trim()&&!s.startsWith('#'));
@@ -348,7 +348,8 @@ try{
   for(const sp of ['dev','heldout']){const line=new RegExp(`${sp}: ([^;\\]\\n]*)`).exec(help.stdout)?.[1]??'';
    assert.deepEqual(line.split('|').sort(),readRepos(CORPUS,sp).map(r=>r.name).sort(),`--help ${sp} list`);}
  });
- shim('unshare','process.exit(0);');
+ // the isolation of the real adapters' version reads: it runs what it is given
+ shim('unshare',`const r=require('node:child_process').spawnSync(process.argv[3],process.argv.slice(4),{stdio:'inherit'});process.exit(r.status??1);`);
  // CGQA_TEST_GOMODS (JSON path -> text): the files a shimmed `git init` leaves in the repo, so a Go repo has go.mod files (#149).
  // CGQA_TEST_GIT_FAIL: \`git -C <dir> rev-parse\` (the codegraph adapter's version read) fails with that text, exit 128 (#138).
  shim('git',`const fs=require('node:fs'),path=require('node:path');if(process.env.CGQA_TEST_GIT_FAIL&&process.argv.includes('rev-parse')){console.error(process.env.CGQA_TEST_GIT_FAIL);process.exit(128);}if(process.argv.includes('rev-parse'))console.log('a'.repeat(40));
@@ -403,7 +404,8 @@ try{
  baseEnv.CGQA_TEST_LOCKS=path.join(context,'docker');
  shim('npm',`const fs=require('node:fs'),path=require('node:path');if(process.env.CGQA_NPM_FAIL)process.exit(1);
  const frozen=path.join(process.env.CGQA_TEST_LOCKS,path.basename(process.cwd())+'-package-lock.json');
- if(process.argv[2]!=='ci'||!fs.existsSync('package-lock.json')||!fs.readFileSync('package-lock.json').equals(fs.readFileSync(frozen)))process.exit(9);`);
+ // --git=git: the repository's .npmrc can name another program
+ if(process.argv[2]!=='ci'||!process.argv.includes('--git=git')||!fs.existsSync('package-lock.json')||!fs.readFileSync('package-lock.json').equals(fs.readFileSync(frozen)))process.exit(9);`);
  check('#138: a subject whose version cannot be read fails a canonical or publish run before indexing, with the reason; a development run records it and goes on',()=>{
   // The real adapters read the versions here (CGQA_TEST_REAL_VERSIONS): codegraph through the shimmed failing git, code-graph-rag through a stub build.
   const subj=path.join(tmp,'subjects138');const cgr=path.join(subj,'cgr/venv/bin/cgr');write(cgr,`#!${process.execPath}\nconsole.log('cgr 0.7.180');`);fs.chmodSync(cgr,0o755);

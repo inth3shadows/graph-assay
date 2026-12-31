@@ -87,7 +87,7 @@ try {
     // a git checkout whose one step leaves a mark, so a check that went on is seen
     const dir = path.join(tmp, 'install'); const mark = path.join(dir, 'ran'); const nm = path.join(dir, 'node_modules');
     for (const d of ['bin', 'lib']) fs.mkdirSync(path.join(dir, d), { recursive: true });
-    for (const f of ['bin/graph-assay', 'lib/typecheck.ts', 'lib/main.ts', 'lib/package.json', 'package.json', '.gitignore']) fs.copyFileSync(path.join(qa, f), path.join(dir, f));
+    for (const f of ['bin/graph-assay', 'lib/typecheck.ts', 'lib/sandbox.ts', 'lib/main.ts', 'lib/package.json', 'package.json', '.gitignore']) fs.copyFileSync(path.join(qa, f), path.join(dir, f));
     fs.writeFileSync(path.join(dir, 'lib/expect.ts'), `import * as fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(mark)}, '');\n`);
     fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/typescript': { version: '1.2.3' } } }));
     // without the caller's GIT_*: from a git hook they name the repository being committed to, and win over cwd

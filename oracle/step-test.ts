@@ -41,7 +41,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
   put('src/a.py', 'def f():\n    pass\n\ndef g():\n    return f()\n\ndef h():\n    return f()\n');
   const git = (...a: string[]) => assert.equal(spawnSync('git', ['-C', src, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).status, 0, `git ${a.join(' ')}`);
   git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'x');
-  const run = (work: string, extra: Record<string, string> = {}) => spawnSync('bash', [path.join(import.meta.dirname, 'run.sh'), 't', src, 'python'], { encoding: 'utf8',
+  const run = (work: string, extra: Record<string, string> = {}, repo = src) => spawnSync('bash', [path.join(import.meta.dirname, 'run.sh'), 't', repo, 'python'], { encoding: 'utf8',
     env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', GRAPH_ASSAY_ISOLATION: 'none', CGQA_SUBJECT: 'codegraph', CODEGRAPH_BUILD: build, ORACLE_WORK: at(work),
       ORACLE_SCIP_CACHE: at('scip-cache'), ORACLE_TOOLS: at('tools'), SCIP_BIN: scip, ORACLE_REDACT: '', ORACLE_SHOW: '0', ORACLE_STEP: '', ORACLE_SNAPSHOT: '', ORACLE_SUBJECT_FAILED: '', ...extra } });
   const good = (r: ReturnType<typeof run>) => { assert.equal(r.status, 0, r.stdout + r.stderr); return r; };
@@ -217,6 +217,34 @@ console.log('{"status":"indexed"}');
   });
   check('an unknown step, and a step with no tool, are usage errors', () => {
     refused(run('usage', { ORACLE_STEP: 'both' }), 2, /must be index or score/); refused(run('usage', { ORACLE_STEP: 'score', CGQA_SUBJECT: 'none' }), 2, /needs a tool/); refused(run('usage', { ORACLE_STEP: 'index', CGQA_SUBJECT: 'none' }), 4, /needs a tool/); assert(!fs.existsSync(at('usage')));
+  });
+  check('no program is taken from the folder run.sh is started in or from the repository, whatever PATH says', () => {
+    const NAMES = ['scip', 'git', 'node', 'dirname', 'readlink', 'grep', 'sed', 'cut', 'python3', 'pip3', 'docker', 'unshare', 'nice', 'bwrap', 'env', 'mkdir', 'rm', 'cat'];
+    const plant = (dir: string) => { for (const x of NAMES) put(path.join(dir, x), `#!/bin/sh\necho ${x} >> ${at('planted-ran')}\nexit 9\n`, 0o755); };
+    const none = () => assert.equal(fs.existsSync(at('planted-ran')) ? fs.readFileSync(at('planted-ran'), 'utf8') : '', '', 'a planted program ran');
+    plant('planted');
+    for (const first of ['.', '', '../planted']) {
+      const r = spawnSync('/bin/bash', [path.join(import.meta.dirname, 'run.sh'), 't', src, 'python'], { encoding: 'utf8', cwd: at('planted'), env: { ...process.env, NODE_NO_WARNINGS: '1', ORACLE_STEP: 'neither', PATH: `${first}:${process.env.PATH}` } });
+      none(); refused(r, 2, /ORACLE_STEP must be index or score/);
+    }
+    // a whole run, from a folder that is not the repository, over one that commits them where the entries lead; the build is named from that folder
+    const repo = at('src-planted'); fs.cpSync(src, repo, { recursive: true }); plant('src-planted'); plant('src-planted/node_modules/.bin');
+    for (const a of [['add', '-A', '-f'], ['commit', '-qm', 'planted']]) assert.equal(spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a]).status, 0);
+    put('how', 'ok'); const cwd = process.cwd(); process.chdir(tmp);
+    // a git that notes the loader's list it got, by an absolute entry; the scip program by the settings file, and by a name alone
+    put('seen/git', `#!/bin/sh\necho "\${LD_LIBRARY_PATH-unset}" >> ${at('libs')}\nexec ${spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()} "$@"\n`, 0o755);
+    put('names/scip', `#!/bin/sh\necho x >> ${at('by-name')}\nexec ${scip} "$@"\n`, 0o755); // and not the one in the folder run.sh is started in
+    put('settings/graph-assay/config.json', JSON.stringify({ scipBin: './scip' }));
+    const whole = (work: string, libs: string, seen: string, extra: Record<string, string>) => {
+      fs.rmSync(at('libs'), { force: true }); const r = run(work, { PATH: `node_modules/.bin:.::${at('seen')}:${at('names')}:${process.env.PATH}`, LD_LIBRARY_PATH: libs, CODEGRAPH_BUILD: 'codegraph/codegraph.js', ...extra }, repo);
+      none(); good(r); assert.doesNotMatch(r.stdout, /FAILED/, 'the build is found'); assert(fs.existsSync(W(work, 'out-missing.json')), 'the run is scored');
+      assert.deepEqual([...new Set(fs.readFileSync(at('libs'), 'utf8').trim().split('\n'))], [seen]);
+    };
+    try {
+      whole('planted-run', '.;:', 'unset', { SCIP_BIN: './scip' });
+      whole('planted-settings', 'lib:/nonexistent/lib;.', '/nonexistent/lib', { SCIP_BIN: '', XDG_CONFIG_HOME: at('settings') });
+      assert.equal(count('by-name'), 0); whole('planted-name', '', 'unset', { SCIP_BIN: 'scip' }); assert.notEqual(count('by-name'), 0, 'a name alone is looked up on PATH');
+    } finally { process.chdir(cwd); }
   });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`${n}/${n} step checks`);

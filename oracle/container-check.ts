@@ -11,6 +11,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import '../lib/sandbox.ts'; // no relative entry of PATH, here and in the scripts that it starts
 
 // it makes repositories: a caller's GIT_DIR would send their commits into the caller's own
 for (const v of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n')) delete process.env[v];

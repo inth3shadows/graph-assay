@@ -14,7 +14,7 @@ import { adapterHash } from '../provenance.ts';
 import { isMain } from '../main.ts';
 import * as sandbox from '../sandbox.ts';
 import type { Snapshot, SnapshotEdge, SnapshotNode, Unresolved } from '../types.ts';
-import { versionOf, type VersionInfo } from './version.ts';
+import { askVersion, type VersionInfo } from './version.ts';
 
 export const name = 'code-review-graph';
 /** Where index() leaves the graph, inside the indexed dir; dropped before the next index. */
@@ -222,7 +222,7 @@ export function extract(from: string, to: string, root: string) {
 
 /** The release version the program reports (`code-review-graph 2.4.0`), or null. */
 export function versionInfo(build = defaultBuild()): VersionInfo {
-  return versionOf(spawnSync(build, ['--version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: os.tmpdir() } }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
+  return askVersion(build, { env: () => ({ PATH: '/usr/bin:/bin' }), venv: true });
 }
 export const version = (build = defaultBuild()) => versionInfo(build).version;
 

@@ -492,11 +492,60 @@ check('codegraphcontext extract: a function on line 1 keeps its parameters; a fi
   });
 });
 
+/** Settings under which lib/sandbox.ts isolates with a stand-in that runs its arguments and logs them: a test's stub program need not exist in the sandbox image. */
+const standInUnshare = (tmp: string) => {
+  const bin = path.join(tmp, 'stand-in'); fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'unshare'), `#!/bin/sh\necho "$*" >> ${path.join(tmp, 'unshare.log')}\nshift\nexec "$@"\n`, { mode: 0o755 });
+  return { GRAPH_ASSAY_ISOLATION: 'unshare', PATH: `${bin}:${process.env.PATH}` };
+};
+check('the version of a tool is asked in the sandbox, from an empty HOME of its own; what cannot start is named; a version is asked once', () => {
+  inTmp((tmp) => {
+    const how = standInUnshare(tmp); const asked = path.join(tmp, 'unshare.log'); const log = path.join(tmp, 'log.json');
+    const env = (vars: Record<string, string>, fn: () => void) => withEnv({ ...how, GRAPH_ASSAY_TEST_SECRET: 'x', ...vars }, () => { sandbox.resetBackend(); fn(); }); // each call makes a new choice of backend
+    for (const [name, tool, confined] of [['cgr', cgr, true], ['cbm', cbm, false], ['crg', crg, false], ['cgc', cgc, true]] as const) {
+      const at = path.join(tmp, name); const put = (says: string) => fs.writeFileSync(at, `#!${process.execPath}\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), env: process.env, home: fs.readdirSync(process.env.HOME) })); ${says}\n`, { mode: 0o755 });
+      env({}, () => {
+        put("console.error('cannot run'); process.exit(3);"); assert.deepEqual(tool.versionInfo(at), { version: null, error: `${at} --version: exit 3: cannot run` });
+        put(`console.log('${name} 7.8.9');`); assert.deepEqual(tool.versionInfo(at), { version: '7.8.9' }, 'a failure is not kept');
+        const seen = JSON.parse(fs.readFileSync(log, 'utf8'));
+        assert.equal(seen.cwd, seen.env.HOME, name); assert(!fs.existsSync(seen.env.HOME), 'its HOME is removed'); assert.deepEqual(seen.home.sort(), ['.gitconfig', 'tmp']);
+        assert(!('GRAPH_ASSAY_TEST_SECRET' in seen.env), name); assert.equal(seen.env.TMPDIR, path.join(seen.env.HOME, 'tmp'));
+        assert.equal(seen.env.PATH, name === 'cgr' ? `${tmp}:/usr/bin:/bin` : '/usr/bin:/bin');
+        assert.equal(fs.readFileSync(asked, 'utf8'), `-rn ${at} --version\n`.repeat(2), `${name} ran outside the sandbox`);
+        put("process.exit(1);"); assert.equal(tool.version(at), '7.8.9'); assert.equal(fs.readFileSync(asked, 'utf8').split('\n').length, 3, 'asked again');
+        // named before the sandbox is asked, whose answer would not tell
+        const gone = path.join(tmp, 'gone'); assert.match(tool.versionInfo(gone).error ?? '', /gone --version: spawnSync .*gone ENOENT/);
+        const dead = path.join(tmp, `${name}-dead`); fs.writeFileSync(dead, '#!/nonexistent/python3\n', { mode: 0o755 }); assert.match(tool.versionInfo(dead).error ?? '', /its interpreter \/nonexistent\/python3 is missing/);
+        assert.equal(fs.readFileSync(asked, 'utf8').split('\n').length, 3);
+      });
+      fs.rmSync(asked); put(`console.log('${name} 7.8.9');`);
+      env({ GRAPH_ASSAY_ISOLATION: 'chroot' }, () => assert.match(tool.versionInfo(at).error ?? '', /--version: GRAPH_ASSAY_ISOLATION must be one of unshare, docker, none; got chroot/));
+      // a tool that is never indexed without isolation is not asked for its version without it either
+      env({ GRAPH_ASSAY_ISOLATION: 'none' }, () => { const v = tool.versionInfo(at); if (confined) assert.match(v.error ?? '', /refusing to run without isolation/); else assert.equal(v.version, '7.8.9'); });
+      assert(!fs.existsSync(asked));
+    }
+    // one program asked by two adapters: the answer of one is not the other's
+    const both = path.join(tmp, 'both'); fs.writeFileSync(both, `#!${process.execPath}\nconsole.log('1.2.3');\n`, { mode: 0o755 });
+    env({ GRAPH_ASSAY_ISOLATION: 'none' }, () => { assert.equal(cbm.versionInfo(both).version, '1.2.3'); for (const t of [cgr, cgc]) assert.match(t.versionInfo(both).error ?? '', /refusing to run without isolation/); });
+    // what else is printed beside a version, as by Docker's client
+    const loud = path.join(tmp, 'loud'); fs.writeFileSync(loud, `#!${process.execPath}\nconsole.error('WARNING: client 27.1.2 is old\\nCodeGraphContext 0.6.16');\n`, { mode: 0o755 });
+    env({}, () => assert.deepEqual(cgc.versionInfo(loud), { version: '0.6.16' }));
+    // a fault of ours is a reason, not an exception, which would count as the tool's failure (SPEC §8)
+    env({ TMPDIR: path.join(tmp, 'no-such-folder') }, () => assert.match(cbm.versionInfo(loud).error ?? '', /loud --version: ENOENT.*no-such-folder/));
+    // a pipe is not waited for, in a process of its own, which a wait would not end; nor does a folder that is gone make it throw
+    const pipe = path.join(tmp, 'pipe'); assert.equal(spawnSync('mkfifo', ['-m', '755', pipe]).status, 0);
+    const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { versionInfo } from ${JSON.stringify(path.join(here, 'subjects', 'codebase-memory-mcp.ts'))}; console.log(JSON.stringify(versionInfo(${JSON.stringify(pipe)})));
+const { mkdirSync, rmdirSync } = await import('node:fs'); const gone = ${JSON.stringify(path.join(tmp, 'gone-folder'))}; mkdirSync(gone); process.chdir(gone); rmdirSync(gone); console.log(JSON.stringify(versionInfo('./cbm')));`],
+      { encoding: 'utf8', timeout: 20_000, env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none' } }); assert.equal(r.status, 0, `${r.signal} ${r.stderr}`); const [p, g] = r.stdout.trim().split('\n').map((l) => JSON.parse(l)); assert.equal(p.version, null); assert.equal(g.version, null); assert.match(g.error, /cbm --version: ENOENT.*cwd/);
+  });
+  sandbox.resetBackend();
+});
+
 check('codegraphcontext: the version is read from a private HOME and directory; a locked output directory of an earlier run is replaced (#373)', () => {
   inTmp((tmp, work) => {
     const build = path.join(tmp, 'cgc'); const log = path.join(tmp, 'log.json');
     fs.writeFileSync(build, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), env: process.env })); console.error('CodeGraphContext 9.8.7');\n`, { mode: 0o755 }); // the tool prints it to stderr
-    withEnv({ GRAPH_ASSAY_TEST_SECRET: 'x' }, () => assert.equal(cgc.version(build), '9.8.7'));
+    withEnv({ ...standInUnshare(tmp), GRAPH_ASSAY_TEST_SECRET: 'x' }, () => { sandbox.resetBackend(); assert.equal(cgc.version(build), '9.8.7'); });
     const seen = JSON.parse(fs.readFileSync(log, 'utf8')); assert.equal(seen.cwd, seen.env.HOME); assert.notEqual(seen.env.HOME, os.tmpdir()); assert(!fs.existsSync(seen.env.HOME), 'its HOME is removed');
     assert.equal(seen.env.CGC_IGNORE_PROJECT_ENV, '1'); assert(!('GRAPH_ASSAY_TEST_SECRET' in seen.env));
     if (noIsolation('a locked output directory')) return;

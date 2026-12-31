@@ -103,7 +103,7 @@ printf '{"spec":"SPEC v8.2","subject":"codegraph","sites":[{"site":"x.py:1","nam
     assert.equal(spawnSync('git', ['init', '-q'], { cwd: path.join(repos, 'ky') }).status, 0); fs.writeFileSync(path.join(repos, 'ky', 'kept.txt'), 'x');
     // what an interrupted run left (an untracked lock, node_modules) is removed too
     fs.writeFileSync(path.join(repos, 'ky', 'package-lock.json'), 'stale'); fs.mkdirSync(path.join(repos, 'ky', 'node_modules', 'old'), { recursive: true });
-    const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'npm'), '#!/usr/bin/env bash\nmkdir -p node_modules/x\n', { mode: 0o755 });
+    const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'npm'), '#!/usr/bin/env bash\n[[ " $* " == *" --git=git "* ]] || exit 9 # a repository\'s .npmrc can name another program\nmkdir -p node_modules/x\n', { mode: 0o755 });
     const stub = path.join(tmp, 'ok.sh'); fs.writeFileSync(stub, '#!/usr/bin/env bash\n[ -z "${ORACLE_SUBJECT_FAILED:-}" ] || exit 8\n[ -d "$2/node_modules/x" ] || exit 9\nmkdir -p "$ORACLE_WORK/w-$1"\n');
     const js = path.join(tmp, 'b.js'); fs.writeFileSync(js, '');
     const prev = process.env.PATH; process.env.PATH = `${bin}:${prev}`;

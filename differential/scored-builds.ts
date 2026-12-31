@@ -99,7 +99,7 @@ export function runBoth(oldBuild: string, newBuild: string, rows, outArg: string
         added.push(path.join(r.dir, f));
       }
       fs.copyFileSync(lockOf(r.name), path.join(r.dir, 'package-lock.json'));
-      const why = run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], path.join(out, 'logs', `setup-${r.name}.log`), { cwd: r.dir, env });
+      const why = run('npm', ['ci', '--ignore-scripts', '--git=git', '--no-audit', '--no-fund'], path.join(out, 'logs', `setup-${r.name}.log`), { cwd: r.dir, env });
       if (why) throw new Error(`${r.name}: npm ci ${why} (logs/setup-${r.name}.log)`);
     }
     return oracleBoth(oldBuild, newBuild, rows, out, script, env);
