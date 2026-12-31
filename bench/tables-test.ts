@@ -68,6 +68,13 @@ const tables = (work, extra = []) => {
 
 try {
   const work = path.join(tmp, 'work');
+  check('index seconds: the third number of index.time, graph-assay\'s own, is taken off; what is no such number is not (#264)', () => {
+    fabricate(work); const f = path.join(work, `w-pub-${repos[0]}-code-graph-rag`, 'index.time');
+    for (const [text, seconds] of [['5.28 89736\n', 5.28], ['5.28 89736 0.36\n', 4.92], ['Command exited with non-zero status 1\n5.28 89736 0.36\n', 4.92], ['5.28 89736 0.00\n', 5.28], ['5.28 89736 5.28\n', 0], ['0.30 89736 0.10\n', 0.2],
+      ['5.28 89736 5.29\n', 5.28], ['5.28 89736 -1\n', 5.28], ['5.28 89736 1.2.3\n', 5.28], ['5.28 89736 \n', 5.28]] as const) {
+      fs.writeFileSync(f, text); const row = tables(work).json.subjects['code-graph-rag'].rows.find((r) => r.repo === repos[0]); assert.equal(row.indexSeconds, seconds, text); assert.equal(row.peakMB, 88, text);
+    }
+  });
   check('each row records the sha256 of the two result files it was computed from (SPEC §10)', () => {
     fabricate(work, { failed: repos[0] });
     const sha = (r, f) => createHash('sha256').update(fs.readFileSync(path.join(work, `w-pub-${r}-code-graph-rag`, f))).digest('hex');

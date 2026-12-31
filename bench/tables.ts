@@ -94,6 +94,9 @@ function bootstrap(xs, f, iters = 2000, draw = rng) {
   return [ok[Math.floor(0.025 * ok.length)], ok[Math.floor(0.975 * ok.length)]];
 }
 const pct = (x) => (Number.isNaN(x) ? '-' : `${(100 * x).toFixed(1)}%`);
+/** The tool's index seconds: index.time holds wall seconds, peak KB and, for some tools, the seconds of graph-assay's own process that read the
+ * tool's store (oracle/run.sh), which are not the tool's. */
+const toolSeconds = ([wall, , own]: number[]) => (own >= 0 && own <= wall ? Number((wall - own).toFixed(2)) : wall);
 const ci = ([a, b]) => (Number.isNaN(a) ? '' : ` [${(100 * a).toFixed(1)}-${(100 * b).toFixed(1)}]`);
 
 const repos = readRepos(corpus, split);
@@ -184,7 +187,7 @@ for (const subj of Object.keys(SUBJECTS)) {
       // SPEC §8: a failed subject run is scored (recall 0 against the oracle's denominator; precision 0/0, left out)
       failed: fwd.subjectFailed ?? miss.subjectFailed ?? null,
       waterfall: miss.waterfall ?? fwd.waterfall ?? null, missSkipped: miss.skipped ?? {},
-      indexSeconds: time?.[0] ?? null, peakMB: time ? Math.round(time[1] / 1024) : null });
+      indexSeconds: time ? toolSeconds(time) : null, peakMB: time ? Math.round(time[1] / 1024) : null });
   }
   const adapterHashes = [...new Set(rows.flatMap((r) => Object.values<any>(r.adapters)))];
   result.subjects[subj] = { rows, adapterHashes, adapterSha256: adapterHashes.length === 1 ? adapterHashes[0] : null };

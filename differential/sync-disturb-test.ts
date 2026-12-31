@@ -22,15 +22,23 @@ try {
   const killed = path.join(tmp, 'killed');
   const cleanupCalls = path.join(tmp, 'cleanup');
   const forwarded = path.join(tmp, 'forwarded');
+  const readers = path.join(tmp, 'readers');
   const fake = String.raw`
     const fs = require('node:fs');
     const path = require('node:path');
     const { createHash } = require('node:crypto');
+    const { spawnSync } = require('node:child_process');
     const [cmd, ...args] = process.argv.slice(2);
     const mode = fs.readFileSync(testMode, 'utf8');
     const live = () => fs.readdirSync(states).filter((id) => !id.endsWith('.killed'));
     const name = () => args[args.indexOf('--name') + 1];
     if (cmd === 'run') {
+      // The process in which an adapter reads its tool's store, a docker run that the supervisor must not take for the tool's: run it here.
+      if (mode === 'store' && !args.includes('--cidfile')) {
+        fs.appendFileSync(readers, name() + '\n');
+        const argv = args.slice(args.indexOf('graph-assay-sandbox:1') + 1);
+        process.exit(spawnSync(argv[0], argv.slice(1), { stdio: 'inherit', cwd: args[args.indexOf('--workdir') + 1] }).status ?? 1);
+      }
       if (mode === 'preload') fs.writeFileSync(forwarded, process.env.FAKE_DOCKER_TOOL_NODE_OPTIONS);
       const id = createHash('sha256').update(name()).digest('hex');
       const file = path.join(states, id);
@@ -53,6 +61,13 @@ try {
         if (hit) { fs.rmSync(file + '.killed'); process.exitCode = 137; }
         else if (mode === 'primary-failed' && first) { console.error('database busy'); process.exitCode = 1; }
         else {
+          if (mode === 'store' && first) {
+            const { DatabaseSync } = require('node:sqlite');
+            fs.mkdirSync(process.env.CRG_DATA_DIR, { recursive: true });
+            const db = new DatabaseSync(path.join(process.env.CRG_DATA_DIR, 'graph.db'));
+            db.exec('CREATE TABLE IF NOT EXISTS nodes (kind, name, qualified_name, file_path, line_start, line_end, language); CREATE TABLE IF NOT EXISTS edges (id, kind, source_qualified, target_qualified, file_path, line, extra, confidence_tier);');
+            db.close();
+          }
           if (mode === 'kernel' && first) console.log('[codegraph-kernel] loaded test');
           console.log('Synced 1 changed files');
         }
@@ -85,13 +100,13 @@ unset NODE_OPTIONS
 exec "${process.execPath}" "${path.join(bin, 'docker.cjs')}" "$@"
 `, { mode: 0o700 });
   fs.writeFileSync(path.join(bin, 'docker.cjs'),
-    `const { states, testMode, killed, cleanupCalls, forwarded } = ${JSON.stringify({ states, testMode, killed, cleanupCalls, forwarded })};\n${fake}`);
+    `const { states, testMode, killed, cleanupCalls, forwarded, readers } = ${JSON.stringify({ states, testMode, killed, cleanupCalls, forwarded, readers })};\n${fake}`);
   delete process.env.NODE_OPTIONS;
   process.env.PATH = `${bin}:${originalPath}`;
   process.env.CODEGRAPH_KERNEL = '0';
-  const disturbance = (mode: 'crash' | 'concurrent', fakeMode: string, afterMs = 0) => {
+  const disturbance = (mode: 'crash' | 'concurrent', fakeMode: string, afterMs = 0, subject = 'codegraph') => {
     fs.writeFileSync(testMode, fakeMode);
-    return disturbUpdate({ mode, subject: 'codegraph', work, afterMs }, build, home);
+    return disturbUpdate({ mode, subject, work, afterMs }, build, home);
   };
   const hit = disturbance('crash', 'normal');
   assert.equal(hit.run.status, 137);
@@ -135,6 +150,16 @@ exec "${process.execPath}" "${path.join(bin, 'docker.cjs')}" "$@"
     assert.deepEqual(mixed.observation.pair?.map((r) => r.ok), [true, false]);
     assert.match(mixed.observation.pair?.[1].output ?? '', /did not load the requested kernel/);
   }
+
+  // An adapter that reads its tool's store in a second docker run (#264): that run is neither killed, nor doubled, nor observed.
+  const reads = () => { const f = fs.existsSync(readers) ? fs.readFileSync(readers, 'utf8').trim().split('\n').length : 0; fs.rmSync(readers, { force: true }); return f; };
+  const store = (mode: 'crash' | 'concurrent', afterMs = 0) => disturbance(mode, 'store', afterMs, 'code-review-graph');
+  const struck = store('crash');
+  assert.equal(struck.run.status, 137); assert.deepEqual(struck.observation, { landed: true, overlap: false }); assert.equal(reads(), 0, 'whether a store can be read is asked once, by the run and not at each step');
+  const late = store('crash', 5000);
+  assert.equal(late.run.ok, true, late.run.output); assert.deepEqual(late.observation, { landed: false, overlap: false }); assert.equal(reads(), 1);
+  const both = store('concurrent');
+  assert.equal(both.run.ok, true, both.run.output); assert.equal(both.observation.overlap, true); assert.equal(both.observation.pair?.length, 2); assert.equal(reads(), 1);
 
   // The Docker child receives the tool's environment. It must not load graph-assay's config from it.
   const control = path.join(tmp, 'control');

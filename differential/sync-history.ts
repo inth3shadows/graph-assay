@@ -36,6 +36,7 @@ import { SYNC_OUTPUT_DIRS, SYNC_SUBJECTS, disturbRefusal } from './sync-subjects
 import { config } from '../lib/config.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
+import { needReader } from '../lib/reader.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import { isMain } from '../lib/main.ts';
 
@@ -400,6 +401,7 @@ if (isMain(import.meta.url)) {
     }
   }
   try { assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
+  needReader(subjectOf(subjectName));
   const subj = make(build);
   const id: RunIdentity = { subject: subj.name, build: path.resolve(build), version: subj.version, adapterSha256: adapterHash(subj.name), differentialSha256: differentialHash(), steps, depth, disturb };
   let done: ReturnType<typeof readLog>;

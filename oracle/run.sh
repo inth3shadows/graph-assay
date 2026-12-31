@@ -123,7 +123,7 @@ for d in . "$@"; do
   if [ -d "$src/$d/node_modules" ] && [ ! -e "$d/node_modules" ]; then ln -s "$src/$d/node_modules" "$d/node_modules"; fi
 done
 
-# index.time: wall seconds and peak RSS (KB) of the subject's index, for the resource columns (SPEC §7)
+# index.time: wall seconds and peak RSS (KB) of the subject's index, for the resource columns (SPEC §7), and for some tools a third number (below)
 # GNU time only (BSD time, as on macOS, rejects -f, which would fail every index).
 timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M' -o "$w/index.time")
 # SPEC §8: a subject that times out, crashes, exits non-zero or writes an invalid snapshot fails this
@@ -142,16 +142,35 @@ if [ "$step" = score ]; then
     [[ $failed =~ $ours ]] || failed="failed, and gave no reason that can be used"
   fi
 elif [ "$subject" != none ]; then
+  # graph-assay reads these tools' stores in a process of its own. Where that cannot start, the tool has not failed: tried before it runs (SPEC §8)
+  own_reader=; entry=("$qa/lib/subjects/index.ts" "$subject" index . "$build")
+  case $subject in codebase-memory-mcp|code-review-graph)
+    own_reader=1; entry=("$qa/lib/subjects/$subject.ts" index . "$build" "$w/reader.time")
+    node "$qa/lib/subjects/$subject.ts" check-reader >&2 || { echo "$name: graph-assay cannot read a store of $subject here, so it was not run" >&2; exit 1; };;
+  esac
   # what ends the index step before this is no failure of the tool (lib/part.ts)
   trap - EXIT
-  CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "$qa/lib/subjects/index.ts" "$subject" index . "$build" > "$w/init.log" 2>&1 || failed="index exited $?"
+  CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "${entry[@]}" > "$w/init.log" 2>&1 || failed="index exited $?"
+  unlock # a directory that the tool left locked where something is removed below
+  # A third number on the last line of index.time: the seconds of graph-assay's own process that read the tool's store (the adapter
+  # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there. A time that cannot be read, as after
+  # a chmod by the tool, is left out: the tool is scored all the same. For another tool, a reader.time is one that the tool wrote.
+  if [ -n "$own_reader" ] && [ -f "$w/index.time" ] && [ ! -L "$w/index.time" ] && [ -f "$w/reader.time" ] && [ ! -L "$w/reader.time" ]; then
+    took=$(tail -c 200 "$w/index.time" | tr -d '\0') || took=
+    rm -f "$w/index.time"
+    [ -z "$took" ] || printf '%s %s\n' "$took" "$(head -c 20 "$w/reader.time" | tr -cd '0-9.')" > "$w/index.time"
+  fi
+  rm -rf "$w/reader.time"
   # what is written below is a new file, never through a link the tool left there
-  if [ "$step" = index ]; then unlock; rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
+  if [ "$step" = index ]; then rm -rf "$w/snapshot.json" "$w/snapshot.log" "$w/subject-failed" "$w/indexed-commit"; fi
 fi
 # The oracle exports codegraph's store itself; any other subject, and codegraph when it is scored elsewhere, hands it a
 # snapshot (writeSnapshot refuses an invalid one).
 if [ -z "$failed" ] && [ "$step" != score ] && [ "$subject" != none ] && [ "$subject$step" != codegraph ]; then
-  node "$qa/lib/subjects/index.ts" "$subject" snapshot . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || failed="snapshot failed"
+  take=("$qa/lib/subjects/index.ts" "$subject" snapshot)
+  # what the process of these two adapters copied out of the tool's store is read within the same limits (SPEC §8)
+  case $subject in codebase-memory-mcp|code-review-graph) take=("$qa/lib/subjects/$subject.ts" limited-snapshot);; esac
+  node "${take[@]}" . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || failed="snapshot failed"
 fi
 if [ -n "$failed" ]; then
   echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; [ "$step" = score ] || logtail "$w/init.log"

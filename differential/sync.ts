@@ -39,6 +39,7 @@ import { crashDelay, disturbUpdate, isDisturbance, type Concurrent, type Crash, 
 import { SYNC_OUTPUT_DIRS, SYNC_SUBJECTS, disturbRefusal, type Run, type SyncSubject } from './sync-subjects.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
+import { needReader } from '../lib/reader.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import { isMain } from '../lib/main.ts';
 
@@ -554,6 +555,7 @@ if (isMain(import.meta.url)) {
   if (!fs.existsSync(build)) { console.error(`no ${subjectName} build at ${build}`); process.exit(2); }
   let seeds: string[];
   try { seeds = expandSeeds(seedArgs); assertDocker(); } catch (e) { console.error(e.message); process.exit(2); }
+  needReader(subjectOf(subjectName));
   const subj = make(build);
   const results = runAll(subj, seeds, { keep, disturb: disturb ? { mode: disturb, build } : undefined });
   for (const r of results) if ('kept' in r && r.kept) console.error(`${r.seed}: kept ${r.kept}`);
