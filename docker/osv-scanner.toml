@@ -1,0 +1,39 @@
+# osv-scanner reads this file for the lock files in this folder. scip-python 0.6.8 lists glob as a dependency and never loads
+# it, and only glob brings in the other four, so an advisory for one of them says nothing about this repository. Each entry
+# names one version: a package that moves is scanned again. Before a new scip-python is pinned, index a Python project with
+# and without these five folders in node_modules: the entries may stay only if the two indexes are the same.
+
+[[PackageOverrides]]
+name = "glob"
+version = "15.0.5"
+ecosystem = "npm"
+vulnerability.ignore = true
+reason = "scip-python 0.6.8 lists it and never loads it"
+
+[[PackageOverrides]]
+name = "minimatch"
+version = "11.0.25"
+ecosystem = "npm"
+vulnerability.ignore = true
+reason = "only glob, which is never loaded, brings it in"
+
+[[PackageOverrides]]
+name = "path-scurry"
+version = "4.1.2"
+ecosystem = "npm"
+vulnerability.ignore = true
+reason = "only glob, which is never loaded, brings it in"
+
+[[PackageOverrides]]
+name = "brace-expansion"
+version = "5.1.6"
+ecosystem = "npm"
+vulnerability.ignore = true
+reason = "only glob, which is never loaded, brings it in"
+
+[[PackageOverrides]]
+name = "balanced-match"
+version = "4.0.4"
+ecosystem = "npm"
+vulnerability.ignore = true
+reason = "only glob, which is never loaded, brings it in"
