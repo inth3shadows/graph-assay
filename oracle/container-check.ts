@@ -5,7 +5,7 @@
 // a script uses it quotes the last line.
 // Usage: node oracle/container-check.ts [<part of a case's name>]
 // Env: CONTAINER_CHECK_JOBS  cases at the same time (default 4)
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -25,11 +25,12 @@ const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file),
 write(path.join(tmp, 'bin/docker'), `#!/usr/bin/env bash
 if [ "$1" = run ]; then
   shift; [[ " $* " == *-get* ]] || echo $$ > "$CASE.client"
-  [ -z "\${MORE:-}" ] || set -- "\${@/#1g/2g}"
+  [ -z "\${MORE:-}" ] || set -- "\${@/#1024m/2048m}"
   [ -z "\${SHORT:-}" ] || set -- "\${@//21600/2}"
   set -- run --label "ga-check=$CASE" \${ODD:-} "$@"
   [ -z "\${ASKED:-}" ] || [[ " $* " == *-get* ]] || exec node ${path.join(tmp, 'asked.mjs')} "$@"
 fi
+if [ "$1 $2" = "volume create" ]; then shift 2; set -- volume create --label "ga-check=$CASE" "$@"; fi
 if [ "$1" = image ] && [ -n "\${HANGS:-}" ]; then echo $$ > "$CASE.client"; exec sleep 60; fi
 [ -z "\${CROWD:-}" ] || [[ "$*" != *" scip-java index "* ]] || exec ${docker} exec "$2" "$3" "$4" sh -c 'echo built > /said/out'   # a build that takes no time
 if [ "$1" = exec ] && [ -n "\${CROWD:-}" ] && [[ "$*" == *"$CROWD"* ]] && [ ! -e "$CASE.crowd" ]; then   # the limit is reached between two steps
@@ -62,6 +63,14 @@ within_limits; [ "$rc" = 0 ] || refuse "the build failed ($rc)"
 echo phase=read; docker exec --user "$me" "$box" cat /tmp/out & wait $! || refuse "it could not be read"
 within_limits; echo finished
 `.replaceAll('$((${MEM:-1g} * 1024))', '$((${mem%g} * 1024))'));
+// The clean-up's ten minutes are over before it comes to the volume: it tries once all the same.
+write(path.join(tmp, 'late-container.sh'), fs.readFileSync(path.join(here, 'container.sh'), 'utf8').replaceAll('-lt 600', '-lt 0'));
+write(path.join(tmp, 'late.sh'), `set -euo pipefail
+refuse() { echo "refused: $*"; exit 1; }
+mib=1024
+. ${path.join(tmp, 'late-container.sh')}
+volumes+=("\${dir##*/}-packages"); docker volume create "\${dir##*/}-packages" & wait $!; echo made
+`);
 // Moments that are too short to hit from outside, so the script itself sends the signal there: the script has begun to end,
 // but on_exit has not run its first line; the client that gets the image runs, but no line after it did; and the script
 // has just said what to do when it ends.
@@ -116,8 +125,9 @@ const rust = (name: string, build: string) => {
   for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']]) execFileSync('git', ['-C', d, ...a]);
   return [path.join(here, 'scip-rust.sh'), d, path.join(tmp, `${name}.scip`)];
 };
+const plain = rust('rust-plain', 'fn main() {}\n');
 const sleeps = rust('rust-sleeps', 'fn main() { std::thread::sleep(std::time::Duration::from_secs(60)) }\n');
-const blocks = rust('rust-blocks', `fn main() { std::process::Command::new("sh").arg("-c").arg("rm -f /tmp/said; mkfifo /tmp/said").status().unwrap(); }\n`);
+const blocks = rust('rust-blocks', `fn main() { std::process::Command::new("sh").arg("-c").arg("rm -f /said/out; mkfifo /said/out").status().unwrap(); }\n`);
 const again = 'i=0; while [ $i -lt 300 ]; do sleep 100 & i=$((i + 1)); done; while :; do head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; done';
 
 interface Case { name: string; env?: Record<string, string>; run?: string[]; phase?: string; after?: number; signal?: NodeJS.Signals; group?: boolean; 
@@ -137,10 +147,10 @@ const cases: Case[] = [
   { name: 'ended from outside', env: { BUILD: 'sleep 60' }, phase: 'build', act: 'kill box', says: /refused: its container was ended, most likely/ },
   { name: 'does not start', env: { ODD: '--no-such-option' }, says: /no-such-option[\s\S]*refused: its container did not start/ },
   { name: 'more memory than asked for', env: { MORE: '1' }, says: /refused: its container does not have the memory limit/ },
-  { name: 'Docker takes long to remove it', env: { LATE: '9', BUILD: 'exit 1' }, says: /^(?![\s\S]*Docker does not answer)[\s\S]*refused: the build failed/ },
+  { name: 'Docker takes long to remove it', env: { LATE: '9', BUILD: 'exit 1' }, says: /^(?![\s\S]*Docker was not done)[\s\S]*refused: the build failed/ },
   { name: 'no such image', env: { PULL: 'localhost:1/none:1' }, says: /refused: its image is not there/ },
-  ...['stat -c', 'space left'].map((step) => (
-    { name: `scip-java.sh reaches a limit before its ${step}`, run: [path.join(here, 'scip-java.sh'), java], env: { ORACLE_INDEX_MEMORY: '4g', CROWD: step }, says: /it reached the limit of 4096 processes/ })),
+  ...([['scip-java.sh', java, 'tail -c'], ['scip-rust.sh', plain, 'ls-files --error-unmatch'], ['scip-rust.sh', plain, '-e rust-project.json']] as const).map(([script, repo, step]) => (
+    { name: `${script} reaches a limit before its ${step}`, run: script === 'scip-java.sh' ? [path.join(here, script), repo as string] : repo as string[], env: { ORACLE_INDEX_MEMORY: '4g', CROWD: step }, says: /it reached the limit of 4096 processes/ })),
   // interrupted
   { name: 'SIGTERM when Docker does not answer', signal: 'SIGTERM', phase: 'image', after: 0.5, env: { HANGS: '1' } },
   { name: 'SIGTERM late in a long clean-up', signal: 'SIGTERM', phase: 'build', after: 8.7, env: { LATE: '9', BUILD: 'exit 1' } },
@@ -155,10 +165,11 @@ const cases: Case[] = [
   ...(['SIGALRM', 'SIGUSR1', 'SIGUSR2', 'SIGQUIT', 'SIGABRT', 'SIGXCPU', 'SIGXFSZ', 'SIGVTALRM', 'SIGPROF'] as const).map((signal) => ({ name: `${signal} during the build`, signal, phase: 'build', after: 0.7, env: { BUILD: 'sleep 60' } })),
   { name: 'SIGINT before Docker has made its container', signal: 'SIGINT', group: true, phase: 'start', after: 0.3, env: { ASKED: '1', BUILD: 'sleep 60' } },
   { name: 'whoever reads its output has ended', signal: 'SIGPIPE', act: 'end reader', phase: 'build', env: { BUILD: 'sleep 2; exit 1' } },
-  { name: 'signals to the clean-up itself', run: [path.join(tmp, 'cleaning.sh')], code: 0, says: /^(?![\s\S]*Docker does not answer)[\s\S]*cleaned/ },
+  { name: 'signals to the clean-up itself', run: [path.join(tmp, 'cleaning.sh')], code: 0, says: /^(?![\s\S]*Docker was not done)[\s\S]*cleaned/ },
   { name: 'as the script sets its traps', run: [path.join(tmp, 'traps.sh')], signal: 'SIGTERM', self: true },
   { name: 'a copy of itself, as each program it starts is for a moment', run: [path.join(tmp, 'copy.sh')], code: 0, says: /kept/ },
   { name: 'as the script begins to end', run: [path.join(tmp, 'ending.sh')], signal: 'SIGTERM', self: true },
+  { name: 'out of time before its volume is removed', run: [path.join(tmp, 'late.sh')], code: 0, says: /made/ },
   { name: 'as the image is being fetched', run: [path.join(tmp, 'fetching.sh')], signal: 'SIGTERM', self: true },
   { name: 'after its client was killed', signal: 'SIGTERM', phase: 'build', act: 'kill client', env: { BUILD: 'sleep 60' } },
   { name: 'between two steps, after its client was killed', signal: 'SIGTERM', phase: 'idle', after: 0.1, act: 'kill client', env: { IDLE: '1' } },
@@ -175,6 +186,9 @@ const cases: Case[] = [
 const log = '/var/log/kern.log';
 const logSize = () => { try { fs.accessSync(log, fs.constants.R_OK); return fs.statSync(log).size; } catch { return null; } };
 const left = (id: string) => execFileSync(docker, ['ps', '-aq', '--filter', `label=ga-check=${id}`], { encoding: 'utf8' }).trim();
+/** It may fail: a script that gave up goes on in the background, and can be removing the same at this moment. */
+const drop = (...args: string[]) => { spawnSync(docker, args); };
+const folders = (id: string) => execFileSync(docker, ['volume', 'ls', '-q', '--filter', `label=ga-check=${id}`], { encoding: 'utf8' }).trim();
 let failed = 0;
 async function one(c: Case, i: number, registry: string): Promise<void> {
   const id = path.join(tmp, `case-${i}`);
@@ -205,7 +219,8 @@ async function one(c: Case, i: number, registry: string): Promise<void> {
   const took = ((c.gaveUp && over ? over : Date.now()) - sent) / 1000;
   await sleep(1200);   // Docker may still be starting one
   const wrong: string[] = [];
-  const rest = left(id); if (rest) { if (!c.gaveUp) wrong.push(`left ${rest.split('\n').length} containers`); execFileSync(docker, ['rm', '-f', ...rest.split('\n')]); }
+  const rest = left(id); if (rest) { if (!c.gaveUp) wrong.push(`left ${rest.split('\n').length} containers`); drop('rm', '-f', ...rest.split('\n')); }
+  const kept = folders(id); if (kept) { if (!c.gaveUp) wrong.push(`left ${kept}`); drop('volume', 'rm', ...kept.split('\n')); }
   if (fs.existsSync(`${id}.own`)) wrong.push('left its own file');
   const files = fs.readdirSync(`${id}.tmp`); if (files.length) wrong.push(`left ${files.join(', ')}`);
   if (c.signal) {
@@ -214,7 +229,7 @@ async function one(c: Case, i: number, registry: string): Promise<void> {
     if (signal !== c.signal && !(c.signal === 'SIGQUIT' && code === 1) && !(code === 2 && /trap: line \d+: unexpected EOF/.test(out))) wrong.push(`ended with ${signal ?? code}`);
     if (took > 10) wrong.push(`${took} s after the signal`);
     if (/finished|FAILED|DONE/.test(out)) wrong.push('went on');
-    if (/Docker does not answer/.test(out) !== Boolean(c.gaveUp)) wrong.push(c.gaveUp ? 'does not say that Docker did not answer' : 'gave up on Docker');
+    if (/Docker was not done/.test(out) !== Boolean(c.gaveUp)) wrong.push(c.gaveUp ? 'does not say that Docker was not done' : 'gave up on Docker');
   } else {
     if (code !== (c.code ?? 1)) wrong.push(`exit ${signal ?? code}`);
     if (!c.says!.test(out)) wrong.push(`does not say ${c.says}`);
@@ -230,7 +245,7 @@ async function one(c: Case, i: number, registry: string): Promise<void> {
 // short, so 20 signals and many times, without a container. (Without the trap that ignores them: a quarter of the times.)
 async function manySignals(times: number): Promise<void> {
   const script = path.join(tmp, 'many.sh');
-  write(script, `set -euo pipefail\nrefuse() { exit 1; }\n. ${path.join(here, 'container.sh')}\ntidy() { echo tidied; }\necho up; while :; do sleep 0.1 & wait $!; done\n`);
+  write(script, `set -euo pipefail\nrefuse() { exit 1; }; mib=1024\n. ${path.join(here, 'container.sh')}\ntidy() { echo tidied; }\necho up; while :; do sleep 0.1 & wait $!; done\n`);
   let n = 0; let lost = 0; let other = ''; const pause = () => { for (const t = process.hrtime.bigint(); process.hrtime.bigint() - t < 40_000n;); };
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (n++ < times) {
@@ -253,7 +268,7 @@ async function manySignals(times: number): Promise<void> {
 // script is just starting is still a copy of the script then, and must not begin a clean-up of its own.
 async function firstMoments(times: number): Promise<void> {
   const script = path.join(tmp, 'first.sh');
-  write(script, `set -euo pipefail\nrefuse() { exit 1; }; docker() { sleep 0.01; }\n. ${path.join(here, 'container.sh')}\nfor ((i = 0; i < 60; i++)); do sleep 0.05 & wait $!; done; echo went on\n`);
+  write(script, `set -euo pipefail\nrefuse() { exit 1; }; docker() { sleep 0.01; }; mib=1024\n. ${path.join(here, 'container.sh')}\nfor ((i = 0; i < 60; i++)); do sleep 0.05 & wait $!; done; echo went on\n`);
   let n = 0; const bad = new Map<string, number>();
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (n++ < times) {

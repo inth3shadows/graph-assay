@@ -238,14 +238,16 @@ if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status 
   });
 } else console.log('skip  bwrap (real): bubblewrap does not run here');
 
-check('scip-java runs without capabilities or new privileges, with bounded processes and memory, and writes to no disk, from a digest-pinned image', () => {
-  const s = [...commands('scip-java.sh'), ...commands('container.sh')].join('\n');
-  for (const f of ['--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096', '--memory "$mem" --memory-swap "$mem"',
-    '"$repo":/src:ro', '--read-only', '--log-driver none', '--ulimit core=1', '--cgroup-parent graph-assay.slice',
-    '"/tmp:size=$((mib * 3 / 8))m,', '"/sources:size=$((mib / 8))m,', '"/said:size=256m,',
-    '--name "$box" --user "$other"', 'look() { docker exec -e PATH=/usr/bin:/bin -w / --user "$other" "$box" "$@"; }', "local first='PATH=/usr/bin:/bin; "]) assert.ok(s.includes(f), f);
+check('the containers that build a repository run without capabilities or new privileges, with bounded processes and memory, and write to no disk; scip-java from a digest-pinned image', () => {
+  const s = commands('container.sh').join('\n'); const java = commands('scip-java.sh').join('\n'); const rust = commands('scip-rust.sh').join('\n');
+  for (const f of ['--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096', '--memory "${mib}m" --memory-swap "${mib}m"',
+    '--read-only', '--log-driver none', '--ulimit core=1', '--cgroup-parent graph-assay.slice', "'--tmpfs=%s:size=%sm,nr_inodes=0,%s' \"$1\" $((mib * 64)) \"$2\"",
+    '--name "$box" --user "$other" "${confined[@]}" "$(in_memory /tmp ', '"$(in_memory /dev/shm ', 'look() { docker exec -e PATH=/usr/bin:/bin -w / --user "$other" "$box" "$@"; }', "local first='PATH=/usr/bin:/bin; "]) assert.ok(s.includes(f), f);
+  for (const f of ['"$repo":/src:ro', '"$(in_memory /sources ', '"$(in_memory /said ']) assert.ok(java.includes(f), f);
+  for (const f of ['"$repo":/src:ro', '"$(in_memory /work ', '"$(in_memory /said ', '"$packages":/packages:ro', '--network none']) assert.ok(rust.includes(f), f);
   assert.equal(s.split('docker run ').length, 2, 'one container, so one place for these');
-  assert.match(s, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
+  assert.ok(!java.includes('docker run ') && rust.split('docker run ').length === 2 && rust.includes('--user "$me" "${confined[@]}"'), 'and one for the download');
+  assert.match(java, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
 });
 
 check('scip-java gets --build-tool from ORACLE_JVM_BUILD_TOOL, maven for a repo with both builds, none otherwise; commons-parent POMs get its javac', () => {
