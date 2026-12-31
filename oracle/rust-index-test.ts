@@ -75,6 +75,7 @@ check('every reference without an answer has its reason', () => {
     `${lib('Derived::default()')} no-definition default`, `${lib('d.clone().n')} no-definition clone`, // written by `#[derive]`
     `${lib('    Config::default().n')} ambiguous default`, // the derived one has the name of the written one
     `${lib('pub fn switched_off')} no-caller helper`,
+    `${lib('pub fn calls_c')} no-definition abs`, `${lib('pub fn calls_c')} no-definition toupper`, // C's
     // behind a `#[cfg]` in a body, on or off, up to the `;` or the end of the block
     `${lib('helper() + 1')} cfg helper`, `${lib('    imp()')} cfg imp`,
     `${lib('Some(build) => build()')} cfg build`, `${lib('return build();')} cfg build`, `${lib('fn imp() -> [i32')} cfg helper`, `${lib('let b = plain()')} cfg plain`,
@@ -94,7 +95,7 @@ check('every reference without an answer has its reason', () => {
     ...[['pub fn on_windows(', 1, 1], ['let new = [', 2, 1], ['.chain(block(new))', 0, 1], ['pub fn hide(', 2, 1]].flatMap(([line, texts, blocks]) => [...Array(texts).fill('text'), ...Array(blocks).fill('block')].map((f) => `${lineOf(line as string, 'attributes/src/lib.rs')} no-caller ${f}`)),
     `${lib('pub enum Variant')} no-caller in_variant`, `${lib('fn in_closure() -> i32 { 70 }')} no-caller in_closure`, // in a variant's value; in a `const _`
   ].sort());
-  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 4, 'other-crate': 7, ambiguous: 15, 'no-caller': 14, cfg: 14, macro: 11 }, 1]);
+  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 6, 'other-crate': 7, ambiguous: 15, 'no-caller': 14, cfg: 14, macro: 11 }, 1]);
   assert.deepEqual(occurrences(index).filter(({ o }) => o.noAnswer && o.symbol !== NO_ANSWER), []);
 });
 
@@ -228,10 +229,10 @@ try {
   check('in a file that two programs can have, a call out of it has no answer', () => {
     const module = (symbol: string, last: number) => ({ symbol, symbol_roles: 1, range: [0, 0, last, 0], enclosing_range: [0, 0, last, 0] });
     /** A call of `target` in a file whose module is `own` of the library, when the first `m` or `r#m` of a line of the program's `other` is `named`. */
-    const of = (file: string, other: string[], { named = 'bin/x/m/', pkg = PKG, defined = false, own = 'lib/m/', target = 'lib/f().', more = [] as ReturnType<typeof document>[] } = {}) => {
+    const of = (file: string, other: string[], { named = 'bin/x/m/', pkg = PKG, defined = false, own = 'lib/m/', bare = false, target = 'lib/f().', more = [] as ReturnType<typeof document>[] } = {}) => {
       const lib = document('src/lib.rs', ['fn f() {}', 'fn f2() {}'], [F], []); lib.occurrences.push(module(`${PKG}lib/`, 2));
       const m = document(file, ['fn g() { f(); }', 'fn h() {}'], [{ symbol: `${own}g().`, line: 0 }, { symbol: `${own}h().`, line: 1 }], [{ symbol: 'lib/f().', line: 0 }]);
-      Object.assign(m.occurrences.at(-1), { symbol: PKG + target, enclosing_range: target.endsWith('h().') ? [1, 0, 9] : [] }); if (own) m.occurrences.push(module(PKG + own, 2));
+      Object.assign(m.occurrences.at(-1), { symbol: PKG + target, enclosing_range: target.endsWith('h().') ? [1, 0, 9] : [] }); if (!bare) m.occurrences.push(module(PKG + own, 2));
       const bin = document('src/main.rs', other, [], []); bin.occurrences.push(module(`${pkg}bin/x/`, other.length));
       const line = other.findIndex((l) => /\bm\b/.test(l)); if (line >= 0) { const from = other[line].search(/(?:r#)?\bm\b/); const raw = other[line].startsWith('r#', from) ? 3 : 1; const c = Buffer.byteLength(other[line].slice(0, from));
         bin.occurrences.push({ symbol: pkg + (raw === 3 ? named.replace(/m\/$/, '`r#m`/') : named), symbol_roles: defined ? 1 : 0, range: [line, c, c + raw], enclosing_range: [] }); }
@@ -264,7 +265,7 @@ try {
     for (const text of ['include!("a.rs"); "z.rs"', 'include_str!("z.rs");']) assert.equal(at('src/z.rs', text), 'lib/f().', text);
     // what lies in it stays, and so do the modules in it
     assert.equal(of('src/m.rs', ['mod m;'], { target: 'lib/m/h().' }), 'lib/m/h().'); assert.equal(of('src/m.rs', ['mod m;'], { target: 'bin/y/f().' }), 'other-crate', 'to a third one: `super` can be another module in each');
-    assert.equal(of('src/m.rs', ['mod m;'], { own: '', target: 'h().' }), 'h().', 'a file without a module of its own'); assert.equal(of('src/m.rs', ['mod m;'], { own: '' }), 'other-crate');
+    assert.equal(of('src/m.rs', ['mod m;'], { bare: true, target: 'lib/m/h().' }), 'lib/m/h().', 'a file without a module of its own'); assert.equal(of('src/m.rs', ['mod m;'], { bare: true }), 'other-crate');
     const deep = (target: string, ...also: string[]) => { const d = document('src/m/deep.rs', ['fn i() { f(); }'], [{ symbol: 'lib/m/deep/i().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }]); d.occurrences.push(module(`${PKG}lib/m/deep/`, 1)); d.occurrences[1].symbol = PKG + target;
       const lib = document('src/lib.rs', ['fn f() {}'], [F], []); lib.occurrences.push(module(`${PKG}lib/`, 1)); const m = document('src/m.rs', ['fn h() {}'], [{ symbol: 'lib/m/h().', line: 0 }], []); m.occurrences.push(module(`${PKG}lib/m/`, 1), { symbol: `${PKG}lib/m/n/`, symbol_roles: 1, range: [0, 5, 6], enclosing_range: [0, 0, 9] });
       const bin = document('src/main.rs', ['mod m;', ...also], [], []); bin.occurrences.push({ symbol: `${PKG}bin/x/m/`, symbol_roles: 0, range: [0, 4, 5], enclosing_range: [] }); return occurrences(all([d, lib, m, bin]) as Read).filter(({ o, at }) => !isDef(o) && at === 'src/m/deep.rs:1').map(({ o }) => o.noAnswer ?? o.symbol.slice(PKG.length)).join(); };
@@ -279,23 +280,21 @@ try {
     for (const lines of [['w! { fn f() {} }'], ['a::w!(fn f() {});'], ['w![', '{ x; } fn f() {}', '];'], ['\u00fc! { fn f() {} }'], ['w! { a!(); fn f() {} }'], ['m! { fn f() {} }']]) assert.equal(of(...lines), 'ambiguous', lines[0]);
     for (const lines of [['w! { a; } fn f() {}'], ['w!(a!(), b);', 'fn f() {}'], ['mod m { fn f() {} }'], ['// w! {', 'fn f() {}']]) assert.equal(of(...lines), 'lib/f().', lines[0]);
   });
-  check('a function that an `extern` block declares is no answer: another one runs', () => {
-    const of = (text: string, more: ReturnType<typeof document>[] = [], symbol = 'lib/f().') => { const c = text.indexOf('fn f('); const end = text.indexOf(text.includes('fn f();') ? ';' : '}', c) + 1;
-      const own = document('src/a.rs', [text], [{ symbol, line: 0, item: [0, c, end] }, { symbol: 'lib/h().', line: 0, item: [0, text.indexOf('fn h('), text.length] }], [{ symbol, line: 0, to: [0, c, end] }]);
-      own.occurrences.at(-1).range = [0, text.lastIndexOf('f()'), text.lastIndexOf('f()') + 1];
-      const out = all([own, document('src/b.rs', ['fn g() { f() }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol, line: 0 }]), ...more]);
-      return occurrences(out as Read).filter(({ o, at }) => !isDef(o) && /src\/[ab]\.rs/.test(at)).map(({ o }) => o.noAnswer ?? o.symbol.slice(PKG.length)); };
-    for (const block of ['extern', 'extern "C"', 'unsafe extern "C-unwind"', 'extern r"C"', 'extern /* { */ "C"']) assert.deepEqual(of(`${block} { fn a(); fn f(); } fn h() { f() }`), ['no-definition', 'no-definition'], block);
-    for (const text of ['extern "C" fn f() {} fn h() { f() }', 'extern "C" { fn a(); } fn f() {} fn h() { f() }', 'extern crate a; mod b { fn f() {} } fn h() { f() }']) assert.deepEqual(of(text), ['lib/f().', 'lib/f().'], text);
-    // one with a body that has its name does not become the answer, and keeps its own mark
-    const body = () => document('src/c.rs', ['fn f() {}', 'fn i() { f() }'], [F, { symbol: 'lib/i().', line: 1 }], [{ symbol: 'lib/f().', line: 1, to: [0, 0, 9] }]);
-    assert.deepEqual(of('extern "C" { fn f(); } fn h() { f() }', [body()]), ['ambiguous', 'ambiguous']);
-    const both = all([document('src/a.rs', ['extern "C" { fn f(); }'], [{ ...F, item: [0, 13, 20] }], []), body()]);
-    assert.deepEqual(occurrences(both as Read).filter(({ o }) => /f\(/.test(o.symbol)).map(({ o }) => o.symbol.slice(PKG.length)), ['lib/f(+1).', 'lib/f(+2).', 'lib/f(+2).']);
-    // nor does another program's declaration make it one of two programs
-    const calls = document('src/b.rs', ['fn g() { f() }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }]);
-    for (const [text, why] of [['extern "C" { fn f(); }', 'no-definition'], ['pub mod other { fn f(); }', 'other-crate']])
-      assert.deepEqual(became([structuredClone(calls), document('src/bin/y.rs', [text], [{ symbol: 'bin/y/f().', line: 0, item: [0, text.indexOf('fn f'), text.indexOf(';') + 1] }], [])]), [why], text);
+  check('a function that an `extern` block declares is no answer: another one runs. Its symbol has no path', () => {
+    // in a block, and behind a macro that writes the block: the range of both is then the macro's call
+    const own = (symbol: string, text: string, item: number[]) => { const d = document('src/a.rs', [text], [{ symbol, line: 0, item }, { symbol: 'lib/h().', line: 0, item: [0, text.indexOf('fn h('), text.length] }], [{ symbol, line: 0, to: item }]);
+      d.occurrences.at(-1).range = [0, text.lastIndexOf('f()'), text.lastIndexOf('f()') + 1]; return d; };
+    const calls = (symbol: string) => document('src/b.rs', ['fn g() { f() }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol, line: 0 }]);
+    const of = (...documents: ReturnType<typeof document>[]) => occurrences(all(documents) as Read).filter(({ o, at }) => !isDef(o) && /src\/[ab]\.rs/.test(at)).map(({ o }) => o.noAnswer ?? o.symbol.slice(PKG.length));
+    const [block, written] = ['extern "C" { fn f(); } fn h() { f() }', 'w! { fn f(); } fn h() { f() }'];
+    for (const [text, item] of [[block, [0, 13, 20]], [written, [0, 0, 14]]] as const) {
+      assert.deepEqual(of(own('f().', text, [...item]), calls('f().')), ['no-definition', 'no-definition'], text);
+      assert.deepEqual(of(own('f().', text, [...item]), calls('lib/f().'), document('src/c.rs', ['fn f() {}'], [F], [])), ['no-definition', 'lib/f().'], `${text}, beside one with a body`);
+    }
+    assert.deepEqual(of(own('lib/f().', 'extern "C" fn f() {} fn h() { f() }', [0, 0, 20]), calls('lib/f().')), ['lib/f().', 'lib/f().'], 'one with a body');
+    // nor does a declaration make a function of its name one of two programs, or the other way round
+    assert.deepEqual(of(calls('lib/f().'), document('src/bin/y.rs', [block], [{ symbol: 'f().', line: 0, item: [0, 13, 20] }], [])), ['no-definition']);
+    assert.deepEqual(of(calls('f().'), document('src/bin/y.rs', ['fn f() {}'], [{ symbol: 'bin/y/f().', line: 0 }], [])), ['no-definition']);
   });
   check("a function of another package is left as it is, and a file that is not in the commit is left out", () => {
     const d = document('src/b.rs', ['fn g() { f() }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }]);

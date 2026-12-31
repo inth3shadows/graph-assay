@@ -32,7 +32,7 @@ export type Reason = 'no-definition' | 'other-crate' | 'ambiguous' | 'no-caller'
 
 export type Occurrence = { symbol: string; symbol_roles?: number; range: number[]; enclosing_range?: number[] | null; noAnswer?: Reason; was?: string };
 type Doc = { relative_path: string; position_encoding?: number; occurrences?: Occurrence[] };
-type Definition = { file: string; at: number; end: number; o: Occurrence; inside: boolean; declared: boolean };
+type Definition = { file: string; at: number; end: number; o: Occurrence; inside: boolean };
 type Span = [number, number];
 
 /** The last name of a module's symbol; one that is not ASCII stands between two marks. */
@@ -41,6 +41,11 @@ const isDef = (o: Occurrence) => ((o.symbol_roles ?? 0) & 1) === 1;
 const isFunction = (o: Occurrence) => scipKind(o.symbol) === 'method';
 /** `name!`, and `name:` for one that a package exports to be an attribute. */
 const isMacro = (o: Occurrence) => /[!:]$/.test(o.symbol);
+/**
+ * A function that an `extern` block declares: another one runs, in another language or crate. Its symbol has no crate and no module
+ * (`f().`), whoever wrote the block; that of any other function has (`lib/f().`).
+ */
+const isForeign = (o: Occurrence) => /^\S+ \S+ \S+ \S+ [^/]+$/.test(o.symbol);
 /** `cargo <name> <version>` of a global symbol. */
 const packageOf = (symbol: string) => symbol.split(' ', 4).slice(1).join(' ');
 /** A symbol's crate with its package (`cargo a 1.0.0 test/x/`), and its path in that crate, then without its first module, and so on. */
@@ -141,7 +146,7 @@ const body = ({ offset, at, past }: ReturnType<typeof placed>, range: number[]):
  * is known to be visible from outside. `off`: what a `#[cfg]` may switch off, from the attribute to the `;` of its statement, or to
  * the end of the brackets around it (always so in a macro's call, which can put it anywhere, and for `#![cfg]`, which is about the
  * block it stands in). rust-analyzer still gives the names in there an answer, without the variables and functions that are
- * switched off too. `uses`: each `use`. `calls`: the call of any macro. `foreign`: each `extern` block.
+ * switched off too. `uses`: each `use`. `calls`: the call of any macro.
  */
 function unsaid({ code, at, close, stop, item }: ReturnType<typeof placed>, macros: ReadonlyMap<number, boolean>) {
   const spans = (rule: RegExp, end: (m: RegExpExecArray) => number) => [...code.matchAll(rule)].map((m): Span => [at(m.index), at(end(m))]);
@@ -155,7 +160,7 @@ function unsaid({ code, at, close, stop, item }: ReturnType<typeof placed>, macr
   return {
     written, hidden: [...spans(/\bconst\s+_\s*:/g, (m) => stop[m.index]), ...calls.map((c) => c.span), ...behind],
     off: marks.map((m, i): Span => [at(m.index), at((m[1] || inCall[i] >= 0 ? close : stop)[m.index])]), uses: spans(/\buse\s[^;]*/g, (m) => m.index + m[0].length),
-    calls: calls.map((c) => c.span), foreign: spans(/\bextern\s*\{/g, (m) => close[m.index + m[0].length]),
+    calls: calls.map((c) => c.span),
   };
 }
 
@@ -216,12 +221,12 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
     }
     const says = unsaid(text, macros); innermost(unknown.map((o) => span(o.range)), says.calls).forEach((call, i) => { if (call >= 0) missing.add(nameOf(unknown[i])); });
     read.set(d.relative_path, { lines, callers, bodies, module, unsaid: says });
-    const spans = functions.map((o) => span(o.enclosing_range?.length ? o.enclosing_range : o.range)); const nested = innermost(spans, [...around, ...says.hidden]); const foreign = innermost(spans, says.foreign);
+    const spans = functions.map((o) => span(o.enclosing_range?.length ? o.enclosing_range : o.range)); const nested = innermost(spans, [...around, ...says.hidden]);
     functions.forEach((o, i) => {
       const [crate, paths] = crateAndPaths(o.symbol);
-      if (foreign[i] < 0) paths.forEach((p, k) => { for (const m of k ? [crates.end] : [crates.whole, crates.end]) (m.get(p) ?? m.set(p, new Set()).get(p)).add(crate); });
+      paths.forEach((p, k) => { for (const m of k ? [crates.end] : [crates.whole, crates.end]) (m.get(p) ?? m.set(p, new Set()).get(p)).add(crate); });
       const same = byName.get(o.symbol) ?? []; byName.set(o.symbol, same);
-      same.push({ file: d.relative_path, at: spans[i][0], end: spans[i][1], o, inside: nested[i] >= 0, declared: foreign[i] >= 0 });
+      same.push({ file: d.relative_path, at: spans[i][0], end: spans[i][1], o, inside: nested[i] >= 0 });
     });
   }
   for (const same of byName.values()) same.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.o.range[0] - b.o.range[0] || a.o.range[1] - b.o.range[1]));
@@ -252,11 +257,11 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
     const at = refs.map((o) => span(o.range)); const [held, inUse, made, mark, inBody] = [callers, uses, written, off, bodies].map((x) => innermost(at, x));
     refs.forEach((o, i) => {
       const called = isCalled(lines, o.range[0], o.range[o.range.length - 1]);
-      const same = byName.get(o.symbol) ?? []; const defined = same.filter((x) => !x.declared);
+      const same = byName.get(o.symbol) ?? [];
       const means = o.enclosing_range?.length
-        ? defined.filter((x) => x.file === d.relative_path && x.at === span(o.enclosing_range)[0] && x.end === span(o.enclosing_range)[1])
+        ? same.filter((x) => x.file === d.relative_path && x.at === span(o.enclosing_range)[0] && x.end === span(o.enclosing_range)[1])
         : same.length === 1 && same[0].file !== d.relative_path && !same[0].inside ? same : [];
-      const why: Reason | null = defined.length === 0 ? (elsewhere(o.symbol) ? 'other-crate' : 'no-definition')
+      const why: Reason | null = isForeign(o) ? 'no-definition' : same.length === 0 ? (elsewhere(o.symbol) ? 'other-crate' : 'no-definition')
         : twice && !(own.length > 0 && own.every((m) => o.symbol.startsWith(m))) && same.some((x) => x.file !== d.relative_path) ? 'other-crate'
         : means.length !== 1 ? 'ambiguous' : held[i] < 0 && inUse[i] < 0 ? 'no-caller'
         // what is in front of the innermost function around it is about all of that function, and the index has it: it is on

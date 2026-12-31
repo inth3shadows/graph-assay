@@ -30,6 +30,8 @@ fn main() {
         around(),
         platform(),
         behind_cfg(None),
+        calls_c(),
+        in_rust::calls_its_own(),
         off::by_a_macro(),
         off::by_two_macros(),
         off::second(),

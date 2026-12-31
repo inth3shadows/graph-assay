@@ -156,3 +156,13 @@ pub fn behind_cfg(x: Option<i32>) -> i32 {
 }
 
 pub fn mine() -> i32 { 1 }
+
+// functions of the C library: the index has their declarations, and another function runs
+unsafe extern "C" { fn abs(n: i32) -> i32; }
+macro_rules! foreign { ($(fn $n:ident($t:ty) -> $r:ty;)*) => { unsafe extern "C" { $(fn $n(n: $t) -> $r;)* } }; }
+foreign! { fn toupper(i32) -> i32; }
+pub fn calls_c() -> i32 { unsafe { abs(-1) + toupper(97) } }
+pub mod in_rust {
+    pub fn abs(n: i32) -> i32 { n }
+    pub fn calls_its_own() -> i32 { abs(1) }
+}
