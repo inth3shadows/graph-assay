@@ -16,7 +16,7 @@ trap 'rm -rf "${tmp:?}"' EXIT
 names=()
 
 # start a repository; `put` its files; `lock` its Cargo.lock ("<package> <dependency>..." each); then say what must happen
-repo() { r=$tmp/$1; name=$1; mkdir -p "$r"; git -C "$r" init -q; }
+repo() { r=$tmp/$1; name=$1; memory=16g; mkdir -p "$r"; git -C "$r" init -q; }
 put() { mkdir -p "$(dirname "$r/$1")"; cat > "$r/$1"; }
 package() { printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$1"; }
 lock() {
@@ -30,7 +30,7 @@ commit() { git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@exampl
 index() {   # in the background, at most $jobs at a time
   while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 0.2; done
   echo stale > "$tmp/$name.scip"
-  { rc=0; bash "$qa/oracle/scip-rust.sh" "$tmp/$name" "$tmp/$name.scip" > "$tmp/$name.log" 2>&1 || rc=$?; echo "$rc" > "$tmp/$name.exit"; } &
+  { rc=0; ORACLE_INDEX_MEMORY=$memory bash "$qa/oracle/scip-rust.sh" "$tmp/$name" "$tmp/$name.scip" > "$tmp/$name.log" 2>&1 || rc=$?; echo "$rc" > "$tmp/$name.exit"; } &
 }
 gives() { names+=("$name"); printf '%s' "$1" > "$tmp/$name.gives"; index; }      # an index that names this function
 refused() { names+=("$name"); printf '%s' "$1" > "$tmp/$name.refused"; index; }  # no index, and this reason
@@ -126,6 +126,13 @@ package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs
 echo 'fn main() { for _ in 0..400_000 { eprintln!("text enough, 400,000 times, to go over the limit"); } panic!() }' | put build.rs
 commit; refused '16777216 bytes or more'
 
+repo out-of-memory; memory=1g   # and the build script hides it
+package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs
+echo 'fn main() { std::process::Command::new("sh").args(["-c", "head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null"]).status().ok(); }' | put build.rs
+commit; refused 'It had 1g of memory'
+
+repo memory-1.5g; memory=1.5g; package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs; commit; refused 'takes a size such as 16g'
+
 repo missing-mod   # the library builds, and the program has its name
 package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs; echo 'mod missing; fn main() { missing::go(); a::f() }' | put src/main.rs
 commit; refused 'could not compile `a` (bin "a")'
@@ -187,6 +194,8 @@ fi
 wait
 
 failed=0
+mkdir "$tmp/id"; printf '#!/bin/sh\necho 0\n' > "$tmp/id/id"; chmod +x "$tmp/id/id"   # stands for root
+if said=$(PATH=$tmp/id:$PATH bash "$qa/oracle/scip-rust.sh" "$tmp/sccache" "$tmp/root.scip" 2>&1) || [ "${said#*ordinary user}" = "$said" ]; then echo "FAIL  root can run it: $said"; failed=1; fi
 echo stale > "$tmp/gone.scip"
 if bash "$qa/oracle/scip-rust.sh" "$tmp/gone" "$tmp/gone.scip" 2>/dev/null || [ -e "$tmp/gone.scip" ]; then echo "FAIL  a folder that is not there keeps the old index"; failed=1; fi
 bad() { failed=$((failed + 1)); echo "FAIL  $1: $2"; tail -n 12 "$tmp/$1.log" | cut -c1-300 | sed 's/^/        /'; }

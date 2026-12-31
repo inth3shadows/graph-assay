@@ -7,6 +7,7 @@
 # Gradle download the project's dependencies (SECURITY.md).
 # Nothing in there can write to a disk: every folder that takes a file is in
 # memory, and has a size. A build that ran out of room gives no index.
+# oracle/container.sh starts the container, ends it when memory or processes run out, and removes it.
 # The build tool is scip-java's own pick, unless ORACLE_JVM_BUILD_TOOL names one
 # (maven, gradle, ..., any case); a repo with a pom.xml and another build scip-java
 # detects (Gradle, sbt, Mill, Bazel) gets maven, because scip-java refuses to pick.
@@ -65,50 +66,44 @@ extra=(); while IFS= read -r a; do extra+=("$a"); done < <(maven_args_of "$repo"
 # Java looks up its home folder by user, not in HOME; the other two options are the image's own.
 # apport (Ubuntu's crash handler) writes the memory of a crashed program to the host's disk when it takes it for one of
 # the host's, which it does for all in system.slice, where Docker puts containers.
-box='' tmp=''
-trap '[ -z "$box" ] || docker rm -f "$box" >/dev/null 2>&1 || true; [ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+room="It had $mem of memory, half of it for files (ORACLE_INDEX_MEMORY raises both)" tmp=''
+# shellcheck source=oracle/container.sh
+. "$(cd "$(dirname "$0")" && pwd)/container.sh"
+tidy() { [ -z "$tmp" ] || rm -f -- "$tmp"; }
+get_image "$image" docker pull "$image"
 own="uid=$(id -u),gid=$(id -g),mode=755"
-box=$(docker run -d --rm --init -v "$repo":/src:ro -w /sources --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e "JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=80.0 -XX:+UseContainerSupport -Duser.home=/tmp" \
-  --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096 --memory "$mem" --memory-swap "$mem" --oom-score-adj 1000 \
+start_box -v "$repo":/src:ro -w /sources -e HOME=/tmp \
+  -e "JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=80.0 -XX:+UseContainerSupport -Duser.home=/tmp" --oom-score-adj 1000 \
   --read-only --log-driver none --ulimit core=1 --cgroup-parent graph-assay.slice \
-  --tmpfs "/tmp:size=$((mib * 3 / 8))m,mode=1777,exec" --tmpfs "/sources:size=$((mib / 8))m,$own,exec" --tmpfs "/said:size=256m,$own" \
-  --entrypoint sleep "$image" 6h) || refuse "its container did not start"   # `sleep` bounds its life if this script is killed
+  --tmpfs "/tmp:size=$((mib * 3 / 8))m,mode=1777,exec" --tmpfs "/sources:size=$((mib / 8))m,$own,exec" --tmpfs "/said:size=256m,$own" "$image"
 
-# Read as a user of its own, and bounded.
-look() { docker exec -w / --user 65534:65534 "$box" "$@"; }
-within_limits() {   # as the kernel counted; asked after the build, and again after the index was taken
-  local killed='' forks=''
-  killed=$(look sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events) && forks=$(look sed -n 's/^max //p' /sys/fs/cgroup/pids.events) || true
-  [ -n "$killed" ] && [ -n "$forks" ] || refuse "its container ended, or does not say whether it reached a limit. $room"
-  [ "$killed" = 0 ] || refuse "a process ran out of memory. $room"
-  [ "$forks" = 0 ] || refuse "it reached the limit of 4096 processes"
-}
-room="It had $mem of memory, half of it for files (ORACLE_INDEX_MEMORY raises both)"
-docker exec "$box" sh -c 'cp -a --no-preserve=ownership /src/. /sources/ 2> /said/out' \
-  || { look tail -n 3 /said/out | LC_ALL=C tr -cd '\11\12\40-\176' >&2; refuse "the repository could not be copied; cp's last lines are above. $room"; }
 rc=0
-docker exec "$box" sh -c 'exec nice -n 10 "$@" > /said/out 2>&1' sh \
-  scip-java index --output /sources/index.scip ${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"} || rc=$?
-look tail -c 16777216 /said/out | head -c 16777216 | LC_ALL=C tr -cd '\11\12\40-\176' || refuse "its output could not be read. $room"
+docker exec --user "$me" "$box" sh -c 'cp -a --no-preserve=ownership /src/. /sources/ 2> /said/out' & wait $! || rc=$?
+within_limits
+[ "$rc" -eq 0 ] || { look tail -n 3 /said/out | plain & wait $! || :; refuse "the repository could not be copied; cp's last lines are above. $room"; }
+docker exec --user "$me" "$box" sh -c 'exec nice -n 10 "$@" > /said/out 2>&1' sh \
+  scip-java index --output /sources/index.scip ${tool:+--build-tool="$tool"} ${extra[@]+-- "${extra[@]}"} & wait $! || rc=$?
 # scip-java tries the next older Java when one fails, so a build that ran out of room can still end well: as another build
 within_limits
-[ "$(look stat -c %s /said/out)" -lt 268435456 ] || refuse "it printed 256 MB or more"
+look tail -c 16777216 /said/out | head -c 16777216 | LC_ALL=C tr -cd '\11\12\40-\176' & wait $! || { within_limits; refuse "its output could not be read. $room"; }
+look stat -c %s /said/out > "$dir/size" & wait $! || { within_limits; refuse "its output could not be read. $room"; }
+[ "$(cat "$dir/size")" -lt 268435456 ] || refuse "it printed 256 MB or more"
 # A program that writes to a full folder through mapped memory gets a bus error instead. Only Java's own two messages for
 # it count: the bare words "Bus error" are in the output of sound builds too. grep's two results are printed, so that a
 # `docker exec` that failed is none.
-full=$(look sh -c 'grep -qi "no space left on device" /said/out; a=$?
-  grep -qE "unsafe memory access operation|SIGBUS \(0x" /said/out; echo "$a$?"') || full=
-case $full in
+look sh -c 'grep -qi "no space left on device" /said/out; a=$?
+  grep -qE "unsafe memory access operation|SIGBUS \(0x" /said/out; echo "$a$?"' > "$dir/full" & wait $! || : > "$dir/full"
+case $(cat "$dir/full") in
   11) ;;
   0?|?0) refuse "a folder was full, or the build itself prints \"No space left on device\" or Java's message for a bus error. $room" ;;
-  *) refuse "its output could not be searched. $room" ;;
+  *) within_limits; refuse "its output could not be searched. $room" ;;
 esac
 [ "$rc" -eq 0 ] || refuse "scip-java failed ($rc)"
 
-tmp=$(mktemp "$repo/.index.XXXXXX" 2>/dev/null) || refuse "$repo cannot be written"
+tmp=$repo/.index.${box#*.}   # known before it is there
+(set -C; : > "$tmp") 2>/dev/null || { tmp=''; refuse "$repo cannot be written"; }
 # read as the build's own user, because /sources has the repository's mode; so nothing but the bounded index is taken
-docker exec "$box" sh -c '[ ! -e /sources/index.scip ] || cat /sources/index.scip' 2>/dev/null | head -c 2147483648 > "$tmp" || rc=$?
+docker exec --user "$me" "$box" sh -c '[ ! -e /sources/index.scip ] || cat /sources/index.scip' 2>/dev/null | head -c 2147483648 > "$tmp" & wait $! || rc=$?
 within_limits
 [ "$rc" -eq 0 ] || refuse "the index could not be read from the container"
 [ "$(wc -c < "$tmp")" -lt 2147483648 ] || refuse "the index has 2 GiB or more"
