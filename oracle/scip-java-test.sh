@@ -22,7 +22,6 @@ printf '#!/bin/sh\necho 65534\n' > "$tmp/id/id"; chmod +x "$tmp/id/id"   # for a
 printf '#!/bin/sh\necho :\n' > "$tmp/bin/coursier"   # the start script asks it for a Java: the image's own will do
 cat > "$tmp/bin/docker" <<SH
 #!/usr/bin/env bash
-case " \$* " in *'grep '*) [ ! -e "\$APP.no-grep" ] || exit 137;; esac
 [ ! -e "\$APP.root" ] || set -- "\${@//$(id -u):$(id -g)/0:0}"
 [ "\$1" = run ] || exec "$docker" "\$@"
 [ ! -e "\$APP.root" ] || { set -- "\${@//uid=$(id -u),gid=$(id -g)/uid=0,gid=0}"
@@ -57,8 +56,8 @@ while read -r _ at kind _; do
 done < /proc/mounts
 open=$(find / -xdev \( -type d -o -type f \) -writable 2>/dev/null | grep -vxE '/(tmp|sources|said|dev/shm)' | head -n 3 | tr '\n' ' ')
 [ -z "$open" ] || worked="$worked, may write to $open"
-for d in /tmp:384 /sources:128 /said:256 /dev/shm:64; do   # of 1 GB of memory
-  [ "$(df -m --output=fstype,size "${d%:*}" 2>/dev/null | tail -n 1 | tr -s ' ')" = "tmpfs ${d#*:}" ] || worked="$worked, ${d%:*} is on a disk or has another size"
+for d in /tmp /sources /said /dev/shm; do   # 64 times the memory, and no limit on the number of files: the memory is the limit
+  [ "$(df -m --output=fstype,size,itotal "$d" 2>/dev/null | tail -n 1 | tr -s ' ')" = "tmpfs 65536 0" ] || worked="$worked, $d is on a disk or has a limit of its own"
 done
 grep -q '^CapBnd:.0*$' /proc/self/status || worked="$worked, could get capabilities"
 grep -q '^NoNewPrivs:.1$' /proc/self/status || worked="$worked, may gain privileges"
@@ -83,41 +82,36 @@ sleep 1; index 'after the crash'
 SH
 gives 'after the crash'
 
-repo full-folder; app <<<'head -c 300000000 /dev/zero > /sources/big || exit 1; index first'
-refused 'a folder was full'
-
-repo full-folder-once   # the build works with the next Java, and would then be another build's index
-app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 300000000 /dev/zero > /sources/big || exit 1; fi; rm -f /sources/big; index later'
-refused 'a folder was full'
-
-repo full-home; app <<<'head -c 500000000 /dev/zero > "$HOME/big" || echo "ignored"; index first'; refused 'a folder was full'
-
-repo full-folder-mapped   # written through mapped memory: the error has another text
+# The memory is the limit for files too. The kernel counts a process that it ends, so none of these has to say a word.
+silent() { app <<<"$1 2>/dev/null || :; index first"; refused 'ran out of memory'; }
+repo fills-sources; silent 'head -c 1500000000 /dev/zero > /sources/big'
+repo fills-home; silent 'head -c 1500000000 /dev/zero > "$HOME/big"'
+repo fills-shm; silent 'head -c 1500000000 /dev/zero > /dev/shm/big'
+repo fills-the-output; app <<<'head -c 1500000000 /dev/zero | tr "\0" a; index first'; refused 'ran out of memory'
+repo fills-with-empty-files; silent 'mkdir /tmp/many; cd /tmp/many; seq 3000000 | xargs touch'
+repo fills-with-files-and-memory; silent 'head -c 600000000 /dev/zero > /tmp/big; head -c 1200000000 /dev/zero | tail -c 600000000 > /dev/null'
+repo fills-once   # the build works with the next Java, and would then be another build's index
+app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 1500000000 /dev/zero > /sources/big || exit 1; fi; rm -f /sources/big; index later'
+refused 'ran out of memory'
+repo fills-mapped   # written through mapped memory
 put M.java <<'JAVA'
 import java.nio.*; import java.nio.channels.*; import java.nio.file.*;
 public class M { public static void main(String[] a) throws Exception {
   try (FileChannel c = FileChannel.open(Path.of("/sources/big"), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-    MappedByteBuffer b = c.map(FileChannel.MapMode.READ_WRITE, 0, 300_000_000); for (int i = 0; i < 300_000_000; i += 4096) b.put(i, (byte) 1); } } }
+    MappedByteBuffer b = c.map(FileChannel.MapMode.READ_WRITE, 0, 1_500_000_000); for (int i = 0; i < 1_500_000_000; i += 4096) b.put(i, (byte) 1); } } }
 JAVA
 app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; java /sources/M.java || exit 1; fi; rm -f /sources/big; index later'
-refused 'a folder was full'
+refused 'ran out of memory'
 
-repo full-folder-crash   # or Java itself crashes, with a report of its own
-put S.java <<<'public class S { public static void main(String[] a) throws Exception { new java.io.File("/tmp/up").createNewFile(); Thread.sleep(60000); } }'
-app <<'SH'
-[ ! -e /tmp/up ] || { index later; exit; }
-java /sources/S.java & while [ ! -e /tmp/up ]; do sleep 0.2; done; kill -BUS $!; wait $!; exit 1
-SH
-refused 'a folder was full'
+repo much-of-it; app <<<'head -c 600000000 /dev/zero > /sources/big; index "in 600 MB"'; gives 'in 600 MB'   # any folder may take what is left
+
+# What a full folder or a crash prints decides nothing: sound builds print it too.
 repo words-like-it; app <<'SH'
-echo "Main.java:3: warning: [removal] ModbusBus error in SigBusTest"; echo "Modbus error"; echo "  Event Bus error handler"; echo "bus error rate"; echo "SIGBUS handler"
-echo "12:00:01.123 [main] ERROR c.example.EventBus - Bus error: subscriber threw"; echo "Bus errors are now logged"; echo "java.lang.IllegalStateException: Bus error"
+echo "cp: error writing 'x': No space left on device"; echo "Bus error (core dumped)"; echo "#  SIGBUS (0x7) at pc=0x00007f0000000000, pid=1, tid=2"
+echo "java.lang.InternalError: a fault occurred in a recent unsafe memory access operation in compiled Java code"
 index healthy
 SH
 gives healthy
-
-repo full-folder-search-fails; touch "$tmp/apps/$name.no-grep"   # the search for the text is ended
-app <<<'echo "No space left on device"; index later'; refused 'its output could not be searched'
 
 repo too-many-processes; memory=4g; app <<'SH'
 if [ ! -e /tmp/once ]; then
@@ -164,7 +158,7 @@ head -c 100000000 /dev/zero | tr '\\0' a > /sources/index.scip
 SH
 refused 'the index could not be read'
 
-# 600 MB of Java's heap fit into the 80% that the image gives it, but not beside 330 MB of files
+# 600 MB of Java's heap fit into the 80% that the image gives it, but not beside 450 MB of files
 put_heap() { put H.java <<'JAVA'
 public class H { public static void main(String[] a) { byte[][] b = new byte[600][]; for (int i = 0; i < 600; i++) { b[i] = new byte[1 << 20]; java.util.Arrays.fill(b[i], (byte) 1); } } }
 JAVA
@@ -172,15 +166,15 @@ JAVA
 repo big-heap; put_heap; app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; java /sources/H.java && index first; else index later; fi'
 gives first
 repo big-heap-and-files; put_heap
-app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 330000000 /dev/zero > /tmp/big; java /sources/H.java && index first; else index later; fi'
-refused 'It had 1g of memory'
+app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 450000000 /dev/zero > /tmp/big; java /sources/H.java && index first; else index later; fi'
+refused 'ran out of memory'
 
 repo out-of-memory; app <<<'head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; exit 1'; refused 'It had 1g of memory'
 
-repo repository-too-big; head -c 140000000 /dev/zero > "$r/big.bin"; app <<<'index first'; refused 'could not be copied'
+repo repository-too-big; head -c 1200000000 /dev/zero > "$r/big.bin"; app <<<'index first'; refused 'ran out of memory'
 
 repo prints-30-MB; app <<<'head -c 30000000 /dev/zero | tr "\0" a; index "printed all"'; gives 'printed all'
-repo prints-300-MB; memory=2g; app <<<'head -c 300000000 /dev/zero | tr "\0" a; index first'; refused 'it printed 256 MB or more'
+repo prints-300-MB; memory=2g; app <<<'head -c 300000000 /dev/zero | tr "\0" a; index "printed all"'; gives 'printed all'
 repo control-characters; app <<<'printf "\033[2J\r\302\233x"; index quiet'; gives quiet
 
 repo no-index; app <<<'exit 0'; refused 'no index written'
@@ -211,7 +205,7 @@ XML
 }
 if [ -z "$small" ]; then
   repo maven; memory=8g; pom "head -c 300000000 /dev/zero &gt; /sources/big; head -c 30000000 /dev/zero | tr '\\0' a | fold -w 1000"; gives inTheIndex
-  repo maven-full-with-java-21; memory=4g; pom "case '\${java.version}' in 21*) head -c 700000000 /dev/zero &gt; /sources/big;; esac"; refused 'a folder was full'
+  repo maven-full-with-java-21; memory=2g; pom "case '\${java.version}' in 21*) head -c 2500000000 /dev/zero &gt; /sources/big;; esac"; refused 'ran out of memory'
   repo junit-pioneer; memory=16g; rm "$r/A.java"; git -C "$r" init -q   # builds with Gradle
   git -C "$r" fetch -q --depth 1 https://github.com/junit-pioneer/junit-pioneer af8ebb23ee3e0b755a6eaf6959a53426012eea25; git -C "$r" checkout -q FETCH_HEAD
   gives CartesianTestExtension
@@ -224,7 +218,7 @@ said=$(bash "$qa/oracle/scip-java.sh" "$tmp/locked" 2>&1) || true
 if [[ $said == *"no index written: "*" cannot be written" ]]; then echo "ok    a folder that cannot be written, with an old index, is refused"
 else echo "FAIL  a folder that cannot be written, with an old index"; failed=1; fi
 bad() { failed=$((failed + 1)); echo "FAIL  $1: $2"; tail -c 3000 "$tmp/$1.out" | tail -n 8 | cut -c1-300 | sed 's/^/        /'; }
-logged() { [ -f "$tmp/apps/$name.log" ] && [ "$(cat "$tmp/apps/$name.log")" != 'log: none' ]; }
+logged() { grep -q '^log: ' "$tmp/apps/$name.log" 2>/dev/null && ! grep -qx 'log: none' "$tmp/apps/$name.log"; }   # no such line: it ended before it could be asked
 for name in "${names[@]}"; do
   rc=$(cat "$tmp/$name.exit"); scip=$tmp/$name/index.scip
   if [ "$(LC_ALL=C tr -d '\11\12\40-\176' < "$tmp/$name.out" | wc -c)" -ne 0 ]; then bad "$name" "it printed control characters"

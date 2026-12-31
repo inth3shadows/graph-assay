@@ -86,21 +86,23 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   **scip-java builds the project**, which runs that project's build plugins. It therefore runs only inside
   its own Docker image, pinned by digest, as your uid, with the repository mounted read-only, no capabilities, no
   new privileges, bounded processes and the same memory limit. The work happens on a copy, and every folder the
-  build can write to is in memory and has a size, so none of its files reach your disk; the index, the only file taken
-  out, is bounded too. A build that runs out of room gives no index. When it runs out of memory, the kernel notes that
-  in the system's log, and the container ends within about a second. It keeps network access, because Maven and
+  build can write to is in memory and counts towards that limit, so none of its files reach your disk; the index, the
+  only file taken out, is bounded too. A build that reaches the limit gives no index: the kernel notes that in the
+  system's log, and the container ends within about a second. It keeps network access, because Maven and
   Gradle download the project's dependencies. Tried with Docker Engine on Linux with systemd only.
   **rust-analyzer runs the project's build scripts and procedural macros** (`oracle/scip-rust.sh`, which nothing calls
-  yet). It runs only in a Docker image built from one pinned by digest (`docker/scip-rust.Dockerfile`), as your uid and
-  never for root, with no network, no capabilities, no new privileges and the same limits. The repository and the downloaded packages are mounted
-  read-only, and the work happens on a copy inside the container, so no file of the host is open to it. What the host
+  yet). It runs only in a Docker image built from one pinned by digest (`docker/scip-rust.Dockerfile`), as your uid, with no
+  network, no capabilities, no new privileges and the same limits. The repository and the downloaded packages are mounted
+  read-only, and the work happens on a copy inside the container, so no file of the host is open to it. As for
+  scip-java, all its files are in memory and count towards the limit. What the host
   takes back, cargo's error output and the index, is bounded in size, read as data and printed without control characters.
   The packages are downloaded first, in a second container with a network and the same limits. cargo starts outside the
   repository there, because it would otherwise read the repository's `.cargo/config.toml` and run the compiler or wrapper
   that names. That container can reach what the host's network can, at the addresses the repository's manifests name.
   Both containers that run a repository's build (`oracle/container.sh`) end when a process runs out of memory, when the
   limit on processes is reached, and after six hours. A build cannot stop what watches them, and they are removed when
-  the script ends, also after Ctrl-C or `kill`. `kill -9` of the script leaves its container for up to six hours.
+  the script ends, also after Ctrl-C or `kill`. `kill -9` of the script leaves its container for up to
+  six hours, and the name of a Rust run's folder for packages, without its content.
   `oracle/scip-rust-test.sh` runs a package that tries each of these ways out.
   A repository can still forge its own index, as a Maven plugin can with scip-java: a reference is no evidence against
   a repository that sets out to deceive it.

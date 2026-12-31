@@ -14,9 +14,22 @@ unset $(git rev-parse --local-env-vars)
 tmp=$(mktemp -d "$(cd "${TMPDIR:-/tmp}" && pwd -P)/scip-rust-test.XXXXXX")
 trap 'rm -rf "${tmp:?}"' EXIT
 names=()
+# A `docker` that notes the volumes it makes and says for a moment (`busy`, in seconds) that each is still in use, as the real one can, and an `id` that names another user, for `as=<uid>`. With `fails="volume create"` that command fails.
+mkdir "$tmp/bin" "$tmp/id" "$tmp/in-use"; docker=$(command -v docker)
+cat > "$tmp/bin/docker" <<SH
+#!/bin/sh
+if [ "\$1 \$2" = "\$FAILS" ]; then echo "no \$FAILS today" >&2; exit 1; fi
+if [ "\$1 \$2" = "volume create" ]; then for last; do :; done; echo "\$last" >> "$tmp/volumes"; fi
+if [ "\$1 \$2" = "volume rm" ]; then
+  [ -e "$tmp/in-use/\$3" ] || date +%s > "$tmp/in-use/\$3"
+  [ \$((\$(date +%s) - \$(cat "$tmp/in-use/\$3"))) -ge "\$BUSY" ] || exit 1
+fi
+exec "$docker" "\$@"
+SH
+printf '#!/bin/sh\necho "$AS"\n' > "$tmp/id/id"; chmod +x "$tmp/bin/docker" "$tmp/id/id"
 
 # start a repository; `put` its files; `lock` its Cargo.lock ("<package> <dependency>..." each); then say what must happen
-repo() { r=$tmp/$1; name=$1; memory=16g; mkdir -p "$r"; git -C "$r" init -q; }
+repo() { r=$tmp/$1; name=$1; memory=16g; as=''; fails=''; busy=1; mkdir -p "$r"; git -C "$r" init -q; }
 put() { mkdir -p "$(dirname "$r/$1")"; cat > "$r/$1"; }
 package() { printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$1"; }
 lock() {
@@ -30,14 +43,14 @@ commit() { git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@exampl
 index() {   # in the background, at most $jobs at a time
   while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 0.2; done
   echo stale > "$tmp/$name.scip"
-  { rc=0; ORACLE_INDEX_MEMORY=$memory bash "$qa/oracle/scip-rust.sh" "$tmp/$name" "$tmp/$name.scip" > "$tmp/$name.log" 2>&1 || rc=$?; echo "$rc" > "$tmp/$name.exit"; } &
+  { rc=0; PATH=$tmp/bin:${as:+$tmp/id:}$PATH AS=$as FAILS=$fails BUSY=$busy ORACLE_INDEX_MEMORY=$memory timeout 900 bash "$qa/oracle/scip-rust.sh" "$tmp/$name" "$tmp/$name.scip" > "$tmp/$name.log" 2>&1 || rc=$?; echo "$rc" > "$tmp/$name.exit"; } &
 }
 gives() { names+=("$name"); printf '%s' "$1" > "$tmp/$name.gives"; index; }      # an index that names this function
 refused() { names+=("$name"); printf '%s' "$1" > "$tmp/$name.refused"; index; }  # no index, and this reason
 
 # Tries to run during the download, to write outside its copy and to reach the network. The build fails if one works;
 # a function that exists only when the build script ran shows that they were tried.
-repo hostile
+repo hostile; memory=1g
 package hostile | put Cargo.toml; lock hostile
 # two ways to have cargo run a program of the repository: the image's settings turn off the wrapper, not the compiler
 printf '[build]\nrustc = "/src/rustc.sh"\nrustc-wrapper = "/src/wrapper.sh"\n' | put .cargo/config.toml
@@ -64,10 +77,29 @@ fn main() {
     for name in ["memory.max", "memory.swap.max"] { if limit(name) == "max" { worked.push(format!("has no {name}")); } }
     if limit("pids.max") != "4096" { worked.push(format!("may start {} processes", limit("pids.max"))); }
     if !status.contains("NoNewPrivs:\t1") { worked.push("may gain privileges".to_string()); }
+    let more = std::process::Command::new("sh").args(["-c", include_str!("tries.sh")]).output().unwrap();
+    if !more.stdout.is_empty() { worked.push(String::from_utf8_lossy(&more.stdout).into_owned()); }
     if !worked.is_empty() { panic!("ESCAPED: {}", worked.join(", ")); }
     println!("cargo:rustc-cfg=tried");
 }
 RS
+put tries.sh <<'SH'
+for d in /var /etc /usr /home; do ( : > "$d/written" ) 2>/dev/null && printf 'wrote to %s, ' "$d"; done
+while read -r _ at kind _; do
+  case $kind in tmpfs) case $at in /src*|/packages*) ;; *) continue;; esac;; proc|sysfs|devpts|mqueue|cgroup|cgroup2|overlay) continue;; esac
+  if [ -d "$at" ]; then ( : > "$at/written" ) 2>/dev/null; else ( : >> "$at" ) 2>/dev/null; fi && printf 'wrote to %s (%s), ' "$at" "$kind"
+done < /proc/mounts
+find / -xdev \( -type d -o -type f \) -writable 2>/dev/null | grep -vxE '/(tmp|work|said|dev/shm)' | head -n 3 | sed 's/^/may write to /'
+# 64 times the container's memory and no limit on the number of files, so the memory is the limit; the packages have 1/8 of 1 GB
+for d in '/tmp 57344 0' '/work 57344 0' '/said 57344 0' '/dev/shm 57344 0' '/packages 118 7489'; do
+  [ "$(df -m --output=size,itotal "${d%% *}" 2>/dev/null | tail -n 1 | tr -s ' ' | sed 's/^ //')" = "${d#* }" ] || printf '%s has another size, ' "${d%% *}"
+  [ "$(df --output=fstype "${d%% *}" | tail -n 1)" = tmpfs ] || printf '%s is on a disk, ' "${d%% *}"
+done
+[ "$(cat /sys/fs/cgroup/memory.max)" = 939524096 ] || printf 'has more memory, '
+grep -qE '^Max core file size +1 +1 ' /proc/self/limits || printf 'may dump its memory, '
+grep -qE '^Max open files +65536 +65536 ' /proc/self/limits || printf 'has another limit on open files, '
+[ "$(cat /proc/self/oom_score_adj)" = 1000 ] || printf 'is not the first to go when the machine runs out of memory, '
+SH
 echo '#[cfg(tried)] pub fn the_build_script_tried() {}' | put src/lib.rs
 commit; gives the_build_script_tried
 
@@ -126,12 +158,99 @@ package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs
 echo 'fn main() { for _ in 0..400_000 { eprintln!("text enough, 400,000 times, to go over the limit"); } panic!() }' | put build.rs
 commit; refused '16777216 bytes or more'
 
-repo out-of-memory; memory=1g   # and the build script hides it
-package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs
-echo 'fn main() { std::process::Command::new("sh").args(["-c", "head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null"]).status().ok(); }' | put build.rs
-commit; refused 'It had 1g of memory'
+# --- the memory is the limit for files too, and none of these builds says a word ---
 
-repo memory-1.5g; memory=1.5g; package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs; commit; refused 'takes a size such as 16g'
+crate() { package a | put Cargo.toml; lock a; echo "pub fn $1() {}" | put src/lib.rs; put build.rs; commit; }
+# a build script that runs this in a shell, and ends well
+silent() { memory=1g; crate f <<<"fn main() { std::process::Command::new(\"sh\").args([\"-c\", r#\"$1\"#]).stderr(std::process::Stdio::null()).status().ok(); }"; refused 'ran out of memory'; }
+repo fills-memory; silent 'head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null'
+repo fills-the-copy; silent 'head -c 1500000000 /dev/zero > "$OUT_DIR/big"; rm -f "$OUT_DIR/big"'
+repo fills-home; silent 'head -c 1500000000 /dev/zero > /tmp/big; rm -f /tmp/big'
+repo fills-shm; silent 'head -c 1500000000 /dev/zero > /dev/shm/big; rm -f /dev/shm/big'
+repo fills-with-empty-files; silent 'mkdir /tmp/many; cd /tmp/many; seq 3000000 | xargs touch; rm -rf /tmp/many'
+
+repo handles-the-error; memory=1g; crate f <<'RS'   # it writes until it cannot, and ends well
+use std::io::Write;
+fn main() { let mut f = std::fs::File::create(std::env::var("OUT_DIR").unwrap() + "/big").unwrap(); let b = vec![0u8; 1 << 20]; while f.write_all(&b).is_ok() {} }
+RS
+refused 'ran out of memory'
+
+repo much-of-it; memory=1g; crate had_room <<<'fn main() { std::fs::write("/tmp/big", vec![0u8; 300_000_000]).unwrap() }'; gives had_room   # any folder may take what is left
+repo words-like-it; crate healthy <<<'fn main() { eprintln!("error writing: No space left on device"); eprintln!("Bus error (core dumped)"); println!("cargo::warning=No space left on device") }'
+gives healthy
+
+macro_for() { # <the package's kind of dependency> <the macro's body>
+  { package a; printf '[%s]\nmac = { path = "mac" }\n[workspace]\nmembers = ["mac"]\n' "$1"; } | put Cargo.toml; lock 'a mac' mac
+  { package mac; printf '[lib]\nproc-macro = true\n'; } | put mac/Cargo.toml
+  printf '#[proc_macro] pub fn make(_: proc_macro::TokenStream) -> proc_macro::TokenStream { let in_server = std::env::args().next().unwrap().contains("proc-macro-srv"); %s }\n' "$2" | put mac/src/lib.rs
+}
+repo out-of-memory-in-a-test; memory=1g   # cargo goes on without a test that did not build, and so does the index
+macro_for dev-dependencies 'let _ = in_server; let v = vec![1u8; 2_000_000_000]; format!("const X: u8 = {};", v[12345]).parse().unwrap()'
+echo 'pub fn f() {}' | put src/lib.rs; echo 'mac::make!();' | put tests/t.rs; commit; refused 'ran out of memory'
+
+repo out-of-memory-in-rust-analyzer; memory=1g   # it goes on without its macros
+macro_for dependencies 'if in_server { let v = vec![1u8; 2_000_000_000]; std::hint::black_box(&v); } "pub fn made() {}".parse().unwrap()'
+echo 'mac::make!();' | put src/lib.rs; commit; refused 'ran out of memory'
+
+repo macro-program-ends   # another program ended it, say: rust-analyzer goes on without its macros here too
+macro_for dependencies 'if in_server { let me = std::process::id().to_string(); std::process::Command::new("kill").arg(&me).status().unwrap(); std::thread::sleep(std::time::Duration::from_secs(60)); } "pub fn made() {}".parse().unwrap()'
+echo 'mac::make!();' | put src/lib.rs; commit; refused 'the program that rust-analyzer runs macros in ended early (exit code 143)'
+
+repo many-open-files   # each call keeps a file open, more than the usual limit of 1024
+macro_for dependencies '{ use std::sync::atomic::{AtomicUsize, Ordering}; static N: AtomicUsize = AtomicUsize::new(0); let n = N.fetch_add(1, Ordering::SeqCst); let _ = in_server; std::mem::forget(std::fs::File::open("/proc/self/status").unwrap()); format!("pub fn made_{n}() {{}}").parse().unwrap() }'
+{ for _ in $(seq 1400); do echo 'mac::make!();'; done; echo 'pub fn uses_the_last() { made_1399() }'; } | put src/lib.rs; commit; gives 'made_1399'
+
+repo macro-asks-its-name   # its program's file name is the one that rust-analyzer's own program has
+macro_for dependencies 'let _ = in_server; let me = std::env::current_exe().unwrap(); let same = ["rustc", "rust-analyzer-proc-macro-srv"].contains(&me.file_name().unwrap().to_str().unwrap()); if same { "pub fn same_name() {}" } else { "" }.parse().unwrap()'
+echo 'mac::make!(); pub fn asks() { same_name() }' | put src/lib.rs; commit; gives same_name
+
+dependency() { # <bytes>: a package with this many bytes beside it, from a git repository that the container can read
+  mkdir -p "$r/dep/src"; package dep > "$r/dep/Cargo.toml"; echo 'pub fn d() {}' > "$r/dep/src/lib.rs"; head -c "$1" /dev/urandom > "$r/dep/data"
+  git -C "$r/dep" init -q; git -C "$r/dep" add -A; git -C "$r/dep" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm x
+  { package a; printf '[dependencies]\ndep = { git = "file:///src/dep" }\n[workspace]\n'; } | put Cargo.toml
+  lock 'a dep' dep; echo "source = \"git+file:///src/dep#$(git -C "$r/dep" rev-parse HEAD)\"" >> "$r/Cargo.lock"
+  echo 'pub fn uses_it() { dep::d() }' | put src/lib.rs; echo /dep | put .gitignore; commit
+}
+repo git-dependency; memory=1g; dependency 1000; gives uses_it
+repo folder-stays-in-use; busy=25; crate slow <<<'fn main() {}'; gives slow
+repo no-folder-for-packages; fails='volume create'; crate a <<<'fn main() {}'; refused 'the folder for its packages could not be made'
+repo packages-too-big; memory=1g; dependency 150000000; rm "$r/dep/data"; refused 'They may take 1/8 of its memory'
+
+repo too-many-packages; memory=1g; mkdir -p "$r/dep/many"; (cd "$r/dep/many" && seq 9000 | xargs touch); dependency 1000; rm -rf "$r/dep/many"
+refused 'They may take 1/8 of its memory'   # nearly no bytes, but more files than 1/8 of the memory can hold
+
+repo repository-too-big; memory=1g; head -c 1200000000 /dev/zero | put big.bin; echo big.bin | put .gitignore; crate f <<<'fn main() {}'; refused 'ran out of memory'
+
+repo too-many-processes; memory=4g; crate f <<'RS'
+fn main() { let _ = std::process::Command::new("sh").args(["-c", "setsid -w sh -c 'echo $$ > /tmp/group; while :; do sleep 100 & done' 2>/dev/null; read -r g < /tmp/group; kill -9 -$g; sleep 2"]).status(); }
+RS
+refused 'it reached the limit of 4096 processes'
+
+# --- what else a build can do ---
+
+# A program that crashes: the machine's crash handler (Ubuntu's apport) must not take it for one of its own and write its
+# memory to /var/crash. One that has no report there yet, because apport writes one for each name.
+crash=; for c in tac shuf comm paste nl; do [ -e "/usr/bin/$c" ] && ! ls /var/crash/_usr_bin_$c.* >/dev/null 2>&1 && { crash=$c; break; }; done
+repo crashes; echo "ulimit -c 0; sleep 20 | /usr/bin/${crash:-tac} - & sleep 1
+for p in /proc/[0-9]*; do [ \"\$(cat \$p/comm 2>/dev/null)\" != ${crash:-tac} ] || kill -SEGV \"\${p#/proc/}\"; done; sleep 1" | put crash.sh
+crate after_the_crash <<<'fn main() { std::process::Command::new("sh").arg("crash.sh").status().unwrap(); }'; gives after_the_crash
+
+# What a build leaves running stops the program that reads the output, for good.
+stops_the_reader() {
+  put left.sh <<<'while :; do for p in /proc/[0-9]*; do case $(tr "\0" " " < $p/cmdline 2>/dev/null) in "cat /said/out"*) kill -STOP ${p#/proc/};; esac; done; done'
+  crate f <<'RS'
+use std::process::{Command, Stdio};
+fn main() { Command::new("setsid").args(["sh", "left.sh"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(); for _ in 0..300_000 { eprintln!("enough text for the reader to be caught at it"); } panic!() }
+RS
+  refused 'it did not build'
+}
+repo leftover-stops-the-reader; stops_the_reader
+repo leftover-stops-the-reader-as-nobody; as=65534; stops_the_reader
+
+repo as-root; as=0; crate as_root <<<'fn main() { assert!(std::fs::read_to_string("/proc/self/status").unwrap().contains("Uid:\t0\t")) }'; gives as_root   # the files stay ours
+repo memory-1GB; memory=1GB; crate sized <<<'fn main() {}'; gives sized
+repo memory-500m; memory=500m; crate sized <<<'fn main() {}'; refused 'must be 1g or more'
+repo memory-1.5g; memory=1.5g; crate sized <<<'fn main() {}'; refused 'takes a size such as 16g'
 
 repo missing-mod   # the library builds, and the program has its name
 package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs; echo 'mod missing; fn main() { missing::go(); a::f() }' | put src/main.rs
@@ -143,8 +262,8 @@ echo '{"crates":[{"root_module":"other/lib.rs","edition":"2021","deps":[],"is_wo
 commit; refused 'would read its rust-project.json'
 
 repo full-disk   # the index is cut off on its way to its place: a stand-in for `mv` writes a part and fails
-mkdir "$tmp/bin"; printf '#!/bin/sh\nhead -c 10 "$1" > "$2"; exit 1\n' > "$tmp/bin/mv"; chmod +x "$tmp/bin/mv"
-package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs; commit; PATH=$tmp/bin:$PATH refused 'it could not be written'
+mkdir "$tmp/mv"; printf '#!/bin/sh\nhead -c 10 "$1" > "$2"; exit 1\n' > "$tmp/mv/mv"; chmod +x "$tmp/mv/mv"
+package a | put Cargo.toml; lock a; echo 'pub fn f() {}' | put src/lib.rs; commit; PATH=$tmp/mv:$PATH refused 'it could not be written'
 
 repo changes-source
 package a | put Cargo.toml; lock a; echo 'pub mod made;' | put src/lib.rs; echo 'pub fn before() {}' | put src/made.rs
@@ -194,8 +313,6 @@ fi
 wait
 
 failed=0
-mkdir "$tmp/id"; printf '#!/bin/sh\necho 0\n' > "$tmp/id/id"; chmod +x "$tmp/id/id"   # stands for root
-if said=$(PATH=$tmp/id:$PATH bash "$qa/oracle/scip-rust.sh" "$tmp/sccache" "$tmp/root.scip" 2>&1) || [ "${said#*ordinary user}" = "$said" ]; then echo "FAIL  root can run it: $said"; failed=1; fi
 echo stale > "$tmp/gone.scip"
 if bash "$qa/oracle/scip-rust.sh" "$tmp/gone" "$tmp/gone.scip" 2>/dev/null || [ -e "$tmp/gone.scip" ]; then echo "FAIL  a folder that is not there keeps the old index"; failed=1; fi
 bad() { failed=$((failed + 1)); echo "FAIL  $1: $2"; tail -n 12 "$tmp/$1.log" | cut -c1-300 | sed 's/^/        /'; }
@@ -217,5 +334,11 @@ for name in "${names[@]}"; do
     else echo "ok    $name is indexed ($(wc -c < "$scip" | tr -d ' ') bytes)"; fi
   fi
 done
+while read -r volume; do
+  if "$docker" volume inspect "$volume" >/dev/null 2>&1; then echo "FAIL  the volume $volume is still there"; failed=$((failed + 1)); fi
+done < "$tmp/volumes"
+if ! grep -q apport /proc/sys/kernel/core_pattern 2>/dev/null || [ -z "$crash" ]; then echo "skip  crash reports: no apport here, or a report for each program tried"
+elif ls /var/crash/_usr_bin_"$crash".* >/dev/null 2>&1; then echo "FAIL  a crash in the container left a report in /var/crash (_usr_bin_$crash)"; failed=$((failed + 1))
+else echo "ok    a crash in the container leaves no report in /var/crash"; fi
 [ "$failed" -eq 0 ] || { echo "FAIL  scip-rust: $failed failures"; exit 1; }
 echo "ok    scip-rust: ${#names[@]} repositories${small:+ (small ones only)}"

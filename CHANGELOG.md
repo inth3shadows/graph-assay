@@ -21,10 +21,12 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Changed
-- **A Java build is bounded in what it writes** (`oracle/scip-java.sh`). The container's folders are in memory now, with sizes that come out of
-  `ORACLE_INDEX_MEMORY`; the repository is mounted read-only and built as a copy. A build that ran out of room gives no index and says why: before,
-  scip-java could go on with an older Java. The index itself is the same, so no score changes. Very large repositories may need a higher
-  `ORACLE_INDEX_MEMORY`.
+- **A build is bounded in what it writes, by its memory limit** (`oracle/scip-java.sh`, `oracle/scip-rust.sh`). The container's folders are in
+  memory now and count towards `ORACLE_INDEX_MEMORY`; the repository is mounted read-only and built as a copy. A build that reached the limit
+  gives no index and says why, also when the build hides it: before, scip-java could go on with an older Java. The index itself is the same, so no
+  score changes. Very large repositories may need a higher `ORACLE_INDEX_MEMORY`, which must be 1g or more for these two.
+- **A Rust repository whose macro program ended early gives no index** (`oracle/scip-rust.sh`): rust-analyzer goes on without its macros then, and
+  says nothing.
 - **The containers that build Java and Rust repositories end when they should** (`oracle/container.sh`). A container ends within about a second
   when a process runs out of memory or the limit on processes is reached, instead of letting the build go on, and the message says which. Ctrl-C and `kill` leave no
   container behind, at any moment, and Ctrl-C during such a build stops `oracle/run-all.sh`, which used to report a failure and go on with the

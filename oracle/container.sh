@@ -4,20 +4,31 @@
 # - It ends by itself: its first process ends within a second of the first process that the kernel ends for memory, or
 #   that the limit on processes keeps from starting, and after six hours. A build can neither stop that process nor
 #   change it, because it runs as another user.
-# - Nothing of it is left when the script ends, also when a signal ends the script, at any moment. The script then ends
-#   by that signal, not with an exit code: a caller's loop goes on after an exit code.
-# The script that sources this sets first: `refuse <reason>`, which prints it and exits 1; $mem, the memory limit as
-# docker's --memory takes it, and $mib, the same in MiB; $room, what to say when that was too little.
-# It may set again: `tidy`, which removes the script's own files at the end.
+# - Nothing of it is left when the script ends, also when one of the signals below ends the script, at any moment. The
+#   script then ends by that signal, not with an exit code: a caller's loop goes on after an exit code. (Not after QUIT:
+#   bash ignores that one for itself.)
+# - Nothing in it can write to a disk: every folder that takes a file is in memory, and memory is the one limit for files
+#   and processes together. A folder with a size of its own would be full first, and that is an error that a build can
+#   hide; when memory is used up the kernel ends a process, and counts it.
+# The script that sources this sets first: `refuse <reason>`, which prints it and exits 1; $mib, the memory limit in MiB;
+# $room, what to say when that was too little.
+# It may set again: `tidy`, which removes the script's own files at the end. It may add to $volumes, before it makes one.
 # Everything that waits for Docker is `... & wait $!`, because a signal ends a `wait` at once and a program in front only
 # when it ends, and a build can keep a program that reads its files waiting. bash 3.2 (macOS) runs this too.
 me=$(id -u):$(id -g)      # the build's user, in the container too
 other=65534; [ "$(id -u)" != "$other" ] || other=65533
 other=$other:$other       # a user that is not the build's
-box='' names=() dir='' sig='' fetching='' main=''
+own="uid=$(id -u),gid=$(id -g),mode=755"   # of a folder that is the build's
+box='' names=() volumes=() dir='' sig='' fetching='' main=''
 # PIPE: whoever reads what the script prints has ended. One that is not here has no clean-up, or one of a minute: what a
-# broken program gets (SEGV and the like), what Linux alone has (PWR, IO, STKFLT), and KILL.
+# broken program gets (SEGV and the like), PWR, IO, STKFLT, the real-time signals, and KILL.
 signals='INT TERM HUP PIPE QUIT ALRM USR1 USR2 ABRT XCPU XFSZ VTALRM PROF'
+# apport (Ubuntu's crash handler) writes the memory of a crashed program to the host's disk when it takes it for one of
+# the host's, which it does for all in system.slice, where Docker puts containers.
+confined=(--cap-drop ALL --security-opt no-new-privileges --pids-limit 4096 --memory "${mib}m" --memory-swap "${mib}m" --oom-score-adj 1000
+  --read-only --log-driver none --ulimit core=1 --cgroup-parent graph-assay.slice)
+# in_memory <folder> <options>: the options for a folder in memory. Its size is one that the limit is always reached before.
+in_memory() { printf -- '--tmpfs=%s:size=%sm,nr_inodes=0,%s' "$1" $((mib * 64)) "$2"; }
 tidy() { :; }
 plain() { LC_ALL=C tr -cd '\11\12\40-\176' >&2; }   # what a container printed is data
 
@@ -28,7 +39,10 @@ clean() {
   gone() { local n; for n in ${names[@]+"${names[@]}"}; do docker rm -f "$n"; done; }
   local c; SECONDS=0   # a client that never ends keeps this for ten minutes, not for ever
   for c in $clients; do while [ "$SECONDS" -lt 600 ] && kill -0 "$c"; do [ -z "$fetching" ] || kill -- "-$c"; gone; sleep 0.1; done; done
-  gone; exit 0
+  gone
+  # a container that is being removed still holds its volume, for half a minute when the machine is busy
+  local v; for v in ${volumes[@]+"${volumes[@]}"}; do while ! docker volume rm "$v" && docker volume inspect "$v" && [ "$SECONDS" -lt 600 ]; do sleep 0.1; done; done
+  exit 0
 }
 files() { trap '' $signals; tidy; [ -z "$dir" ] || rm -rf "${dir:?}"; exit 0; }
 on_exit() {
@@ -47,7 +61,7 @@ on_exit() {
     kill -0 "$cleaner" 2>/dev/null || { wait "$cleaner" && cleaner=ended && break; cleaner=''; }
     sleep 0.1
   done
-  [ "$cleaner" = ended ] || echo "Docker does not answer; it may still hold these containers: ${names[*]-}" >&2
+  [ "$cleaner" = ended ] || echo "Docker was not done in time; it may still hold these containers and volumes: ${names[*]-} ${volumes[*]-}" >&2
   (files) || (files) || (files)
   trap - EXIT $signals
   [ -z "$sig" ] || kill -s "$sig" $$
@@ -77,13 +91,13 @@ start_box() {
     sleep 1; n=$((n + 1)); done; exit 8'
   box=${dir##*/}; names+=("$box")   # known before it is there
   # in a process group of its own, so that Ctrl-C does not reach it: what it asks Docker for is there to be removed
-  set -m; docker run --rm --init --name "$box" --user "$other" --memory "$mem" --memory-swap "$mem" --pids-limit 4096 \
-    --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh "$@" -c "$first" > /dev/null 2> "$dir/docker" & set +m
+  set -m; docker run --rm --init --name "$box" --user "$other" "${confined[@]}" "$(in_memory /tmp mode=1777,exec)" "$(in_memory /dev/shm mode=1777,exec)" \
+    --entrypoint /bin/sh "$@" -c "$first" > /dev/null 2> "$dir/docker" & set +m
   main=$!
   until docker exec "$box" true > /dev/null 2>&1 & wait $!; do kill -0 "$main" 2>/dev/null || stopped; sleep 0.1; done
   # Docker can leave a limit out with no more than a warning
   look cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max > "$dir/limits" 2>&1 & wait $! || stopped
-  [ "$(tr '\n' ' ' < "$dir/limits")" = "$((mib * 1048576)) 0 " ] || refuse "its container does not have the memory limit that was asked for ($mem)"
+  [ "$(tr '\n' ' ' < "$dir/limits")" = "$((mib * 1048576)) 0 " ] || refuse "its container does not have the memory limit that was asked for (${mib}m)"
 }
 
 # as that other user, and with the image's own programs: a folder on the image's PATH can be one that the build writes to
