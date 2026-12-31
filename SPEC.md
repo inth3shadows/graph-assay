@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v13.0)
+# Code-graph accuracy: scoring semantics (SPEC v14.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-31. Results produced under it record `SPEC v13.0`. Results
-produced under SPEC v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-31. Results produced under it record `SPEC v14.0`. Results
+produced under SPEC v13.0 (in force from 2026-12-30), v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -179,7 +179,14 @@ forward also gave `scip-local-undefined` for `external` and `local-shadow` for `
 index kept from a recorded run holds such a symbol, so none of those runs has a number that is wrong by it. It is a major step because it
 can move a number wherever such a symbol is indexed or called (§12).
 
-v13.0 (§1, §2, §4, §5, §7, #368): Rust, read from a rust-analyzer index. Only what the index answers for certain is scored; every other call is
+v13.0 (§8, #264): a tool's store that graph-assay cannot read within fixed limits is a subject failure. Before, such a store was read
+without limits by the process that also ran the adapter, and could end it or fill the disk; a scored run counted the first as the subject's
+failure too. No recorded number moves: the 206 graph files kept from recorded runs are at most 13.3 MB, and read through the new process they
+give the same snapshots. A run does not keep codebase-memory-mcp's own store, which is larger than the graph file made from it; made again for
+the four repositories with that tool's largest graph files, it is at most 36.1 MB, against a limit of 1 GiB. It is a major step because it
+changes the failure policy and adds time limits, which can move a number wherever a store reaches a limit (§12).
+
+v14.0 (§1, §2, §4, §5, §7, #368): Rust, read from a rust-analyzer index. Only what the index answers for certain is scored; every other call is
 counted by reason and is in no score (§5). §1, §2 and §4 say what a call, a caller and a declaration is in Rust, and nine rules (§5,
 `rust-*`) apply to it alone. It has no labelled sample yet, so a Rust repository is diagnostic: shown, and in no average (§9). Nothing changes
 for another language: the recorded dev run of 2026-12-06 (Python, Go, TypeScript and JavaScript), scored before and after, differs in the
@@ -228,7 +235,7 @@ TECHNICAL.md and are not part of this specification.
   class used as a value (`invoke(handler)`, `[f, g]`, `{ fetch: f }`, `cb = f`) is not a call
   either: an edge there is a non-match on the call-site track (§5, `wrong-value-use`), as its pair is a
   disagreement on the function-pair track.
-- **In Rust** (v13.0) a call is a function's name followed by `(`, after its type arguments if it has any (`f(x)`, `x.m()`, `T::f(x)`,
+- **In Rust** (v14.0) a call is a function's name followed by `(`, after its type arguments if it has any (`f(x)`, `x.m()`, `T::f(x)`,
   `f::<T>(x)`, `r#async()`), also when the `(` is on a later line.
   - The name of a type, a variant or a macro is none, as a Go conversion or literal is none: `Some(x)`, `Self(x)`, `Point { x }`, a pattern,
     `m!(…)`, `#[m]`. An edge there is in neither track (`rust-not-a-call`). A call written in a macro's arguments is a call.
@@ -298,7 +305,7 @@ TECHNICAL.md and are not part of this specification.
   makes the call. Where the oracle writes no range for a definition, a brace language's range is
   the body found by brace matching from the definition's name. Each run records how many ranges came
   from each source.
-- **Caller in Rust** (v13.0): the innermost function or method around the site, by line and column (`rust-caller-column`, §5). A `const` or
+- **Caller in Rust** (v14.0): the innermost function or method around the site, by line and column (`rust-caller-column`, §5). A `const` or
   `static` is no caller: a call in one belongs to the function around it, else to the file. Functions that one macro call makes share one
   range, so a call there has no known caller: it is scored on the call-site track, forms no pair and is counted (`callerUnknown`,
   `rust-shared-range`). A subject's node for a function that the index does not have, such as one that a `#[cfg]` switches off, is
@@ -483,7 +490,7 @@ the oracle:
 Recall = carried ÷ oracle call sites. A unit in a file the subject did not index is a miss: the
 denominator never comes from what the subject happened to emit.
 
-**Certain answers, Rust** (v13.0). A rust-analyzer index names a function by its path alone, so several functions can share a name, and a
+**Certain answers, Rust** (v14.0). A rust-analyzer index names a function by its path alone, so several functions can share a name, and a
 reference to one that a macro wrote can carry the name of another. A reference to a function of the project therefore counts only when one
 definition can be meant:
 - in the definition's own file, where the index writes the range of the definition beside the reference: the one with that name and that range;
@@ -600,7 +607,7 @@ The oracle indexes every tracked file in a supported language, not only those a 
 configuration includes. A repository whose TypeScript config leaves files out, such as test
 folders, is indexed through an extra project that extends that config and lists every tracked file.
 
-Rust is the exception (v13.0): the oracle indexes what the workspace of the repository's root `Cargo.toml` builds, with default features, on
+Rust is the exception (v14.0): the oracle indexes what the workspace of the repository's root `Cargo.toml` builds, with default features, on
 Linux x86_64. A file of a package outside that workspace, or one that no module names, is not `indexed by the oracle`. A repository without a root
 `Cargo.toml` or a tracked `Cargo.lock`, or one that does not build, has no index (§8). A document of a file that is not
 tracked at the pinned commit (a build script can write one) is left out before any rule reads the index and counted as `untrackedDocuments`. The
@@ -620,6 +627,14 @@ calls without a certain answer are published by reason (`noAnswer`, §5).
   index. If it fails there too, that is an oracle failure. A scorer that was stopped from outside (by a signal such as KILL or
   TERM, whoever sent it) is neither: it gives no result. One that ends itself, also because its own heap is full, has failed. The
   recorded reason says that it was the scorer, and how it ended.
+- **A store that graph-assay cannot read within its limits is a subject failure** (v13.0). This applies to the subjects whose store
+  graph-assay reads in a process of its own after the subject has finished (codebase-memory-mcp and code-review-graph). The limits are the
+  same on every machine: 120 s, 2 GB of heap and 1 GiB for each file that the process writes. A codebase-memory-mcp store is copied first, so
+  it is held to the 1 GiB too. A snapshot that is then taken in a process of its own from what was read has the same 120 s and 2 GB of heap.
+  The limits are fixed in the adapter, whose sha256 every result records. The process that reads is first tried on a store of graph-assay's
+  own, before the subject starts, whichever track asks. If it fails there, the subject is not run, and that is not a failure of the subject.
+  Once the subject has run, a reading process that ends in any other way fails the subject too, also when something outside stopped it: the
+  two cannot be told apart, and a subject could otherwise turn its failure into no result.
 - **An oracle failure stops that repository's run.** No subject is scored on it, it is listed as
   not run, and every subject's averages leave it out, so subjects are always averaged over the same
   repositories. A canonical table with an oracle failure is invalid, as for any run not made, unless a registered

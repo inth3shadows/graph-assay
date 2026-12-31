@@ -42,7 +42,8 @@ export function disturbUpdate(update: Update, build: string, home: string): Resu
     delete env.NODE_OPTIONS;
     const driver = spawnSync(process.execPath, [SCRIPT, 'driver', temp, build, home], {
       env,
-      encoding: 'utf8', timeout: 630_000, killSignal: 'SIGTERM',
+      encoding: 'utf8', timeout: 750_000, // the tool's 600 s, and the 120 s of an adapter that reads its store in a process of its own
+      killSignal: 'SIGTERM',
     });
     const driverError = `disturbance driver: ${driver.error?.message ?? oneLine(driver.stderr ?? '')}`;
     const unsafe = fs.existsSync(path.join(temp, 'active'));
@@ -73,9 +74,11 @@ function read(dir: string, file: string) { return JSON.parse(fs.readFileSync(pat
  * adapter can inspect writable output, even if the supervisor was killed. */
 function guardDockerRun(temp: string) {
   const original = childProcess.spawnSync;
+  let tool = true; // an update's first `docker run` is the tool's; an adapter can then read its store in another
   childProcess.spawnSync = ((cmd: string, args?: string[] | SpawnSyncOptions, options?: SpawnSyncOptions) => {
     if (!Array.isArray(args)) return original(cmd, args);
-    if (cmd !== 'docker' || args[0] !== 'run') return original(cmd, args, options);
+    if (cmd !== 'docker' || args[0] !== 'run' || !tool) return original(cmd, args, options);
+    tool = false;
     const env = { ...options?.env };
     env[TOOL_NODE_OPTIONS] = env.NODE_OPTIONS;
     delete env.NODE_OPTIONS;
@@ -207,7 +210,7 @@ async function supervise(temp: string, request: Update, args: string[], toolNode
     if (cleanup.some(Boolean)) throw new Error(cleanup.filter(Boolean).join('; '));
     fs.unlinkSync(active);
 
-    // The adapter performs host-side extraction once. Feed it a successful tool run when one
+    // The adapter reads the tool's store once. Feed it a successful tool run when one
     // exists, while keeping both original runs for the replay's verdict and diagnostics.
     let selected = primary;
     if (second) {
@@ -246,10 +249,12 @@ if (isMain(import.meta.url)) {
   try {
     if (command === 'driver') {
       if (toolNodeOptions !== undefined) process.env.NODE_OPTIONS = toolNodeOptions;
-      guardDockerRun(temp);
       // The supervisor receives the Docker invocation's environment, including the tool's writable
       // HOME. Load the adapter registry (which reads host config) only in the driver.
       const { SYNC_SUBJECTS } = await import('./sync-subjects.ts');
+      const { subject } = await import('../lib/subjects/index.ts');
+      const adapter = subject(request.subject); if ('needReader' in adapter) adapter.needReader(true); // the run has asked, at its start (lib/reader.ts)
+      guardDockerRun(temp);
       const [build, home] = args;
       const subj = SYNC_SUBJECTS[request.subject].make(build, null);
       const update = request.mode === 'concurrent' ? subj.updateConcurrent ?? subj.update : subj.update;

@@ -26,6 +26,7 @@ import { applyRelation, RELATIONS, SKIP, DECOY_DIR, SHIFT } from './relations.ts
 import { buildFor, subject } from '../lib/subjects/index.ts';
 import * as fs from 'node:fs';
 import { adapterHash } from '../lib/provenance.ts';
+import { needReader } from '../lib/reader.ts';
 import { copySeed } from '../lib/fixture-install.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import * as os from 'node:os';
@@ -52,6 +53,7 @@ const seeds = seedArgs.flatMap((s) => s === 'fixtures'
   ? fs.readdirSync(fixtureRoot).sort().map((n) => path.join(fixtureRoot, n)) : [path.resolve(s)]);
 if (!seeds.length) { console.error('no metamorphic seeds selected'); process.exit(2); }
 
+needReader(subj);
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-meta-'));
 const copy = (from, to) => copySeed(from, to, (p) => !SKIP.has(path.basename(p)) && !/^\.env(?:\.|$)/.test(path.basename(p)));
 

@@ -31,6 +31,7 @@
 import { fileURLToPath } from 'node:url';
 import { copyFixture, markerLeaks, scoreFixture } from '../lib/fixture.ts';
 import { adapterHash } from '../lib/provenance.ts';
+import { needReader } from '../lib/reader.ts';
 import { backend } from '../lib/sandbox.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { buildFor, subject } from '../lib/subjects/index.ts';
@@ -62,6 +63,7 @@ if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) { console.error(`-
 const unknown = only.filter((n) => n.includes('/') || n.includes(path.sep) || !fs.existsSync(path.join(root, n, 'expect.json')));
 if (unknown.length) { console.error(`no such fixture under ${root}: ${unknown.join(', ')}`); process.exit(2); }
 const names = (only.length ? only : fs.readdirSync(root)).filter((n) => fs.existsSync(path.join(root, n, 'expect.json'))).sort();
+needReader(subj);
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-replay-'));
 // Asked for the native kernel: prove each index loaded it, or the run says nothing about the kernel.
 const kernel = process.env.CODEGRAPH_KERNEL ?? '0';

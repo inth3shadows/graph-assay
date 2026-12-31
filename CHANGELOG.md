@@ -35,14 +35,22 @@ All notable changes to this project are recorded here. The format follows
 - **A graph that the scorer fails on is a failure of that tool** (SPEC v11.2, §8, #388), when the scorer finishes on an empty graph with
   the same reference: the repository's calls are then misses, and the reason says how the scorer ended. Before, the run stopped there and
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
+- **The stores of codebase-memory-mcp and code-review-graph are read in a process of their own, in the sandbox** (SPEC v13.0, a major
+  step, §8, #264). A name of 600 million letters in a store ended graph-assay's own process, and a store that claimed 2,000 MB got a
+  copy of that size. Both are now a failed index, as is a codebase-memory-mcp store or a copied graph over 1 GiB, one that takes more than 2 GB of heap to read, and one that is not read in 120 s.
+  The same graphs come out as before. Each index of these two tools takes 0.3 to 0.9 s longer; `index.time` records that as a third number and
+  the tables take it off, so `index s` stays the tool and the copying of its graph, as before. With Docker, Node must now start in the sandbox
+  image for these two tools too, as for codegraph. Every scorer tries that process before the tool runs, and stops without a result where it
+  does not work; a scored run then takes the snapshot within the same time and heap. No published number moves. Canonical tables
+  refuse v12.0 results until they are scored again.
 
 ### Added
-- **Rust repositories can be scored** (SPEC v13.0, a major step, #368): `oracle/run.sh <name> <repo> rust`. The reference is rust-analyzer, in the
+- **Rust repositories can be scored** (SPEC v14.0, a major step, #368): `oracle/run.sh <name> <repo> rust`. The reference is rust-analyzer, in the
   container below, and only its certain answers count. `Some(x)`, `Point { x }` and `m!(…)` are no calls; a call through a trait is one of the trait's
   declaration; a call in a `const` or `static` belongs to the function around it, else to the file (SPEC §1, §2). There is no labelled sample for
   Rust yet, so the tables show it as diagnostic and it enters no average. A graph made from the reference's own calls scores 100% on fd, ripgrep,
   hyperfine and just (`oracle/perfect.ts`). Nothing changes for Python, Go, TypeScript and JavaScript: a recorded run scored before and after
-  differs in the version only. Canonical tables refuse v12.x results until they are scored again.
+  differs in the version only. Canonical tables refuse v13.x results until they are scored again.
 - **A container that indexes a Rust repository with rust-analyzer** (`oracle/scip-rust.sh`, #368). The packages are downloaded where none of
   the repository's code runs. The build scripts and macros run without a network, on a copy that goes away with the container.
   rust-analyzer exits 0 on a repository that did not build and then answers less, or something else. So cargo builds it
