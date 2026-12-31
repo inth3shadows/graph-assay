@@ -537,7 +537,7 @@ export function createContext(opts: Options) {
       ].join('|'));
     // TS/JS definitions are read from the syntax tree; Go and Python ones by the patterns above
     const ds = localDefs.get(sym) ?? [];
-    const v = re && ds.length > 0 && ds.every((d) => rust ? rust.bindsClosure(d.file, d.line, d.col, name) : TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
+    const v = re && ds.length > 0 && ds.every((d) => rust ? rust.bindsClosure(sym, d.file, d.line, d.col, name) : TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
       : /\.go$/.test(d.file) ? (goBinding(d.file, d.line, d.col) ?? (re.test(lineOf(d.file, d.line)) ? 'callable' : 'value')) === 'callable'
       : re.test(lineOf(d.file, d.line))) ? name : null;
     callableDef.set(sym, v);

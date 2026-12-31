@@ -109,7 +109,10 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     // caller has no definition of its own here, so it is unmapped, not charged to whatever holds its line.
     // Rust: a function that the index does not have is switched off.
     if (named.length || (rust && on('rust-inactive-caller') && rust.isFunction(e))) return null;
-    return callerAt(e.sfile, e.sstart, rust?.columnOfName(e));
+    const column = rust?.columnOfName(e);
+    // Rust: a name that is not in the text (`anonymous_3_20`) does not say which of two functions that start on its line is meant.
+    if (column === null && (containers.get(e.sfile) ?? []).filter((c) => c.line === e.sstart).length > 1) return null;
+    return callerAt(e.sfile, e.sstart, column);
   };
   const defsIn = new Map();
   for (const [sym, list] of defs) {

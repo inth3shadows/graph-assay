@@ -110,9 +110,9 @@ export function forward(ctx: Context): Tally {
       // (`apply(double, 2), double(2)` keeps `ok`).
       const target = (c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol));
       const asValue = (c) => on('wrong-value-use') && (rust ? !rust.calledAt(e.sfile, e.line, c) : valueUse(e.sfile, e.line, c.start, c.end, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol)));
+      if (verdict === 'ok' && (col != null ? [r] : cands.filter(target)).every(asValue)) verdict = 'wrong-value-use';
       // SPEC §5, Rust: with no column, a call of that name without an answer on the line can be the edge's.
       if (rust && on('rust-no-answer') && verdict !== 'ok' && col == null && cands.some(rust.noAnswer)) verdict = 'scip-local-undefined';
-      if (verdict === 'ok' && (col != null ? [r] : cands.filter(target)).every(asValue)) verdict = 'wrong-value-use';
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
       if (verdict !== 'ok' && verdict !== 'wrong-value-use' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {
         // the same target as the first comparison: the class, after `ctor-init` (#42)

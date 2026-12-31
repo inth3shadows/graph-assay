@@ -11,7 +11,12 @@
   { "op": "add", "from": { "name": "either" }, "to": { "name": "helper", "start": 3 }, "line": 19, "ref": "helper" },
   { "op": "drop", "at": "src/lib.rs:111" },
   { "op": "add", "from": { "name": "by_alias" }, "to": { "name": "helper", "start": 3 }, "line": 111, "ref": "aliased" },
-  { "op": "retarget", "at": "src/lib.rs:59", "to": { "name": "ready" } }
+  { "op": "retarget", "at": "src/lib.rs:59", "to": { "name": "ready" } },
+  { "op": "add", "from": { "name": "made_too" }, "to": { "name": "first" }, "line": 27, "ref": "first" },
+  { "op": "span", "node": { "name": "each" }, "name": "anonymous_168_60" },
+  { "op": "drop", "at": "src/lib.rs:171" },
+  { "op": "add", "from": { "name": "every" }, "to": { "name": "make", "start": 68 }, "line": 171, "ref": "make" },
+  { "op": "span", "node": { "name": "every" }, "name": "anonymous_170_84" }
  ],
  "expect": [
   { "at": "src/lib.rs:9", "name": "Wrap", "absent": true },
@@ -32,7 +37,20 @@
   { "at": "src/lib.rs:57", "name": "name", "key": "missing|found|rs|method@decl" },
   { "at": "src/lib.rs:130", "name": "long", "key": "missing|found|rs|method@decl" },
   { "at": "src/lib.rs:74", "name": "LIMIT", "absent": true },
-  { "at": "src/lib.rs:59", "name": "hello", "key": "missing|wrong-edge|rs|method>" }
+  { "at": "src/lib.rs:59", "name": "hello", "key": "missing|wrong-edge|rs|method>" },
+  { "at": "src/lib.rs:147", "name": "keep", "absent": true },
+  { "at": "src/lib.rs:149", "name": "test", "absent": true },
+  { "at": "src/lib.rs:165", "name": "unset", "absent": true },
+  { "at": "src/lib.rs:147", "name": "half", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:149", "name": "any", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:151", "name": "count", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:152", "name": "größer", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:153", "name": "mutably", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:154", "name": "later", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:163", "name": "distant", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:165", "name": "set", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:173", "name": "gen", "key": "missing|found|rs|local", "all": true },
+  { "at": "src/lib.rs:183", "name": "farther", "absent": true }
  ],
  "pairs": {
   "matched": [
@@ -54,12 +72,15 @@
    "prefixed -> make",
    "suffixed -> make",
    "sized -> size",
-   "borrowed -> lent"
+   "borrowed -> lent",
+   "given -> half",
+   "apart -> distant",
+   "unnamed -> make"
   ],
-  "oracle": ["!made -> helper", "!made_too -> helper", "!made_too -> first", "!off -> second", "!try -> make", "!pointer -> POINTER"],
-  "subject": ["!file:src/lib.rs -> make", "!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
+  "oracle": ["!given -> keep", "!made -> helper", "!made_too -> helper", "!made_too -> first", "!off -> second", "!try -> make", "!pointer -> POINTER"],
+  "subject": ["!file:src/lib.rs -> make", "!calls_it -> make", "!hands_it -> make", "!made_too -> first", "!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
   "silent": ["by_alias -> helper", "either -> helper", "speaks -> ready", "file:src/lib.rs -> first"],
   "disagrees": ["!either -> helper"]
  },
- "pairCounts": { "callerUnknown": 2, "unmappedEdges": { "caller": 4, "target": 6 } }
+ "pairCounts": { "callerUnknown": 2, "unmappedEdges": { "caller": 6, "target": 6 } }
 }

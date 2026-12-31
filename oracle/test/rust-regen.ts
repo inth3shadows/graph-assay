@@ -43,7 +43,8 @@ function indexed(from: string, leaveOut = '') {
   const scip = path.join(work, 'index.scip');
   run('bash', [path.join(dir, '..', 'scip-rust.sh'), repo, scip], repo);
   const index = loadScip(scip);
-  const documents = index.documents.filter((d) => !leaveOut || !d.relative_path.startsWith(leaveOut)).map(({ language, relative_path, position_encoding, occurrences }) => ({ language, relative_path, position_encoding,
+  const documents = index.documents.filter((d) => !leaveOut || !d.relative_path.startsWith(leaveOut)).map(({ language, relative_path, position_encoding, occurrences, symbols }) => ({ language, relative_path, position_encoding,
+    symbols: (symbols ?? []).filter((s) => s.symbol.startsWith('local ')).map(({ symbol, kind }) => ({ symbol, kind })),
     occurrences: occurrences.map(({ symbol, symbol_roles, range, enclosing_range }) => ({ symbol, symbol_roles, range, enclosing_range: enclosing_range ?? undefined })) }))
     .sort((a, b) => (a.relative_path < b.relative_path ? -1 : 1));
   const { tool_info, text_document_encoding } = index.metadata;

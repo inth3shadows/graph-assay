@@ -60,12 +60,14 @@ export function perfectGraph(index: any, repo: string, { wrong = 0, columns = tr
     const text = bytes.toString('latin1').split('\n'); const code = codeOf(bytes).split('\n');
     files.push({ path: file, language: 'rust' });
     const here = { text, code, file: node('file', file, file, 1, text.length), callers: [], off: new Map() }; read.set(file, here);
+    const parameters = new Set((d.symbols ?? []).filter((s) => s.kind === 37).map((s) => s.symbol)); // SCIP's `Parameter`
     for (const o of d.occurrences ?? []) {
       if (!isDef(o)) continue;
       const kind = scipKind(o.symbol); const [l, a] = o.range; const token = Buffer.from(text[l].slice(a, o.range.at(-1)), 'latin1').toString();
       const range = o.enclosing_range?.length ? o.enclosing_range : o.range;
       if (kind === 'local') { // a closure with a name: a tool can have a node for it, as a target and as a caller
-        const [bound] = code.slice(l, l + 9).join(' ').slice(o.range.at(-1)).split(/\blet\b/);
+        if (parameters.has(o.symbol)) continue;
+        const [bound] = code.slice(l, l + 7).join(' ').slice(o.range.at(-1)).split(/\blet\b/);
         if (!/^\s*(?::.*)?=[\s&]*(?:mut\s+|async\s+|move\s+)*\|/.test(bound)) continue;
         const n = node('function', token, file, l + 1, l + 1); defined.set(`${file} ${o.symbol}`, n);
         const end = code[l].lastIndexOf(';'); if (end > 0) here.callers.push({ from: at(l, o.range.at(-1)), to: at(l, end), node: n });

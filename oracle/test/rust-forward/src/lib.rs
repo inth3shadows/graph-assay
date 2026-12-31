@@ -141,3 +141,44 @@ pub fn borrowed() -> i32 { let lent: &dyn Fn([i32; 1], &dyn Iterator<Item = i32>
 // a function with the name of a macro that is defined far above it
 pub mod far { pub fn two(n: i32) -> i32 { n } }
 pub fn by_far() -> i32 { two::two!() + far::two(1) }
+// a parameter is no closure, whatever its function or its closure goes on with
+pub fn given(keep: impl Fn(i32) -> bool) -> bool {
+    let half = |n: i32| n / 2;
+    keep(half(2))
+}
+pub fn given_too() -> bool { let any = |test: fn(i32) -> &'static str| test(1) != "a" || helper() == 1; any(|_| "b") }
+// a closure's name: behind `mut`, behind wide text, before `&mut` and `async`, lines above it; a type alone binds nothing
+pub fn counts() -> i32 { let mut seen = 0; let mut count = |n: i32| { seen += n; seen }; count(1) }
+pub fn shifted() -> i32 { let _s = "ääääääää"; let größer = |n: i32| n; größer(1) }
+pub fn mutable() -> i32 { let mutably = &mut |n: i32| n; mutably(1) }
+pub async fn awaited() -> i32 { let later = async |n: i32| n; later(1).await }
+pub fn apart() -> i32 {
+    let distant =
+        // one
+        // two
+        // three
+        // four
+        // five
+        |n: i32| n;
+    distant(1)
+}
+pub fn unbound() -> i32 { let unset: fn(i32) -> i32; let set = |n: i32| n; unset = set; unset(set(1)) }
+// a function handed over, beside a call of it without an answer
+pub fn handed_beside() -> Option<i32> { let n = Some(1).map(make); #[cfg(windows)] return Some(make(2)); n }
+// a call in a closure whose node has a name that is not in the text
+pub fn unnamed(v: Vec<i32>) -> Vec<i32> { let each = |x: i32| make(x); v.into_iter().map(each).collect() }
+// the same, on a line that two functions share, of which the first calls what the closure hands over
+pub fn calls_it() -> i32 { make(1) } pub fn hands_it() -> Option<i32> { let every = || Some(1).map(make); every() }
+// a closure with a raw name, and one that starts too far below its name to be found
+pub fn raw_closure() -> i32 { let r#gen = |n: i32| n; r#gen(1) }
+pub fn too_far() -> i32 {
+    let farther =
+        // one
+        // two
+        // three
+        // four
+        // five
+        // six
+        |n: i32| n;
+    farther(1)
+}

@@ -50,6 +50,10 @@ export function rustRules({ index, fileText, lineOf, range16 }: {
     for (const symbols of byRange.values()) if (symbols.length > 1) for (const s of symbols) shared.add(s);
   }
 
+  /** The parameters of functions and closures: the index says which locals they are (SCIP's kind `Parameter`). The text does not: `|f: F| f(1) != "a" || ..`. */
+  const parameters = new Set<string>();
+  for (const doc of index.documents) for (const s of doc.symbols ?? []) if (s.kind === 37) parameters.add(`${doc.relative_path}#${s.symbol}`);
+
   /** The names without an answer, by file: nothing says where a call of one goes. */
   const silent = new Map<string, { line: number; name: string }[]>();
   const silence = (file: string, line: number, name: string) => { (silent.get(file) ?? silent.set(file, []).get(file)).push({ line, name }); };
@@ -75,8 +79,9 @@ export function rustRules({ index, fileText, lineOf, range16 }: {
       return can.length ? can : refs;
     },
     calledAt,
-    /** Whether the variable whose name starts there is bound to a closure: `let f = |x| x`, also when the closure stands on a later line. */
-    bindsClosure: (file: string, line: number, column: number, name: string) => {
+    /** Whether the variable whose name starts there is bound to a closure: `let f = |x| x`, also when the closure starts up to six lines below. A parameter never is. */
+    bindsClosure: (symbol: string, file: string, line: number, column: number, name: string) => {
+      if (parameters.has(symbol)) return false;
       const from = Buffer.byteLength(lineOf(file, line).slice(0, column) + name);
       const rest = [code(file)[line - 1]?.slice(from) ?? '', ...code(file).slice(line, line + 6)].join('\n').trimStart();
       let i = 0; // to the `=` behind the type, if it has one: not one of `Item = i32` in it, nor a `;` of `[i32; 2]`
@@ -95,8 +100,11 @@ export function rustRules({ index, fileText, lineOf, range16 }: {
       for (let l = e.sstart; l <= e.send; l++) if (fn.test(lineOf(e.sfile, l))) return true;
       return false;
     },
-    /** The column of the name of the subject's node on its first line (-1, the line's start, if it is not there): several definitions can stand on one line, and a node has no column. */
-    columnOfName: (e: Node) => lineOf(e.sfile, e.sstart).search(new RegExp(`(?<![\\p{L}\\p{N}_])${reLit(e.ssimple)}(?![\\p{L}\\p{N}_])`, 'u')),
+    /** The column of the name of the subject's node on its first line, null if it is not there (`anonymous_3_20`): several definitions can stand on one line, and a node has no column. */
+    columnOfName: (e: Node) => {
+      const at = lineOf(e.sfile, e.sstart).search(new RegExp(`(?<![\\p{L}\\p{N}_])${reLit(e.ssimple)}(?![\\p{L}\\p{N}_])`, 'u'));
+      return at < 0 ? null : at;
+    },
     /** Whether a call by one of these names, on these lines, has no answer. */
     silentAt: (file: string, from: number, to: number, names: ReadonlySet<string>) => (silent.get(file) ?? []).some((x) => x.line >= from && x.line <= to && names.has(x.name)),
   };

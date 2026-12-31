@@ -31,7 +31,7 @@ export function forward(j: ForwardResult) {
   const skipped = Object.values(skippedBy).reduce((a, b) => a + b, 0);
   const strict = [c.match, c.match + c.tol + c.mismatch + c.noise];
   // SPEC §7 (v8.6, #257): skipped edges are guessed (§4, apart by design), unjudgeable (in scope, no oracle answer:
-  // `no-site-line`) or out of scope by a rule (`corpus-exclude`, each `skip-*`; §1, §5). Unjudgeable edges with the
+  // `no-site-line`) or out of scope by a rule (`corpus-exclude`, each `skip-*`, `rust-not-a-call`; §1, §5). Unjudgeable edges with the
   // unaligned ones are what headline precision cannot see: judgedShare is judged ÷ (judged + unjudgeable), and worst
   // and best are strict agreement if every unjudgeable edge disagreed or agreed with the oracle.
   // Every key is classed explicitly; one outside the four classes throws, as forwardClass does (#267 review F6).
@@ -39,7 +39,7 @@ export function forward(j: ForwardResult) {
   for (const [k, v] of Object.entries(skippedBy)) {
     if (k.startsWith('guessed')) guessed += v;
     else if (k === 'no-site-line') noSiteLine += v;
-    else if (k === 'corpus-exclude' || k.startsWith('skip-')) outOfScope += v;
+    else if (k === 'corpus-exclude' || k === 'rust-not-a-call' || k.startsWith('skip-')) outOfScope += v;
     else throw new Error(`unknown forward skip ${k} (SPEC §7): fix the oracle or the mapping`);
   }
   const unjudgeable = c.unaligned + noSiteLine;

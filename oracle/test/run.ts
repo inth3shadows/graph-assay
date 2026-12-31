@@ -43,6 +43,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { forward, missing, pairs } from '../../lib/scores.ts';
 import { loadSnapshot } from '../../lib/snapshot.ts';
 import { graphSha256 } from '../graph-digest.ts';
 import { oracleRules } from './rules.ts';
@@ -183,6 +184,8 @@ function checkOne(name, snapshot, disable) {
   // `waterfall`: expected SPEC §7 file counts (a subset of out.json's waterfall)
   for (const [k, v] of Object.entries(spec.waterfall ?? {})) if (result.waterfall?.[k] !== v) fails.push(`waterfall.${k}: expected ${v}, got ${result.waterfall?.[k]}`);
   if (result.pairs) fails.push(...pairListProblems(result.pairs));
+  // what the tables read a result with: it throws on a reason that it has no class for
+  if (!disable) try { if (spec.mode === 'missing') { missing(result); pairs(result); } else forward(result); } catch (e) { fails.push(`lib/scores.ts: ${e.message}`); }
   for (const [set, want] of Object.entries<string[]>(spec.pairs ?? {})) {
     const have = new Set(result.pairs?.sets?.[set] ?? []);
     for (const w of want) {

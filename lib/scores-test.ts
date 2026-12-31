@@ -47,10 +47,10 @@ check('the test and non-test slices sum to the scores; a site counts by its own 
 check('forward splits skipped edges into guessed, unjudgeable and out of scope, with the judged share and bounds (SPEC §7, v8.6, #257)', () => {
   const f = forward({ buckets: { 'ok|calls': 6, 'ok-other-column|calls': 1, 'wrong-target|calls': 2, 'noise:scip|calls': 1,
     'no-scip-ref|calls': 2, 'scip-local-undefined|calls': 1 },
-    skipped: { 'guessed:heuristic': 4, guessed: 1, 'no-site-line': 3, 'corpus-exclude': 5, 'skip-composite-literal': 7, 'skip-property-read': 2 } });
-  // judged J = strict[1] = 10; unjudgeable U = unaligned 3 + no-site-line 3 = 6; out of scope = 5 + 7 + 2 = 14; guessed 5 apart.
+    skipped: { 'guessed:heuristic': 4, guessed: 1, 'no-site-line': 3, 'corpus-exclude': 5, 'skip-composite-literal': 7, 'skip-property-read': 2, 'rust-not-a-call': 8 } });
+  // judged J = strict[1] = 10; unjudgeable U = unaligned 3 + no-site-line 3 = 6; out of scope = 5 + 7 + 2 + 8 = 22; guessed 5 apart.
   assert.deepEqual(f.strict, [6, 10]);
-  assert.equal(f.unjudgeable, 6); assert.equal(f.outOfScope, 14);
+  assert.equal(f.unjudgeable, 6); assert.equal(f.outOfScope, 22);
   assert.deepEqual(f.judgedShare, [10, 16]); assert.deepEqual(f.worst, [6, 16]); assert.deepEqual(f.best, [12, 16]);
   // every edge in exactly one class
   assert.equal(f.strict[1] + f.unjudgeable + f.outOfScope + 5, 10 + 3 + f.skipped);
