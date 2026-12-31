@@ -126,7 +126,7 @@ if(how==='leaves none')fs.rmSync(path.join(O,'t1'),{recursive:true});if(how==='l
       const r = fresh({ 'index mux codegraph': how }); good(host(r, FIRST)); const p = part(r, 'index--mux--codegraph--1'); assert.deepEqual([p.outcome, p.reason], ['miss', reason]); assert.deepEqual(order(r), ORDER); assert.equal(accepted(r).measured.length, 1);
       const given = read(path.join(r.fake, 'given')); assert.deepEqual(given['w-mux'], { 'snapshot.json': '{}', 'indexed-commit': `${row.sha}\n`, 'subject-failed': `${reason}\n` }); assert.deepEqual(Object.keys(given['w-mux-code-graph-rag']).sort(), ['indexed-commit', 'snapshot.json']);
     }
-    // `deep` is too long for one path (4,096 characters), but under AppArmor's limit of 8,192, past which rm cannot open a folder in a container
+    // `deep`: Node 22's rmSync cannot clear it, so remove() has to. No deeper: past AppArmor's 8,192 characters of path, rm in a container cannot either
     for (const how of ['locks', 'deep']) { const r = fresh({ 'index mux codegraph': how }); good(host(r, FIRST)); assert.equal(part(r, 'index--mux--codegraph--1').outcome, 'done'); assert(!fs.existsSync(path.join(r.dir, 'now'))); }
     // links that lead from its own directories to another tool's graph
     const b = fresh({ 'index mux code-graph-rag': 'borrows' }); good(host(b, FIRST)); const p = part(b, 'index--mux--code-graph-rag--1'); assert.deepEqual([p.outcome, p.reason, p.files], ['miss', 'did not finish its index step', {}]);
