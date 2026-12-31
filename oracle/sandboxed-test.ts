@@ -199,6 +199,7 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
   // scip-java's build output included, and never writes an inferred tsconfig through a tracked link (D2)
   assert.equal(lines.filter((l) => /\[ ! -L "\$(2|box\/out\/index\.scip)" \]/.test(l)).length, 2);
   assert.ok(lines.some((l) => /take_scip scip-java "\$w\/jvm-build\/index\.scip"/.test(l)));
+  assert.ok(lines.some((l) => /take_scip rust-analyzer "\$w\/scip-out\/index\.scip"/.test(l)));
   // scip-typescript writes nothing into the copy: a project with no tsconfig gets oracle/ts-infer.ts's (allowJs, #149),
   // written exclusively by the host and removed after indexing; scip-typescript's own --infer-tsconfig (`{}` next to a
   // .ts file, so no .js indexed) and the overlay it needed are gone
@@ -248,6 +249,11 @@ check('the containers that build a repository run without capabilities or new pr
   assert.equal(s.split('docker run ').length, 2, 'one container, so one place for these');
   assert.ok(!java.includes('docker run ') && rust.split('docker run ').length === 2 && rust.includes('--user "$me" "${confined[@]}"'), 'and one for the download');
   assert.match(java, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
+});
+
+check('scip-rust.sh runs every step of a build in one place, and takes nothing that the step prints from docker', () => {
+  const steps = commands('scip-rust.sh').filter((l) => !/^\s*#/.test(l) && l.includes('docker exec'));
+  assert.equal(steps.length, 1, steps.join('\n')); assert.match(steps[0], / sh "\$@" > \/dev\/null 2>&1 & wait \$! \|\| rc=\$\?$/);
 });
 
 check('scip-java gets --build-tool from ORACLE_JVM_BUILD_TOOL, maven for a repo with both builds, none otherwise; commons-parent POMs get its javac', () => {

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Index one repo with codegraph and with SCIP, then run the oracle on the pair.
-# Usage: oracle/run.sh <name> <src repo> <ts|python|go|jvm> [ts project dirs...]
+# Usage: oracle/run.sh <name> <src repo> <ts|python|go|jvm|rust> [ts project dirs...]
 #   go:  scip-go at the repo root (needs go.mod there and `go` on PATH)
 #   jvm: scip-java in Docker (oracle/scip-java.sh); it BUILDS the project (Maven/Gradle)
+#   rust: rust-analyzer in Docker (oracle/scip-rust.sh); it BUILDS the project (Cargo)
 # scip-typescript, scip-go and scip-python run isolated (oracle/sandboxed.ts; SECURITY.md): under bwrap the
 # host's toolchain read-only, no network, and of $HOME only what each indexer needs readable (SECURITY.md),
 # a fresh output dir writable ($HOME and /tmp empty scratch). Go modules are downloaded first, on the host.
@@ -11,7 +12,8 @@
 # SCIP indexes are cached by (name, HEAD sha, language, project dirs, SCIP tool version, for TS and Python the npm
 # tree that indexer comes from (ORACLE_NPM_TREE: a lock change that moves no pin is another key, #173), the TS covering or
 # inferred project, the Python venv, oracle/scip-python.sh's hash, the list of tool config files oracle/mask.ts
-# removed, and for JVM repos the build tool and Maven arguments oracle/scip-java.sh passes), so a re-run against a new codegraph build only re-indexes codegraph.
+# removed, for JVM repos the build tool and Maven arguments oracle/scip-java.sh passes, and for Rust the hash of
+# oracle/scip-rust.sh, its Dockerfile and oracle/rust-load.ts), so a re-run against a new codegraph build only re-indexes codegraph.
 #
 # Env:
 #   CGQA_SUBJECT       subject to test: codegraph (default) or any lib/subjects/names.ts name; work dir w-<name>[-<subject>].
@@ -86,7 +88,7 @@ take_scip() {
   mv "$2" "$scip.tmp"; mv "$scip.tmp" "$scip"
 }
 [ "$subject" = none ] || [ "$step" = score ] || [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
-case $lang in ts|python|go|jvm) ;; *) echo "$name: language must be ts, python, go or jvm" >&2; exit 2;; esac
+case $lang in ts|python|go|jvm|rust) ;; *) echo "$name: language must be ts, python, go, jvm or rust" >&2; exit 2;; esac
 case $lang in ts|python) [ -d "$npm_tools" ] || { echo "$name: no oracle tools for this checkout's docker/package-lock.json at $npm_tools: run tools/setup-oracle-tools.sh" >&2; exit 1; };; esac
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
 # the reference failed on this repository: say how, show the end of log $2, exit 3
@@ -174,13 +176,15 @@ if [ "$step" = index ]; then
   echo "$name: indexed with $subject (${sha:0:12}), not scored; graph in $w/snapshot.json"; exit 0
 fi
 
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 case $lang in
   ts) tool_ver=$(node -p "require('$npm_tools/node_modules/@sourcegraph/scip-typescript/package.json').version");;
   python) tool_ver=$(node -p "require('$npm_tools/node_modules/@sourcegraph/scip-python/package.json').version");;
   go) tool_ver=$("$tools/scip-go" --version 2>&1 | head -1);;
   jvm) tool_ver=$(grep -o 'scip-java:[0-9.]*' "$qa/oracle/scip-java.sh");;
+  # with all that decides what is in the index: the image, the script, and the check that refuses a broken build
+  rust) tool_ver=$(sed -n 's/^FROM .*\(rust:[0-9.]*\)@.*/\1/p' "$qa/docker/scip-rust.Dockerfile")-$(cat "$qa/docker/scip-rust.Dockerfile" "$qa/oracle/scip-rust.sh" "$qa/oracle/rust-load.ts" | sha256 | cut -c1-12);;
 esac
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 # SPEC §7: the oracle covers every tracked TS/JS file, not only those a tsconfig includes. A repo with
 # a root tsconfig.json is indexed through oracle/ts-cover.ts's project (at the repo root, untracked,
 # extending that tsconfig, listing every tracked TS/JS file; removed after indexing). Project dirs given
@@ -377,6 +381,12 @@ elif [ "$lang" = jvm ]; then
   bash "$qa/oracle/scip-java.sh" "$w/jvm-build" > "$w/scip.log" 2>&1 \
     || reference_failed scip-java "$w/scip.log"
   take_scip scip-java "$w/jvm-build/index.scip"; rm -rf "$w/jvm-build"
+elif [ "$lang" = rust ]; then
+  # the script builds a copy in its container, and gives no index rather than a wrong one
+  mkdir -p "$w/scip-out"
+  bash "$qa/oracle/scip-rust.sh" "$w/repo" "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
+    || reference_failed rust-analyzer "$w/scip.log"
+  take_scip rust-analyzer "$w/scip-out/index.scip"
 else
   bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" ${venv:+"$venv"} > "$w/scip.log" 2>&1 \
     || { rm -f "$scip.tmp"; reference_failed scip-python "$w/scip.log"; }
@@ -388,7 +398,7 @@ if [ -f "$w/scip.log" ] && l=$(grep -m1 '^\[graph-assay\] indexer isolation' "$w
 [ -z "$cover" ] || rm -f "${projects[0]}"
 [ ${#inferred[@]} -eq 0 ] || rm -f "${inferred[@]}"
 
-case $lang in python|go|jvm) export ORACLE_LANG=$lang;; esac
+case $lang in python|go|jvm|rust) export ORACLE_LANG=$lang;; esac
 # One half of the scoring: what it is called, its log (none: the terminal), then the oracle's arguments. A killed one says nothing
 # about the graph or the reference, so the run stops there. (134 and 139 are no kill: node ends itself so, 134 when its heap is full.)
 score_with=(node); [ -z "${ORACLE_SCORE_HEAP:-}" ] || score_with+=("--max-old-space-size=$ORACLE_SCORE_HEAP")

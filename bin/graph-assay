@@ -23,7 +23,7 @@ const p = (...x) => path.join(qa, ...x);
 const COMMANDS = {
   setup: ['bash', p('tools/setup.sh'), '[--codegraph <commit>] [--no-codegraph] [--no-cgr] [--no-scip] [--dry-run]: SCIP tools and a build of each subject, where config looks'],
   replay: ['node', p('fixtures/replay.mts'), '<codegraph.js> [fixture ...] [--json out] [--canary]: fixture verdicts and optional anonymous canary replay'],
-  oracle: ['bash', p('oracle/run.sh'), '<name> <src repo> <ts|python|go|jvm> [ts dirs...]: index + SCIP + oracle, forward and missing'],
+  oracle: ['bash', p('oracle/run.sh'), '<name> <src repo> <ts|python|go|jvm|rust> [ts dirs...]: index + SCIP + oracle, forward and missing'],
   'oracle-all': ['bash', p('oracle/run-all.sh'), '[targets file]: oracle on every target'],
   meta: ['node', p('metamorphic/run.ts'), '<codegraph.js> <seed dir|fixtures ...> [--relations decoy,shift,repeat] [--json out]'],
   pycg: ['node', p('benchmarks/pycg.ts'), '<codegraph.js> [category ...] [--json out]: PyCG micro-benchmark'],

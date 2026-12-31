@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Oracle self-tests. Each case dir holds sources, case.json, and frozen inputs from regen.ts:
-// snapshot.json (the subject's graph, snapshot v1) and index.scip.json (decoded SCIP). The oracle
+// snapshot.json (the subject's graph, snapshot v1) and index.scip.json (decoded SCIP; rust-regen.ts for Rust). The oracle
 // runs on those, so these tests pin the oracle's rules, not codegraph's current behavior, and need
 // neither codegraph nor the scip binary (hermetic: CI runs them).
 //
 // Usage: node oracle/test/run.ts [--mutate [--rule=NAME ...]] [--dump] [case ...]
-//   case.json: { "lang": "python"|"ts"|"go", "mode": "forward"|"missing", "exclude": [path prefixes], "waterfall": {...},
+//   case.json: { "lang": "python"|"ts"|"go"|"rust", "mode": "forward"|"missing", "exclude": [path prefixes], "waterfall": {...},
 //                "expect": [{ "at": "file:line", "name": "called name", "key": "bucket key prefix" },
 //                           { "at": "file:line", "name": "...", "absent": true }] }
 //   `key` must prefix the bucket of the site with that name on that line (with "all": true, of every
@@ -168,7 +168,7 @@ function checkOne(name, snapshot, disable) {
   const r = spawnSync(process.execPath, [oracle, repo, scip, out], {
     encoding: 'utf8', maxBuffer: 64 << 20,
     env: { ...process.env, NODE_NO_WARNINGS: '1', ORACLE_ALLSITES: '1', ORACLE_SHOW: '0', ORACLE_REDACT: '',
-      ORACLE_LANG: spec.lang === 'python' || spec.lang === 'go' ? spec.lang : '', ORACLE_MODE: spec.mode === 'missing' ? 'missing' : '', ORACLE_DISABLE: disable, ORACLE_SNAPSHOT: snapshot, ORACLE_EXCLUDE_FILE: '', ORACLE_EXCLUDE: (spec.exclude ?? []).join(',') },
+      ORACLE_LANG: ['python', 'go', 'rust'].includes(spec.lang) ? spec.lang : '', ORACLE_MODE: spec.mode === 'missing' ? 'missing' : '', ORACLE_DISABLE: disable, ORACLE_SNAPSHOT: snapshot, ORACLE_EXCLUDE_FILE: '', ORACLE_EXCLUDE: (spec.exclude ?? []).join(',') },
   });
   if (r.status !== 0) return [`oracle exited ${r.status}: ${r.stderr.trim().split('\n').slice(-2).join(' | ')}`];
   const result = JSON.parse(fs.readFileSync(out, 'utf8'));

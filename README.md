@@ -81,7 +81,8 @@ enough for it ([SPEC §9](SPEC.md)).
 | JavaScript | yes | no: three held-out repositories were measured, but the labelled sample does not cover them well enough |
 | TypeScript | yes | no: the labelled sample does not cover it well enough, and corpus v4 holds out no TypeScript repository |
 | Java, Kotlin | yes, with Docker | no: no labelled sample and no held-out repositories yet |
-| Rust, C#, C, C++ | not yet | no: [proposed](https://github.com/inth3shadows/graph-assay/issues/368) for after the next corpus |
+| Rust | yes, with Docker, for a repository with a root `Cargo.toml` and a tracked `Cargo.lock` | no: no labelled sample and no held-out repositories yet |
+| C#, C, C++ | not yet | no: [proposed](https://github.com/inth3shadows/graph-assay/issues/368) for after the next corpus |
 | Ruby, PHP | not yet | no: the same proposal first tries whether a good enough reference exists |
 
 The next corpus is Python and Go again, with repositories
@@ -197,7 +198,7 @@ not trust.
    names the file that lists the missed calls:
 
    ```sh
-   node bin/graph-assay oracle <name> <path to repo> <ts|python|go|jvm>
+   node bin/graph-assay oracle <name> <path to repo> <ts|python|go|jvm|rust>
    ```
 
    To explain one call site, run `node bin/graph-assay site <name> <file:line>`. To measure another tool, set `CGQA_SUBJECT`
@@ -210,10 +211,11 @@ not trust.
 
 ## Project status
 
-SPEC v12.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
+SPEC v13.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
 function-pair scores of Python repositories. v11.0 no longer scores a correct link to a class named like a Python
 builtin as wrong, so it can raise their precision. v12.0 no longer reads a package whose name ends in "local" as local
-variables; no index kept from a measured repository has one. The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
+variables; no index kept from a measured repository has one. v13.0 adds Rust as a diagnostic language, shown and in no average, and
+changes nothing for the others. The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
 repros (145 name the upstream issue or PR they reproduce, 128 distinct), plus 7 for code-graph-rag.
 codebase-memory-mcp also has 5 repros of its own; code-review-graph 12 repros. One codegraph fixture is a decoy: it guards
 against a wrong guess instead of reproducing a bug.

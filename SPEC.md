@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v12.0)
+# Code-graph accuracy: scoring semantics (SPEC v13.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-28. Results produced under it record `SPEC v12.0`. Results
-produced under SPEC v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2026-12-31. Results produced under it record `SPEC v13.0`. Results
+produced under SPEC v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -179,6 +179,12 @@ forward also gave `scip-local-undefined` for `external` and `local-shadow` for `
 index kept from a recorded run holds such a symbol, so none of those runs has a number that is wrong by it. It is a major step because it
 can move a number wherever such a symbol is indexed or called (§12).
 
+v13.0 (§1, §2, §4, §5, §7, #368): Rust, read from a rust-analyzer index. Only what the index answers for certain is scored; every other call is
+counted by reason and is in no score (§5). §1, §2 and §4 say what a call, a caller and a declaration is in Rust, and nine rules (§5,
+`rust-*`) apply to it alone. It has no labelled sample yet, so a Rust repository is diagnostic: shown, and in no average (§9). Nothing changes
+for another language: the recorded dev run of 2026-12-06 (Python, Go, TypeScript and JavaScript), scored before and after, differs in the
+version only. It is a major step because it adds rules (§5, §12).
+
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
 TECHNICAL.md and are not part of this specification.
@@ -222,6 +228,12 @@ TECHNICAL.md and are not part of this specification.
   class used as a value (`invoke(handler)`, `[f, g]`, `{ fetch: f }`, `cb = f`) is not a call
   either: an edge there is a non-match on the call-site track (§5, `wrong-value-use`), as its pair is a
   disagreement on the function-pair track.
+- **In Rust** (v13.0) a call is a function's name followed by `(`, after its type arguments if it has any (`f(x)`, `x.m()`, `T::f(x)`,
+  `f::<T>(x)`, `r#async()`), also when the `(` is on a later line.
+  - The name of a type, a variant or a macro is none, as a Go conversion or literal is none: `Some(x)`, `Self(x)`, `Point { x }`, a pattern,
+    `m!(…)`. An edge there is in neither track (`rust-not-a-call`). A call written in a macro's arguments is a call.
+  - What a parameter, a `const` or a `static` holds is called through a pointer: there is no call to find (`rust-fn-pointer`).
+  - A call through a trait (`dyn Trait`, `impl Trait`, a generic bound) is a call of the trait's declaration of the method.
 - **Reported separately, not in the headline:** decorator applications (`@d`) (§4) and guessed
   edges (§4). Edges to bodiless declarations (`@decl`, §4) count in the headline and are also
   reported in their own column.
@@ -237,7 +249,7 @@ TECHNICAL.md and are not part of this specification.
 - **Site `S`**: the file and line of the callee's name token at the call (`m` in `a.b.m(1)`, `X`
   in `new X()`). For a subject edge, the site is the edge's own `line`.
 - **Column**: 0-based, compared in UTF-16 code units (scip-typescript and scip-python record those,
-  scip-go UTF-8 bytes; each run records the encodings). Columns only tell apart
+  scip-go and rust-analyzer UTF-8 bytes; each run records the encodings). Columns only tell apart
   several calls on one line (§6). The oracle's columns are converted to UTF-16 code units when its index records UTF-8 or
   UTF-32 ones, so the token is read where it is. A subject's columns are converted to UTF-16
   code units in the same way when it declares UTF-8 or code points. When the subject's or the oracle's encoding is unknown,
@@ -284,6 +296,11 @@ TECHNICAL.md and are not part of this specification.
   makes the call. Where the oracle writes no range for a definition, a brace language's range is
   the body found by brace matching from the definition's name. Each run records how many ranges came
   from each source.
+- **Caller in Rust** (v13.0): the innermost function or method around the site, by line and column (`rust-caller-column`, §5). A `const` or
+  `static` is no caller: a call in one belongs to the function around it, else to the file. Functions that one macro call makes share one
+  range, so a call there has no known caller: it is scored on the call-site track, forms no pair and is counted (`callerUnknown`,
+  `rust-shared-range`). A subject's node for a function that the index does not have, such as one that a `#[cfg]` switches off, is
+  no caller either (`rust-inactive-caller`).
 - **Node identity across runs** (metamorphic relations, build and mode diffs): file, kind and line
   span, never a qualified or simple name. Subjects encode position in names (code-graph-rag 0.5.0
   calls a second `setup` in a file `setup@26`), so a diff keyed on names would report a renamed
@@ -403,7 +420,7 @@ is reported in its own tables and never combined with them.
 | Constructor | An edge to class `X` carries a constructor call `X()` / `new X()`. A node named `constructor`, `__init__` or `__new__` satisfies the §2 name condition for any definition its span holds, and a class node satisfies it for its own constructor. In precision, a Python edge to `__init__` is compared at the class name against the class's span (rule `ctor-init`), unless the site calls `__init__` by name (`super().__init__()`); whether a call is qualified is read from the site's text, never from the subject's reference. On the function-pair track a constructor stands for its class. Inherited constructors are not in this version for the oracle (§13); PyCG's matching is in §9. |
 | Overloads | When the oracle defines a callee at several places (TypeScript overload signatures, Python `@overload` stubs), an edge to any of them, or to the implementation, matches (`ok-overload-set` for the Python stub case). In Python the implementation is the first `def` of the name after the stub, at the stub's indentation and in its block, with no `@overload` decorator; a stub with none (a `Protocol`) has no implementation. On the function-pair track it is the same definition as its stubs. Known limit: a function defined in several branches of a conditional (`if ...: def f` / `else: def f`) is no overload set; the oracle's callee is the definition scip-python picks (a reachable branch), and an edge to another branch's is not credited. |
 | Declaration sibling | When the oracle resolves a call into a declaration file `X.d.ts` (`X.d.mts`, `X.d.cts`) and indexes, in the same directory, `X.js` (`X.mjs`, `X.cjs`) with a definition at the same descriptor path (`add()` for `add()`, `Calc#sum()` for `Calc#sum()`), the callee is that implementation, on every track (rule `dts-sibling-impl`): an edge to it, or to the declaration, holds it, and the unit is not tagged `@decl`. A JS file's `require('../')` resolves to the package's `index.d.ts`, while the code that runs is `index.js`. A constructor the declaration declares and the implementation does not (`new X()`) is the implementation's class. Without such a sibling definition nothing changes. |
-| Declaration target | An edge that resolves to a bodiless declaration (a `.d.ts` file, a type-literal or interface member) is tagged `@decl`. It counts in the headline and is also reported in its own column. |
+| Declaration target | An edge that resolves to a bodiless declaration (a `.d.ts` file, a type-literal or interface member; in Rust a trait's method whose definition ends in `;`) is tagged `@decl`. It counts in the headline and is also reported in its own column. |
 | Decorator | A decorator application `@d` matches an edge from `C` (the definition or file enclosing the decorator line) to `d`, or a `decorates` edge in either direction between `d` and the decorated definition. Decorator sites are scored only in their own **decorators** column, never in the headline. |
 | Multi-line call | Strict: the site line must match. Tolerant: in recall, a subject edge to `D` within `W` = 3 lines of `S` matches (`found-other-line`). In precision, another occurrence of the callee on the same line agrees (`ok-other-column`). |
 | Receiver fallback | An edge to the receiver (`db.insert()` → `db`) is **not** a match. It is its own verdict (§5). |
@@ -464,6 +481,30 @@ the oracle:
 Recall = carried ÷ oracle call sites. A unit in a file the subject did not index is a miss: the
 denominator never comes from what the subject happened to emit.
 
+**Certain answers, Rust** (v13.0). A rust-analyzer index names a function by its path alone, so several functions can share a name, and a
+reference to one that a macro wrote can carry the name of another. A reference to a function of the project therefore counts only when one
+definition can be meant:
+- in the definition's own file, where the index writes the range of the definition beside the reference: the one with that name and that range;
+- from another file: the only one with that name, unless it lies in anything but modules and traits (a function, a constant's value, a macro's call).
+
+Every other reference has no answer. It keeps its place, reads `scip-local-undefined`, is no unit of recall and no oracle pair, and is counted
+by the first reason that applies (`noAnswer`):
+
+| Reason | The reference |
+|---|---|
+| `no-definition` | names a function that the index does not define (`#[derive]` or a macro wrote it), or that an `extern` block only declares |
+| `other-crate` | goes into a file that two programs include, by the name that the other one gives it, or out of such a file |
+| `ambiguous` | has a name that none, or more than one, of its definitions can be known to answer for |
+| `no-caller` | lies in no function, `const` or `static` of the index, and in no `use` |
+| `cfg` | stands in a body, where a `#[cfg]`, or an attribute that is not built into Rust, may have switched it off |
+| `macro` | stands in what a macro of the project gets, in its call or behind its attribute |
+| `attribute` | stands in an attribute in front of the function around it (`#[case(f())]`) |
+
+Known limits. A macro of another package counts as if it left its arguments alone. rust-analyzer indexes with `cfg(test)`, `cfg(miri)` and
+`cfg(rust_analyzer)` on, so a function that has a double for tests is answered with the double. Of two definitions under opposite `#[cfg]`s
+the index has the one that is on, and an edge to the other is `wrong-target`. Operators and `?` have no answer. Calls without
+an answer are mostly in tests, so a Rust score says little about shared test helpers.
+
 **Rules.** Each rule is named, has a self-test that fails when the rule is removed, and belongs to
 the spec version. Adding, removing or changing a rule is a major change (§12).
 
@@ -472,7 +513,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `callee-name` | both | §2 name condition |
 | `def-slack-own-node` | both | §2 `DEF_SLACK`: no slack when another subject node of the callee's name and a definition kind holds `D` (starts at or below `D`'s line above the target, or spans it from above); also on the function-pair track |
 | `one-edge-per-unit` | missing | §6 assignment |
-| `nested-callable` | missing and function pairs | §1: a call to a function nested in another or bound to a local (scip-typescript and scip-go `local N`), or to an object literal's function property (`name0:`), is a unit and a pair target, as forward scores it. Every definition line of the symbol must define a callable of its name: a function, class or method declaration, or a variable, object literal property or class field (a quoted or private name too) initialised with a function, func literal or arrow (Go `:=`), or with one bound by `.bind(...)`. In TS/JS this is read from the file's syntax tree. A type annotation binds nothing, and a parameter is never a unit: a function-typed or defaulted parameter (`(fn: () => T, cb = () => 1) =>`), a `let f: () => T;` with no initializer, a local that binds another value (`const max = Math.max`), and a Go local bound to a func literal called on the spot (`h := func() T {...}()`, which binds its result) are no units. On the function-pair track the target's name is its source token, without quotes (`sha256`, not the symbol's `sha2560`; `q` for `'q': () => 1`) |
+| `nested-callable` | missing and function pairs | §1: a call to a function nested in another or bound to a local (scip-typescript and scip-go `local N`), or to an object literal's function property (`name0:`), is a unit and a pair target, as forward scores it. Every definition line of the symbol must define a callable of its name: a function, class or method declaration, or a variable, object literal property or class field (a quoted or private name too) initialised with a function, func literal or arrow (Go `:=`), or with one bound by `.bind(...)`; in Rust with a closure (`|x| …`, `move |x| …`). In TS/JS this is read from the file's syntax tree. A type annotation binds nothing, and a parameter is never a unit: a function-typed or defaulted parameter (`(fn: () => T, cb = () => 1) =>`), a `let f: () => T;` with no initializer, a local that binds another value (`const max = Math.max`), and a Go local bound to a func literal called on the spot (`h := func() T {...}()`, which binds its result) are no units. On the function-pair track the target's name is its source token, without quotes (`sha256`, not the symbol's `sha2560`; `q` for `'q': () => 1`) |
 | `matmul-not-decorator` | missing, Python | §4 decorator: `@` opens a decorator only at the start of a line; elsewhere (`w @ proj(x)`) it is matrix multiplication and the call after it is in the headline. An `@` inside a string, comment or docstring opens none |
 | `py-signature-scope` | function pairs, Python | §2 caller: a call in a parameter's default value, a class's base or a class keyword's value belongs to the innermost definition around the `def` or `class` statement, else the file. Found by line and column; annotations and type parameters are not covered. The range of the definition itself stays as it is, for a subject's nodes and for whether the oracle answers |
 | `local-module-alias-binding` | forward | `local-module-alias` needs the local's own binding to be the import: read from the file's syntax tree, the local is a variable (destructured or not) whose initializer is not a function and holds a `require(...)`, `module.require(...)` or dynamic `import(...)` call outside any nested function (`(await import('m')).f`, `__importDefault(require('m'))`, `c ? require('a') : g` are aliases). A local function, a parameter, and a variable bound to anything else are `local-shadow`, whatever the lines after it hold |
@@ -489,15 +530,24 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `noise:pytest-fixture-param` | forward, Python | the oracle sees a parameter, and the subject links the `@pytest.fixture` it receives |
 | `noise:scip-unresolved-module` | forward | the oracle points at a module symbol because it could not resolve the import |
 | `noise:external-target-outside-scip` | forward | the oracle says external, but never indexed the subject's target file |
-| `skip-framework-self-site` | forward | an edge recorded at its target's own declaration (a framework route) is skipped |
+| `skip-framework-self-site` | forward, not Rust | an edge recorded at its target's own declaration (a framework route) is skipped. Rust has no such edges, and a function on one line can call itself there |
 | `skip-def-name` | missing, Python | a name right after `def` is a definition, not a call (scip-python gives each later `def` of an overloaded function as a reference to its first stub) |
 | `skip-property-read` | forward and pairs, Python | an edge to a property (`@property`, `@cached_property`, or a `.getter` / `.setter` / `.deleter`) at a line that never calls its name is skipped; without a site line, an edge to a property forms a pair only where the oracle has that pair |
 | `skip-type-without-new` | missing, not Python | a type followed by `(` without `new` is not a call (a TS type position, a Go conversion `T(x)`) |
 | `skip-composite-literal` | forward and function pairs, Go | a Go composite literal is no call: a subject `instantiates` edge to a type (not a function or method) whose own site reference, nearest its column where columns compare, is a type (a function-local type included) inside the type expression of a literal, read as a Go type over as many lines as it spans and followed by the literal's `{` (`T{`, `&T{`, `pkg.T{`, `G[map[K]V]{`, `[]T{`, `map[T]struct{}{`, `[]func() T{`, `map[string]func(T) error{`, `[]struct{ a T }{`, `[](func() T){`; an array length is not part of it; a conversion `T(x)` is not one), and is not in a signature: between a function declaration's or func literal's `func` and its body's `{`, read from the source file, lexed whole, never from the subject's caller. A func type inside another type (`[]func() T`, `chan func() T`, `chan<- func() T`) and one without a body (`var f func() T = g`) have no signature span. Forward, the edge is skipped (counted in the waterfall); on the function-pair track it makes no pair, so it is neither subject-only nor an oracle disagreement. A guessed edge stays counted as guessed. The missing direction takes only `name(` sites and needs no rule |
-| `skip-method-shorthand` | missing, not Python | an object literal's method shorthand opening is not a call (the pattern occurs only in TS/JS) |
+| `skip-method-shorthand` | missing, not Python or Rust | an object literal's method shorthand opening is not a call (the pattern occurs only in TS/JS) |
 | `skip-external-module-binding` | missing, not Python | the definition is a binding of an installed package's `require` (TS/JS only in practice) |
 | `skip-module-member-alias` | missing, not Python | the definition is a binding to a member of a required module, where the oracle stops (TS/JS only in practice) |
-| `decorator-column` | missing | decorator sites are scored in the decorators column (§4), out of the headline |
+| `decorator-column` | missing, not Rust | decorator sites are scored in the decorators column (§4), out of the headline |
+| `rust-not-a-call` | forward and function pairs, Rust | §1: an edge is skipped when every reference of its name on the line is to a type, a variant or a macro; on the function-pair track an edge forms no pair when its target is neither a function nor a closure with a name |
+| `rust-raw-name` | every track, Rust | a raw name is the name: `r#async` in a subject's node or reference is compared as `async`, which is how the index has it |
+| `rust-callable` | forward, Rust | a field, a variable or a parameter that is not itself called is left out of the references of the name on the line, unless it is all there is: in `depth: opts.depth()` the edge is compared with the method |
+| `rust-path` | forward, Rust | after `::` the name is matched by its own path: of the references of the name on the line, only those behind the last path segment that the subject's own reference names (`P::parse` in `h.parse(P::parse(1))` is the second `parse`), or all of them when none is |
+| `rust-no-answer` | forward and function pairs, Rust | an edge whose column does not compare, on a line where a reference of its name has no answer, is `ok` or `scip-local-undefined`, never a disagreement. On the function-pair track the oracle does not answer for a pair when a reference of the callee's name inside `C` has no answer |
+| `rust-fn-pointer` | missing, Rust | §1: a call of what a `const` or `static` holds is no unit |
+| `rust-caller-column` | function pairs, Rust | §2 caller: found by line and column, since several functions can stand on one line. A subject's node has no column, so the first place of its name on its first line stands for it |
+| `rust-shared-range` | function pairs, Rust | §2 caller: functions with one range (one macro call made them) are no known caller |
+| `rust-inactive-caller` | function pairs, Rust | §2 caller: a subject's node that the source writes with `fn`, and that holds no definition of the index, is no known caller. A node for a closure, a `const` or a `static` goes by its place |
 
 Skip rules remove a unit from both variants and are counted in the waterfall (§7). Noise rules apply
 only to the tolerant variant. The labelled oracle-noise sample (§9) measures how often each is right.
@@ -547,6 +597,12 @@ link that leads out of the repository is not `indexed by the oracle`.
 The oracle indexes every tracked file in a supported language, not only those a build
 configuration includes. A repository whose TypeScript config leaves files out, such as test
 folders, is indexed through an extra project that extends that config and lists every tracked file.
+
+Rust is the exception (v13.0): the oracle indexes what the workspace of the repository's root `Cargo.toml` builds, with default features, on
+Linux x86_64. A file of a package outside that workspace, or one that no module names, is not `indexed by the oracle`. A repository without a root
+`Cargo.toml` or a tracked `Cargo.lock`, or one that does not build, has no index (§8). A document of a file that is not
+tracked at the pinned commit (a build script can write one) is left out before any rule reads the index and counted as `untrackedDocuments`. The
+calls without a certain answer are published by reason (`noAnswer`, §5).
 
 ## 8. Failure policy
 

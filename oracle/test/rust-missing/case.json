@@ -1,0 +1,49 @@
+{
+ "lang": "rust",
+ "mode": "missing",
+ "inputs": "rust-forward",
+ "patch": [
+  { "op": "span", "node": { "name": "match" }, "name": "r#match" },
+  { "op": "span", "node": { "name": "loop" }, "name": "r#loop" },
+  { "op": "add", "from": { "name": "src/lib.rs", "kind": "file" }, "to": { "name": "first" }, "line": 27, "ref": "first" },
+  { "op": "span", "node": { "name": "off" }, "start": 28 },
+  { "op": "add", "from": { "name": "either" }, "to": { "name": "helper", "start": 3 }, "line": 19, "ref": "helper" },
+  { "op": "retarget", "at": "src/lib.rs:59", "to": { "name": "ready" } }
+ ],
+ "expect": [
+  { "at": "src/lib.rs:9", "name": "Wrap", "absent": true },
+  { "at": "src/lib.rs:16", "name": "parse", "key": "missing|found|rs|method", "all": true },
+  { "at": "src/lib.rs:23", "name": "POINTER", "absent": true },
+  { "at": "src/lib.rs:27", "name": "helper", "key": "missing|found|rs|method" },
+  { "at": "src/lib.rs:29", "name": "second", "absent": true },
+  { "at": "src/lib.rs:36", "name": "again", "key": "missing|found|rs|method" },
+  { "at": "src/lib.rs:40", "name": "ready", "key": "missing|found|rs|method" },
+  { "at": "src/lib.rs:46", "name": "match", "key": "missing|found|rs|method" },
+  { "at": "src/lib.rs:83", "name": "match", "key": "missing|found|rs|method" },
+  { "at": "src/lib.rs:48", "name": "with_types", "key": "missing|found|rs|method" },
+  { "at": "src/lib.rs:51", "name": "twice", "key": "missing|found|rs|local" },
+  { "at": "src/lib.rs:57", "name": "name", "key": "missing|found|rs|method@decl" },
+  { "at": "src/lib.rs:74", "name": "LIMIT", "absent": true },
+  { "at": "src/lib.rs:59", "name": "hello", "key": "missing|wrong-edge|rs|method>" }
+ ],
+ "pairs": {
+  "matched": [
+   "first -> helper",
+   "second -> first",
+   "file:src/lib.rs -> inner",
+   "file:src/lib.rs -> four",
+   "holds_one -> four",
+   "again -> again",
+   "waits -> ready",
+   "closure -> twice",
+   "hello -> name",
+   "raw -> match",
+   "loop -> match"
+  ],
+  "oracle": ["!made -> helper", "!made_too -> helper", "!made_too -> first", "!off -> second", "!pointer -> POINTER"],
+  "subject": ["!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
+  "silent": ["either -> helper", "speaks -> ready", "file:src/lib.rs -> first"],
+  "disagrees": ["!either -> helper"]
+ },
+ "pairCounts": { "callerUnknown": 2 }
+}

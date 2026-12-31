@@ -90,8 +90,8 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   only file taken out, is bounded too. A build that reaches the limit gives no index: the kernel notes that in the
   system's log, and the container ends within about a second. It keeps network access, because Maven and
   Gradle download the project's dependencies. Tried with Docker Engine on Linux with systemd only.
-  **rust-analyzer runs the project's build scripts and procedural macros** (`oracle/scip-rust.sh`, which nothing calls
-  yet). It runs only in a Docker image built from one pinned by digest (`docker/scip-rust.Dockerfile`), as your uid, with no
+  **rust-analyzer runs the project's build scripts and procedural macros** (`oracle/scip-rust.sh`).
+  It runs only in a Docker image built from one pinned by digest (`docker/scip-rust.Dockerfile`), as your uid, with no
   network, no capabilities, no new privileges and the same limits. The repository and the downloaded packages are mounted
   read-only, and the work happens on a copy inside the container, so no file of the host is open to it. As for
   scip-java, all its files are in memory and count towards the limit. What the host

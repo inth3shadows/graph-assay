@@ -8,6 +8,8 @@ import { SAFE_GIT } from '../lib/sandbox.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
+import { certainAnswers } from './rust-index.ts';
+import { rustRules } from './rust-rules.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
 import { CTOR, defName, isLocal, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
@@ -22,7 +24,7 @@ export interface Options {
   repo: string;
   scipFile: string;
   out?: string;
-  /** ORACLE_LANG: python, go, jvm, ts, or unset (TS/JS). */
+  /** ORACLE_LANG: python, go, jvm, rust, ts, or unset (TS/JS). */
   lang?: string;
   /** ORACLE_MODE=missing: the inverse check; anything else is the forward check. */
   missing: boolean;
@@ -40,10 +42,10 @@ export interface Options {
   subjectFailed?: string;
 }
 
-export const LANG_VALUES = ['ts', 'python', 'go', 'jvm'];
+export const LANG_VALUES = ['ts', 'python', 'go', 'jvm', 'rust'];
 /** Why `lang` is refused, or null for a known one (or unset). */
 export const langError = (lang?: string) => lang && !LANG_VALUES.includes(lang)
-  ? `ORACLE_LANG=${lang}: expected ts (or unset) for TS/JS, python, go or jvm` : null;
+  ? `ORACLE_LANG=${lang}: expected ts (or unset) for TS/JS, python, go, jvm or rust` : null;
 
 /** The options oracle.ts reads from its command line and environment. */
 export function optionsFromEnv(argv: string[], env: typeof process.env): Options {
@@ -78,7 +80,14 @@ export function createContext(opts: Options) {
   // (ORACLE_SNAPSHOT), or else exported from <repo>/.codegraph by the codegraph adapter.
   // Only the documents inside the repository (#325): `go test` lists build-cache files outside it.
   const index = loadScip(opts.scipFile, repo);
+  // Rust: only the certain answers of the index, and only of files at the commit (rust-index.ts)
+  const certain = lang === 'rust' ? certainAnswers(index, repo, new Set(repoFiles(repo))) : null;
   const snap = opts.snapshot ? loadSnapshot(opts.snapshot) : codegraph.snapshot(repo);
+  // SPEC §4, Rust: `r#async` is the name `async`, as the index has it, however the subject writes it.
+  if (certain && on('rust-raw-name')) {
+    for (const n of snap.nodes) n.name = n.name.replace(/^r#/, '');
+    for (const e of snap.edges) if (e.ref) e.ref = e.ref.replace(/(?<![\p{L}\p{N}_])r#/gu, '');
+  }
   const allEdges = joinedEdges(snap);
   // The innermost class whose span holds `line` in `file` (from spans, not qualified names).
   const classAround = (file, line) => snap.nodes.filter((n) => n.kind === 'class' && n.file === file && n.start <= line && line <= n.end)
@@ -196,6 +205,8 @@ export function createContext(opts: Options) {
     }
   }
 
+  const rust = certain ? rustRules({ index, fileText, lineOf, range16, refsAt }) : null;
+
   // `dts-sibling-impl` (above): the declaration's sites are the implementation's too, after the implementation's
   // own (so a missing-direction unit is not tagged `@decl`), and the declaration symbol no longer stands alone.
   for (const [decl, impl] of siblingOf) { defs.set(impl, [...(defs.get(impl) ?? []), ...(defs.get(decl) ?? [])]); defs.delete(decl); }
@@ -208,8 +219,8 @@ export function createContext(opts: Options) {
     defs.set(impl, [...(defs.get(impl) ?? []), ...defs.get(sym)]); defs.delete(sym);
   }
 
-  // ORACLE_LANG=python / go / jvm for a scip-python / scip-go / scip-java index; TS/JS otherwise.
-  const LANGS = new Set({ python: ['python'], jvm: ['java', 'kotlin'], go: ['go'] }[lang] ?? ['typescript', 'tsx', 'javascript', 'jsx']);
+  // ORACLE_LANG=python / go / jvm / rust for a scip-python / scip-go / scip-java / rust-analyzer index; TS/JS otherwise.
+  const LANGS = new Set({ python: ['python'], jvm: ['java', 'kotlin'], go: ['go'], rust: ['rust'] }[lang] ?? ['typescript', 'tsx', 'javascript', 'jsx']);
   const PY = lang === 'python';
   const GO_LIKE = lang === 'go' || lang === 'jvm';
   const CALL_KINDS = new Set(['calls', 'instantiates']);
@@ -220,7 +231,7 @@ export function createContext(opts: Options) {
   // SPEC §7 file steps: files in corpus (minus exclusions) -> in a supported language -> indexed by the
   // subject -> indexed by the oracle. A Git checkout lists tracked files; any other directory is walked
   // (dot entries, node_modules and symlinks left out).
-  const SUPPORTED = ({ python: SOURCES.python, go: SOURCES.go, jvm: SOURCES.jvm } as Record<string, RegExp>)[lang] ?? SOURCES.ts;
+  const SUPPORTED = ({ python: SOURCES.python, go: SOURCES.go, jvm: SOURCES.jvm, rust: SOURCES.rust } as Record<string, RegExp>)[lang] ?? SOURCES.ts;
   const waterfall = () => {
     const all = repoFiles(repo); const kept = all.filter((f) => !excluded(f)); const supported = kept.filter((f) => SUPPORTED.test(f));
     const bySubject = new Set(snap.nodes.filter((n) => LANGS.has(n.language)).map((n) => n.file));
@@ -512,7 +523,7 @@ export function createContext(opts: Options) {
     if (known !== undefined) return known;
     const name = localNames.get(sym);
     const n = name ? reLit(name) : null;
-    const value = `(?:async\\s+)?(?:${GO_LIKE ? 'func' : 'function'}\\b|(?:<[^>]*>)?\\([^)]*\\)[^=]*=>|[\\w$]+\\s*=>)`;
+    const value = `(?:async\\s+)?(?:${GO_LIKE ? 'func' : 'function'}\\b|(?:<[^>]*>)?\\([^)]*\\)[^=]*=>|[\\w$]+\\s*=>${rust ? '|(?:move\\s+)?\\|' : ''})`;
     const re = !n ? null : PY ? new RegExp(`^\\s*(?:async\\s+)?(?:def|class)\\s+${n}\\b`)
       : new RegExp([
         `\\b${GO_LIKE ? 'func' : 'function\\s*\\*?'}\\s*${n}\\s*[<(]`,
@@ -641,7 +652,7 @@ export function createContext(opts: Options) {
   };
 
   return {
-    opts, on, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
+    opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
     fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
   };
 }
