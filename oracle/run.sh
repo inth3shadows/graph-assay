@@ -44,6 +44,11 @@
 # the oracle on an empty graph too); 2 usage; 4 an index step (ORACLE_STEP) that ended
 # before its tool was started, for usage too; anything else is no result about the repository.
 set -euo pipefail
+# An entry of PATH or LD_LIBRARY_PATH that does not start at the root names the folder that a program stands in, below the repository's clone:
+# none is used, as in lib/sandbox.ts. With builtins alone, before any program is looked up.
+rooted() { local IFS=$2 e all=; set -f; for e in ${!1}; do case $e in /*) all=$all:$e;; esac; done; set +f; printf -v "$1" %s "${all#:}"; }
+rooted PATH :; [ -n "$PATH" ] || PATH=/usr/bin:/bin
+[ -z "${LD_LIBRARY_PATH+set}" ] || { rooted LD_LIBRARY_PATH ':;'; [ -n "$LD_LIBRARY_PATH" ] || unset LD_LIBRARY_PATH; }
 # A tool runs as this script's user and could change any file that says how far the script came, but not its exit code.
 not_begun() { local s=$?; [ $s = 0 ] || [ $s -gt 128 ] || exit 4; }
 [ "${ORACLE_STEP:-}" != index ] || trap not_begun EXIT
@@ -66,9 +71,11 @@ if [ "$subject" = none ]; then build=; w=$(cfg work)/w-$name-reference
 elif [ "$subject" = codegraph ]; then build=$(cfg codegraphBuild); w=$(cfg work)/w-$name
 else build=${CGQA_BUILD:-$(node "$qa/lib/subjects/index.ts" "$subject" default-build)}; w=$(cfg work)/w-$name-$subject; fi
 tools=$(cfg tools)
-# absolute before the cd below: a relative ORACLE_TOOLS names the directory run.sh was started from
+# absolute before the cd below: relative tools, build or scip program (from a variable or the settings file) are from the directory run.sh was started in
 case $tools in /*) ;; *) tools=$PWD/$tools ;; esac
+case $build in ''|/*) ;; *) build=$PWD/$build ;; esac
 export ORACLE_TOOLS=$tools
+SCIP_BIN=$(cfg scipBin); case $SCIP_BIN in /*) ;; */*) SCIP_BIN=$PWD/$SCIP_BIN ;; esac; export SCIP_BIN # a name alone is looked up on PATH
 # The npm tools' tree, resolved once from this checkout's lock and exported: this run, and everything it starts
 # (scip-python.sh, the oracle's TypeScript in oracle/ts-ast.ts), reads one tree from start to end (#173).
 ORACLE_NPM_TREE=$(node "$qa/lib/npm-tree.ts" --lock); export ORACLE_NPM_TREE

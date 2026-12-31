@@ -122,7 +122,7 @@ await check('the sandbox\'s docker client resolves the wrapper from PATH, so eve
   const saved = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${saved}`;
   try {
-    // the same call lib/sandbox.ts makes: 'docker' by name, with dockerEnv() as the environment
+    // the docker that lib/sandbox.ts starts: the first on this PATH, with dockerEnv() as the environment
     const r = spawnSync('docker', ['run', 'img'], { env: sandbox.dockerEnv(), encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.stdout.split('\n').slice(0, 3), ['run', '--memory', String(GIB)]);

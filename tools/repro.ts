@@ -284,7 +284,7 @@ function fetchSources(): string[] {
   // Every repo is set up before any is indexed, so a failed npm ci stops the run before it indexes anything (#58).
   for (const [i, r] of repos.entries()) if (r.setup === 'npm') {
     fs.copyFileSync(lockOf(r), path.join(dirs[i], 'package-lock.json'));
-    run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
+    run('npm', ['ci', '--ignore-scripts', '--git=git', '--no-audit', '--no-fund'], `setup-${r.name}`, { cwd: dirs[i] });
   }
   return dirs;
 }

@@ -29,6 +29,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
+import '../lib/sandbox.ts'; // no relative entry of PATH: an indexer starts with the repository as its folder
 
 const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ)$/;
 export const BACKENDS = ['bwrap', 'unshare', 'none'] as const;

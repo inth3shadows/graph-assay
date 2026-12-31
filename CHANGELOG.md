@@ -32,6 +32,11 @@ All notable changes to this project are recorded here. The format follows
   container behind, at any moment, and Ctrl-C during such a build stops `oracle/run-all.sh`, which used to report a failure and go on with the
   next repository.
   A Rust build that ran out of memory and hid it gives no index now. Indexes are the same as before, so no score changes.
+- **The version of a tool is asked in the sandbox** (#263), as its index is, from a new empty HOME. Without isolation there is no version
+  of code-graph-rag and CodeGraphContext, which are never indexed that way either. With Docker, each tool's first version takes 1 to 3 s.
+- **Relative entries of `PATH` and `LD_LIBRARY_PATH` are not used** (#263), by graph-assay or by anything it starts. A relative
+  build or scip program, by a variable (`CGQA_BUILD`, `CODEGRAPH_BUILD`, `SCIP_BIN`) or by the settings file, names a file from the folder
+  that `oracle/run.sh` was started in. `SCIP_BIN=scip`, a name alone, is still looked up on `PATH`.
 - **A graph that the scorer fails on is a failure of that tool** (SPEC v11.2, §8, #388), when the scorer finishes on an empty graph with
   the same reference: the repository's calls are then misses, and the reason says how the scorer ended. Before, the run stopped there and
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.

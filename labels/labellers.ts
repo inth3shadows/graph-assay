@@ -25,6 +25,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import '../lib/sandbox.ts'; // no relative entry of PATH: a labeller starts with a repository as its folder
 import { bindable, bwrapArgs } from '../oracle/sandboxed.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

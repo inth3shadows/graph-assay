@@ -77,7 +77,7 @@ function guardDockerRun(temp: string) {
   let tool = true; // an update's first `docker run` is the tool's; an adapter can then read its store in another
   childProcess.spawnSync = ((cmd: string, args?: string[] | SpawnSyncOptions, options?: SpawnSyncOptions) => {
     if (!Array.isArray(args)) return original(cmd, args);
-    if (cmd !== 'docker' || args[0] !== 'run' || !tool) return original(cmd, args, options);
+    if (path.basename(cmd) !== 'docker' || args[0] !== 'run' || !tool) return original(cmd, args, options); // lib/sandbox.ts starts it by its full path
     tool = false;
     const env = { ...options?.env };
     env[TOOL_NODE_OPTIONS] = env.NODE_OPTIONS;
