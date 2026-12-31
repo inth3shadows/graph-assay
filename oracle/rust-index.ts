@@ -42,7 +42,7 @@ const isFunction = (o: Occurrence) => scipKind(o.symbol) === 'method';
 /** `name!`, and `name:` for one that a package exports to be an attribute. */
 const isMacro = (o: Occurrence) => /[!:]$/.test(o.symbol);
 /**
- * A function that an `extern` block declares: another one runs, in another language or crate. Its symbol has no crate and no module
+ * A function that an `extern` block declares: another function runs, of the project or not. Its symbol has no crate and no module
  * (`f().`), whoever wrote the block; that of any other function has (`lib/f().`).
  */
 const isForeign = (o: Occurrence) => /^\S+ \S+ \S+ \S+ [^/]+$/.test(o.symbol);

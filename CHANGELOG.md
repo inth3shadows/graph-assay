@@ -39,7 +39,7 @@ All notable changes to this project are recorded here. The format follows
   `oracle/rust-index.ts` reads only the certain answers from such an index: where several functions share a name, or a macro wrote the one
   that is called, the index can name another function than the one that runs, so that call gets no answer and is counted. The same goes
   for a call that one of the project's own macros gets, one that a `#[cfg]` may have switched off, and one out of a file that two programs share.
-  A call of a function that an `extern` block declares has none either: the one that runs is in another library.
+  A call of a function that an `extern` block declares has none either: the one that runs is written somewhere else.
 - **`sync`, `sync-history` and `sync-fleet` run codebase-memory-mcp** (#405). They skipped it, for a reason that was wrong: the pinned 0.12.1
   keeps its old graph when only a definition's body changed. The tool does not say how an update ran, so the check reads it from the result and
   the node ids. Those signs were measured on 0.12.1, so with a build of any other version a step can read DRIFT but never SAME, and
