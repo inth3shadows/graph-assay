@@ -278,11 +278,11 @@ All notable changes to this project are recorded here. The format follows
   strict tables still refuse such a run.
 
 ### Security
-- CI's advisory scan leaves out glob 15.0.5 and four packages that only it brings in: minimatch 11.0.25, path-scurry 4.1.2, brace-expansion 5.1.6 and
-  balanced-match 4.0.4 (`docker/osv-scanner.toml`). scip-python lists glob and never loads it: its indexes are the same without the five folders. In
-  December 2026 new advisories for them failed the scan of every pull request three times in a row, the last one GHSA-w4g8-mp59-hhc3, and none
-  concerned what runs here. Any other version of the five is scanned, and so is every other package. No package changes, so indexes and scores
-  stay the same.
+- CI's advisory scan leaves out glob 15.0.5 and four of the packages that only it brings in: minimatch 11.0.25, path-scurry 4.1.2, brace-expansion
+  5.1.6 and balanced-match 4.0.4 (`docker/osv-scanner.toml`). scip-python lists glob and never loads the installed package: its indexes are the same
+  without the five folders. In December 2026 new advisories for them failed the scan of every pull request three times in a row, the last one
+  GHSA-w4g8-mp59-hhc3. Any other version of the five is scanned, and so is every other package. No package changes, so indexes and scores stay
+  the same.
 - `docker/package.json` overrides glob to 15.0.5 instead of 14.0.6 (GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq: ignore patterns
   that miss, or hide too much; osv-scanner fails CI's security scan on them), the first version without all three. In the lock, path-scurry goes from 3.0.3 to 4.1.2, and
   minipass and lru-cache are gone. Unreachable before and after: scip-python asks for glob and does not load it. Licenses are unchanged, and so are

@@ -1,39 +1,44 @@
-# osv-scanner reads this file for the lock files in this folder. scip-python 0.6.8 lists glob as a dependency and never loads
-# it, and only glob brings in the other four, so an advisory for one of them says nothing about this repository. Each entry
-# names one version: a package that moves is scanned again. Before a new scip-python is pinned, index a Python project with
-# and without these five folders in node_modules: the entries may stay only if the two indexes are the same.
+# osv-scanner reads this file for the lock files in this folder. It finds only package-lock.json, and the reasons hold for that one.
+# scip-python 0.6.8 lists glob as a dependency and never loads the installed package. Only glob brings in the other four. So an
+# advisory for one of these installed versions is about files that are never loaded. Each entry names one version: a package
+# that moves is scanned again.
+# Check again before package-lock.json gets another scip-python, or another package that asks for one of the five. Run that
+# program itself on a project, since oracle/run.sh can answer from its cache, and look at the files that it loaded:
+#   NODE_V8_COVERAGE=<empty folder> node_modules/.bin/scip-python index . --project-name p --output <file>
+#   grep -rlE '"url":"file:[^"]*/node_modules/(glob|minimatch|path-scurry|brace-expansion|balanced-match)/' <that folder>
+# The entries may stay only if grep finds nothing.
 
 [[PackageOverrides]]
 name = "glob"
 version = "15.0.5"
 ecosystem = "npm"
 vulnerability.ignore = true
-reason = "scip-python 0.6.8 lists it and never loads it"
+reason = "scip-python 0.6.8 lists it and never loads the installed package"
 
 [[PackageOverrides]]
 name = "minimatch"
 version = "11.0.25"
 ecosystem = "npm"
 vulnerability.ignore = true
-reason = "only glob, which is never loaded, brings it in"
+reason = "only the installed glob, which is never loaded, brings it in"
 
 [[PackageOverrides]]
 name = "path-scurry"
 version = "4.1.2"
 ecosystem = "npm"
 vulnerability.ignore = true
-reason = "only glob, which is never loaded, brings it in"
+reason = "only the installed glob, which is never loaded, brings it in"
 
 [[PackageOverrides]]
 name = "brace-expansion"
 version = "5.1.6"
 ecosystem = "npm"
 vulnerability.ignore = true
-reason = "only glob, which is never loaded, brings it in"
+reason = "only the installed glob, which is never loaded, brings it in"
 
 [[PackageOverrides]]
 name = "balanced-match"
 version = "4.0.4"
 ecosystem = "npm"
 vulnerability.ignore = true
-reason = "only glob, which is never loaded, brings it in"
+reason = "only the installed glob, which is never loaded, brings it in"
