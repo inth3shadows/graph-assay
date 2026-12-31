@@ -239,11 +239,11 @@ if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status 
 } else console.log('skip  bwrap (real): bubblewrap does not run here');
 
 check('scip-java runs without capabilities or new privileges, with bounded processes and memory, and writes to no disk, from a digest-pinned image', () => {
-  const s = commands('scip-java.sh').join('\n');
+  const s = [...commands('scip-java.sh'), ...commands('container.sh')].join('\n');
   for (const f of ['--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096', '--memory "$mem" --memory-swap "$mem"',
     '"$repo":/src:ro', '--read-only', '--log-driver none', '--ulimit core=1', '--cgroup-parent graph-assay.slice',
     '"/tmp:size=$((mib * 3 / 8))m,', '"/sources:size=$((mib / 8))m,', '"/said:size=256m,',
-    'look() { docker exec -w / --user 65534:65534 "$box" "$@"; }']) assert.ok(s.includes(f), f);
+    '--name "$box" --user "$other"', 'look() { docker exec -e PATH=/usr/bin:/bin -w / --user "$other" "$box" "$@"; }', "local first='PATH=/usr/bin:/bin; "]) assert.ok(s.includes(f), f);
   assert.equal(s.split('docker run ').length, 2, 'one container, so one place for these');
   assert.match(s, /^image=sourcegraph\/scip-java:[0-9.]+@sha256:[0-9a-f]{64}$/m);
 });

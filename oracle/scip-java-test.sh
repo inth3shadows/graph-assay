@@ -17,16 +17,19 @@ trap 'chmod -R u+w "${tmp:?}"; rm -rf "${tmp:?}"' EXIT
 names=()
 
 # A `docker` that puts the stand-in in place and notes where the container's output is logged.
-mkdir "$tmp/bin" "$tmp/apps"; docker=$(command -v docker)
+mkdir "$tmp/bin" "$tmp/apps" "$tmp/id"; docker=$(command -v docker)
+printf '#!/bin/sh\necho 65534\n' > "$tmp/id/id"; chmod +x "$tmp/id/id"   # for a script that is run as `nobody`
 printf '#!/bin/sh\necho :\n' > "$tmp/bin/coursier"   # the start script asks it for a Java: the image's own will do
 cat > "$tmp/bin/docker" <<SH
 #!/usr/bin/env bash
 case " \$* " in *'grep '*) [ ! -e "\$APP.no-grep" ] || exit 137;; esac
+[ ! -e "\$APP.root" ] || set -- "\${@//$(id -u):$(id -g)/0:0}"
 [ "\$1" = run ] || exec "$docker" "\$@"
-[ ! -e "\$APP.root" ] || { set -- "\${@//$(id -u):$(id -g)/0:0}"; set -- "\${@//uid=$(id -u),gid=$(id -g)/uid=0,gid=0}"
+[ ! -e "\$APP.root" ] || { set -- "\${@//uid=$(id -u),gid=$(id -g)/uid=0,gid=0}"
   shift; set -- run -e PATH=/usr/local/bin:/opt/java/openjdk/bin:/usr/bin:/bin "\$@"; }   # root has a coursier of its own, first in its PATH
-shift; id=\$("$docker" run -v "\$APP:/app/scip-java:ro" -v "$tmp/bin/coursier:/usr/local/bin/coursier:ro" "\$@") || exit
-[ -z "\$id" ] || { "$docker" inspect --format 'log: {{.HostConfig.LogConfig.Type}}' "\$id" > "\$APP.log"; echo "\$id"; }
+shift; box="\$* "; box=\${box#*--name }; box=\${box%% *}
+( for i in 1 2 3 4 5 6 7 8 9 10; do "$docker" inspect --format 'log: {{.HostConfig.LogConfig.Type}}' "\$box" > "\$APP.log" && break; sleep 0.2; done ) > /dev/null 2>&1 &
+exec "$docker" run -v "\$APP:/app/scip-java:ro" -v "$tmp/bin/coursier:/usr/local/bin/coursier:ro" "\$@"
 SH
 chmod +x "$tmp/bin/docker" "$tmp/bin/coursier"
 
@@ -35,7 +38,7 @@ put() { mkdir -p "$(dirname "$r/$1")"; cat > "$r/$1"; }
 app() { { echo '#!/bin/sh'; echo 'index() { echo "$1" > /sources/index.scip; }'; cat; } > "$tmp/apps/$name"; chmod +x "$tmp/apps/$name"; }
 index() {   # in the background, at most $jobs at a time
   while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 0.2; done
-  local path=$PATH; [ ! -f "$tmp/apps/$name" ] || path=$tmp/bin:$PATH
+  local path=$PATH; [ ! -f "$tmp/apps/$name" ] || path=$tmp/bin:$PATH; [ ! -e "$tmp/apps/$name.nobody" ] || path=$tmp/id:$path
   { rc=0; PATH=$path APP=$tmp/apps/$name ORACLE_JVM_BUILD_TOOL='' ORACLE_INDEX_MEMORY=$memory \
       bash "$qa/oracle/scip-java.sh" "$r" > "$tmp/$name.out" 2>&1 || rc=$?; echo "$rc" > "$tmp/$name.exit"; } &
 }
@@ -125,6 +128,42 @@ index later
 SH
 refused 'it reached the limit of 4096 processes'
 
+# What a build leaves running: one waits for the program that reads the output, stops it and writes into its output; the
+# other waits for the one that reads the index, stops it, and uses all memory before it lets it go on.
+wait_for() { printf 'while :; do for p in /proc/[0-9]*; do case $(tr "\\0" " " < $p/cmdline) in "%s"*) kill -STOP ${p#/proc/}; %s; kill -CONT ${p#/proc/}; exit;; esac; done; done' "$1" "$2"; }
+repo leftover-writes
+app <<SH
+head -c 20000000 /dev/zero | tr '\\0' a
+setsid sh -c '$(wait_for 'tail -c' 'head -c 40000000 /dev/zero | tee $p/fd/1 > $p/fd/2')' > /dev/null 2>&1 &
+index 'not tampered with'
+SH
+gives 'not tampered with'
+repo leftover-writes-as-nobody; touch "$tmp/apps/$name.nobody"
+app <<SH
+head -c 20000000 /dev/zero | tr '\\0' a
+setsid sh -c '$(wait_for 'tail -c' 'head -c 40000000 /dev/zero | tee $p/fd/1 > $p/fd/2')' > /dev/null 2>&1 &
+index 'not tampered with'
+SH
+gives 'not tampered with'
+repo leftover-writes-beside-the-index
+app <<SH
+setsid sh -c '$(wait_for 'cat /sources/index.scip' 'printf "\\033[2J" > $p/fd/2')' > /dev/null 2>&1 &
+{ echo complete; head -c 100000000 /dev/zero | tr '\\0' a; } > /sources/index.scip   # large enough to be caught at it
+SH
+gives complete
+repo leftover-uses-memory
+app <<SH
+setsid sh -c '$(wait_for 'cat /sources/index.scip' 'head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null')' > /dev/null 2>&1 &
+head -c 100000000 /dev/zero | tr '\\0' a > /sources/index.scip
+SH
+refused 'It had 1g of memory'
+repo leftover-cuts-the-index-off
+app <<SH
+setsid sh -c '$(wait_for 'cat /sources/index.scip' 'kill -KILL ${p#/proc/}')' > /dev/null 2>&1 &
+head -c 100000000 /dev/zero | tr '\\0' a > /sources/index.scip
+SH
+refused 'the index could not be read'
+
 # 600 MB of Java's heap fit into the 80% that the image gives it, but not beside 330 MB of files
 put_heap() { put H.java <<'JAVA'
 public class H { public static void main(String[] a) { byte[][] b = new byte[600][]; for (int i = 0; i < 600; i++) { b[i] = new byte[1 << 20]; java.util.Arrays.fill(b[i], (byte) 1); } } }
@@ -136,7 +175,7 @@ repo big-heap-and-files; put_heap
 app <<<'if [ ! -e /tmp/once ]; then touch /tmp/once; head -c 330000000 /dev/zero > /tmp/big; java /sources/H.java && index first; else index later; fi'
 refused 'It had 1g of memory'
 
-repo out-of-memory; app <<<'head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; exit 1'; refused 'It had 1g of memory'   # it may take the whole container with it, which then cannot say why
+repo out-of-memory; app <<<'head -c 3000000000 /dev/zero | tail -c 2000000000 > /dev/null; exit 1'; refused 'It had 1g of memory'
 
 repo repository-too-big; head -c 140000000 /dev/zero > "$r/big.bin"; app <<<'index first'; refused 'could not be copied'
 

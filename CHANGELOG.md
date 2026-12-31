@@ -25,6 +25,11 @@ All notable changes to this project are recorded here. The format follows
   `ORACLE_INDEX_MEMORY`; the repository is mounted read-only and built as a copy. A build that ran out of room gives no index and says why: before,
   scip-java could go on with an older Java. The index itself is the same, so no score changes. Very large repositories may need a higher
   `ORACLE_INDEX_MEMORY`.
+- **The containers that build Java and Rust repositories end when they should** (`oracle/container.sh`). A container ends within about a second
+  when a process runs out of memory or the limit on processes is reached, instead of letting the build go on, and the message says which. Ctrl-C and `kill` leave no
+  container behind, at any moment, and Ctrl-C during such a build stops `oracle/run-all.sh`, which used to report a failure and go on with the
+  next repository.
+  A Rust build that ran out of memory and hid it gives no index now. Indexes are the same as before, so no score changes.
 - **A graph that the scorer fails on is a failure of that tool** (SPEC v11.2, §8, #388), when the scorer finishes on an empty graph with
   the same reference: the repository's calls are then misses, and the reason says how the scorer ended. Before, the run stopped there and
   blamed the reference. A scorer that was killed from outside gives no result. No published number moves.
@@ -277,6 +282,11 @@ All notable changes to this project are recorded here. The format follows
   strict tables still refuse such a run.
 
 ### Security
+- CI's advisory scan leaves out glob 15.0.5 and four of the packages that only it brings in: minimatch 11.0.25, path-scurry 4.1.2, brace-expansion
+  5.1.6 and balanced-match 4.0.4 (`docker/osv-scanner.toml`). scip-python lists glob and never loads the installed package: its indexes are the same
+  without the five folders. In December 2026 new advisories for them failed the scan of every pull request three times in a row, the last one
+  GHSA-w4g8-mp59-hhc3. Any other version of the five is scanned, and so is every other package. No package changes, so indexes and scores stay
+  the same.
 - `docker/package.json` overrides glob to 15.0.5 instead of 14.0.6 (GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq: ignore patterns
   that miss, or hide too much; osv-scanner fails CI's security scan on them), the first version without all three. In the lock, path-scurry goes from 3.0.3 to 4.1.2, and
   minipass and lru-cache are gone. Unreachable before and after: scip-python asks for glob and does not load it. Licenses are unchanged, and so are
