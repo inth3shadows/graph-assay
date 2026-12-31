@@ -915,8 +915,8 @@ for (const tool of ['codebase-memory-mcp', 'code-review-graph'] as const) {
       };
       assert.equal(adapter.checkReader(), null); const good = index(storeSql(tool)); assert.equal(good.ok, true, good.output); assert.deepEqual(fs.readdirSync(out), [graph]);
       const db = new DatabaseSync(path.join(out, graph), { readOnly: true }); assert.deepEqual(db.prepare('SELECT name FROM nodes').all().map((x) => x.name), ['f']); db.close();
-      // Node holds no string this long, and what it then does is no error that can be caught
-      fails(index(storeSql(tool, { name: 'hex(zeroblob(300000000))' })), /: (# (Fatal JavaScript|Check failed)|FATAL ERROR)/);
+      // Node holds no string this long: Node 22 ends the process, with no error that can be caught; Node 24 gives undefined in place of the rows
+      fails(index(storeSql(tool, { name: 'hex(zeroblob(300000000))' })), /: (# (Fatal JavaScript|Check failed)|FATAL ERROR|Error: (rows is not iterable|Iterator result undefined is not an object))/);
       const endless = (rest = '') => `WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT * FROM r${rest}`;
       fails(index(storeSql(tool, { from: endless(), name: "printf('%.*c', 1000, 'x')" }), { reader: { mb: 8 } }), /: Error: /);
       fails(index(storeSql(tool, { from: endless(' WHERE x < 0') }), { reader: { ms: 4000 } }), /not done in 4 s/);
