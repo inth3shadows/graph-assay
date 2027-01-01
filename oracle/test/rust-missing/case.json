@@ -21,7 +21,9 @@
   { "op": "span", "node": { "name": "own" }, "name": "anonymous_187_47" },
   { "op": "span", "node": { "name": "within" }, "name": "anonymous_190_21" },
   { "op": "span", "node": { "name": "held" }, "name": "anonymous_196_71" },
-  { "op": "add", "from": { "name": "pointer", "kind": "function" }, "to": { "name": "POINTER" }, "line": 23, "ref": "POINTER" }
+  { "op": "add", "from": { "name": "pointer", "kind": "function" }, "to": { "name": "POINTER" }, "line": 23, "ref": "POINTER" },
+  { "op": "drop", "at": "src/lib.rs:201" },
+  { "op": "add", "from": { "name": "by_lines" }, "to": { "name": "two", "start": 105, "kind": "function" }, "line": 200, "ref": "two" }
  ],
  "expect": [
   { "at": "src/lib.rs:9", "name": "Wrap", "absent": true },
@@ -85,12 +87,14 @@
    "unnamed -> make",
    "in_method -> make",
    "deep_down -> make",
-   "by_both -> two"
+   "by_both -> two",
+   "by_lines -> two",
+   "fill -> make"
   ],
   "oracle": ["!given -> keep", "!made -> helper", "!made_too -> helper", "!made_too -> first", "!off -> second", "!try -> make", "!pointer -> POINTER"],
   "subject": ["!file:src/lib.rs -> make", "!calls_it -> make", "!hands_it -> make", "!by_macro -> two", "!pointer -> POINTER", "!after_it -> make", "!attributed -> make", "!made_too -> first", "!names -> Wrap", "!names -> Point", "!names -> one", "!file:src/lib.rs -> second"],
   "silent": ["by_alias -> helper", "either -> helper", "speaks -> ready", "file:src/lib.rs -> first"],
   "disagrees": ["!either -> helper"]
  },
- "pairCounts": { "callerUnknown": 2, "unmappedEdges": { "caller": 7, "target": 9 } }
+ "pairCounts": { "callerUnknown": 2, "unmappedEdges": { "caller": 7, "target": 10 } }
 }

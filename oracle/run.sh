@@ -401,10 +401,14 @@ elif [ "$lang" = jvm ]; then
     || reference_failed scip-java "$w/scip.log"
   take_scip scip-java "$w/jvm-build/index.scip"; rm -rf "$w/jvm-build"
 elif [ "$lang" = rust ]; then
-  # the script builds a copy in its container, and gives no index rather than a wrong one
-  mkdir -p "$w/scip-out"
-  bash "$qa/oracle/scip-rust.sh" "$w/repo" "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
+  # The script builds a copy in its container, and gives no index rather than a wrong one. It gets a clone that no tool has seen: a
+  # tool's store would take its memory, and a file that the tool left could change the build or stop it.
+  mkdir -p "$w/scip-out"; rm -rf "$w/rust-src"
+  git clone -q --no-hardlinks --no-checkout "$src" "$w/rust-src"; own_git -C "$w/rust-src" checkout -q --detach "$sha"
+  node "$qa/oracle/mask.ts" "$w/rust-src" > /dev/null
+  bash "$qa/oracle/scip-rust.sh" "$w/rust-src" "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
     || reference_failed rust-analyzer "$w/scip.log"
+  rm -rf "$w/rust-src"
   take_scip rust-analyzer "$w/scip-out/index.scip"
 else
   bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" ${venv:+"$venv"} > "$w/scip.log" 2>&1 \

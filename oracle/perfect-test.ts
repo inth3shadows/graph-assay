@@ -60,6 +60,7 @@ check('what an attribute calls has no answer: a pair of the function under it is
 
 check('a raw name that the subject could not resolve is the name', () => {
   const { snapshot } = perfectGraph(loadScip(indexOf(cases)), cases); const gone = snapshot.edges.find((e) => e.ref === 'r#match'); assert.ok(gone);
+  assert.deepEqual(snapshot.nodes.filter((n) => n.name === 'self'), [], 'a typed `self` before an assigned closure is no closure');
   snapshot.edges = snapshot.edges.filter((e) => e !== gone); (snapshot.unresolved as any[]).push({ file: 'src/lib.rs', name: 'r#match', line: gone.line, col: null, kind: 'calls' });
   assert.deepEqual(scoreGraph(snapshot, indexOf(cases), cases).calls.filter((c) => c.site.endsWith(`:${gone.line}`)).map((c) => c.key.split('|')[1]), ['unresolved-ref']);
 });

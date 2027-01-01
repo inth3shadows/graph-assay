@@ -184,7 +184,8 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     if (!d) { unmappedEdges.target++; continue; }
     if (e.prov != null) { guessed.add(key(c, d)); continue; }
     // SPEC §1, Rust: only a function, or a closure with a name, is called, and not where the edge stands at a type's, a variant's or a macro's name.
-    if (rust && on('rust-not-a-call') && (!isFunction(d) || rustPlace(e).noCall)) { skippedEdges['rust-not-a-call'] = (skippedEdges['rust-not-a-call'] ?? 0) + 1; continue; }
+    // That place only excuses a pair the oracle lacks: the caller can call the function on another line, and a subject can keep one edge for both.
+    if (rust && on('rust-not-a-call') && (!isFunction(d) || (!oracle.has(key(c, d)) && rustPlace(e).noCall))) { skippedEdges['rust-not-a-call'] = (skippedEdges['rust-not-a-call'] ?? 0) + 1; continue; }
     // SPEC §5: a read of a Python property is no pair. Without a site line, a pair the oracle has is a call.
     if (propertyRead(e) && (e.line != null || !oracle.has(key(c, d)))) { skippedEdges['skip-property-read'] = (skippedEdges['skip-property-read'] ?? 0) + 1; continue; }
     subject.set(key(c, d), [c, d]);

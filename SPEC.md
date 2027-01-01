@@ -238,7 +238,7 @@ TECHNICAL.md and are not part of this specification.
 - **In Rust** (v14.0) a call is a function's name followed by `(`, after its type arguments if it has any (`f(x)`, `x.m()`, `T::f(x)`,
   `f::<T>(x)`, `r#async()`), also when the `(` is on a later line.
   - The name of a type, a variant or a macro is none, as a Go conversion or literal is none: `Some(x)`, `Self(x)`, `Point { x }`, a pattern,
-    `m!(…)`, `#[m]`. An edge there is in neither track (`rust-not-a-call`). A call written in a macro's arguments is a call.
+    `m!(…)`, `#[m]`. An edge there is in neither track (`rust-not-a-call`), but for a pair that the caller has by a call elsewhere. A call written in a macro's arguments is a call.
   - A function's name that no `(` follows hands the function over, whatever comes next (`map(f)?`): an edge there is `wrong-value-use` (§5).
   - `constructor` is a name like any other: §4's constructor equivalence is not for Rust.
   - What a parameter, a `const` or a `static` holds is called through a pointer: there is no call to find (`rust-fn-pointer`).
@@ -341,7 +341,8 @@ TECHNICAL.md and are not part of this specification.
 - Function-pair recall is the number of oracle pairs that some non-guessed subject edge maps to
   (source mapped to `C`, target holding `D`), divided by the number of oracle pairs.
 - An edge recorded at its target's own declaration (`skip-framework-self-site`) forms no pair, as
-  on the call-site track, and so do a Go composite literal (`skip-composite-literal`) and a Python property read (`skip-property-read`). Edges with an endpoint the oracle never indexed form no pair. Both are
+  on the call-site track, and so do a Go composite literal (`skip-composite-literal`), a Python property read (`skip-property-read`) and, in Rust, an edge at or to what is no
+  function (`rust-not-a-call`), as §5 says. Edges with an endpoint the oracle never indexed form no pair. Both are
   counted and shown.
 - Pairs carried only by decorator sites go to the decorators column (§4), pairs carried only by
   skipped sites are skipped (§7), and oracle pairs that only guessed edges carry are counted as
@@ -548,7 +549,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `skip-external-module-binding` | missing, not Python | the definition is a binding of an installed package's `require` (TS/JS only in practice) |
 | `skip-module-member-alias` | missing, not Python | the definition is a binding to a member of a required module, where the oracle stops (TS/JS only in practice) |
 | `decorator-column` | missing, not Rust | decorator sites are scored in the decorators column (§4), out of the headline |
-| `rust-not-a-call` | forward and function pairs, Rust | §1: an edge is skipped when the reference of its name nearest to its column is to a type, a variant or a macro, or, where the column does not compare, when all of them on the line are. On the function-pair track such an edge forms no pair, nor does one when its target is neither a function nor a closure with a name; where the target's node holds a function and something else of its name (a field), it is the function |
+| `rust-not-a-call` | forward and function pairs, Rust | §1: an edge is skipped when the reference of its name nearest to its column is to a type, a variant or a macro, or, where the column does not compare, when all of them on the line are. On the function-pair track such an edge forms no pair where the oracle lacks that pair; where the oracle has it, the caller calls the function elsewhere, and a subject can keep one edge for both. An edge whose target is neither a function nor a closure with a name forms no pair; where the target's node holds a function and something else of its name (a field), it is the function |
 | `rust-raw-name` | every track, Rust | names and paths are compared as plain names, however the subject writes them: `r#async` is `async`, as the index has it, and `P::<i32>::f`, `P::f::<i32>`, `<P>::f` and `<P as T>::f` are `P::f` |
 | `rust-callable` | forward, Rust | a field, a variable, a parameter or a module that is not itself called is left out of the references of the name on the line, unless it is all there is: in `depth: opts.depth()` the edge is compared with the method |
 | `rust-path` | forward, Rust | after `::` the name is matched by its own path: of the references of the name on the line, only those behind the last path segment that the subject's own reference names (`P::parse` in `h.parse(P::parse(1))` is the second `parse`), or all of them when none is |

@@ -195,3 +195,11 @@ pub fn outer() -> i32 {
 }
 #[inline]
 pub fn attributed() -> i32 { 0 } pub fn after_it() -> i32 { let held = || make(1); held() }
+// a macro and a function of one name on two lines of one caller: a tool can keep one edge for both, with the line of the macro
+pub fn by_lines() -> i32 {
+    let doubled = two::two!();
+    doubled + twos::two(1)
+}
+// a typed `self` before a closure that is assigned, not bound to it
+pub struct Slot(pub fn(i32) -> i32);
+impl Slot { pub fn fill(self: &mut Self) { self.0 = |x| make(x); } }
