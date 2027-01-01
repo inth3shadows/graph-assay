@@ -2,7 +2,7 @@
  "lang": "python",
  "mode": "forward",
  "subject": "code-graph-rag",
- "note": "SPEC §5 wrong-value-use (#316): code-graph-rag records a call where a function is passed, listed or stored as a value (#316's repro shape); a decorator, a call next to a value use of the same function, and a call inside an f-string keep `ok`. The added edges at line 29 point one at the value `double` (col 17) and one with no column, which stays `ok` because the line also calls `double`. Line 36: a call whose `(` follows a comment and a comment-only line inside the parentheses keeps `ok` (review F3).",
+ "note": "SPEC §5 wrong-value-use (#316): code-graph-rag records a call where a function is passed, listed or stored as a value (#316's repro shape); a decorator is skipped (`skip-decorator`); a call next to a value use of the same function, and a call inside an f-string keep `ok`. The added edges at line 29 point one at the value `double` (col 17) and one with no column, which stays `ok` because the line also calls `double`. Line 36: a call whose `(` follows a comment and a comment-only line inside the parentheses keeps `ok` (review F3).",
  "patch": [
   {
    "op": "add",
@@ -96,8 +96,7 @@
   {
    "at": "app.py:21",
    "name": "register",
-   "key": "ok|",
-   "all": true
+   "absent": true
   },
   {
    "at": "app.py:36",

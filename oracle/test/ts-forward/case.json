@@ -30,13 +30,8 @@
   {
    "at": "widget.ts:9",
    "name": "m",
-   "key": "ok-other-column|",
-   "scip": "scip-typescript npm ts-forward HEAD `lib.ts`/m()."
-  },
-  {
-   "at": "widget.ts:9",
-   "name": "m",
-   "key": "ok|"
+   "key": "ok|",
+   "all": true
   },
   {
    "at": "db.ts:1",

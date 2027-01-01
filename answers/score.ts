@@ -298,7 +298,9 @@ export function scoreSample(questions: Question[], results: Answer[], project: (
 }
 
 export function loadProject(repo: string, scipFile: string, lang: string, snapshot: string, exclude: string, rule: CallerRule) {
-  const ctx = createContext({ repo, scipFile, lang, snapshot, exclude, missing: true, redact: false, allSites: true, show: 0, disabled: new Set() });
+  // What is a call is the sample's too: one drawn before SPEC v16.0 keeps the calls it was drawn from, as in oracle-dump.ts.
+  const disabled = new Set(rule === 'SPEC v9' ? ['go-type-arguments', 'skip-conversion'] : []);
+  const ctx = createContext({ repo, scipFile, lang, snapshot, exclude, missing: true, redact: false, allSites: true, show: 0, disabled });
   const log = console.log;
   console.log = () => {};
   let maps: PairMaps;

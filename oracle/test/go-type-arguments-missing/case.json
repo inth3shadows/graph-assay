@@ -1,0 +1,267 @@
+{
+ "lang": "go",
+ "mode": "missing",
+ "inputs": "go-type-arguments",
+ "note": "The calls and pairs of go-type-arguments. A conversion makes no pair, in any of its forms.",
+ "patch": [
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 22
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "arg"
+   },
+   "line": 23
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 24
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 27,
+   "col": 8
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 27,
+   "col": 22
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "value"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 31
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "parenthesised"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 35
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "indexed"
+   },
+   "to": {
+    "name": "table"
+   },
+   "line": 39
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "indexedValue"
+   },
+   "to": {
+    "name": "table"
+   },
+   "line": 43
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "converts"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 47
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsPointer"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 51
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsGeneric"
+   },
+   "to": {
+    "name": "List"
+   },
+   "line": 55
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsCall"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 59,
+   "ref": "u.ID"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsCall"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 59
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "asserts"
+   },
+   "to": {
+    "name": "H"
+   },
+   "line": 63
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "declares"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 69
+  }
+ ],
+ "expect": [
+  {
+   "at": "main.go:22",
+   "name": "Conv",
+   "key": "missing|found|",
+   "times": 1
+  },
+  {
+   "at": "main.go:23",
+   "name": "arg",
+   "key": "missing|found|",
+   "times": 1
+  },
+  {
+   "at": "main.go:24",
+   "name": "Conv",
+   "absent": true
+  },
+  {
+   "at": "main.go:27",
+   "name": "Conv",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.go:31",
+   "name": "Conv",
+   "absent": true
+  },
+  {
+   "at": "main.go:39",
+   "name": "table",
+   "absent": true
+  },
+  {
+   "at": "main.go:43",
+   "name": "table",
+   "absent": true
+  },
+  {
+   "at": "main.go:47",
+   "name": "ID",
+   "absent": true
+  },
+  {
+   "at": "main.go:51",
+   "name": "ID",
+   "absent": true
+  },
+  {
+   "at": "main.go:55",
+   "name": "List",
+   "absent": true
+  },
+  {
+   "at": "main.go:69",
+   "name": "ID",
+   "absent": true
+  }
+ ],
+ "pairs": {
+  "oracle": [
+   "calls -> Conv",
+   "calls -> arg",
+   "convertsCall -> ID",
+   "value -> Map",
+   "!converts -> ID",
+   "!convertsPointer -> ID",
+   "!convertsGeneric -> List"
+  ],
+  "matched": [
+   "calls -> Conv",
+   "calls -> arg",
+   "convertsCall -> ID"
+  ],
+  "disagrees": [
+   "value -> Conv",
+   "asserts -> H",
+   "declares -> ID",
+   "!converts -> ID",
+   "!convertsPointer -> ID",
+   "!convertsGeneric -> List",
+   "!convertsCall -> ID"
+  ]
+ },
+ "pairCounts": {
+  "skipped": 1,
+  "skippedEdges": {
+   "skip-conversion": 4
+  }
+ }
+}

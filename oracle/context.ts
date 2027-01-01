@@ -372,6 +372,22 @@ export function createContext(opts: Options) {
     const stubs = laterStubs.get(`${file}\0${line}\0${name}`)!;
     return impl === null ? stubs : [...stubs, impl];
   };
+  const defLines = new Map<string, Map<string, number[]>>();
+  /** The line of a target's own definition; in Python the first `@overload` stub of its set, which stands for all of it (SPEC §4). */
+  const firstStub = (e: { tfile: string; tstart: number; tend: number; tname: string; tkind?: string }): number => {
+    if (!PY || (e.tkind !== 'function' && e.tkind !== 'method')) return e.tstart;
+    let byName = defLines.get(e.tfile);
+    if (!byName) {
+      defLines.set(e.tfile, byName = new Map());
+      for (const [i, t] of fileText(e.tfile).split('\n').entries()) {
+        const name = /^\s*(?:async\s+)?def\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(t)?.[1];
+        if (name) (byName.get(name) ?? byName.set(name, []).get(name)!).push(i + 1);
+      }
+    }
+    const lines = byName.get(e.tname) ?? [];
+    const own = lines.find((l) => l >= e.tstart && l <= e.tend); // a subject may start the definition at its decorators
+    return own === undefined ? e.tstart : lines.find((l) => l < own && overloadSet(e.tfile, l, e.tname).includes(own)) ?? own;
+  };
   // SPEC §5 `skip-property-read`, Python: an edge to a property (`@property`, `@cached_property`, or a
   // `.getter` / `.setter` / `.deleter` of one) at a line that never calls its name. The oracle's call
   // sites hold no reads, so it does not say whether a read is a call. Without a site line, every such edge.
@@ -592,6 +608,43 @@ export function createContext(opts: Options) {
     return refs.some((r) => typeSymbol(r, name) && go.inLiteralType(e.sfile, e.line, r.s) && !go.inSignature(e.sfile, e.line, r.s));
   };
 
+  /** SPEC §1: whether the name at `r` is called there, that is followed by `(`, in Go also after the type arguments of a function
+   * (`go-type-arguments`): `Conv[int](1)`, where `table[i](1)` calls what the variable `table` holds. */
+  const callAt = (file: string, line: number, r: { start: number; end: number; symbol: string }) => {
+    const text = lineOf(file, line);
+    if (PY ? /^\s*\(/.test(text.slice(r.end)) : /^\s*!?\s*(?:\?\.)?\s*(?:<[^()]*>)?\s*\(/.test(text.slice(r.end))) return true;
+    const past = pastTypeArguments(file, line, r);
+    return past !== null && /^\s*\(/.test(text.slice(past));
+  };
+  const pastTypeArguments = (file: string, line: number, r: { end: number; symbol: string }) =>
+    (opts.lang === 'go' && on('go-type-arguments') && scipKind(r.symbol) === 'method' ? go.pastTypeArgs(file, line, r.end) : null);
+  /** SPEC §4: whether the name that starts at `start` is applied as a decorator (`@d`, `@d(...)`). Python's `@` opens one only at the
+   * start of a line; elsewhere it is matrix multiplication (`w @ proj(x)`: `proj(x)` is an ordinary call). TS/JS decorators may sit
+   * inline (`(@Inject(X) x`). */
+  const decoratorAt = (file: string, line: number, start: number) => (PY && on('matmul-not-decorator') ? /^\s*@\s*(?:[\w$]+\s*\.\s*)*$/ : /@\s*(?:[\w$]+\s*\.\s*)*$/)
+    .test(lineOf(file, line).slice(0, start));
+  /** SPEC §5 `skip-conversion`, Go: whether the type at `r` converts a value: `T(x)`, `T[int](x)`, `(T)(x)`, `(*pkg.T)(x)`. A
+   * parenthesis that closes a call, an assertion (`v.(T)(x)` calls the value) or a parameter list (`func(T) (int)`) does not. */
+  const conversionAt = (file: string, line: number, r: { start: number; end: number; symbol: string }) => {
+    const text = lineOf(file, line);
+    if (opts.lang !== 'go' || !on('skip-conversion') || !typeSymbol(r, text.slice(r.start, r.end)) || go.inSignature(file, line, r.start)) return false;
+    const rest = text.slice(go.pastTypeArgs(file, line, r.end) ?? r.end);
+    return /^\s*\(/.test(rest) || (/^\s*\)\s*\(/.test(rest) && /(?<![\w.)\]])\(\s*\**\s*(?:\w+\s*\.\s*)?$/.test(text.slice(0, r.start)));
+  };
+  /** Whether a Go edge to a type stands at a conversion. Its text chooses the reference first (`u.ID` in `ID(u.ID())` is the method),
+   * then its column; without one, a single conversion among those left is enough. */
+  const conversionEdge = (e: { sfile: string; line?: number | null; col?: number | null; ref?: string | null; tname: string; tkind?: string }) => {
+    if (opts.lang !== 'go' || e.line == null || e.tkind === 'function' || e.tkind === 'method') return false;
+    const parts = segs(e.ref ?? e.tname); const name = parts.at(-1); const text = lineOf(e.sfile, e.line); const col = columnOf(e);
+    let refs = (refsAt.get(`${e.sfile}:${e.line}`) ?? []).filter((r) => text.slice(r.start, r.end) === name);
+    if (parts.length > 1) {
+      const dotted = refs.filter((r) => /\.\s*$/.test(text.slice(0, r.start)));
+      refs = dotted.length > 0 || text.includes(`.${name}`) ? dotted : refs;
+    }
+    if (col != null && refs.length > 1) refs = [refs.reduce((x, y) => (Math.abs(y.start - col) < Math.abs(x.start - col) ? y : x))];
+    return refs.some((r) => conversionAt(e.sfile, e.line!, r));
+  };
+
   /** The references on its line that a Rust edge can mean, whether its own path chose them, and whether it stands where no call is: then it is in neither track. */
   const rustPlace = (e: { sfile: string; line: number; col?: number | null; ref?: string | null; tname: string }) => {
     const text = lineOf(e.sfile, e.line); const onLine = refsAt.get(`${e.sfile}:${e.line}`) ?? [];
@@ -645,15 +698,16 @@ export function createContext(opts: Options) {
   };
   const COMMENT = PY ? '#' : '\\/\\/|\\/\\*';
   const ENDS = new RegExp(`^\\s*(?:$|[,\\]};]|${COMMENT})`);
-  const valueUse = (file: string, line: number, start: number, end: number, defsOf: { file: string; line: number }[] | undefined) => {
-    const text = lineOf(file, line);
-    const name = text.slice(start, end);
+  const valueUse = (file: string, line: number, r: { start: number; end: number; symbol: string }, defsOf: { file: string; line: number }[] | undefined) => {
+    const text = lineOf(file, line); const { start } = r;
+    const name = text.slice(start, r.end);
     // 1. outside strings and comments
-    if (PY ? pyLine(file, line).slice(start, end) !== name : lexed(file)[lex.lineStarts(file)[line - 1] + start] !== 0) return false;
+    if (PY ? pyLine(file, line).slice(start, r.end) !== name : lexed(file)[lex.lineStarts(file)[line - 1] + start] !== 0) return false;
     // 2. a value position on the left, after an optional dotted chain (`self.`, `a.b.`)
     const left = text.slice(0, start).replace(/(?:[\p{L}\p{N}_$]+\s*(?:\?\.|\.)\s*)*$/u, '').replace(/\s+$/, '');
     if (!(left === '' || /[([{,:]$/.test(left) || /(?:^|[^=!<>])=$/.test(left) || /(?:^|[^\w$])(?:return|yield)$/.test(left))) return false;
     if (!PY && /(?:^|[^\w$])new\s*\($/.test(left)) return false; // `new (Foo)` constructs (review F4)
+    const end = pastTypeArguments(file, line, r) ?? r.end; // `Map(xs, Conv[int])` passes the function
     // 3. the value ends on the right: `,` `]` `}` `;`, a comment, the end of the line, or `)`s not followed by `(`
     // Outside Python, comments are blanked first with the lexer's own spans, so a comment between the name and its `(`,
     // on this line or across lines, is passed over: `handler /* c */ (x)` is a call (review F3, R2-1)
@@ -675,7 +729,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, decoratorAt, conversionAt, conversionEdge, lex, valueUse,
   };
 }
 

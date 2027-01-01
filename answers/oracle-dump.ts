@@ -15,7 +15,8 @@ const [repo, scipFile, lang, snapshot, out] = process.argv.slice(2);
 if (!out) { console.error('usage: oracle-dump.ts <repo> <index.scip> <python|go|ts> <snapshot.json> <out.json>'); process.exit(2); }
 const opts = {
   repo, scipFile, out: undefined, lang: lang === 'ts' ? undefined : lang, missing: true, redact: false, allSites: true,
-  show: 0, disabled: new Set<string>(), exclude: process.env.ORACLE_EXCLUDE ?? '', snapshot, subjectFailed: undefined,
+  // The sample was drawn before these two rules (SPEC v16.0), and is judged by the calls it was drawn from.
+  show: 0, disabled: new Set(['go-type-arguments', 'skip-conversion']), exclude: process.env.ORACLE_EXCLUDE ?? '', snapshot, subjectFailed: undefined,
 };
 const ctx = createContext(opts);
 const log = console.log; console.log = () => {};

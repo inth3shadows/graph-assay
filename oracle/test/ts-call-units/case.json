@@ -1,0 +1,61 @@
+{
+ "lang": "ts",
+ "mode": "forward",
+ "note": "SPEC §6 one-unit-per-call (#414): links to the declarations and the implementation of an overloaded function are one unit, and two constructor calls on a line stay two.",
+ "patch": [
+  {
+   "op": "span",
+   "node": {
+    "name": "first"
+   },
+   "start": 1,
+   "end": 1,
+   "name": "over"
+  },
+  {
+   "op": "span",
+   "node": {
+    "name": "second"
+   },
+   "start": 2,
+   "end": 2,
+   "name": "over"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "useOver"
+   },
+   "to": {
+    "name": "over",
+    "start": 1
+   },
+   "line": 12
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "useOver"
+   },
+   "to": {
+    "name": "over",
+    "start": 2
+   },
+   "line": 12
+  }
+ ],
+ "expect": [
+  {
+   "at": "main.ts:12",
+   "name": "over",
+   "key": "ok",
+   "times": 1
+  },
+  {
+   "at": "main.ts:16",
+   "name": "Box",
+   "key": "ok|",
+   "times": 2
+  }
+ ]
+}

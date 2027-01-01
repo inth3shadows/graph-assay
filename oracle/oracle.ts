@@ -15,6 +15,7 @@
 //   no-scip-ref    no SCIP reference with that name on that line (alignment gap)
 //   wrong-value-use  as ok, but the name there is plainly a value (passed, listed, stored, returned),
 //                  not a call (SPEC §5, #316); with no column, every reference to the target on the line is one
+// A link that repeats another one's call is skipped after every verdict is settled (SPEC §6, call-units.ts).
 // Refinements of a disagreement (checked in this order):
 //   ok-other-column              the name appears twice on the line; the other occurrence agrees
 //   noise:pytest-fixture-param   Python: SCIP sees a parameter, codegraph links the pytest
@@ -42,7 +43,7 @@
 // every rule is pinned by a test). Rule names are the strings passed to on() in any oracle module.
 //
 // This file is the command line only. The work is in modules a test can drive in-process:
-// context.ts (options, SCIP and snapshot loading, shared state), forward.ts (this check), missing.ts
+// context.ts (options, SCIP and snapshot loading, shared state), forward.ts (this check; call-units.ts for its repeats), missing.ts
 // (ORACLE_MODE=missing), pairs.ts (the SPEC §3 function-pair track), braces.ts (its brace-matched
 // caller ranges), report.ts (out.json and stdout) and symbols.ts (SCIP symbol helpers).
 import { createContext, langError, optionsFromEnv } from './context.ts';

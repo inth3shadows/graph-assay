@@ -1,0 +1,17 @@
+{
+ "lang": "rust",
+ "mode": "forward",
+ "inputs": "rust-forward",
+ "note": "SPEC §6 one-unit-per-call in Rust (#414): one call linked twice is one unit, and a link whose text is another name for the function (`use f as g`) is compared by its target's own name.",
+ "patch": [
+  { "op": "drop", "at": "src/lib.rs:46" },
+  { "op": "drop", "at": "src/lib.rs:48" },
+  { "op": "add", "from": { "name": "raw" }, "to": { "name": "match" }, "line": 46, "ref": "another_name" },
+  { "op": "add", "from": { "name": "typed", "kind": "function" }, "to": { "name": "with_types", "kind": "function" }, "line": 48, "times": 2 }
+ ],
+ "skipped": { "skip-repeated-link": 1 },
+ "expect": [
+  { "at": "src/lib.rs:46", "name": "another_name", "key": "ok|calls", "times": 1 },
+  { "at": "src/lib.rs:48", "name": "with_types", "key": "ok|calls", "times": 1 }
+ ]
+}

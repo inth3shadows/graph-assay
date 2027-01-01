@@ -21,6 +21,19 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Changed
+- **Five counting errors of the scorer are corrected** (SPEC v16.0, a major step, #414). Averages over corpus v4's held-out repositories move by
+  less than one point, most for code-graph-rag's call-site precision (96.7 to 95.8) and codegraph's pair precision (96.7 to 97.3); on the
+  development split, code-graph-rag's call-site precision falls from 92.5 to 90.2.
+  graph-assay's maintainer contributes to codegraph, which gains the most. Published tables are unchanged, and canonical tables refuse
+  v15.x results until they are scored again.
+  - One call counts once in call-site precision, however many links a tool stores for it. A constructor call linked to the class and to its
+    `__init__` counted as two right answers, and so did a link stored twice. The extra links are counted as `skip-repeated-link`.
+  - A Go call with type arguments (`Conv[int](1)`) is a call for recall and for the caller-callee pairs, as it was for call-site precision.
+  - A link at a decorator is out of call-site precision (`skip-decorator`), as decorators are out of recall.
+  - A link at a Go conversion (`ID(1)`, `(*T)(x)`) is out of both tracks (`skip-conversion`).
+  - In the robustness table, a run where the tool drew no link and the change added none has its own column, `no links`, and is out of the rate.
+    All four tools had such runs, and they counted as clean.
+  - Not changed: a wrong link without the call's text can go unjudged. SPEC §5 states the limit, and why judging it by its column is no cure.
 - **A build is bounded in what it writes, by its memory limit** (`oracle/scip-java.sh`, `oracle/scip-rust.sh`). The container's folders are in
   memory now and count towards `ORACLE_INDEX_MEMORY`; the repository is mounted read-only and built as a copy. A build that reached the limit
   gives no index and says why, also when the build hides it: before, scip-java could go on with an older Java. The index itself is the same, so no

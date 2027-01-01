@@ -313,6 +313,20 @@ const literal = callees(go, 'NewT', go.snapshot.nodes.filter((n) => n.name === '
 assert.equal(literal.oracle, 0);
 assert.equal(literal.skipped, 1);
 assert.equal(literal.answer.fp, 0);
+// A sample is judged by the calls it was drawn from: corpus v4's was drawn before SPEC v16.0 read `Conv[int](1)` as a call (#414).
+const typeArgs = (rule: CallerRule) => { const { pairs: p } = caseProject('go-type-arguments', 'go', '', rule); return [...p.oracle.values()].map(([a, b]) => `${p.name(a)} -> ${p.name(b)}`).sort(); };
+assert.deepEqual(typeArgs('SPEC v9'), ['convertsCall -> ID', 'value -> Map']);
+assert.deepEqual(typeArgs('SPEC v10'), ['calls -> Conv', 'calls -> arg', 'convertsCall -> ID', 'value -> Map']);
+{
+  const dir = path.join(root, 'oracle/test/go-type-arguments'); const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-score-dump-'));
+  try {
+    const out = path.join(work, 'dump.json');
+    const r = spawnSync(process.execPath, [path.join(root, 'answers/oracle-dump.ts'), dir, path.join(dir, 'index.scip.json'), 'go', path.join(dir, 'snapshot.json'), out], { encoding: 'utf8', env: { ...process.env, ORACLE_EXCLUDE: '' } });
+    assert.equal(r.status, 0, r.stderr);
+    const { where, oracle } = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.deepEqual(oracle.map(([a, b]) => `${where[a].name} -> ${where[b].name}`).sort(), typeArgs('SPEC v9'), 'the frozen dump and the scorer read one sample by the same rules');
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+}
 // A pair only skipped oracle sites carry is no call on either side, though a reference of its name is in the caller.
 const js = caseProject('js-missing', undefined);
 const alias2 = js.snapshot.nodes.find((n) => n.name === 'basename');

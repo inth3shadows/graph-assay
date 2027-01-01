@@ -176,6 +176,12 @@ export function goTypes(fileText: (file: string) => string, lex: ReturnType<type
     },
     /** Whether the position is between a declaration's or func literal's `func` and its body's `{`. */
     inSignature: (file: string, line: number, col: number) => scan(file).signatures.some(within(offset(file, line, col))),
+    /** The column just after the type arguments (`[int]`) that start at or after `col` and end on the line, or null when none do. */
+    pastTypeArgs: (file: string, line: number, col: number) => {
+      const t = fileText(file); const from = blank(t, offset(file, line, col));
+      const end = t[from] === '[' ? typeArgs(t, from, []) : -1;
+      return end < 0 || t.slice(from, end).includes('\n') ? null : end - offset(file, line, 0);
+    },
     /** Whether `name` is declared as a type on the line, alone or in a `type ( … )` group. */
     declaresType: (file: string, line: number, name: string) => scan(file).types.has(`${line}:${name}`),
   };

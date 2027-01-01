@@ -10,7 +10,8 @@
 //                           { "at": "file:line", "name": "...", "absent": true }] }
 //   `key` must prefix the bucket of the site with that name on that line (with "all": true, of every
 //   record there, as when several edges share a line); `absent` means the oracle
-//   must skip the site (no bucket at all).
+//   must skip the site (no bucket at all). "times": N, exactly N records there have the key.
+//   "skipped": { "<reason>": N } — what the oracle counted as skipped for that reason (a subset of out.json's `skipped`).
 //   "pairs" (missing mode, SPEC §3): { "<set>": ["caller -> callee", ...] } — each pair must be in that
 //   set of out-missing.json's pairs.sets (oracle, subject, matched, disagrees, silent, decorators); a
 //   leading "!" means it must not be. "pairCounts": a subset of the pairs counts (oracle, matched, ...).
@@ -24,7 +25,8 @@
 //   "patch": edits applied to the frozen snapshot at test time, to give the oracle a subject error no
 //   real subject makes on the case: { "op": "drop", "at": "file:line", "kind" } removes call edges;
 //   { "op": "retarget", "at", "to": NODE } points them at another node; { "op": "add", "from": NODE,
-//   "to": NODE, "line", "col"?, "provenance"? } adds a call edge (with no column unless "col", 0-based; a guessed one with "provenance");
+//   "to": NODE, "line", "col"?, "ref"?, "kind"?, "times"?, "provenance"? } adds a call edge, or "times" the same one (of kind `calls` unless
+//   "kind", with no column unless "col", 0-based; the target's name stands for the call's text unless "ref"; a guessed one with "provenance");
 //   { "op": "span", "node": NODE, "start"?, "end"?, "kind"?, "name"?, "id"? } moves a node's span or changes
 //   its kind, name or id (its edges follow), as a subject that starts a decorated definition at its decorator does.
 //   NODE is { "name", "kind"?, "start"?, "file"? } and must match exactly one snapshot node (as patched
@@ -103,7 +105,7 @@ function prepare(name) {
         n.start = p.start ?? n.start; n.end = p.end ?? n.end; n.kind = p.kind ?? n.kind; n.name = p.name ?? n.name;
         if (n.start > n.end) throw new Error(`${name}: patch: span gives ${n.name} start ${n.start} > end ${n.end}`);
       }
-      else if (p.op === 'add') snap.edges.push({ kind: 'calls', src: node(p.from).id, dst: node(p.to).id, line: p.line, col: p.col ?? null, provenance: p.provenance ?? null, ref: p.ref ?? p.to.name, resolvedBy: null });
+      else if (p.op === 'add') for (let i = 0; i < (p.times ?? 1); i++) snap.edges.push({ kind: p.kind ?? 'calls', src: node(p.from).id, dst: node(p.to).id, line: p.line, col: p.col ?? null, provenance: p.provenance ?? null, ref: p.ref ?? p.to.name, resolvedBy: null });
       else throw new Error(`${name}: unknown patch op ${p.op}`);
     }
     if (spec.dropLines) {
@@ -183,6 +185,7 @@ function checkOne(name, snapshot, disable) {
   if (result.graphSha256 !== graphSha256(loadSnapshot(snapshot))) fails.push('graphSha256: not the hash of the snapshot');
   // `waterfall`: expected SPEC §7 file counts (a subset of out.json's waterfall)
   for (const [k, v] of Object.entries(spec.waterfall ?? {})) if (result.waterfall?.[k] !== v) fails.push(`waterfall.${k}: expected ${v}, got ${result.waterfall?.[k]}`);
+  for (const [k, v] of Object.entries(spec.skipped ?? {})) if ((result.skipped?.[k] ?? 0) !== v) fails.push(`skipped.${k}: expected ${v}, got ${result.skipped?.[k] ?? 0}`);
   if (result.pairs) fails.push(...pairListProblems(result.pairs));
   // what the tables read a result with: it throws on a reason that it has no class for
   if (!disable) try { if (spec.mode === 'missing') { missing(result); pairs(result); } else forward(result); } catch (e) { fails.push(`lib/scores.ts: ${e.message}`); }
@@ -205,6 +208,11 @@ function checkOne(name, snapshot, disable) {
     if (x.absent) { if (hits.length) fails.push(`${x.at} ${x.name}: expected skipped, got ${hits.map((h) => h.key).join(', ')}`); continue; }
     // "all": every record at that site and name must have the key (several edges can share a line).
     const matches = (h) => h.key.startsWith(x.key) && (!x.scip || h.scip === x.scip);
+    if (x.times !== undefined) {
+      const found = hits.filter(matches).length;
+      if (found !== x.times) fails.push(`${x.at} ${x.name}: expected ${x.times} of ${x.key}, got ${found} (${hits.map((h) => h.key).join(', ') || 'nothing'})`);
+      continue;
+    }
     if (x.all ? !hits.length || !hits.every(matches) : !hits.some(matches)) {
       const got = hits.map((h) => x.scip ? `${h.key} (${h.scip})` : h.key).join(', ');
       fails.push(`${x.at} ${x.name}: expected ${x.key}${x.scip ? ` (${x.scip})` : ''}, got ${got || 'nothing'}`);
@@ -228,7 +236,7 @@ try {
   for (const name of cases) {
     const fails = check(name);
     const sp = prepare(name).spec;
-    const n = sp.expect.length + Object.values(sp.pairs ?? {}).flat().length + Object.keys(sp.pairCounts ?? {}).length + (sp.recorded ? new Set(recordedPairs(path.join(here, name, sp.recorded.file))).size : 0);
+    const n = sp.expect.length + Object.keys(sp.skipped ?? {}).length + Object.values(sp.pairs ?? {}).flat().length + Object.keys(sp.pairCounts ?? {}).length + (sp.recorded ? new Set(recordedPairs(path.join(here, name, sp.recorded.file))).size : 0);
     console.log(`${fails.length ? 'FAIL' : 'ok  '}  ${name.padEnd(12)} ${n - fails.length}/${n}`);
     for (const f of fails) console.log(`        ${f}`);
     failed += fails.length;

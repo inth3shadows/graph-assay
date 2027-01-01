@@ -5,13 +5,23 @@
  "expect": [
   {
    "at": "main.py:6",
+   "name": "Child",
+   "key": "ok|instantiates"
+  },
+  {
+   "at": "main.py:6",
    "name": "__init__",
-   "key": "ok|calls"
+   "absent": true
+  },
+  {
+   "at": "main.py:7",
+   "name": "Child",
+   "key": "ok|instantiates"
   },
   {
    "at": "main.py:7",
    "name": "__init__",
-   "key": "ok|calls"
+   "absent": true
   },
   {
    "at": "pkg/m.py:9",
