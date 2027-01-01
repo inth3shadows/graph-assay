@@ -30,7 +30,7 @@ const fs=require('node:fs');const a=process.argv;fs.appendFileSync(${JSON.string
   // HOW: ok; fail exits 1; invalid leaves an edge to a node there is not; plant and plant-fail leave links where the index step
   // writes; lock leaves a locked directory there; time writes a reader's time of its own
   const build = put('codegraph/codegraph.js', `const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');
-const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how==='time')fs.writeFileSync('../reader.time','0.01');if(how==='lock'){fs.mkdirSync('../snapshot.json/x',{recursive:true});fs.chmodSync('../snapshot.json',0o500);fs.mkdirSync('../reader.time/x',{recursive:true});fs.writeFileSync('../reader.time/x/f','');fs.chmodSync('../reader.time/x',0);}if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
+const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit','not-opened.json'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how==='time')fs.writeFileSync('../reader.time','0.01');if(how==='lock'){fs.mkdirSync('../snapshot.json/x',{recursive:true});fs.chmodSync('../snapshot.json',0o500);fs.mkdirSync('../reader.time/x',{recursive:true});fs.writeFileSync('../reader.time/x/f','');fs.chmodSync('../reader.time/x',0);}if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
 fs.mkdirSync('.codegraph',{recursive:true});const db=new DatabaseSync('.codegraph/codegraph.db');
 db.exec(\`CREATE TABLE nodes (id,kind,name,qualified_name,file_path,language,start_line,end_line);CREATE TABLE edges (kind,source,target,line,col,provenance,metadata);
 CREATE TABLE unresolved_refs (from_node_id,file_path,line,col,reference_name,reference_kind);
@@ -72,6 +72,19 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     fs.writeFileSync(W('split', 'index.time'), '1.5 2048\n'); // as GNU time writes it
     good(score('split')); assert.equal(fs.readFileSync(W('split', 'index.time'), 'utf8'), '1.5 2048\n', 'kept for the tables'); assert.deepEqual(results('split'), [fwd, miss]); assert.deepEqual([count('tool-ran'), count('indexer-ran')], before);
     good(score('split')); assert.deepEqual(results('split'), [fwd, miss], 'and again, from the same graph');
+  });
+  check('index, then score, with a folder that is not opened (#263): the same index, the same results, and bwrap asked about once', () => {
+    const PATH = `${path.dirname(put('bwrap-bin/bwrap', `#!/bin/sh\nfor a; do last=$a; done\n[ "$last" != graph-assay ] || echo x >> '${at('bwrap-asked')}'\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n`, 0o755))}:${process.env.PATH}`;
+    const env = { PATH, GRAPH_ASSAY_INDEX_ISOLATION: '', TMPDIR: tmp }; const repo = at('linked'); fs.cpSync(src, repo, { recursive: true }); const dep = path.dirname(put('outside/dep.py'));
+    put('linked/.venv/pyvenv.cfg'); put('linked/.venv/lib/python3.12/site-packages/dep.pth', `${dep}\n`); put('how', 'ok');
+    const asked = () => { const c = count('bwrap-asked'); fs.rmSync(at('bwrap-asked'), { force: true }); return c / 2; }; const ran = count('indexer-ran'); const kept = fs.readdirSync(at('scip-cache')).length;
+    const says = /^t: 1 folder outside the checkout was not opened to the indexer:$/m; asked();
+    assert.match(good(run('closed', env, repo)).stderr, says); assert.equal(asked(), 1);
+    assert.doesNotMatch(good(run('closed-split', { ...env, ORACLE_STEP: 'index' }, repo)).stderr, says); assert.equal(asked(), 0, 'the index step starts no indexer');
+    assert.match(good(run('closed-split', { ...env, ORACLE_STEP: 'score', CODEGRAPH_BUILD: '/nonexistent/codegraph.js' }, repo)).stderr, says); assert.equal(asked(), 1);
+    assert.deepEqual(results('closed-split'), results('closed')); for (const o of results('closed')) assert.deepEqual(o.notOpened, ['.venv/lib/python3.12/site-packages/dep.pth']);
+    put('host', '["a"]'); put('how', 'plant'); good(run('closed-plant', env, repo)); assert.deepEqual(results('closed-plant'), results('closed')); assert.equal(fs.readFileSync(at('host'), 'utf8'), '["a"]', 'a link that the tool left there is neither read nor written through');
+    assert.deepEqual([count('indexer-ran'), fs.readdirSync(at('scip-cache')).length], [ran + 1, kept + 1], 'one index, found by its key');
   });
   check('how the tool and the indexer are isolated is asked once, before anything starts; without a usable answer there is no result', () => {
     // each stand-in answers the first time only, and says that it was asked

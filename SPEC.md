@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v14.0)
+# Code-graph accuracy: scoring semantics (SPEC v15.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2026-12-31. Results produced under it record `SPEC v14.0`. Results
-produced under SPEC v13.0 (in force from 2026-12-30), v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2027-01-01. Results produced under it record `SPEC v15.0`. Results
+produced under SPEC v14.0 (in force from 2026-12-31), v13.0 (in force from 2026-12-30), v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -191,6 +191,11 @@ counted by reason and is in no score (§5). §1, §2 and §4 say what a call, a 
 `rust-*`) apply to it alone. It has no labelled sample yet, so a Rust repository is diagnostic: shown, and in no average (§9). Nothing changes
 for another language: the recorded dev run of 2026-12-06 (Python, Go, TypeScript and JavaScript), scored before and after, differs in the
 version only. It is a major step because it adds rules (§5, §12).
+
+v15.0 (§7, #263): where the oracle's indexer runs in a sandbox that hides folders, it reads a folder outside the checkout only when the user named
+it. Before, it also read what a Python environment, a path file in one or a link in `node_modules` led to. No recorded number moves: of the 1,137
+checkouts kept from recorded runs, 26 have a `node_modules`, none has a `.venv`, and no install leads outside its checkout. It is a major step because
+the reference can lose types, and so move a number, wherever an install does (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -603,6 +608,12 @@ path, a path that climbs out with `..`, or one that leads out through a link) is
 index and counted as `outsideRepoDocuments` in the oracle's output; a file a snapshot names outside it reads as empty.
 Such a document is no file of the repository, so it leaves no unit out of the waterfall, with one exception: a tracked
 link that leads out of the repository is not `indexed by the oracle`.
+
+An install belongs to the reference as far as the checkout holds it (v15.0): a `.venv` of the source checkout, the folders its path files name and
+the targets of links in `node_modules`. A folder outside the checkout is read only when the user named it for the run, whoever made the link
+or the line that leads there; an import that needs another one stays unresolved. The oracle's output names what led outside and was not opened (`notOpened`); what the user's own PATH opens is readable even there. This holds
+where the indexer's sandbox hides folders. Without such a sandbox the indexer reads what the user can read, and the output says nothing. A `.venv` that the
+commit holds and the working tree lacks is not read from the oracle's own copy in that sandbox.
 
 The oracle indexes every tracked file in a supported language, not only those a build
 configuration includes. A repository whose TypeScript config leaves files out, such as test

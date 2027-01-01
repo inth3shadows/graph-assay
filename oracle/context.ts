@@ -40,6 +40,8 @@ export interface Options {
   snapshot?: string;
   /** ORACLE_SUBJECT_FAILED, set by run.sh (SPEC §8). */
   subjectFailed?: string;
+  /** What leads outside the checkout and stayed closed to the indexer, by its name in the checkout (ORACLE_NOT_OPENED, a file that run.sh sets). */
+  notOpened?: string[];
 }
 
 export const LANG_VALUES = ['ts', 'python', 'go', 'jvm', 'rust'];
@@ -61,6 +63,7 @@ export function optionsFromEnv(argv: string[], env: typeof process.env): Options
     exclude: env.ORACLE_EXCLUDE || (env.ORACLE_EXCLUDE_FILE ? fs.readFileSync(env.ORACLE_EXCLUDE_FILE, 'utf8') : ''),
     snapshot: env.ORACLE_SNAPSHOT || undefined,
     subjectFailed: env.ORACLE_SUBJECT_FAILED || undefined,
+    notOpened: env.ORACLE_NOT_OPENED ? JSON.parse(fs.readFileSync(env.ORACLE_NOT_OPENED, 'utf8')) : undefined,
   };
 }
 

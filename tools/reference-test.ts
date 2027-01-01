@@ -53,7 +53,7 @@ try {
   process.env.GRAPH_ASSAY_INDEX_ISOLATION = 'none';
   check('how the indexers are isolated is asked here, once and outside the time limit; without a usable answer the run stops, and that is no outcome', () => {
     const told = (x: ReturnType<typeof script>) => x.steps.map((s) => [s.extra.GRAPH_ASSAY_INDEX_ISOLATION ?? null, s.extra.ORACLE_NO_INDEX_ISOLATION ?? null]);
-    const named = script([{ status: 0 }]); assert(named.go({ language: 'go' })); assert.deepEqual(told(named), [[null, null], ['none', null]], 'fetching modules needs no indexer');
+    const named = script([{ status: 0 }]); assert(named.go({ language: 'go' })); assert.deepEqual(told(named), [['none', null], ['none', null]], 'fetching modules looks for the same index in the cache, and its key depends on the answer');
     const bin = path.join(tmp, 'no-answer'); const asked = path.join(bin, 'asked'); fs.mkdirSync(bin); const PATH = process.env.PATH;
     const bwrap = (sh: string) => { fs.writeFileSync(path.join(bin, 'bwrap'), `#!/bin/sh\necho x >> '${asked}'\n${sh}\n`, { mode: 0o755 }); fs.rmSync(asked, { force: true }); resetBackend(); };
     process.env.PATH = `${bin}:${PATH}`; process.env.GRAPH_ASSAY_INDEX_ISOLATION = '';

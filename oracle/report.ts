@@ -44,6 +44,7 @@ export function result(ctx: Context, { buckets, samples, total, extra }: Tally) 
   Object.assign(out, extra);
   // SPEC §8: run.sh sets this when the subject failed and the oracle ran against an empty snapshot.
   if (opts.subjectFailed) out.subjectFailed = opts.subjectFailed;
+  if (opts.notOpened?.length) out.notOpened = opts.redact ? opts.notOpened.length : opts.notOpened;
   out.spec = SPEC_VERSION;
   out.subject = snap.subject.name;
   // SPEC §10: position encodings (subject, oracle documents) and whether the subject records site lines.
