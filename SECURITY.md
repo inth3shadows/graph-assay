@@ -37,7 +37,10 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     create user namespaces). Being in the `docker` group is itself root-equivalent on the host.
   - Neither (macOS, or no image): codegraph, codebase-memory-mcp and code-review-graph run with
     network access and your file permissions; code-graph-rag and CodeGraphContext refuse to run.
-  `GRAPH_ASSAY_ISOLATION=unshare|docker|none` picks one explicitly.
+  Each is tried once, for at most 30 seconds. One that is certainly not there (no such program, a refusal by the system, no
+  such image) is passed over. When there is no usable answer, as from a Docker daemon that is stopped or restarting, no tool starts, and
+  the run says what was asked and what came back. `GRAPH_ASSAY_ISOLATION=unshare|docker|none` picks one without trying it; on a Mac
+  with a Docker that you do not run, set it to `none`.
 
   The stores that codebase-memory-mcp and code-review-graph write are opened in the same sandbox, by a process of its own with limits on its
   time, its heap and the size of a file (#264); it can write `.graph-assay` and, for code-review-graph, the folder of the store. graph-assay
@@ -85,6 +88,7 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     Homebrew bwrap, a profile naming its binary under Homebrew's `Cellar/bubblewrap/*/bin/` with `userns,`); do not lift the system-wide restriction instead.
   - `unshare -rn`: no network, your file permissions.
   - Neither: unisolated, with a warning.
+  They are tried as a tool's are, and without a usable answer no indexer starts. A reference that is in the cache needs none.
   Go modules are downloaded first, on the host (`go mod download`; no repository code runs), into
   graph-assay's own module cache, with the Go toolchain go.mod asks for (fetched there too when newer than
   yours); scip-go then reads them offline with that toolchain. A vendored repository needs no download; a

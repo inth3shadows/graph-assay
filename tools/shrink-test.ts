@@ -261,7 +261,7 @@ try {
   // Hosted CI can lack all isolation backends. Stand in only for the namespace boundary when
   // needed to run the trusted snippets through the actual compilers. The refusal above stays real.
   const actualBackend = sandbox.backend();
-  if (spawnSync('unshare', ['-rn', 'true']).status !== 0) {
+  if (spawnSync('unshare', ['-rn', 'true'], { timeout: sandbox.PROBE_MS, killSignal: 'SIGKILL' }).status !== 0) {
     const bin = path.join(root, 'fake-unshare'); fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'unshare'), '#!/bin/sh\n[ "$1" = -rn ] || exit 125\nshift\nexec "$@"\n', { mode: 0o755 });
     process.env.PATH = `${bin}${path.delimiter}${originalPath}`;

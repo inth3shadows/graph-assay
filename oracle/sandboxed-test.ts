@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { bindable, bwrapArgs, parse, refusal, walk } from './sandboxed.ts';
+import { NoAnswer, PROBE_MS } from '../lib/sandbox.ts';
+import { asks, backend, bindable, bwrapArgs, parse, refusal, resetBackend, walk } from './sandboxed.ts';
 import { goOutside } from './go-outside.ts';
 
 const here = import.meta.dirname;
@@ -185,6 +186,44 @@ check('the indexer gets PATH, locale and the given --env only, and its exit stat
   assert.match(r.stderr, /indexer isolation: none/);
 });
 
+check('bubblewrap asks for a user namespace only as a plain user: no such namespace is no reason for root, or where it is setuid', () => {
+  assert.deepEqual(asks(1000, 0o755), ['mnt', 'net', 'pid', 'ipc', 'user']); for (const [uid, mode] of [[0, 0o755], [1000, 0o4755]]) assert.deepEqual(asks(uid, mode), ['mnt', 'net', 'pid', 'ipc']);
+});
+
+check('the choice: bwrap, then unshare, then none; one without a usable answer ends it, and one that is certainly not there is passed over', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-choice-')); const old = { PATH: process.env.PATH, GRAPH_ASSAY_INDEX_ISOLATION: process.env.GRAPH_ASSAY_INDEX_ISOLATION };
+  const NO = { bwrap: `echo 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted' >&2; exit 1`, unshare: `echo 'unshare: unshare failed: Operation not permitted' >&2; exit 1` };
+  const busy = `echo 'bwrap: Creating new namespace failed: Resource temporarily unavailable' >&2; exit 1`; const ran = path.join(tmp, 'ran'); const OK = 'echo graph-assay';
+  const set = (progs: { bwrap: string; unshare: string }, forced = '') => { fs.rmSync(ran, { force: true }); for (const [name, sh] of Object.entries(progs)) fs.writeFileSync(path.join(tmp, name), `#!/bin/sh\necho ${name} >> '${ran}'\n${sh}\n`, { mode: 0o755 });
+    process.env.PATH = `${tmp}:${old.PATH}`; process.env.GRAPH_ASSAY_INDEX_ISOLATION = forced; resetBackend(); };
+  const cli = (...a: string[]) => spawnSync(process.execPath, ['--no-warnings', path.join(here, 'sandboxed.ts'), ...a], { encoding: 'utf8', env: process.env }); const asked = () => fs.readFileSync(ran, 'utf8').trim().split('\n');
+  try {
+    for (const [progs, how] of [[{ bwrap: OK, unshare: OK }, 'bwrap'], [{ bwrap: NO.bwrap, unshare: OK }, 'unshare'], [NO, 'none'],
+      [{ ...NO, bwrap: "echo 'bwrap: Unknown option --unshare-pid' >&2; exit 1" }, 'none']] as const) {
+      set(progs); assert.equal(backend(), how); const n = asked().length; assert.equal(backend(), how); assert.equal(asked().length, n, 'asked once'); backend(true); assert.ok(asked().length > n, 'an overlay is a question of its own');
+      const r = cli('--isolation'); assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, `${how}\n`);
+    }
+    for (const bwrap of [busy, '', 'kill -KILL $$', 'exit 127', "echo 'bwrap: x: No such file or directory' >&2; exit 1", ...['No such file or directory', 'Permission denied', 'Not a directory'].map((e) => `echo 'bwrap: execvp echo: ${e}' >&2; exit 1`)]) {
+      set({ bwrap, unshare: OK }); assert.throws(() => backend(), (e) => e instanceof NoAnswer && /cannot tell whether bwrap can isolate here, so no indexer was started/.test(e.message) && /GRAPH_ASSAY_INDEX_ISOLATION=none/.test(e.message)); assert.deepEqual(asked(), ['bwrap']);
+      const r = cli('--isolation'); assert.equal(r.status, 4, r.stderr); assert.match(r.stdout, /^cannot tell whether bwrap/);
+      const x = cli('--', '/bin/sh', '-c', 'echo started'); assert.notEqual(x.status, 0); assert.equal(x.stdout, '', 'no indexer starts');
+    }
+    set({ ...NO, bwrap: "echo 'bwrap: Unknown option --tmp-overlay' >&2; exit 1" }); assert.equal(backend(true), 'none'); assert.throws(() => backend(), NoAnswer, 'an option that it was not given');
+    // the run starts the program that was asked: not a link that leads nowhere before it, nor one on the PATH that the indexer gets
+    const odd = path.join(tmp, 'odd'), its = path.join(tmp, 'its'); fs.mkdirSync(odd); fs.mkdirSync(its);
+    for (const name of ['nice', 'systemd-run', 'env']) fs.writeFileSync(path.join(its, name), '#!/bin/sh\necho another\n', { mode: 0o755 });
+    for (const kind of ['bwrap', 'unshare'] as const) {
+      fs.symlinkSync(kind, path.join(odd, kind)); fs.writeFileSync(path.join(its, kind), '#!/bin/sh\necho another\n', { mode: 0o755 });
+      set({ ...NO, [kind]: OK }); process.env.PATH = `${odd}:${process.env.PATH}`; assert.equal(backend(), kind);
+      const x = cli('--nice', '--memory', '4g', '--env', `PATH=${its}:${process.env.PATH}`, '--', '/bin/true'); assert.equal(x.status, 0, x.stderr); assert.equal(x.stdout, 'graph-assay\n'); assert.equal(asked().at(-1), kind);
+    }
+    set({ ...NO, bwrap: OK }, 'bwrap'); process.env.PATH = its.replace(/its$/, 'nothing'); { const x = cli('--env', `PATH=${its}`, '--', '/bin/true'); assert.equal(x.status, 1); assert.equal(x.stdout, ''); assert.match(x.stderr, /bwrap is not on PATH/); }
+    set({ ...NO, bwrap: OK }, 'bwrap'); process.env.PATH = tmp; fs.writeFileSync(path.join(tmp, 'systemd-run'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    for (const [lost, ...more] of [['nice', '--nice'], ['env', '--memory', '4g']]) { const x = cli(...more, '--env', `PATH=${its}`, '--', '/bin/true'); assert.equal(x.status, 1); assert.equal(x.stdout, ''); assert.match(x.stderr, new RegExp(`: ${lost} is not on PATH`)); }
+    set({ bwrap: busy, unshare: busy }, 'none'); assert.equal(backend(), 'none'); assert.ok(!fs.existsSync(ran), 'a kind that is named is not asked about'); set(NO, 'chroot'); assert.equal(cli('--isolation').status, 2);
+  } finally { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 // A shell command with its continuation lines joined.
 const commands = (file: string) => fs.readFileSync(path.join(here, file), 'utf8').replace(/\\\n\s*/g, ' ').split('\n');
 check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python through sandboxed.ts, writing a fresh dir', () => {
@@ -215,7 +254,7 @@ check('run.sh and scip-python.sh run scip-typescript, scip-go and scip-python th
 });
 
 // A real run, where bubblewrap works (not in CI): no network, no session bus, nothing of $HOME but the given.
-if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status === 0) {
+if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true'], { timeout: PROBE_MS, killSignal: 'SIGKILL' }).status === 0) {
   check('bwrap (real): no network, no session bus, an empty $HOME and /run, a given dir readable', () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.ga-bwrap-')));
     try {
@@ -227,7 +266,7 @@ if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', 'true']).status 
       // $HOME holds only the bound dir's mount point
       assert.deepEqual(r.stdout.trim().split('\n').map((x) => x.trim()), ['ok', '0', '1', 'nobus', 'nonet']);
       // an --overlay dir is writable inside, and the host's never changes (round 4: .git/config); bwrap >= 0.11 only
-      if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--overlay-src', '/usr', '--tmp-overlay', '/usr', 'true']).status !== 0) { console.log('skip  bwrap (real) overlay: this bwrap has no --tmp-overlay'); return; }
+      if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--overlay-src', '/usr', '--tmp-overlay', '/usr', 'true'], { timeout: PROBE_MS, killSignal: 'SIGKILL' }).status !== 0) { console.log('skip  bwrap (real) overlay: this bwrap has no --tmp-overlay'); return; }
       fs.mkdirSync(path.join(tmp, 'clone', '.git'), { recursive: true });
       const o = spawnSync(process.execPath, [path.join(here, 'sandboxed.ts'), '--ro', tmp, '--overlay', path.join(tmp, 'clone'), '--', '/bin/bash', '-c',
         'echo x > tsconfig.json && echo "[core] fsmonitor = x" >> .git/config && cat tsconfig.json'],

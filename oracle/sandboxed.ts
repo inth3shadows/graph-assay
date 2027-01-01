@@ -1,5 +1,6 @@
 // Run one SCIP indexer isolated (#8, SECURITY.md), over the host's own toolchain so its index is the one
-// an unisolated run makes. The first of these that works, or GRAPH_ASSAY_INDEX_ISOLATION=bwrap|unshare|none:
+// an unisolated run makes. The first of these that works, or GRAPH_ASSAY_INDEX_ISOLATION=bwrap|unshare|none. When
+// the system gives no usable answer about one, no indexer starts (lib/sandbox.ts):
 //   bwrap    bubblewrap: the host filesystem read-only, $HOME and /tmp empty and writable (thrown away after)
 //            except the paths given here (--ro read-only, --rw writable), its own network (loopback only), PID and IPC namespaces.
 //            The indexer sees the same compilers, interpreters and packages as the host, and nothing under
@@ -11,6 +12,7 @@
 // This is the pattern of modelbench's bench/review/sandbox.py. On Ubuntu 24.04 bwrap needs an AppArmor
 // profile that grants it user namespaces (SECURITY.md).
 //
+//   node oracle/sandboxed.ts --isolation   prints the kind in use; exit 4 and the reason when that cannot be told
 //   node oracle/sandboxed.ts [--ro P]... [--ro-extra P]... [--rw P]... [--overlay P]... [--env K=V]... [--memory 16g] [--nice] -- /abs/exe args...
 //
 // --overlay P: writable inside the sandbox, every write thrown away when it ends (bwrap >= 0.11's
@@ -29,7 +31,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { isMain } from '../lib/main.ts';
-import '../lib/sandbox.ts'; // no relative entry of PATH: an indexer starts with the repository as its folder
+import { choose, HELLO, NoAnswer, own, tryNamespaces } from '../lib/sandbox.ts'; // and no relative entry of PATH: an indexer starts with the repository as its folder
 
 const PASS_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|TZ)$/;
 export const BACKENDS = ['bwrap', 'unshare', 'none'] as const;
@@ -61,7 +63,13 @@ export function parse(args: string[]) {
 }
 
 const works = (cmd: string[]) => spawnSync(cmd[0], cmd.slice(1), { stdio: 'ignore', timeout: 10_000 }).status === 0;
-export function backend(overlay = false): Backend {
+const chosen = new Map<boolean, Backend | Error>();
+/** Tests only: forget the cached choices. */
+export const resetBackend = () => chosen.clear();
+/** The namespaces that bubblewrap asks for with bwrapArgs(): one for users only when neither its user nor its file makes it root. */
+export const asks = (uid = -1, mode = 0): ('mnt' | 'net' | 'pid' | 'ipc' | 'user')[] => ['mnt', 'net', 'pid', 'ipc', ...(uid === 0 || mode & 0o4000 ? [] : ['user' as const])];
+/** The isolation of an indexer, chosen once per process (GRAPH_ASSAY_INDEX_ISOLATION, else the first that works). Throws, each time, when that cannot be told. */
+export function backend(overlay = false, ms?: number): Backend {
   const forced = process.env.GRAPH_ASSAY_INDEX_ISOLATION;
   if (forced) {
     if (!(BACKENDS as readonly string[]).includes(forced)) throw new Error(`GRAPH_ASSAY_INDEX_ISOLATION must be one of ${BACKENDS.join(', ')}; got ${forced}`);
@@ -69,9 +77,17 @@ export function backend(overlay = false): Backend {
   }
   // the probe is the real run's sandbox, so a host where only part of bwrap works (no new procfs) falls back;
   // the overlay (bwrap >= 0.11) only for a run that asks for one
-  if (works(['bwrap', ...bwrapArgs({ ro: [], rw: [], overlay: overlay ? ['/usr'] : [], cwd: '/' }, ['true'])])) return 'bwrap';
-  if (works(['unshare', '-rn', 'true'])) return 'unshare';
-  return 'none';
+  let how = chosen.get(overlay);
+  if (!how) {
+    const probe = bwrapArgs({ ro: [], rw: [], overlay: overlay ? ['/usr'] : [], cwd: '/' }, HELLO);
+    try {
+      how = choose<Backend>([['bwrap', () => tryNamespaces('bwrap', probe, asks(process.getuid?.(), fs.statSync(own('bwrap').at ?? '', { throwIfNoEntry: false })?.mode), { ms })],
+        ['unshare', () => tryNamespaces('unshare', ['-rn', ...HELLO], ['user', 'net'], { ms })]], 'indexer', 'GRAPH_ASSAY_INDEX_ISOLATION').kind ?? 'none';
+    } catch (e) { how = e as Error; }
+    chosen.set(overlay, how);
+  }
+  if (how instanceof Error) throw how;
+  return how;
 }
 
 const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
@@ -165,18 +181,22 @@ function resolver(): string[] {
   return under(r, '/run') ? ['--ro-bind', r, r] : [];
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === '--isolation') {
+  try { console.log(backend()); } catch (e) { if (e instanceof NoAnswer) { console.log(e.message); process.exit(4); } console.error(`sandboxed.ts: ${(e as Error).message}`); process.exit(2); }
+} else if (isMain(import.meta.url)) {
   let o: ReturnType<typeof parse>; let how: Backend;
   try { o = parse(process.argv.slice(2)); how = backend(o.overlay.length > 0); } catch (e) { console.error(`sandboxed.ts: ${(e as Error).message}`); process.exit(2); }
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k, v]) => PASS_ENV.test(k) && v !== undefined)) as Record<string, string>, ...o.env };
   const dropped: string[] = [];
-  let cmd = how === 'bwrap' ? ['bwrap', ...bwrapArgs({ ...o, cwd: process.cwd() }, o.argv, dropped)] : how === 'unshare' ? ['unshare', '-rn', ...o.argv] : o.argv;
-  if (o.nice) cmd = ['nice', '-n', '10', ...cmd];
+  // the program that was asked: none of these is looked up on the PATH that the indexer gets
+  const its = (name: string) => { const { at } = own(name); if (!at) { console.error(`sandboxed.ts: ${name} is not on PATH`); process.exit(1); } return at; };
+  let cmd = how === 'bwrap' ? [its(how), ...bwrapArgs({ ...o, cwd: process.cwd() }, o.argv, dropped)] : how === 'unshare' ? [its(how), '-rn', ...o.argv] : o.argv;
+  if (o.nice) cmd = [its('nice'), '-n', '10', ...cmd];
   // systemd-run reaches the user's manager through the session bus; the indexer never gets its address
   const scoped = o.memory && works(['systemd-run', '--user', '--scope', '--quiet', 'true']);
   const bus = Object.fromEntries(['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
-  if (scoped) cmd = ['systemd-run', '--user', '--scope', '--quiet', '-p', `MemoryMax=${o.memory}`, '-p', 'MemorySwapMax=0', '--',
-    'env', '-u', 'XDG_RUNTIME_DIR', '-u', 'DBUS_SESSION_BUS_ADDRESS', ...cmd];
+  if (scoped) cmd = [its('systemd-run'), '--user', '--scope', '--quiet', '-p', `MemoryMax=${o.memory}`, '-p', 'MemorySwapMax=0', '--',
+    its('env'), '-u', 'XDG_RUNTIME_DIR', '-u', 'DBUS_SESSION_BUS_ADDRESS', ...cmd];
   console.error(`[graph-assay] indexer isolation: ${how}${o.memory ? (scoped ? `, memory ${o.memory}` : ', no memory limit (systemd-run --user unavailable)') : ''}`);
   for (const d of dropped) console.error(`[graph-assay] not bound into the sandbox: ${d}`);
   if (how === 'none') console.error('[graph-assay] the indexer runs unisolated, with network access: neither bwrap nor unshare -rn works here (SECURITY.md)');

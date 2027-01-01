@@ -41,7 +41,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
   put('src/a.py', 'def f():\n    pass\n\ndef g():\n    return f()\n\ndef h():\n    return f()\n');
   const git = (...a: string[]) => assert.equal(spawnSync('git', ['-C', src, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).status, 0, `git ${a.join(' ')}`);
   git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'x');
-  const run = (work: string, extra: Record<string, string> = {}, repo = src) => spawnSync('bash', [path.join(import.meta.dirname, 'run.sh'), 't', repo, 'python'], { encoding: 'utf8',
+  const run = (work: string, extra: Record<string, string | undefined> = {}, repo = src) => spawnSync('bash', [path.join(import.meta.dirname, 'run.sh'), 't', repo, 'python'], { encoding: 'utf8',
     env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', GRAPH_ASSAY_ISOLATION: 'none', CGQA_SUBJECT: 'codegraph', CODEGRAPH_BUILD: build, ORACLE_WORK: at(work),
       ORACLE_SCIP_CACHE: at('scip-cache'), ORACLE_TOOLS: at('tools'), SCIP_BIN: scip, ORACLE_REDACT: '', ORACLE_SHOW: '0', ORACLE_STEP: '', ORACLE_SNAPSHOT: '', ORACLE_SUBJECT_FAILED: '', ...extra } });
   const good = (r: ReturnType<typeof run>) => { assert.equal(r.status, 0, r.stdout + r.stderr); return r; };
@@ -72,6 +72,23 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     fs.writeFileSync(W('split', 'index.time'), '1.5 2048\n'); // as GNU time writes it
     good(score('split')); assert.equal(fs.readFileSync(W('split', 'index.time'), 'utf8'), '1.5 2048\n', 'kept for the tables'); assert.deepEqual(results('split'), [fwd, miss]); assert.deepEqual([count('tool-ran'), count('indexer-ran')], before);
     good(score('split')); assert.deepEqual(results('split'), [fwd, miss], 'and again, from the same graph');
+  });
+  check('how the tool and the indexer are isolated is asked once, before anything starts; without a usable answer there is no result', () => {
+    // each stand-in answers the first time only, and says that it was asked
+    const NO = { unshare: `echo 'unshare: unshare failed: Operation not permitted' >&2; exit 1`, docker: `echo 'IMAGE ID'`, bwrap: `echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1` };
+    const bin = (dir: string, over: Partial<typeof NO>, times = 9) => { for (const [name, sh] of Object.entries({ ...NO, ...over })) put(`${dir}/${name}`, `#!/bin/sh\necho x >> '${at(dir, `${name}-asked`)}'\n[ "$(wc -l < '${at(dir, `${name}-asked`)}')" -le ${times} ] || exit 126\n${sh}\n`, 0o755);
+      return { PATH: `${at(dir)}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: undefined, GRAPH_ASSAY_INDEX_ISOLATION: undefined }; }; // unset: a shell passes on a variable that it was given
+    const asked = (dir: string) => Object.keys(NO).map((name) => count(`${dir}/${name}-asked`) / 2);
+    put('how', 'ok'); const kept = results('whole'); const ran = count('tool-ran'); const only = { ORACLE_SCIP_CACHE: at('cache-of-its-own') };
+    const busy = bin('busy', { docker: `echo 'failed to connect to the docker API' >&2; exit 1` });
+    refused(run('whole', busy), 1, /cannot tell whether docker can isolate here, so no tool was started.*failed to connect.*\n.*t: codegraph was not run/); refused(run('whole', { ...busy, ORACLE_STEP: 'index' }), 4, /cannot tell whether docker/);
+    refused(run('whole', { ...busy, GRAPH_ASSAY_ISOLATION: 'chroot' }), 1, /must be one of/); refused(run('whole', { ...busy, GRAPH_ASSAY_ISOLATION: 'none', GRAPH_ASSAY_INDEX_ISOLATION: 'chroot' }), 1, /must be one of/);
+    assert.equal(count('tool-ran'), ran, 'the tool did not run'); assert.deepEqual(results('whole'), kept, 'and the earlier results are still there');
+    const once = bin('once', {}, 1); fs.rmSync(at('once', 'unshare')); put('once/unshare', `#!/bin/sh\necho x >> '${at('once/unshare-asked')}'\n${NO.unshare}\n`, 0o755); // asked by both sides
+    const r = good(run('asked-once', { ...once, ...only })); assert.deepEqual(asked('once'), [2, 1, 1]); assert.match(r.stdout, /t: codegraph isolation: none/); assert.match(r.stdout, /t: indexer isolation: none/); assert.equal(r.stderr.match(/no isolation: /g)?.length, 1, 'one warning');
+    // the indexer's side matters only where an indexer is needed
+    const noBwrap = { ...bin('no-bwrap', { bwrap: 'exit 126' }), GRAPH_ASSAY_ISOLATION: 'none' }; const inCache = count('indexer-ran'); good(run('whole', noBwrap)); assert.equal(count('indexer-ran'), inCache, 'the reference was in the cache');
+    refused(run('no-indexer', { ...noBwrap, ORACLE_SCIP_CACHE: at('empty-cache') }), 1, /t: no reference: cannot tell whether bwrap/); assert.equal(count('indexer-ran'), inCache); assert(!fs.existsSync(W('no-indexer', 'out.json')));
   });
   check('what the tool left beside its graph is not scored on: its checkout, a link where a result goes', () => {
     index('left'); const host = put('host', 'host');
