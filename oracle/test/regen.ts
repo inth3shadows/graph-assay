@@ -36,6 +36,7 @@ for (const name of cases) {
   const dir = path.join(here, name);
   const spec = JSON.parse(fs.readFileSync(path.join(dir, 'case.json'), 'utf8'));
   if (spec.inputs) { console.log(`${name}: reuses ${spec.inputs}'s inputs`); continue; }
+  if (spec.lang === 'rust') { console.log(`${name}: rust-regen.ts makes its inputs`); continue; }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'oracle-test-'));
   try {
     const repo = path.join(work, 'repo');

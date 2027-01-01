@@ -51,9 +51,11 @@ export function result(ctx: Context, { buckets, samples, total, extra }: Tally) 
   out.siteLines = snap.capabilities?.siteLines ?? null;
   // #325: index documents left out because they name a file outside the repository (`go test`'s build cache)
   out.outsideRepoDocuments = ctx.outsideRepoDocuments;
+  // SPEC §5, Rust: the calls the index has no certain answer for, by reason, and the documents of files not at the commit
+  if (ctx.certain) Object.assign(out, { noAnswer: ctx.certain.noAnswer, toldApart: ctx.certain.toldApart, untrackedDocuments: ctx.certain.untrackedDocuments });
   out.adapterSha256 = recordedAdapterHash(snap);
   // SPEC §10: which graph was scored. Not in a redacted result, which carries counts only.
-  if (!opts.redact) out.graphSha256 = graphSha256(snap);
+  if (!opts.redact) out.graphSha256 = graphSha256(ctx.loaded);
   return { out, groups, sorted };
 }
 

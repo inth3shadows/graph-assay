@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run oracle/run.sh for every line of a targets file, one repo at a time.
 # Usage: oracle/run-all.sh [targets file]   (default oracle/targets.txt; see oracle/targets.example.txt)
-# Line format: <name> <src repo> <ts|python|go|jvm> [ts project dirs...]; `~` expands; `#` comments.
+# Line format: <name> <src repo> <ts|python|go|jvm|rust> [ts project dirs...]; `~` expands; `#` comments.
 # A repo whose oracle (SCIP) fails is reported and skipped; exit 1 if any did, 2 on a bad targets file.
 # A subject failure is not one: run.sh scores it as misses (SPEC §8) and exits 0.
 # ORACLE_LOG_DIR=<dir>: each repo's output goes to <dir>/<name>.txt instead of stdout.

@@ -95,7 +95,7 @@ check('every reference without an answer has its reason', () => {
     ...[['pub fn on_windows(', 1, 1], ['let new = [', 2, 1], ['.chain(block(new))', 0, 1], ['pub fn hide(', 2, 1]].flatMap(([line, texts, blocks]) => [...Array(texts).fill('text'), ...Array(blocks).fill('block')].map((f) => `${lineOf(line as string, 'attributes/src/lib.rs')} no-caller ${f}`)),
     `${lib('pub enum Variant')} no-caller in_variant`, `${lib('fn in_closure() -> i32 { 70 }')} no-caller in_closure`, // in a variant's value; in a `const _`
   ].sort());
-  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 6, 'other-crate': 7, ambiguous: 15, 'no-caller': 14, cfg: 14, macro: 11 }, 1]);
+  assert.deepEqual([index.noAnswer, index.untrackedDocuments], [{ 'no-definition': 6, 'other-crate': 7, ambiguous: 15, 'no-caller': 14, cfg: 14, macro: 11, attribute: 0 }, 1]);
   assert.deepEqual(occurrences(index).filter(({ o }) => o.noAnswer && o.symbol !== NO_ANSWER), []);
 });
 
@@ -218,7 +218,17 @@ try {
     const two = (first: string, second: string) => { const d = document('src/b.rs', ['fn g() { x!(f()) }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }]); for (const symbol of [first, second]) d.occurrences.push({ symbol, symbol_roles: 0, range: [0, 9, 10], enclosing_range: [] }); return became([a, d])[0]; };
     const [own, other] = [`${PKG}lib/x!`, 'rust-analyzer cargo core 1.0.0 lib/x!']; assert.deepEqual([two(own, other), two(other, own), two(other, other)], ['macro', 'macro', 'lib/f().']);
     const d = document('src/b.rs', ['fn g() { m!(f, f()) }'], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }, { symbol: 'lib/f().', line: 0 }]); d.occurrences[1].range = [0, 12, 13];
-    assert.deepEqual(all([a, d]).noAnswer, { 'no-definition': 0, 'other-crate': 0, ambiguous: 0, 'no-caller': 0, cfg: 0, macro: 1 }, 'a mention has none either, and is not counted');
+    assert.deepEqual(all([a, d]).noAnswer, { 'no-definition': 0, 'other-crate': 0, ambiguous: 0, 'no-caller': 0, cfg: 0, macro: 1, attribute: 0 }, 'a mention has none either, and is not counted');
+  });
+  check('a call in an attribute of a function has no answer: what the attribute writes makes it', () => {
+    for (const text of ['#[w(f())] fn g() {}', '#[inline] #[w(1, f())] pub fn g() {}', '#[w(f())] #[inline] fn g() {}']) assert.deepEqual(g(text), ['attribute'], text);
+    for (const text of ['fn g() { #[inline] f() }', '#[w(1)] fn g() { f() }', 'fn g(a: [u8; f()]) {}']) assert.deepEqual(g(text), ['lib/f().'], text);
+    assert.deepEqual(g('#[m(f())] fn g() {}'), ['macro'], 'a macro of the project comes first');
+    // functions that a macro of another package wrote have the range of its call
+    const text = 'w!(fn g() { f() } fn h() {})'; const two = document('src/b.rs', [text], [{ symbol: 'lib/g().', line: 0 }, { symbol: 'lib/h().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }]);
+    assert.deepEqual(became([a, macros(two, 0, text)]), ['lib/f().'], 'before the name of the second');
+    const d = document('src/b.rs', ['#[w(f, f())] fn g() {} // g('], [{ symbol: 'lib/g().', line: 0 }], [{ symbol: 'lib/f().', line: 0 }, { symbol: 'lib/f().', line: 0 }]); d.occurrences[1].range = [0, 4, 5];
+    const both = all([a, d]); assert.deepEqual([both.noAnswer.attribute, occurrences(both as Read).filter(({ o }) => o.noAnswer === 'attribute').length], [1, 2], 'a mention has none either, and is not counted');
   });
   check('of several reasons the first one counts: which function it is, then where it stands', () => {
     const has = (n: number) => document('src/a.rs', Array(n).fill('fn f() {}'), Array.from({ length: n }, (_, line) => ({ ...F, line })), []);

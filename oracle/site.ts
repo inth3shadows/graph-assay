@@ -92,7 +92,7 @@ export function explainSite({ subject, site, name, records, source, edges, defs,
   return out;
 }
 
-const LANG = { python: 'python', go: 'go', typescript: 'ts', javascript: 'ts' };
+const LANG = { python: 'python', go: 'go', rust: 'rust', typescript: 'ts', javascript: 'ts' };
 
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);

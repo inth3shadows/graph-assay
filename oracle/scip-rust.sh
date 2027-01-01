@@ -15,7 +15,7 @@
 # No index is written, and the reason is printed (exit 1), when: there is no Cargo.toml at the root, or no tracked
 # Cargo.lock; a package cannot be downloaded; that check refuses the build; rust-analyzer would load the project from a
 # rust-project.json; the program for macros ended early; a limit was reached; or the build changed a tracked file, so that
-# the index would not match the source. Settled in #368; nothing scores these indexes yet (oracle/run.sh).
+# the index would not match the source. Settled in #368.
 # Usage: scip-rust.sh <repo dir, with its own .git> <out.scip>
 set -euo pipefail
 [ $# -eq 2 ] || { sed -n '/^# Usage/p' "$0" >&2; exit 2; }

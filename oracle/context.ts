@@ -8,6 +8,8 @@ import { SAFE_GIT } from '../lib/sandbox.ts';
 import * as codegraph from '../lib/subjects/codegraph.ts';
 import { braces } from './braces.ts';
 import { goTypes } from './go-types.ts';
+import { certainAnswers } from './rust-index.ts';
+import { plainPath, rustRules } from './rust-rules.ts';
 import { TS_JS, tsBindings } from './ts-ast.ts';
 import { SOURCES } from './sources.ts';
 import { CTOR, defName, isLocal, rangeOf, reLit, scipKind, segs, unctor } from './symbols.ts';
@@ -22,7 +24,7 @@ export interface Options {
   repo: string;
   scipFile: string;
   out?: string;
-  /** ORACLE_LANG: python, go, jvm, ts, or unset (TS/JS). */
+  /** ORACLE_LANG: python, go, jvm, rust, ts, or unset (TS/JS). */
   lang?: string;
   /** ORACLE_MODE=missing: the inverse check; anything else is the forward check. */
   missing: boolean;
@@ -40,10 +42,10 @@ export interface Options {
   subjectFailed?: string;
 }
 
-export const LANG_VALUES = ['ts', 'python', 'go', 'jvm'];
+export const LANG_VALUES = ['ts', 'python', 'go', 'jvm', 'rust'];
 /** Why `lang` is refused, or null for a known one (or unset). */
 export const langError = (lang?: string) => lang && !LANG_VALUES.includes(lang)
-  ? `ORACLE_LANG=${lang}: expected ts (or unset) for TS/JS, python, go or jvm` : null;
+  ? `ORACLE_LANG=${lang}: expected ts (or unset) for TS/JS, python, go, jvm or rust` : null;
 
 /** The options oracle.ts reads from its command line and environment. */
 export function optionsFromEnv(argv: string[], env: typeof process.env): Options {
@@ -78,7 +80,14 @@ export function createContext(opts: Options) {
   // (ORACLE_SNAPSHOT), or else exported from <repo>/.codegraph by the codegraph adapter.
   // Only the documents inside the repository (#325): `go test` lists build-cache files outside it.
   const index = loadScip(opts.scipFile, repo);
-  const snap = opts.snapshot ? loadSnapshot(opts.snapshot) : codegraph.snapshot(repo);
+  // Rust: only the certain answers of the index, and only of files at the commit (rust-index.ts)
+  const certain = lang === 'rust' ? certainAnswers(index, repo, new Set(repoFiles(repo))) : null;
+  const loaded = opts.snapshot ? loadSnapshot(opts.snapshot) : codegraph.snapshot(repo);
+  // SPEC §5, Rust: `r#async` is the name `async`, as the index has it, and `<P as T>::f` the path `P::f`, however the subject writes it.
+  const snap = !certain || !on('rust-raw-name') ? loaded : { ...loaded,
+    nodes: loaded.nodes.map((n) => ({ ...n, name: plainPath(n.name) })),
+    edges: loaded.edges.map((e) => ({ ...e, ref: e.ref && plainPath(e.ref) })),
+    unresolved: loaded.unresolved.map((u) => ({ ...u, name: plainPath(u.name) })) };
   const allEdges = joinedEdges(snap);
   // The innermost class whose span holds `line` in `file` (from spans, not qualified names).
   const classAround = (file, line) => snap.nodes.filter((n) => n.kind === 'class' && n.file === file && n.start <= line && line <= n.end)
@@ -196,6 +205,8 @@ export function createContext(opts: Options) {
     }
   }
 
+  const rust = certain ? rustRules({ index, fileText, lineOf, range16 }) : null;
+
   // `dts-sibling-impl` (above): the declaration's sites are the implementation's too, after the implementation's
   // own (so a missing-direction unit is not tagged `@decl`), and the declaration symbol no longer stands alone.
   for (const [decl, impl] of siblingOf) { defs.set(impl, [...(defs.get(impl) ?? []), ...(defs.get(decl) ?? [])]); defs.delete(decl); }
@@ -208,8 +219,8 @@ export function createContext(opts: Options) {
     defs.set(impl, [...(defs.get(impl) ?? []), ...defs.get(sym)]); defs.delete(sym);
   }
 
-  // ORACLE_LANG=python / go / jvm for a scip-python / scip-go / scip-java index; TS/JS otherwise.
-  const LANGS = new Set({ python: ['python'], jvm: ['java', 'kotlin'], go: ['go'] }[lang] ?? ['typescript', 'tsx', 'javascript', 'jsx']);
+  // ORACLE_LANG=python / go / jvm / rust for a scip-python / scip-go / scip-java / rust-analyzer index; TS/JS otherwise.
+  const LANGS = new Set({ python: ['python'], jvm: ['java', 'kotlin'], go: ['go'], rust: ['rust'] }[lang] ?? ['typescript', 'tsx', 'javascript', 'jsx']);
   const PY = lang === 'python';
   const GO_LIKE = lang === 'go' || lang === 'jvm';
   const CALL_KINDS = new Set(['calls', 'instantiates']);
@@ -220,7 +231,7 @@ export function createContext(opts: Options) {
   // SPEC §7 file steps: files in corpus (minus exclusions) -> in a supported language -> indexed by the
   // subject -> indexed by the oracle. A Git checkout lists tracked files; any other directory is walked
   // (dot entries, node_modules and symlinks left out).
-  const SUPPORTED = ({ python: SOURCES.python, go: SOURCES.go, jvm: SOURCES.jvm } as Record<string, RegExp>)[lang] ?? SOURCES.ts;
+  const SUPPORTED = ({ python: SOURCES.python, go: SOURCES.go, jvm: SOURCES.jvm, rust: SOURCES.rust } as Record<string, RegExp>)[lang] ?? SOURCES.ts;
   const waterfall = () => {
     const all = repoFiles(repo); const kept = all.filter((f) => !excluded(f)); const supported = kept.filter((f) => SUPPORTED.test(f));
     const bySubject = new Set(snap.nodes.filter((n) => LANGS.has(n.language)).map((n) => n.file));
@@ -244,7 +255,7 @@ export function createContext(opts: Options) {
   // SPEC §4 constructor: a constructor node stands for its class, and a class node for a constructor.
   const sameCallee = (e, name, sym) => {
     const callee = defName(sym);
-    return e.tname === name || e.tname === callee || CTOR.has(e.tname) || (CTOR.has(callee) && e.tkind === 'class');
+    return e.tname === name || e.tname === callee || (!rust && (CTOR.has(e.tname) || (CTOR.has(callee) && e.tkind === 'class')));
   };
   // codegraph starts `const x =\n  (...) =>` at the arrow's line; SCIP at the declaration's.
   // So a same-named definition up to two lines above the target's start is the same symbol
@@ -526,7 +537,7 @@ export function createContext(opts: Options) {
       ].join('|'));
     // TS/JS definitions are read from the syntax tree; Go and Python ones by the patterns above
     const ds = localDefs.get(sym) ?? [];
-    const v = re && ds.length > 0 && ds.every((d) => TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
+    const v = re && ds.length > 0 && ds.every((d) => rust ? rust.bindsClosure(sym, d.file, d.line, d.col, name) : TS_JS.test(d.file) ? bindingAt(d.file, d.line, d.col) === 'callable'
       : /\.go$/.test(d.file) ? (goBinding(d.file, d.line, d.col) ?? (re.test(lineOf(d.file, d.line)) ? 'callable' : 'value')) === 'callable'
       : re.test(lineOf(d.file, d.line))) ? name : null;
     callableDef.set(sym, v);
@@ -576,6 +587,25 @@ export function createContext(opts: Options) {
       refs = [refs.sort((x, y) => Math.abs(x.start - col) - Math.abs(y.start - col))[0]];
     }
     return refs.some((r) => typeSymbol(r, name) && go.inLiteralType(e.sfile, e.line, r.s) && !go.inSignature(e.sfile, e.line, r.s));
+  };
+
+  /** The references on its line that a Rust edge can mean, whether its own path chose them, and whether it stands where no call is: then it is in neither track. */
+  const rustPlace = (e: { sfile: string; line: number; col?: number | null; ref?: string | null; tname: string }) => {
+    const text = lineOf(e.sfile, e.line); const onLine = refsAt.get(`${e.sfile}:${e.line}`) ?? [];
+    const named = (name: string) => onLine.filter((r) => text.slice(r.start, r.end) === name);
+    let refs = named(segs(e.ref ?? e.tname).at(-1)); if (refs.length === 0) refs = named(e.tname);
+    // SPEC §5: a field, a variable or a module of the name beside the call is not what the edge means (`depth: opts.depth()`).
+    if (on('rust-callable')) refs = rust.callable(e.sfile, e.line, refs);
+    // SPEC §4: after `::` the name is matched by its own path (`h.parse(P::parse(1))`).
+    const byPath = on('rust-path') ? rust.ofPath(refs, text, e.ref) : null; refs = byPath ?? refs;
+    // SPEC §1: `Some(x)`, `Point { x }` and `m!(..)` are no calls. The column says which one is meant when a function has that name too.
+    let noCall = false;
+    if (on('rust-not-a-call') && refs.length > 0) {
+      const at = columnOf(e);
+      noCall = at == null ? refs.every(rust.notCalled) : rust.notCalled(refs.reduce((x, y) => (Math.abs(y.start - at) < Math.abs(x.start - at) ? y : x)));
+      refs = refs.filter((r) => !rust.notCalled(r));
+    }
+    return { refs, byPath: !!byPath, noCall };
   };
 
   // SPEC §5 `wrong-value-use`: the reference at `start`..`end` of `file`'s `line` is plainly a value, not a call:
@@ -641,8 +671,8 @@ export function createContext(opts: Options) {
   };
 
   return {
-    opts, on, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, compositeLiteral, lex, valueUse,
+    opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, lex, valueUse,
   };
 }
 

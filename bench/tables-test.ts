@@ -308,6 +308,19 @@ try {
     assert.match(md, /go \(unmeasured: disagree carries 50\.0% of the weight with 2 labelled answers\)/);
     assert.match(md, /\| mux \| go \(diagnostic\)/);
   });
+  check('a language without a labelled sample is diagnostic: a Rust repository is shown and enters no average (SPEC §9, #368)', () => {
+    fabricate(work, { sites: true });
+    const out = path.join(work, 'w-pub-mux', 'out.json'); fs.writeFileSync(out, JSON.stringify({ ...JSON.parse(fs.readFileSync(out, 'utf8')), skipped: { 'rust-not-a-call': 7 } }));
+    const dir = path.join(tmp, 'rust-corpus'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, 'corpus.txt');
+    const rows = fs.readFileSync(path.join(qa, 'corpus/v1.txt'), 'utf8').split('\n').filter((l) => repos.includes(l.split(/\s+/)[0]));
+    fs.writeFileSync(file, `${rows.map((l) => (l.startsWith('mux ') ? l.replace(/\bgo\b/, 'rust') : l)).join('\n')}\n`);
+    const { status, json, md, stderr } = tables(work, ['--noise', noise, '--corpus', file]); assert.equal(status, 0, stderr);
+    assert.equal(json.diagnostic.rust?.reason, 'no labelled sample'); assert.match(md, /\| mux \| rust \(diagnostic\)/); assert.match(md, /^\| codegraph \| mux[^|]*\| 7 \| - \| rust-not-a-call 7 \|$/m);
+    fs.writeFileSync(file, `${rows.filter((l) => !l.startsWith('mux ')).join('\n')}\n`);
+    const without = tables(work, ['--noise', noise, '--corpus', file]).json;
+    for (const s of ['codegraph', 'code-graph-rag']) for (const m of ['recall strict', 'precision strict']) assert.equal(json.subjects[s].agg[m]?.macro, without.subjects[s].agg[m]?.macro, `${s}: ${m}`);
+    assert.ok(json.subjects.codegraph.agg['recall strict'].macro > 0);
+  });
   check('the noise gate counts strata over both sampled subjects, whatever --subjects picks (N4)', () => {
     fabricate(work, { sites: true });
     const both = tables(work, ['--noise', noise]).json.noiseGate;

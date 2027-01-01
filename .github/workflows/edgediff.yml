@@ -88,6 +88,8 @@ on:
       - oracle/report.ts
       - oracle/run-all.sh
       - oracle/run.sh
+      - oracle/rust-index.ts
+      - oracle/rust-rules.ts
       - oracle/sandboxed.ts
       - oracle/scip-java.sh
       - oracle/scip-java-test.sh

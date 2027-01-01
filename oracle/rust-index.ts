@@ -26,9 +26,10 @@ export const NO_ANSWER = 'local no-answer';
  * none or several of them can be the one meant. `no-caller`: it lies in no function, `const` or `static` of the index (a field's
  * type, a variant's value, a `const _`, a function that is switched off, the function that a `#[proc_macro]` or its like exports:
  * the index has that one as a macro) and in no `use`. `cfg`: it stands in a body, where a `#[cfg]` may have switched it off.
- * `macro`: it stands in the call of a macro of the project, or in what one of its attribute macros gets.
+ * `macro`: it stands in the call of a macro of the project, or in what one of its attribute macros gets. `attribute`: it stands in
+ * an attribute of a function (`#[case(f())]`): a function that the attribute's macro writes calls it, and the index does not have that one.
  */
-export type Reason = 'no-definition' | 'other-crate' | 'ambiguous' | 'no-caller' | 'cfg' | 'macro';
+export type Reason = 'no-definition' | 'other-crate' | 'ambiguous' | 'no-caller' | 'cfg' | 'macro' | 'attribute';
 
 export type Occurrence = { symbol: string; symbol_roles?: number; range: number[]; enclosing_range?: number[] | null; noAnswer?: Reason; was?: string };
 type Doc = { relative_path: string; position_encoding?: number; occurrences?: Occurrence[] };
@@ -183,7 +184,7 @@ function innermost(spans: Span[], around: Span[]): number[] {
 export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: string, tracked: ReadonlySet<string>) {
   const listed = index.documents ?? [];
   const documents = index.documents = listed.filter((d) => tracked.has(d.relative_path));
-  const noAnswer: Record<Reason, number> = { 'no-definition': 0, 'other-crate': 0, ambiguous: 0, 'no-caller': 0, cfg: 0, macro: 0 }; let toldApart = 0;
+  const noAnswer: Record<Reason, number> = { 'no-definition': 0, 'other-crate': 0, ambiguous: 0, 'no-caller': 0, cfg: 0, macro: 0, attribute: 0 }; let toldApart = 0;
   const read = new Map<string, { lines: string[]; callers: Span[]; bodies: Span[]; module: string; unsaid: ReturnType<typeof unsaid> }>();
   const byName = new Map<string, Definition[]>(); const packages = new Set<string>(); const modules = new Set<string>(); const missing = new Set<string>(); // modules without a file of their own
   const crates = { whole: new Map<string, Set<string>>(), end: new Map<string, Set<string>>() }; // of a path in its crate, and of one without its first modules
@@ -265,7 +266,8 @@ export function certainAnswers<T extends { documents?: Doc[] }>(index: T, repo: 
         : twice && !(own.length > 0 && own.every((m) => o.symbol.startsWith(m))) && same.some((x) => x.file !== d.relative_path) ? 'other-crate'
         : means.length !== 1 ? 'ambiguous' : held[i] < 0 && inUse[i] < 0 ? 'no-caller'
         // what is in front of the innermost function around it is about all of that function, and the index has it: it is on
-        : mark[i] >= 0 && inBody[i] >= 0 && off[mark[i]][0] >= bodies[inBody[i]][0] ? 'cfg' : made[i] >= 0 ? 'macro' : null;
+        : mark[i] >= 0 && inBody[i] >= 0 && off[mark[i]][0] >= bodies[inBody[i]][0] ? 'cfg' : made[i] >= 0 ? 'macro'
+        : held[i] >= 0 && at[i][0] < bodies[held[i]][0] ? 'attribute' : null;
       if (why) {
         if (called) noAnswer[why]++;
         o.noAnswer = why; o.was = o.symbol; o.symbol = NO_ANSWER;

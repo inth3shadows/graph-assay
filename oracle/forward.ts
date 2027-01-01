@@ -8,8 +8,8 @@ import * as path from 'node:path';
 import { repoPath } from '../lib/scip.ts';
 
 export function forward(ctx: Context): Tally {
-  const { on, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
-    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, undefinedClass, compositeLiteral, bindsModule, valueUse } = ctx;
+  const { on, rust, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
+    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, undefinedClass, compositeLiteral, rustPlace, bindsModule, valueUse } = ctx;
   const ALLSITES = ctx.opts.allSites;
   for (const e of allEdges) {
     if (!CALL_KINDS.has(e.kind) || !LANGS.has(e.slang)) continue;
@@ -26,7 +26,7 @@ export function forward(ctx: Context): Tally {
   for (const e of edges) {
     if ((excluded(e.sfile) || excluded(e.tfile)) && skip('corpus-exclude')) continue;
     // A framework edge recorded at the target's own declaration (Next.js route -> page).
-    if (on('skip-framework-self-site') && e.sfile === e.tfile && e.line === e.tstart && skip('skip-framework-self-site')) continue;
+    if (!rust && on('skip-framework-self-site') && e.sfile === e.tfile && e.line === e.tstart && skip('skip-framework-self-site')) continue;
     // SPEC §5: a Go composite literal `T{...}` is not a call.
     if (compositeLiteral(e) && skip('skip-composite-literal')) continue;
     // SPEC §5: a read of a Python property is no call site of the oracle's.
@@ -59,9 +59,12 @@ export function forward(ctx: Context): Tally {
     // The called name, or (a chain broken over lines) the target's own name.
     let cands = onLine.filter((r) => text.slice(r.start, r.end) === want);
     if (cands.length === 0) cands = onLine.filter((r) => text.slice(r.start, r.end) === t.tname);
+    const place = rust ? rustPlace(e) : null;
+    if (place?.noCall) { skip('rust-not-a-call'); continue; }
+    if (place) cands = place.refs;
     // A member call: the occurrence right after a `.` (not a receiver of the same name).
-    if (parts.length > 1 && cands.length > 0) {
-      const dotted = cands.filter((r) => /[.?]\s*$/.test(text.slice(0, r.start)));
+    if (!place?.byPath && parts.length > 1 && cands.length > 0) {
+      const dotted = cands.filter((r) => (rust ? /[.?]\s*(?:r#)?$/ : /[.?]\s*$/).test(text.slice(0, r.start)));
       if (dotted.length > 0) cands = dotted;
       // The member is on this line but SCIP left it unresolved: don't compare against a
       // same-named argument (`idx.lexical.query(query)`).
@@ -98,8 +101,10 @@ export function forward(ctx: Context): Tally {
       // not a call. With no column, only when every reference to the target on the line is one
       // (`apply(double, 2), double(2)` keeps `ok`).
       const target = (c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol));
-      const asValue = (c) => on('wrong-value-use') && valueUse(e.sfile, e.line, c.start, c.end, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol));
+      const asValue = (c) => on('wrong-value-use') && (rust ? !rust.calledAt(e.sfile, e.line, c) : valueUse(e.sfile, e.line, c.start, c.end, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol)));
       if (verdict === 'ok' && (col != null ? [r] : cands.filter(target)).every(asValue)) verdict = 'wrong-value-use';
+      // SPEC §5, Rust: with no column, a call of that name without an answer on the line can be the edge's.
+      if (rust && on('rust-no-answer') && verdict !== 'ok' && col == null && cands.some(rust.noAnswer)) verdict = 'scip-local-undefined';
       // SPEC §5: `scip-local-undefined` and `scip-name-mismatch` are unaligned (no oracle answer), so no refinement applies.
       if (verdict !== 'ok' && verdict !== 'wrong-value-use' && verdict !== 'receiver-fallback' && verdict !== 'local-module-alias' && verdict !== 'scip-local-undefined' && verdict !== 'scip-name-mismatch') {
         // the same target as the first comparison: the class, after `ctor-init` (#42)

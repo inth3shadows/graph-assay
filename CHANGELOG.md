@@ -50,8 +50,13 @@ All notable changes to this project are recorded here. The format follows
   refuse v12.0 results until they are scored again.
 
 ### Added
-- **A container that indexes a Rust repository with rust-analyzer** (`oracle/scip-rust.sh`, #368), the first step towards Rust as a language.
-  Nothing scores such an index yet: `oracle/run.sh` still refuses `rust`, and no score changes. The packages are downloaded where none of
+- **Rust repositories can be scored** (SPEC v14.0, a major step, #368): `oracle/run.sh <name> <repo> rust`. The reference is rust-analyzer, in the
+  container below, and only its certain answers count. `Some(x)`, `Point { x }` and `m!(…)` are no calls; a call through a trait is one of the trait's
+  declaration; a call in a `const` or `static` belongs to the function around it, else to the file (SPEC §1, §2). There is no labelled sample for
+  Rust yet, so the tables show it as diagnostic and it enters no average. A graph made from the reference's own calls scores 100% on fd, ripgrep,
+  hyperfine and just (`oracle/perfect.ts`). Nothing changes for Python, Go, TypeScript and JavaScript: a recorded run scored before and after
+  differs in the version only. Canonical tables refuse v13.x results until they are scored again.
+- **A container that indexes a Rust repository with rust-analyzer** (`oracle/scip-rust.sh`, #368). The packages are downloaded where none of
   the repository's code runs. The build scripts and macros run without a network, on a copy that goes away with the container.
   rust-analyzer exits 0 on a repository that did not build and then answers less, or something else. So cargo builds it
   before and after, rust-analyzer's own build is recorded, and `oracle/rust-load.ts` refuses the index when anything but a test, a benchmark

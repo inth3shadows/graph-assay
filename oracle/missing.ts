@@ -35,7 +35,7 @@ export const byId = (a: unknown, b: unknown): number => {
 };
 
 export function missing(ctx: Context): Tally {
-  const { on, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
+  const { on, rust, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const nodesByFile = new Map();
   for (const n of snap.nodes) {
@@ -121,11 +121,11 @@ export function missing(ctx: Context): Tally {
       const before = text.slice(0, start);
       const after = text.slice(a);
       const isNew = !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(before);
-      const isCall = PY ? /^\s*\(/.test(after) : /^\s*!?\s*(?:\?\.)?\s*(?:<[^()]*>)?\s*\(/.test(after);
+      const isCall = rust ? rust.called(file, o) : PY ? /^\s*\(/.test(after) : /^\s*!?\s*(?:\?\.)?\s*(?:<[^()]*>)?\s*\(/.test(after);
       // SPEC §4: a decorator application (`@d`, `@d(...)`) is scored in its own column, never the headline.
       // Python's `@` opens a decorator only at the start of a line; elsewhere it is matrix multiplication
       // (`w @ proj(x)`: `proj(x)` is an ordinary call). TS/JS decorators may sit inline (`(@Inject(X) x`).
-      const decorator = on('decorator-column') && (PY && on('matmul-not-decorator') ? /^\s*@\s*(?:[\w$]+\s*\.\s*)*$/ : /@\s*(?:[\w$]+\s*\.\s*)*$/).test(before);
+      const decorator = !rust && on('decorator-column') && (PY && on('matmul-not-decorator') ? /^\s*@\s*(?:[\w$]+\s*\.\s*)*$/ : /@\s*(?:[\w$]+\s*\.\s*)*$/).test(before);
       if (!isNew && !isCall && !decorator) continue;
       // SPEC §5: scip-python gives each later `def` of an `@overload`ed function as a reference to its first
       // stub. `def get(` names a definition, so it is no call and no unit of either track.
@@ -133,7 +133,9 @@ export function missing(ctx: Context): Tally {
       // A skipped call is out of both tracks: its function pair is skipped too, not judged (SPEC §3).
       const skipUnit = (why) => { skippedUnits.push({ file, line, start, sym }); return skip(why); };
       if (on('skip-type-without-new') && !PY && kind === 'type' && !isNew && skipUnit('skip-type-without-new')) continue; // `Matcher<Args<P>>(`: a type position, not a call
-      if (on('skip-method-shorthand') && !PY && isMethodShorthand(before, after) && skipUnit('skip-method-shorthand')) continue;
+      // SPEC §1, Rust: what a `const` or `static` holds is called through a pointer, so there is no call to find.
+      if (rust && on('rust-fn-pointer') && kind === 'term' && skipUnit('rust-fn-pointer')) continue;
+      if (on('skip-method-shorthand') && !PY && !rust && isMethodShorthand(before, after) && skipUnit('skip-method-shorthand')) continue;
       // `var request = require('supertest')`: SCIP's definition is the binding line, but the callee is
       // an installed package's export, so the call never had a project target (cf. local-module-alias).
       if (on('skip-external-module-binding') && !PY && d.every((x) => /=\s*require\(\s*['"](?![./])/.test(lineOf(x.file, x.line))) && skipUnit('skip-external-module-binding')) continue;
@@ -216,7 +218,7 @@ export function missing(ctx: Context): Tally {
       if (ALLSITES) allSites.push({ site: `${file}:${line}`, name, key: `decorator|${cause}|${langOf(file)}|${kind}`, target: cg ? `${cg.tfile}:${cg.tqname}:${cg.tstart}` : null, scip: sym });
       continue;
     }
-    const key = `missing|${cause}|${langOf(file)}|${kind}${on('decl-tag') && isDecl(sym, d) ? '@decl' : ''}${tkind ? `>${tkind}` : ''}`;
+    const key = `missing|${cause}|${langOf(file)}|${kind}${on('decl-tag') && (rust ? rust.declared(sym) : isDecl(sym, d)) ? '@decl' : ''}${tkind ? `>${tkind}` : ''}`;
     buckets[key] = (buckets[key] ?? 0) + 1;
     if (ALLSITES) allSites.push({ site: `${file}:${line}`, name, key, target: cg ? `${cg.tfile}:${cg.tqname}:${cg.tstart}` : null, scip: sym });
     if (cause === 'found') continue;

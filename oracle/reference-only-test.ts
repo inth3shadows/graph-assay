@@ -72,6 +72,34 @@ if(how==='lock'){const d=path.join(path.dirname(out),'left/x');fs.mkdirSync(d,{r
   check('a reference that fails, or writes no index, exits 3 and says so', () => {
     for (const how of ['fail', 'none']) { const r = run(how, 'none'); assert.equal(r.status, 3, `${how}: ${r.stdout}${r.stderr}`); assert.match(r.stdout, /t: scip-python FAILED/, how); }
   });
+  check('a Rust repository is indexed by oracle/scip-rust.sh, and what its index does not say for certain is counted, not scored', () => {
+    // this checkout, but for the script that needs Docker: STANDIN writes an index or refuses
+    const qa = path.join(tmp, 'qa'); fs.mkdirSync(path.join(qa, 'oracle'), { recursive: true });
+    for (const f of ['bin', 'docker', 'lib', 'package.json']) fs.symlinkSync(path.join(here, '..', f), path.join(qa, f));
+    for (const f of fs.readdirSync(here)) if (f !== 'scip-rust.sh') fs.symlinkSync(path.join(here, f), path.join(qa, 'oracle', f));
+    const crate = path.join(here, 'test', 'rust-forward'); const rust = path.join(tmp, 'crate');
+    fs.cpSync(crate, rust, { recursive: true, filter: (p) => !p.endsWith('.json') });
+    const g = (...a: string[]) => assert.equal(spawnSync('git', ['-C', rust, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a]).status, 0);
+    g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'x');
+    const print = put('scip-rust', `#!/bin/sh\ncat ${path.join(crate, 'index.scip.json')}\n`, 0o755); const cache = path.join(tmp, 'rust-cache');
+    const of = (standin: string, extra: Record<string, string> = {}) => {
+      put('qa/oracle/scip-rust.sh', standin);
+      return spawnSync('bash', [path.join(tmp, 'qa', 'oracle', 'run.sh'), 'r', rust, 'rust'], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', CGQA_SUBJECT: 'none', ORACLE_WORK: path.join(tmp, 'work'),
+        ORACLE_SCIP_CACHE: cache, ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: print, ORACLE_REDACT: '', ORACLE_SHOW: '0', ...extra } });
+    };
+    const refused = of('echo "no index: it did not build" >&2; exit 1\n');
+    assert.equal(refused.status, 3, refused.stdout + refused.stderr); assert.match(refused.stdout, /r: rust-analyzer FAILED\n.*did not build/); assert.deepEqual(fs.readdirSync(cache), []);
+    const r = of('[ -d "$1/.git" ] && [ -f "$1/Cargo.toml" ] && echo index > "$2"\n'); assert.equal(r.status, 0, r.stdout + r.stderr);
+    const missing = JSON.parse(fs.readFileSync(path.join(tmp, 'work', 'w-r-reference', 'out-missing.json'), 'utf8'));
+    assert.deepEqual([missing.total, missing.buckets, missing.noAnswer.cfg, missing.noAnswer['no-caller'], missing.pairs.callerUnknown], [80, { 'missing|file-not-indexed|rs|method': 54, 'missing|file-not-indexed|rs|method@decl': 4, 'missing|file-not-indexed|rs|local': 22 }, 4, 2, 2]);
+    // the script is part of the index's name in the cache; an index of the same script is taken from there
+    assert.match(of('[ -d "$1/.git" ] && [ -f "$1/Cargo.toml" ] && echo index > "$2"\n').stdout, /r: SCIP cache hit \([0-9a-f]{12}, rust rust:[0-9.]+-[0-9a-f]{12}\)/);
+    assert.equal(of('echo index > "$2" # another script\n').status, 0); assert.equal(fs.readdirSync(cache).length, 2);
+    // a tool that ran before the reference has no say in it: neither its store nor what it changed or added is there
+    const build = put('tool/codegraph.js', `const fs=require('node:fs');fs.mkdirSync('.codegraph',{recursive:true});if(!fs.existsSync('.codegraph/store'))fs.writeFileSync('.codegraph/store','x',{mode:0});fs.writeFileSync('rust-project.json','{}');fs.appendFileSync('src/lib.rs','//');fs.writeFileSync(${JSON.stringify(path.join(tmp, 'tool-ran'))},'');process.exit(1);\n`);
+    const after = of('left=$(git -C "$1" status --porcelain --ignored) && [ -z "$left" ] && [ -f "$1/src/lib.rs" ] && echo index > "$2" || { echo "left: $left" | tr "\\n" " " >&2; exit 1; }\n', { CGQA_SUBJECT: 'codegraph', CODEGRAPH_BUILD: build, GRAPH_ASSAY_ISOLATION: 'none' });
+    assert(fs.existsSync(path.join(tmp, 'tool-ran')), after.stdout + after.stderr); assert.equal(after.status, 0, after.stdout + after.stderr); assert.match(after.stdout, /r: codegraph FAILED/);
+  });
   check('an oracle that cannot read the index exits 3', () => {
     const r = run('ok', 'none', { SCIP_BIN: put('bad-scip', '#!/bin/sh\necho not json\n', 0o755) }); assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stdout, /t: the oracle FAILED/);
   });

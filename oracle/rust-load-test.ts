@@ -46,9 +46,9 @@ check('the exit status of the script is 1 for a refusal, 0 otherwise, 2 without 
   assert.deepEqual([run('/dev/null', '101').status, run('/dev/null', '0').status, run('/dev/null').status], [1, 0, 2]);
   assert.match(run('/dev/null', '101').stderr, /rust-load: cargo check failed and names no failure/);
 });
-check('oracle/run.sh still refuses rust: nothing scores such an index yet (#368)', () => {
-  const r = spawnSync('bash', [path.join(here, 'run.sh'), 'x', here, 'rust'], { encoding: 'utf8', env: { ...process.env, CGQA_SUBJECT: 'none' } });
+check('oracle/run.sh names the languages it takes when it gets another one', () => {
+  const r = spawnSync('bash', [path.join(here, 'run.sh'), 'x', here, 'ruby'], { encoding: 'utf8', env: { ...process.env, CGQA_SUBJECT: 'none' } });
   assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /language must be ts, python, go or jvm/);
+  assert.match(r.stderr, /language must be ts, python, go, jvm or rust/);
 });
 console.log(`ok    ${n} checks of the Rust load check`);
