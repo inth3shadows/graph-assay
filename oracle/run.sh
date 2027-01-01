@@ -39,6 +39,8 @@
 #   ORACLE_SCORE_SECONDS, ORACLE_SCORE_HEAP  a time limit (seconds) and a heap limit (MB) for each run of the oracle, one graph and one
 #                      half of the scoring at a time (#388). A graph on which it passes one is a failure of the tool, when it finishes
 #                      on an empty graph. Unset: none
+#   GRAPH_ASSAY_INDEX_RO  folders outside the checkout (`:` between them) that the indexers may read under bwrap. What an install leads to elsewhere
+#                      is not opened to them: the run names it, and the results record it (notOpened)
 #   ORACLE_NO_INDEX_ISOLATION  why the caller could not tell how an indexer is isolated here (tools/reference.ts asked): it is not asked again, and none starts
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
@@ -63,6 +65,7 @@ git_vars=$(git rev-parse --local-env-vars | grep -v '^GIT_CONFIG'); unset $git_v
 # names (SAFE_GIT, lib/sandbox.ts; oracle/git-config-test.ts holds the two together)
 own_git() { git -c safe.bareRepository=explicit -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 name=$1 src=$(cd "$2" && pwd) lang=$3; shift 3
+ORACLE_CHECKOUT=$(cd "$src" && pwd -P); export ORACLE_CHECKOUT; unset ORACLE_NOT_OPENED # for oracle/sandboxed.ts and the oracle; never the caller's
 qa=$(cd "$(dirname "$0")/.." && pwd)
 cfg() { node "$qa/lib/config.ts" "$1"; }
 subject=${CGQA_SUBJECT:-codegraph}
@@ -84,11 +87,6 @@ SCIP_BIN=$(cfg scipBin); case $SCIP_BIN in /*) ;; */*) SCIP_BIN=$PWD/$SCIP_BIN ;
 ORACLE_NPM_TREE=$(node "$qa/lib/npm-tree.ts" --lock); export ORACLE_NPM_TREE
 npm_tools=$tools/$ORACLE_NPM_TREE
 scip_cache=$(cfg scipCache)
-# an indexer runs sandboxed: its executable by its real path (that directory readable, wherever it is), its
-# output in a fresh dir of its own, which must hold a plain file when it is done
-node_bin=$(readlink -f "$(command -v node)")
-sandboxed=(node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" --ro "$(dirname "$node_bin")"
-  --ro "$tools" --ro "$w/repo" --rw "$w/scip-out")
 # the index file $2 (from indexer $1), moved into the cache only if it is a plain file: a link the indexer
 # (or a build it ran) left there would be followed on the host
 take_scip() {
@@ -105,14 +103,30 @@ if [ "$subject" != none ] && [ "$step" != score ]; then
   GRAPH_ASSAY_ISOLATION=$(node "$qa/lib/subjects/index.ts" "$subject" isolation) || { echo "$name: $subject was not run" >&2; exit 1; }
   export GRAPH_ASSAY_ISOLATION; echo "$name: $subject isolation: $GRAPH_ASSAY_ISOLATION"
 fi
-no_indexer=
-if [ -z "$step" ] && [ "$lang" != jvm ] && [ "$lang$modules" != gofetch ]; then
+# The steps that start no indexer ask too, because under bwrap the key of the cache holds what is not opened. Docker builds Java and Rust.
+no_indexer='' by_rule='' dot_venv='' open_path=()
+if [ "$step" != index ] && [ "$lang" != jvm ] && [ "$lang" != rust ]; then
   no_indexer=${ORACLE_NO_INDEX_ISOLATION:-}
   if [ -z "$no_indexer" ]; then
     asked=0; said=$(node "$qa/oracle/sandboxed.ts" --isolation) || asked=$?
     case $asked in 0) export GRAPH_ASSAY_INDEX_ISOLATION=$said;; 4) no_indexer=$said;; *) exit 1;; esac
   fi
+  # Under bwrap a folder outside the checkout that an install or a link in it names is open to the indexer only when GRAPH_ASSAY_INDEX_RO names it (the rule is
+  # in oracle/sandboxed.ts). First the PATH and the .venv, because the folders of its first node, python3 and pip3 are opened. The other kinds hide no folder.
+  if [ -n "$no_indexer" ] || [ "$GRAPH_ASSAY_INDEX_ISOLATION" = bwrap ]; then
+    by_rule=1; [ "$lang" != python ] || [ ! -d "$src/.venv" ] || dot_venv=$src/.venv
+    while IFS= read -r -d '' x; do open_path+=("$x"); done < <(node "$qa/oracle/sandboxed.ts" --path ${dot_venv:+"$dot_venv"})
+    [ ${#open_path[@]} -ge 3 ] || { echo "$name: nothing was run" >&2; exit 1; }
+    export PATH=${open_path[0]}
+  fi
+  # fetching Go modules starts no indexer: without an answer it goes on, with the key that bwrap gives
+  if [ "$lang" = go ] && [ "$modules" = fetch ]; then no_indexer=''; fi
 fi
+# an indexer runs sandboxed: its executable by its real path (that directory readable, wherever it is), its
+# output in a fresh dir of its own, which must hold a plain file when it is done
+node_bin=$(readlink -f "$(command -v node)")
+sandboxed=(node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY:-16g}" --ro "$(dirname "$node_bin")"
+  --ro "$tools" --ro "$w/repo" --rw "$w/scip-out")
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
 # the reference failed on this repository: say how, show the end of log $2, exit 3
 reference_failed() { echo "$name: $1 FAILED"; [ -z "${2:-}" ] || logtail "$2"; exit 3; }
@@ -142,6 +156,9 @@ fi
 node "$qa/oracle/mask.ts" "$w/repo" > "$w/masked.txt"
 echo "$name: masked $(wc -l < "$w/masked.txt" | tr -d ' ') tool config file(s)"
 cd "$w/repo"
+# A .venv that the commit holds and the working tree lacks (a link that leads nowhere there, too) was read from the clone once. Under bwrap it is not:
+# another index, so another key. Looked at here, before a tool can make one.
+no_clone_venv=; [ -z "$by_rule" ] || [ "$lang" != python ] || [ -n "$dot_venv" ] || [ ! -d .venv ] || no_clone_venv=clone-venv-not-read
 # scip-typescript needs the dependencies' types; borrow the source checkout's node_modules (the sandbox reads
 # the whole checkout, so a workspace link in node_modules to ../packages/x still resolves).
 for d in . "$@"; do
@@ -313,9 +330,47 @@ venv_listing() {
   done
   return 0
 }
-if [ "$lang" = python ] && [ -d "$src/.venv" ]; then
+# under bwrap only one that was there, and open, when the rule was asked: a link that led nowhere then can lead somewhere since the clone is there
+if [ "$lang" = python ] && [ -d "$src/.venv" ] && { [ -z "$by_rule" ] || [ "${open_path[1]}" = open ]; }; then
   venv=$src/.venv
   venv_state=venv-$(venv_listing | sha256 | cut -c1-16)
+fi
+# Under bwrap, what this checkout's install leads to outside it: all of it goes to oracle/sandboxed.ts, which says which folders are not opened and how to open them
+# (also when the index is in the cache), writes their names down for the results, and gives a tag for the key when there is any. Names and paths, each ended
+# by a NUL: the entries taken out of PATH, the .venv, what its path files name (read as oracle/scip-python.sh reads them), the links of npm.
+links=()
+if [ -n "$by_rule" ] && [ "$lang" = ts ]; then
+  # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their targets, sandboxed.ts remaking each link on the way
+  while IFS= read -r -d '' l; do
+    t=$(readlink -f "$l") || continue
+    case "$t/" in "$ORACLE_CHECKOUT/"*) continue ;; esac
+    links+=(--ro-extra "$l")
+  done < <(find "$ORACLE_CHECKOUT" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
+    | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
+fi
+led_outside() {
+  local f p l
+  [ ${#open_path[@]} -le 3 ] || printf '%s\0' "${open_path[@]:3}"
+  [ -z "$dot_venv" ] || printf '%s\0' .venv "$dot_venv"
+  if [ -n "$venv" ]; then
+    for f in "$venv"/lib*/python*/site-packages/*.pth; do
+      [ -f "$f" ] || continue
+      while IFS= read -r p || [ -n "$p" ]; do
+        case $p in ''|'#'*|import*) continue ;; esac
+        case $p in /*) ;; *) p=$(dirname "$f")/$p ;; esac
+        [ ! -d "$p" ] || printf '%s\0' "${f#"$src"/}" "$p"
+      done < "$f" 2>/dev/null || true
+    done
+  fi
+  for l in ${links[@]+"${links[@]}"}; do [ "$l" = --ro-extra ] || printf '%s\0' "${l#"$ORACLE_CHECKOUT"/}" "$l"; done
+}
+outside_tag=
+if [ -n "$by_rule" ]; then
+  rm -rf "$w/not-opened.json" # a tool could have put a link there
+  outside_tag=$(led_outside | node "$qa/oracle/sandboxed.ts" --outside "$w/not-opened.json" "$name") || exit 1
+  [ ! -f "$w/not-opened.json" ] || export ORACLE_NOT_OPENED=$w/not-opened.json
+  # the key depends on a question that had no answer
+  if [ -n "$no_indexer" ] && [ -n "${open_path[2]}$outside_tag$no_clone_venv" ]; then echo "$name: no reference: $no_indexer" >&2; exit 1; fi
 fi
 # a clone oracle/mask.ts removed files from is another tree than its commit: never reuse an index of the commit as it was (#169)
 mask_tag=; [ -s "$w/masked.txt" ] && mask_tag=masked-$(sha256 < "$w/masked.txt" | cut -c1-16)
@@ -330,7 +385,7 @@ if [ "$lang" = jvm ]; then
 fi
 # TS and Python index with the npm tree's indexer: a cached index from another tree is not this run's (#173)
 npm_tag=; case $lang in ts|python) npm_tag=$ORACLE_NPM_TREE;; esac
-key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $jvm_tag $jvm_args_tag $cover $infer_tag $venv_state $mask_tag $npm_tag | sha256 | cut -c1-16)
+key=$(printf '%s\n' "$name" "$sha" "$lang" "$*" "$tool_ver" ${open_path[2]:-} $outside_tag $no_clone_venv "$(sha256 "$qa/oracle/scip-python.sh" | cut -c1-12)" $jvm_tag $jvm_args_tag $cover $infer_tag $venv_state $mask_tag $npm_tag | sha256 | cut -c1-16)
 scip=$scip_cache/$name-${sha:0:12}-$key.scip
 if [ -s "$scip" ]; then
   echo "$name: SCIP cache hit (${sha:0:12}, $lang $tool_ver)"
@@ -351,20 +406,6 @@ elif [ "$lang" = ts ]; then
       inferred+=("$p")
     done
   fi
-  # node_modules entries linked from outside the checkout (`file:../shared`, npm link) are read at their
-  # targets, sandboxed.ts remaking each link on the way; not a link the repository itself tracks, and not a
-  # target in a dot-dir of $HOME (--ro-extra). Tracked: in the commit, asked of the clone. The source's own git
-  # settings never run here, and the clone's index no longer holds what oracle/mask.ts removed.
-  links=(); real_src=$(cd "$src" && pwd -P)
-  while IFS= read -r -d '' l; do
-    t=$(readlink -f "$l") || continue
-    case "$t/" in "$real_src/"*) continue ;; esac
-    in_commit=$(own_git -C "$w/repo" --literal-pathspecs ls-tree --name-only HEAD -- "${l#"$real_src"/}") \
-      || { echo "$name: git could not say whether a node_modules link is tracked"; exit 1; }
-    [ -z "$in_commit" ] || continue
-    links+=(--ro-extra "$l")
-  done < <(find "$real_src" -path '*/node_modules/*' -prune -o -name node_modules -type d -print0 2>/dev/null \
-    | xargs -0 -r -I{} find {} -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null)
   mkdir -p "$w/scip-out"
   "${sandboxed[@]}" --ro "$src" ${links[@]+"${links[@]}"} -- \
     "$node_bin" --max-old-space-size=6000 "$npm_tools/node_modules/.bin/scip-typescript" index ${projects[@]+"${projects[@]}"} --output "$w/scip-out/index.scip" > "$w/scip.log" 2>&1 \
@@ -435,6 +476,7 @@ elif [ "$lang" = rust ]; then
   rm -rf "$w/rust-src"
   take_scip rust-analyzer "$w/scip-out/index.scip"
 else
+  [ -z "$by_rule" ] || [ -n "$venv" ] || venv=/nonexistent/.venv # named, so that the script does not take one from the clone
   bash "$qa/oracle/scip-python.sh" "$w/repo" "$scip.tmp" ${venv:+"$venv"} > "$w/scip.log" 2>&1 \
     || { rm -f "$scip.tmp"; reference_failed scip-python "$w/scip.log"; }
   mv "$scip.tmp" "$scip"

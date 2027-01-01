@@ -32,8 +32,15 @@ All notable changes to this project are recorded here. The format follows
   container behind, at any moment, and Ctrl-C during such a build stops `oracle/run-all.sh`, which used to report a failure and go on with the
   next repository.
   A Rust build that ran out of memory and hid it gives no index now. Indexes are the same as before, so no score changes.
+- **Under bubblewrap the indexers read a folder outside the checkout only when you name it** (SPEC v15.0, a major step, #263). Before, they also read what a
+  `.venv`, a path file in it, an untracked link in `node_modules` or the checkout's entry on PATH led to. A run now names each such folder and prints
+  the setting that opens it, `GRAPH_ASSAY_INDEX_RO`; until then imports from there stay unresolved, and `out.json` lists it in `notOpened`. An
+  install inside the checkout gives the same index from the same cache. A `.venv` that is committed but missing from the working tree is no longer read
+  from the clone. `GRAPH_ASSAY_INDEX_ISOLATION=unshare` and `none` work as before. No recorded number moves, because no checkout of a recorded
+  run has an install that leads outside. Canonical tables refuse v14.x results until they are scored again.
+- **A Rust repository no longer asks about bubblewrap** (#263): Docker builds it, so a `bwrap` without an answer does not stop it.
 - **A sandbox that gives no usable answer stops the run** (#263). Without an answer about the tools' sandbox no tool starts; without one about the
-  indexers' no indexer does, and a reference in the cache needs none. It is no result about a tool or a repository. A sandbox that is certainly
+  indexers' no indexer does, and a reference in the cache needs none, unless the checkout leads to a folder outside it or lacks a `.venv` that its commit holds. It is no result about a tool or a repository. A sandbox that is certainly
   not there is passed over, with a warning when none is left, as before. A Docker that is installed but not running now stops the run where `unshare`
   does not work; `GRAPH_ASSAY_ISOLATION=none` runs without isolation. `oracle/run.sh` prints how the tool is isolated.
 - **The version of a tool is asked in the sandbox** (#263), as its index is, from a new empty HOME. Without isolation there is no version

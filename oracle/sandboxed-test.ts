@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { NoAnswer, PROBE_MS } from '../lib/sandbox.ts';
-import { asks, backend, bindable, bwrapArgs, parse, refusal, resetBackend, walk } from './sandboxed.ts';
+import { asks, backend, bindable, bwrapArgs, byRule, named, ruledArgs, openPath, opens, outside, parse, refusal, resetBackend, tell, walk } from './sandboxed.ts';
 import { goOutside } from './go-outside.ts';
 
 const here = import.meta.dirname;
@@ -223,6 +223,71 @@ check('the choice: bwrap, then unshare, then none; one without a usable answer e
     set({ bwrap: busy, unshare: busy }, 'none'); assert.equal(backend(), 'none'); assert.ok(!fs.existsSync(ran), 'a kind that is named is not asked about'); set(NO, 'chroot'); assert.equal(cli('--isolation').status, 2);
   } finally { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+/** A home of its own in /tmp with a checkout in it, for the rule about folders outside the checkout (GRAPH_ASSAY_INDEX_RO). */
+const withHome = (fn: (home: string, co: string, mk: (p: string) => string, ln: (to: string, p: string) => string) => void) => {
+  const home = fs.realpathSync(fs.mkdtempSync('/tmp/cgqa-rule-')); const old = Object.fromEntries(['HOME', 'ORACLE_CHECKOUT', 'GRAPH_ASSAY_INDEX_RO'].map((k) => [k, process.env[k]])); const co = path.join(home, 'work/co');
+  const mk = (p: string) => { fs.mkdirSync(path.join(home, p), { recursive: true }); return path.join(home, p); }; const ln = (to: string, p: string) => { mk(path.dirname(p)); fs.symlinkSync(to, path.join(home, p)); return path.join(home, p); };
+  mk('work/co'); process.env.HOME = home; process.env.ORACLE_CHECKOUT = co; delete process.env.GRAPH_ASSAY_INDEX_RO;
+  try { fn(home, co, mk, ln); } finally { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; fs.rmSync(home, { recursive: true, force: true }); }
+};
+check('GRAPH_ASSAY_INDEX_RO: real folders by their absolute path; any other entry is an error that names it', () => withHome((home, co, mk, ln) => {
+  const a = mk('a'), b = mk('.b/c d'); ln(a, 'l'); fs.writeFileSync(path.join(home, 'f'), '');
+  const set = (v?: string) => { if (v === undefined) delete process.env.GRAPH_ASSAY_INDEX_RO; else process.env.GRAPH_ASSAY_INDEX_RO = v; return named(); };
+  assert.deepEqual(set(), []); assert.deepEqual(set(''), []); assert.deepEqual(set(`${a}//:${b}:`), [a, b]); assert.deepEqual(set('/opt'), fs.existsSync('/opt') ? ['/opt'] : []);
+  for (const [v, why] of [['a', /: a is not an absolute path/], [`${home}/no`, /no is no folder/], [`${home}/f`, /f is no folder/], [`${home}/l`, /l is not its real path: give .*\/a$/], [`${a}/../a`, /not its real path/], [`${home}/l/`, /l is not its real path/],
+    ...['/', '//', '/tmp', '/tmp/', home, path.dirname(home), '/run', '/proc', '/proc/self/fd', '/dev', '/sys'].map((p) => [p, /: \/\S* is (\$HOME, \/tmp, a folder above|not its real path)/] as const)] as const) assert.throws(() => set(`${a}:${v}`), (e: Error) => e.message.startsWith('GRAPH_ASSAY_INDEX_RO: ') && why.test(e.message), v);
+}));
+check('the rule: what the sandbox hides outside the checkout is closed unless the user named it, and a link decides nothing', () => withHome((home, co, mk, ln) => {
+  const a = mk('a/sub'), names = [path.join(home, 'a')];
+  for (const [p, how] of [['/opt/venv', 'shown'], ['/usr', 'shown'], [co, 'checkout'], [`${co}/x`, 'checkout'], [`${co}-2`, 'closed'], [path.join(home, 'work'), 'closed'], [home, 'closed'], ['/tmp/x', 'closed'], ['/run/user/1', 'closed'], ['/dev/shm/x', 'closed'], [a, 'named'], [path.join(home, 'a'), 'named'], [path.join(home, 'ab'), 'closed']]) assert.equal(opens(p, names), how, p);
+  assert.equal(opens(`${co}/x`, [co]), 'checkout', 'named or not');
+  // a checkout that holds all that the sandbox hides opens nothing, and without one only what is named is open
+  for (const c of [home, path.dirname(home), '/', undefined]) { if (c) process.env.ORACLE_CHECKOUT = c; else delete process.env.ORACLE_CHECKOUT; assert.equal(opens(`${co}/x`, []), 'closed', c); assert.equal(opens(a, names), 'named'); }
+  process.env.ORACLE_CHECKOUT = co; mk('.cfg/dep'); mk('work/co/in'); const to = (t: string, l: string) => ln(t, `work/co/${l}`);
+  const inside = to('in', 'inside'), out = to(a, 'out'), dot = to(path.join(home, '.cfg/dep'), 'dot'), shut = to(mk('b'), 'shut'), loop = to('loop', 'loop'), none = to(path.join(home, 'none'), 'none'), usr = to('/usr', 'usr');
+  const extra = [inside, out, dot, shut, loop, none, usr], dep = path.join(home, '.cfg/dep'), given = [co, `${co}/in`, inside, out, shut, usr, loop, mk('b'), ln(mk('b'), 'own')];
+  assert.deepEqual(byRule({ ro: [], extra }, [...names, dep]), { ro: [out, dot], extra: [inside, loop, usr], closed: [shut, none] });
+  // an --ro is the user's or this program's own choice, unless the checkout leads it out
+  assert.deepEqual(byRule({ ro: given, extra: [] }, names), { ro: given.filter((p) => p !== shut), extra: [], closed: [shut] }); process.env.ORACLE_CHECKOUT = home; assert.deepEqual(byRule({ ro: [dep, `${home}/b`, dot], extra: [] }, []).closed, [], 'a checkout that is $HOME holds what this program uses'); process.env.ORACLE_CHECKOUT = co;
+  // looked up once: a link that leads to an open folder when it is judged, and to a closed one later, or nowhere and then to one, is bound where it was judged, or not at all
+  for (const list of ['ro', 'extra']) for (const first of [a, undefined]) {
+    let asked = 0; const look = (p: string) => { asked++; if (asked > 1) return { real: mk('b'), links: [[p, mk('b')]] as [string, string][] }; if (!first) throw new Error('a loop'); return { real: first, links: [[p, first]] as [string, string][] }; };
+    const r = ruledArgs({ ro: [], rw: [], cwd: '/', [list]: [out] }, ['/bin/x'], names, [], look); assert.equal(asked, 1); assert(!r.args.includes(`${home}/b`), list); assert.equal(r.args.includes(a), !!first);
+  }
+  const args = ruledArgs({ ro: [], extra: [dot], rw: [], cwd: '/' }, ['/bin/x'], [path.join(home, '.cfg')]).args.join(' '); assert(args.includes(`--ro-bind ${home}/.cfg/dep ${home}/.cfg/dep`), 'a folder that the user named is open in a dot-dir too');
+}));
+check('PATH: an entry that the checkout leads to a closed folder goes, and so does the bin of a closed .venv however it is written', () => withHome((home, co, mk, ln) => {
+  const venv = mk('envs/v'); mk('envs/v/bin'); fs.writeFileSync(path.join(venv, 'pyvenv.cfg'), ''); const own = mk('.local/bin'); mk('work/co/tools'); const other = mk('other/bin');
+  ln(venv, 'work/co/.venv'); ln(venv, 'work/co/venv'); ln(other, 'work/co/b'); ln(co, 'short'); ln(path.join(co, 'b'), 'mine'); ln(other, 'ours'); ln('loop', 'work/co/loop'); ln('loop', 'loop');
+  const entries = ['/usr/bin', own, `${co}/tools`, `${co}/.venv/bin`, `${venv}/bin`, `${co}/venv/bin`, `${co}/b`, `${home}/short/b`, `${home}/mine`, `${home}/ours`, `${co}/loop`, `${home}/loop`, `${co}/none`];
+  const o = openPath(entries, [], undefined); assert.deepEqual(o.path, ['/usr/bin', own, `${co}/tools`, `${venv}/bin`, `${home}/ours`, `${co}/none`]);
+  assert.deepEqual(o.out, [['.venv/bin', venv], ['venv/bin', venv], ['b', other], ['b', other], ['b', other], ['loop', `${co}/loop`]]);
+  const shut = openPath(entries, [], venv); assert.deepEqual(shut.path, ['/usr/bin', own, `${co}/tools`, `${home}/ours`, `${co}/none`]); assert(!shut.out.some(([name]) => name.includes('venv')), 'the .venv is said once, by its own name');
+  const open = openPath(entries, [venv, `${home}/other`]); assert.deepEqual(open.path, entries.filter((e) => !e.endsWith('loop')));
+  assert.deepEqual(open.out, [['loop', `${co}/loop`]]);
+  // the order of all that stays, when one of them is named: a program there can start another that it finds on PATH
+  const [v, b] = [`${co}/venv/bin`, `${co}/b`]; const order = (...p: string[]) => openPath(p, [venv, other]).order;
+  assert.deepEqual(order(v, b, '/usr/bin'), [`${venv}/bin`, other, '/usr/bin']); assert.deepEqual(order(b, '/usr/bin', v), [other, '/usr/bin', `${venv}/bin`]);
+  assert.deepEqual(order('/usr/bin', `${co}/loop`, b), ['/usr/bin', other], 'without what is taken out'); assert.deepEqual(order(`${co}/b/none/..`, '/usr/bin', b), ['/usr/bin', other], 'and without what the system cannot open'); assert.deepEqual(order(`${co}/b/none/..`, '/usr/bin'), []); assert.deepEqual(order('/usr/bin', own, `${co}/tools`), [], 'nothing that is named: the key stays as it was');
+  // a venv whose bin is a link
+  const two = mk('envs/w'), real = mk('else/bin'); ln(real, 'envs/w/bin'); assert.deepEqual(openPath([`${two}/bin`, real, '/usr/bin'], [], two).path, ['/usr/bin']); ln('/usr/bin', 'envs/y/bin'); assert.deepEqual(openPath([`${home}/envs/y/bin`, '/usr/bin'], [], `${home}/envs/y`).path, [`${home}/envs/y/bin`, '/usr/bin'], 'one that leads to what is shown anyway'); ln('loop', 'envs/x/loop'); ln('bin', 'envs/x/bin'); assert.deepEqual(openPath(['/usr/bin'], [], `${home}/envs/x`).path, ['/usr/bin']);
+}));
+check('what a run says: each folder that is not open once, and one line that opens those that a user can mean', () => withHome((home, co, mk, ln) => {
+  const a = mk('a'), q = mk("it's"), colon = mk('x:y'), odd = mk('\u00e9'), dot = mk('.ssh'), env = mk('.virtualenvs/v'); fs.writeFileSync(path.join(env, 'pyvenv.cfg'), ''); fs.writeFileSync(path.join(home, 'file'), '');
+  const found: [string, string][] = [['z', a], ['z', a], ['y', q], ['in', `${co}/x`], ['usr', '/usr'], ['colon', colon], ['odd', odd], ['dot', dot], ['env', env], ['up', path.join(home, 'work')], ['co-up', home], ['file', path.join(home, 'file')], ['none', path.join(home, 'none')], ['run', '/run/user']];
+  const all = outside(found, [a]); assert.deepEqual(all.map((x) => x.name), ['co-up', 'colon', 'dot', 'env', 'file', 'none', 'odd', 'run', 'up', 'y', 'z']); assert.deepEqual(all.filter((x) => x.open), [{ name: 'z', at: a, open: true }]);
+  const closed = all.filter((x) => !x.open); const said = tell('t', closed, [a]); assert.equal(said[0], 't: 9 folders outside the checkout were not opened to the indexer:'); assert(said.includes(`t:   odd -> ${home}/?`)); assert(said.includes(`t:   none -> ${home}/none (does not exist)`)); assert.equal(said.length, 11, 'one that leads to $HOME hides no other folder');
+  assert.equal(said.at(-1), `t: if an import needs one of these, and only if you trust this repository (leave out what you do not need): GRAPH_ASSAY_INDEX_RO='${a}:${env}:${home}/it'\\''s'`);
+  assert.equal(spawnSync('bash', ['-c', `${said.at(-1)!.slice(said.at(-1)!.indexOf('GRAPH_ASSAY'))}; printf %s "$GRAPH_ASSAY_INDEX_RO"`], { encoding: 'utf8' }).stdout, `${a}:${env}:${q}`, 'a shell reads it back');
+  assert.deepEqual(tell('t', [], [a]), []); assert.deepEqual(tell('t', [{ name: 'dot', at: dot }], []).length, 2, 'no line when it would open nothing'); assert.deepEqual(tell('t', closed, [], true), ['t: 10 paths lead outside the checkout, to what was not opened to the indexer']);
+  const two = tell('t', [{ name: 'lib/a.pth', at: a }, { name: 'lib64/a.pth', at: a }], []); assert.deepEqual(two.slice(0, 2), ['t: 1 folder outside the checkout was not opened to the indexer:', `t:   lib/a.pth -> ${a}`]); assert.equal(two.length, 3, 'two ways to one folder');
+  assert.deepEqual(tell('t', [{ name: '.bin/dep', at: path.join(a, 'cli.js') }, { name: 'dep', at: a }], []), ['t: 1 folder outside the checkout was not opened to the indexer:', `t:   dep -> ${a}`, two[2]], 'and not what lies in another');
+  fs.writeFileSync(path.join(dot, 'cli.js'), ''); assert.deepEqual(tell('t', [{ name: '.bin/dep', at: path.join(dot, 'cli.js') }, { name: 'dep', at: dot }], []), ['t: 1 folder outside the checkout was not opened to the indexer:', `t:   dep -> ${dot}`], 'nor a file in one that the line does not offer');
+  process.env.GRAPH_ASSAY_INDEX_RO = `${a}:${a}/`; assert.deepEqual(named(), [a]); assert.equal(tell('t', [{ name: 'y', at: q }], named()).length, 3, 'the line is there when a folder is named twice');
+  assert.deepEqual([[['a.pth', a], ['a.pth', q]], [['lib/a.pth', a], ['lib64/a.pth', a]]].map((c) => tell('t', c.map(([name, at]) => ({ name, at })), [], true)[0].slice(0, 12)), ['t: 1 path le', 't: 2 paths l'], 'the number that the results give');
+  const many = Array.from({ length: 23 }, (_, i) => ({ name: `n${i}`, at: mk(`m/${i}`) })); const long = tell('t', many, []); assert.equal(long.length, 23); assert.equal(long[21], 't:   and 3 more'); assert(!long[22].includes(`${home}/m/20`) && long[22].includes(`${home}/m/19`), 'the line opens what is shown');
+}));
 
 // A shell command with its continuation lines joined.
 const commands = (file: string) => fs.readFileSync(path.join(here, file), 'utf8').replace(/\\\n\s*/g, ' ').split('\n');

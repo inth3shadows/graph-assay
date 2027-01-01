@@ -110,7 +110,7 @@ function isolation(): Record<string, string> {
 }
 /** One call of oracle/run.sh. It reads Go modules from the cache alone; with `CGQA_GO_MODULES=fetch` it only fetches them. */
 const reference = (run: Run, name: string, dir: string, lang: string, label: string, extra: Record<string, string>, seconds = run.seconds) =>
-  run.step('timeout', ['-k', '30', String(seconds), 'bash', 'oracle/run.sh', name, dir, lang], label, { extra: { CGQA_SUBJECT: 'none', CGQA_GO_MODULES: 'cached', ...(extra.CGQA_GO_MODULES === 'fetch' ? {} : isolation()), ...extra }, allowedExitCodes: [0, FAILED, TIMED_OUT, KILLED] });
+  run.step('timeout', ['-k', '30', String(seconds), 'bash', 'oracle/run.sh', name, dir, lang], label, { extra: { CGQA_SUBJECT: 'none', CGQA_GO_MODULES: 'cached', ...isolation(), ...extra }, allowedExitCodes: [0, FAILED, TIMED_OUT, KILLED] });
 
 /** One call between two functions, per language. The number keeps the index of an earlier one from being reused. */
 const CONTROL: Record<string, (n: number) => Record<string, string>> = {

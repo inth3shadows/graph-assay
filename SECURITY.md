@@ -69,8 +69,7 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
   - bubblewrap (`bwrap`): the host filesystem read-only, so the indexer uses the host's own compilers,
     interpreters and packages and its index is the one an unisolated run makes; `$HOME`, `/tmp` and `/run`
     empty (the user's session bus and the docker socket live under `/run`) except the source checkout, the
-    repository copy, the tool's install, packages a `node_modules` links to outside the checkout (not a
-    link the repository tracks) and, for Python, the `.venv`, the directories its path files name and the
+    repository copy, the tool's install, the folders that you name in `GRAPH_ASSAY_INDEX_RO` and, for Python, the
     first `pip3` and `python3` on PATH with their interpreter's prefixes and user site-packages; no network;
     its own PID and IPC namespaces. The only writable host path is a fresh output dir; scip-typescript
     writes nothing into the copy. A project with no tsconfig gets an untracked `tsconfig.json` from the host
@@ -80,15 +79,27 @@ you point the oracle at. Treat every indexed repository as untrusted input. What
     anything outside `$HOME` and `/tmp`. Links on the way to a bound path are made again inside the sandbox,
     so it resolves as on the host. A path that
     is, or leads through a link to, `$HOME`, `/tmp`, one of their ancestors, or anything under `/run`,
-    `/proc`, `/dev` or `/sys` is never bound back, and one that a `node_modules` link or a path file names
-    is not bound when it lies in a dot-dir directly under `$HOME` (`~/.ssh`, `~/.config`); each path left
-    out is logged. The host takes only a plain file from it, and the run prints which isolation it got. Where `systemd-run --user` works, a
+    `/proc`, `/dev` or `/sys` is never bound back; each path left out is logged.
+    **A folder outside the checkout stays closed unless you name it.** A `.venv`, a line of a path file in it or a link in `node_modules` can lead
+    anywhere, and a repository can hold or cause each of them, so who made it does not count. `GRAPH_ASSAY_INDEX_RO` takes absolute folders with `:`
+    between them, each by its real path; not `$HOME`, `/tmp`, a folder above one of them, or one under `/run`, `/proc`, `/dev` or `/sys`. The run names what
+    it did not open and prints the setting that opens it. Name a folder only for a repository you trust, and remember that an exported setting also holds for
+    the next one. An entry of PATH that leads through the checkout to a closed folder is left out for the run, and so is the `bin` of a closed `.venv`. What else
+    your PATH names stays readable, also where it lies in a folder that the run says it did not open: the folders of its first `node`, `python3`,
+    `python`, `pip3` and `pip`, the prefixes and the user site-packages of these Pythons and of the one that pip starts with, and the folder that `go env GOROOT` names.
+    So keep no folder of an untrusted checkout on PATH, an activated `.venv` included: its programs run with your rights before any sandbox, and what they link to is
+    readable. Everything in the checkout is readable too: untracked files such as `.env`, and `.git`. Closed without being named: a link to a folder inside a
+    `.venv` (its `lib`), a `.venv` that leads nowhere when the run starts, an npm link deeper than two levels in `node_modules` or with a name that is not UTF-8, a `node_modules` that is itself a link, and a link
+    in a named folder that leads further out. In a checkout below a
+    dot-dir of `$HOME`, what a link or a path file names there is not bound. Without bubblewrap none of this applies: the indexer has your file rights.
+    The host takes only a plain file from it, and the run prints which isolation it got. Where `systemd-run --user` works, a
     user scope caps its memory (`ORACLE_INDEX_MEMORY`, default 16g), and the indexer never gets the bus
     address. On Ubuntu 24.04 bubblewrap needs an AppArmor profile granting it user namespaces (for a
     Homebrew bwrap, a profile naming its binary under Homebrew's `Cellar/bubblewrap/*/bin/` with `userns,`); do not lift the system-wide restriction instead.
   - `unshare -rn`: no network, your file permissions.
   - Neither: unisolated, with a warning.
-  They are tried as a tool's are, and without a usable answer no indexer starts. A reference that is in the cache needs none.
+  They are tried as a tool's are, and without a usable answer no indexer starts. A reference that is in the cache needs none, unless the checkout leads to a folder outside it, or its
+  commit holds a `.venv` that the working tree lacks: the key depends on the answer then, and the run stops.
   Go modules are downloaded first, on the host (`go mod download`; no repository code runs), into
   graph-assay's own module cache, with the Go toolchain go.mod asks for (fetched there too when newer than
   yours); scip-go then reads them offline with that toolchain. A vendored repository needs no download; a

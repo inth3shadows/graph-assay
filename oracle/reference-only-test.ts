@@ -131,7 +131,7 @@ if(how==='lock'){const d=path.join(path.dirname(out),'left/x');fs.mkdirSync(d,{r
     put('how', 'ok'); const goRepo = path.join(tmp, 'gosrc');
     for (const [repo, lang, modules] of [[src, 'python', 'cached'], [src, 'ts', 'cached'], [src, 'ts', 'fetch'], [goRepo, 'go', 'cached']]) { const r = go(repo, lang, { CGQA_GO_MODULES: modules });
       assert.equal(r.status, 1, `${lang} ${modules}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, /n: no reference: cannot tell whether bwrap can isolate here/); assert.equal(fs.readFileSync(asked, 'utf8'), 'x\n', 'asked once'); assert(!/FAILED/.test(r.stdout), r.stdout); }
-    const fetched = go(goRepo, 'go', { CGQA_GO_MODULES: 'fetch' }); assert.equal(fetched.status, 0, fetched.stdout + fetched.stderr); assert(!fs.existsSync(asked), 'fetching needs no indexer');
+    const fetched = go(goRepo, 'go', { CGQA_GO_MODULES: 'fetch' }); assert.equal(fetched.status, 0, fetched.stdout + fetched.stderr); assert.equal(fs.readFileSync(asked, 'utf8'), 'x\n', 'asked for the key alone: fetching needs no indexer');
     const told = go(src, 'python', { ORACLE_NO_INDEX_ISOLATION: 'the caller asked' }); assert.equal(told.status, 1); assert.match(told.stderr, /n: no reference: the caller asked/); assert(!fs.existsSync(asked), 'the caller asked already');
     assert.equal(go(src, 'python', { GRAPH_ASSAY_INDEX_ISOLATION: 'none' }).status, 0); const cached = go(src, 'python'); assert.equal(cached.status, 0, cached.stdout + cached.stderr); assert.match(cached.stdout, /SCIP cache hit/);
     assert.equal(go(src, 'python', { GRAPH_ASSAY_INDEX_ISOLATION: 'chroot' }).status, 1, 'a setting that names no kind ends the run, also with the reference in the cache');

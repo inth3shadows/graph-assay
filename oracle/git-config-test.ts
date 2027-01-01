@@ -77,7 +77,7 @@ try {
   const log = at('calls.log');
   // git and node as found on PATH, each call logged: where it ran, then its arguments
   const real = (c: string) => spawnSync('sh', ['-c', `command -v ${c}`], { encoding: 'utf8' }).stdout.trim();
-  for (const [c, exe] of [['git', real('git')], ['node', process.execPath]]) put(`bin/${c}`, `#!/bin/sh\n[ -z "$FAIL_LS_TREE" ] || case "$*" in *ls-tree*) exit 128 ;; esac\nprintf '%s|%s|%s\\n' ${c} "$PWD" "$*" >> '${log}'\nexec '${exe}' "$@"\n`, 0o755);
+  for (const [c, exe] of [['git', real('git')], ['node', process.execPath]]) put(`bin/${c}`, `#!/bin/sh\nprintf '%s|%s|%s\\n' ${c} "$PWD" "$*" >> '${log}'\nexec '${exe}' "$@"\n`, 0o755);
   const env = { ...process.env, PATH: `${at('bin')}:${process.env.PATH}`, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: 'none', ORACLE_TOOLS: at('tools'), ORACLE_REDACT: '',
     CGQA_SUBJECT: '', CODEGRAPH_BUILD: put('codegraph.js', 'process.exit(1);\n'), ORACLE_WORK: at('work'), ORACLE_SCIP_CACHE: at('scip-cache'),
     SCIP_BIN: put('scip', '#!/bin/sh\necho \'{"documents":[]}\'\n', 0o755) };
@@ -88,25 +88,14 @@ try {
     assert.notEqual(r.status, 0); assert.ok(!fs.existsSync(at('laid.scip')));
   });
 
-  check('run.sh runs git in its clone, never in the source, and mounts no node_modules link the commit tracks', () => {
-    put('shared/index.d.ts'); put('src/a.ts', 'export const a = 1;\n'); put('src/tsconfig.json', '{}'); fs.mkdirSync(at('src/:(x)pkg/node_modules'), { recursive: true });
-    // `.codebase-memory` is a name mask.ts removes from the clone, and git would read `:(x)pkg` and `a[b]` as patterns
-    for (const l of ['.codebase-memory', 'a[b]', 'plain']) fs.symlinkSync(at('shared'), at('src/:(x)pkg/node_modules', l));
-    git('src', 'init', '-q'); git('src', 'add', '-f', '.'); git('src', 'commit', '-qm', 'x');
-    fs.symlinkSync(at('shared'), at('src/:(x)pkg/node_modules/a')); // installed, not tracked
+  check('run.sh runs git in its clone, never in the source', () => {
+    put('src/a.ts', 'export const a = 1;\n'); put('src/tsconfig.json', '{}'); git('src', 'init', '-q'); git('src', 'add', '-f', '.'); git('src', 'commit', '-qm', 'x');
     fs.rmSync(log, { force: true });
     const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', at('src'), 'ts'], { encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const calls = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => l.split('|'));
     const inSource = calls.filter(([c, cwd, args]) => c === 'git' && !args.startsWith('clone ') && (`${cwd}/`.startsWith(`${at('src')}/`) || args.includes(`-C ${at('src')}`)));
-    assert.deepEqual(inSource, []);
-    const index = calls.filter(([c, , args]) => c === 'node' && args.includes('sandboxed.ts') && args.includes('scip-typescript'));
-    assert.equal(index.length, 1);
-    assert.deepEqual([...index[0][2].matchAll(/--ro-extra (\S+)/g)].map((m) => m[1]), [at('src/:(x)pkg/node_modules/a')]);
-    // git that cannot say whether a link is tracked stops the run: an unanswered link is never mounted
-    fs.rmSync(log); fs.rmSync(at('scip-cache'), { recursive: true });
-    const unsure = spawnSync('bash', [path.join(here, 'run.sh'), 't', at('src'), 'ts'], { encoding: 'utf8', env: { ...env, FAIL_LS_TREE: '1' } });
-    assert.notEqual(unsure.status, 0); assert.match(unsure.stdout, /could not say/); assert.ok(!/scip-typescript" index|--ro-extra/.test(fs.readFileSync(log, 'utf8')));
+    assert.deepEqual(inSource, []); assert.equal(calls.filter(([c, , args]) => c === 'node' && args.includes('sandboxed.ts') && args.includes('scip-typescript')).length, 1);
   });
   check('run.sh started from a git hook masks its clone, not the hook\'s repository', () => {
     copy('hooked'); put('hooked/tsconfig.json', '{}'); const before = git('hooked', 'status', '--porcelain');
