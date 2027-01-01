@@ -14,7 +14,7 @@ import { adapterHash } from '../provenance.ts';
 import { isMain } from '../main.ts';
 import * as sandbox from '../sandbox.ts';
 import type { Snapshot, SnapshotEdge, SnapshotNode } from '../types.ts';
-import { versionOf, type VersionInfo } from './version.ts';
+import { askVersion, type VersionInfo } from './version.ts';
 
 export const name = 'codegraphcontext';
 /** Where index() leaves the graph, inside the indexed dir; dropped before the next index. */
@@ -268,14 +268,8 @@ function qualify(nodes: SnapshotNode[], owner: Map<SnapshotNode, string>) {
 
 /** The release version the program reports (`CodeGraphContext 0.6.16`), or null. */
 export function versionInfo(build = defaultBuild()): VersionInfo {
-  // on the host: from an empty HOME of its own, so no settings of the caller's directory or of a shared one are read
-  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
-  try {
-    const r = spawnSync(path.resolve(build), ['--version'], { encoding: 'utf8', cwd: h, env: fixedEnv(h, parsersOf(build)) });
-    // the tool prints its version to stderr
-    return versionOf({ ...r, stdout: r.stdout?.trim() ? r.stdout : r.stderr }, `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
-  }
-  finally { sandbox.remove(h); }
+  // the tool prints its version to stderr; like an index, it never runs without isolation
+  return askVersion(build, { env: (h) => fixedEnv(h, parsersOf(build)), stderr: /(?<=^CodeGraphContext v?)\d+\.\d+\.\d+\S*/m, venv: true, require: true });
 }
 export const version = (build = defaultBuild()) => versionInfo(build).version;
 

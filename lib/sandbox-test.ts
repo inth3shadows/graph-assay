@@ -97,13 +97,54 @@ try {
   check('run: the git settings are in HOME before unshare starts', () => {
     const bin = path.join(tmp, 'stub-unshare'); fs.mkdirSync(bin); const h = newHome('unshare');
     fs.writeFileSync(path.join(bin, 'unshare'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
-    const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'unshare' }, () => sandbox.run(['/bin/cat', path.join(h, '.gitconfig')], { ...opts, env: { ...opts.env, PATH: `${bin}:${process.env.PATH}`, HOME: h }, rw: [h] }));
+    const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'unshare', PATH: `${bin}:${process.env.PATH}` }, () => sandbox.run(['/bin/cat', path.join(h, '.gitconfig')], { ...opts, env: { ...opts.env, HOME: h }, rw: [h] }));
     assert.equal(r.isolation, 'unshare'); assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, gitSettings);
   });
   check('run: the git settings are in HOME before docker starts', () => {
     const d = path.join(tmp, 'stub-home'); const s = stubDocker(d); const h = newHome('docker');
     const r = withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${s.bin}:${process.env.PATH}` }, () => sandbox.run([exe], { ...opts, env: { ...opts.env, HOME: h }, rw: [work, h] }));
     assert.equal(r.status, 0, r.stderr); assert.equal(settingsOf(h), gitSettings); assert.equal(s.lines().filter((l) => / run /.test(l)).length, 1);
+  });
+
+  check('run: unshare, nice and docker come from the caller\'s PATH, never from the one the tool gets', () => {
+    const d = path.join(tmp, 'tool-path'); const mine = path.join(d, 'mine'); const its = path.join(d, 'its'); const log = path.join(d, 'log');
+    for (const [dir, who] of [[mine, 'mine'], [its, 'its']]) { fs.mkdirSync(dir, { recursive: true });
+      for (const [name, shift] of [['unshare', 1], ['nice', 2]]) fs.writeFileSync(path.join(dir, String(name)), `#!/bin/sh\necho ${who} ${name} >> ${log}\nshift ${shift}\nexec "$@"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh\necho ${who} docker >> ${log}\n`, { mode: 0o755 }); }
+    const ran = (how: string, over: Record<string, string> = {}) => { fs.rmSync(log, { force: true });
+      const r = withEnv({ GRAPH_ASSAY_ISOLATION: how, PATH: `${mine}:${process.env.PATH}`, ...over }, () => sandbox.run(['/bin/sh', '-c', 'echo "$PATH"'], { ...opts, nice: true, env: { ...opts.env, PATH: `${its}:/usr/bin:/bin` } }));
+      return { r, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] }; };
+    const u = ran('unshare'); assert.equal(u.r.status, 0, u.r.stderr); assert.deepEqual(u.log, ['mine nice', 'mine unshare']); assert.equal(u.r.stdout, `${its}:/usr/bin:/bin\n`, 'the tool keeps its own PATH');
+    const none = ran('none'); assert.equal(none.r.status, 0, none.r.stderr); assert.deepEqual(none.log, ['mine nice']);
+    const dk = ran('docker'); assert.equal(dk.r.status, 0, dk.r.stderr); assert.deepEqual(dk.log, ['mine docker']);
+    fs.mkdirSync(path.join(d, 'far', 'deep'), { recursive: true }); fs.symlinkSync(path.join(d, 'far', 'deep'), path.join(d, 'link')); fs.cpSync(mine, path.join(d, 'far', 'mine'), { recursive: true }); fs.mkdirSync(path.join(d, 'else'));
+    assert.deepEqual(ran('docker', { PATH: `${d}/link/../mine` }).log, ['mine docker']); fs.renameSync(mine, path.join(d, 'else', 'mine')); assert.deepEqual(ran('docker', { PATH: `${d}/link/../mine` }).log, ['mine docker'], '`..` after a link is the parent of its target');
+    fs.renameSync(path.join(d, 'else', 'mine'), mine);
+    const gone = ran('unshare', { PATH: '/nonexistent' }); assert.equal(gone.r.status, 1); assert.match(gone.r.stderr, /(nice|unshare) is not on PATH/); assert.deepEqual(gone.log, []);
+  });
+  check('loading lib/sandbox.ts leaves only the entries of PATH and LD_LIBRARY_PATH that start at the root', () => {
+    const says = (env: Record<string, string>) => { const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e',
+      `await import(${JSON.stringify(path.join(import.meta.dirname, 'sandbox.ts'))}); console.log(JSON.stringify([process.env.PATH, process.env.LD_LIBRARY_PATH ?? null]))`], { encoding: 'utf8', cwd: tmp, env });
+      assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+    assert.deepEqual(says({ PATH: `.:${tmp}::node_modules/.bin:/usr/bin:./x:`, LD_LIBRARY_PATH: 'lib:/opt/a;.;/opt/b:' }), [`${tmp}:/usr/bin`, '/opt/a:/opt/b']);
+    assert.deepEqual(says({ PATH: '.::bin', LD_LIBRARY_PATH: '.;' }), ['/usr/bin:/bin', null]);
+    assert.deepEqual(says({}), ['/usr/bin:/bin', null]);
+  });
+  check('every script that can start a program loads lib/sandbox.ts first', () => {
+    // these start no program from a folder that holds a repository under test, or only node by its full path
+    const EXEMPT = ['bin/cgqa', 'lib/sandbox-relay.ts', 'lib/typecheck.ts', 'tools/corpus-draw.ts', 'tools/corpus-screen.ts', 'tools/finish.ts', 'tools/fixture-links.ts', 'tools/maintainer-action.ts', 'tools/py-signature-check.ts'];
+    const qa = path.dirname(import.meta.dirname); const files: string[] = [];
+    const walk = (d: string) => { for (const e of fs.readdirSync(path.join(qa, d), { withFileTypes: true })) { const f = path.join(d, e.name);
+      if (e.isDirectory() && !/^(node_modules|\..*|runs)$/.test(e.name) && !/^fixtures\/./.test(f) && f !== 'oracle/test') walk(f);
+      else if (e.isFile() && (/\.(ts|mts|mjs|js)$/.test(e.name) || d === 'bin') && !/test\.m?ts$/.test(e.name)) files.push(f); } };
+    walk('');
+    const text = (f: string) => fs.readFileSync(path.join(qa, f), 'utf8');
+    // what a script loads before its own code runs: its static imports that are not of types alone; bin/graph-assay checks Node's version first
+    const loads = (f: string) => [...text(f).matchAll(/^(?:import|export)\s+(?!type\b)(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm), ...(f === 'bin/graph-assay' ? text(f).matchAll(/^await import\('(\.[^']+)'\)/gm) : [])].map((m) => path.join(path.dirname(f), m[1]));
+    const reaches = (f: string, seen = new Set<string>()): boolean => f === 'lib/sandbox.ts' || (!seen.has(f) && !!seen.add(f) && fs.existsSync(path.join(qa, f)) && loads(f).some((x) => reaches(x, seen)));
+    const start = files.filter((f) => /['"](?:node:)?child_process['"]/.test(text(f)));
+    assert.ok(start.length > 25 && ['bin/graph-assay', 'labels/labellers.ts', 'oracle/sandboxed.ts', 'tools/repro.ts'].every((f) => start.includes(f)), `the search finds the scripts: ${start.length}`);
+    assert.deepEqual(start.filter((f) => !reaches(f)).sort(), EXEMPT);
   });
 
   check('GRAPH_ASSAY_ISOLATION picks the backend; an unknown value is an error', () => {

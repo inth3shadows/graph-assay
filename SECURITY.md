@@ -5,6 +5,13 @@
 graph-assay indexes source code it did not write: the public corpus, fixtures, and any repository
 you point the oracle at. Treat every indexed repository as untrusted input. What runs against it:
 
+- **What starts, and from where.** A tool under test starts only through `lib/sandbox.ts`, for its version (`--version`, from a new
+  empty HOME that is all it can write) as for an index; codegraph's version is read from its checkout with `git`, and starts nothing
+  of the tool. The limits of `unshare` and `none` below hold for a version too, and code-graph-rag and CodeGraphContext are not asked
+  for theirs without isolation. graph-assay uses only the entries of `PATH` and `LD_LIBRARY_PATH` that start at the root, for itself and
+  for all that it starts: any other (`.`, `node_modules/.bin`, an empty one) names the folder that a program stands in, which is often
+  the repository under test. Your shell looks up `node` or `bash` before any code of graph-assay runs, so do not start it with such an
+  entry from a folder you do not trust; `npm run` adds the folder's own `node_modules/.bin` by its full path, with the same effect.
 - **The tools under test.** Every subject indexes in a temporary HOME, with telemetry off and an
   allowlisted environment (codegraph sees only paths, locale, `NODE_OPTIONS` and its own
   `CODEGRAPH_*` switches; code-graph-rag only PATH, locale and its sandbox HOME, and it runs from that HOME,

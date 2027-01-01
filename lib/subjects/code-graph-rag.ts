@@ -12,7 +12,7 @@ import { adapterHash } from '../provenance.ts';
 import { isMain } from '../main.ts';
 import * as sandbox from '../sandbox.ts';
 import type { Snapshot, SnapshotEdge, SnapshotNode } from '../types.ts';
-import { versionOf, type VersionInfo } from './version.ts';
+import { askVersion, versionOf, type VersionInfo } from './version.ts';
 
 export const name = 'code-graph-rag';
 /** Where index() leaves the export, inside the indexed dir (and excluded from the index). */
@@ -76,7 +76,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   try {
     // inside the try: a refused Go setup still removes the HOME made here (#165)
     const go = goSetup(h);
-    const env = { PATH: `${path.dirname(build)}:${go.path}/usr/bin:/bin`, HOME: h, LANG: 'C.UTF-8', NO_COLOR: '1', ...go.env, ...extra };
+    const env = { PATH: `${path.dirname(path.resolve(build))}:${go.path}/usr/bin:/bin`, HOME: h, LANG: 'C.UTF-8', NO_COLOR: '1', ...go.env, ...extra };
     // its export dir, the only place in the repo it may write: a plain dir made here, emptied for an
     // index so an export the repository tracks is never taken for the tool's (sandbox.outputDir)
     // only where it will run: a run refused for want of isolation leaves the repo as it was
@@ -95,8 +95,9 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
   }
 }
 
+/** The release version the program reports, asked in the sandbox and, like an index, never without isolation; or null. */
 export function versionInfo(build = defaultBuild()): VersionInfo {
-  return versionOf(spawnSync(build, ['--version'], { encoding: 'utf8' }), `${build} --version`, /\b\d+\.\d+\.\d+\S*/);
+  return askVersion(build, { env: () => ({ PATH: `${path.dirname(path.resolve(build))}:/usr/bin:/bin` }), venv: true, require: true });
 }
 export const version = (build = defaultBuild()) => versionInfo(build).version;
 

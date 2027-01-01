@@ -18,6 +18,7 @@ if (!((major === 22 && minor >= 18) || (major === 23 && minor >= 6) || major ===
 }
 // Every node step, and every script a step runs, gets this node, not whichever `node` is first on PATH.
 const NODE = process.execPath;
+await import('../lib/sandbox.ts'); // no relative entry of PATH, here and in all that a command starts (after the check above: it is TypeScript)
 const ENV = { ...process.env, PATH: `${path.dirname(NODE)}${path.delimiter}${process.env.PATH ?? ''}` };
 const p = (...x) => path.join(qa, ...x);
 const COMMANDS = {
