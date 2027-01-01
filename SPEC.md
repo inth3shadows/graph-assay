@@ -605,11 +605,12 @@ only to the tolerant variant. The labelled oracle-noise sample (§9) measures ho
   - Edges to something else: one unit for each definition claimed, for each call of that name on the line that does not hold it. A
     class and its constructor are one definition here too, and so is a Python `@overload` set. One right edge and four wrong ones at one
     call are five units.
-  - A call is one by recall's test. Where the line has none, the mentions of the name count, and for `wrong-value-use` the values do. There
-    is always at least one unit.
-  - Edges of one group whose column is the same name's first character are one unit. A column anywhere else says nothing, and neither does
-    the start of a chain, also where the chain starts with the name itself and calls it again on a result (`add(1).add(2)`). An edge whose
-    column is another call's name claims that other call, also where its verdict is `ok-other-column`.
+  - A call is one by recall's test, which takes `new X` without parentheses too. Where the line has none, the mentions of the name count,
+    and for `wrong-value-use` the values do. There is always at least one unit.
+  - Edges of one group whose column is the same name's first character are one unit. A column anywhere else says nothing, such as the
+    start of a chain. So neither does the column of a name that starts an expression, where the line has the name again, later and as a
+    member (`add(1).add(2)`). An edge whose column is another call's name claims that other call, also where its verdict is
+    `ok-other-column`.
   - Which edge stays does not depend on the order of the graph: the one recorded under the name in the source, then `ok`, then the
     smallest bucket key, target and column. The others are skipped as `skip-repeated-link`. An unaligned edge is never one of them.
   - Known limits. A call over several lines whose edges all carry its first line counts as the calls of the name on that line. Without

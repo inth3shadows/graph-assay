@@ -1,4 +1,6 @@
 import * as self from './main';
+export * as next from './main';
+export const items = [1];
 
 export function over(x: number): number;
 export function over(x: string): string;
@@ -34,6 +36,14 @@ export function again(x: number): typeof self {
 
 export function chained() {
   return again(1).again(2);
+}
+
+export function spread() {
+  return [...again(1).again(2).items];
+}
+
+export function throughMember() {
+  return again(1).next.again(2);
 }
 
 // The test moves the nodes of these two to the first two declarations of `over`.

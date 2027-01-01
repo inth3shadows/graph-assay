@@ -561,6 +561,41 @@
    "col": 11,
    "ref": "put",
    "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:164"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain_in_another_order"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 164,
+   "col": 6,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:168"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_and_called"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 168,
+   "col": 11,
+   "ref": "put",
+   "times": 2
   }
  ],
  "skipped": {
@@ -730,6 +765,18 @@
    "at": "main.py:160",
    "name": "put",
    "key": "wrong-target|",
+   "times": 2
+  },
+  {
+   "at": "main.py:164",
+   "name": "put",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:168",
+   "name": "put",
+   "key": "ok-other-column|",
    "times": 2
   },
   {

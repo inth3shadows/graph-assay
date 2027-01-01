@@ -616,15 +616,26 @@ export function createContext(opts: Options) {
     const past = pastTypeArguments(file, line, r);
     return past !== null && /^\s*\(/.test(text.slice(past));
   };
-  /** SPEC §1: whether the name that starts at `start` is constructed there: `new C(1)`, `new ns.C`, which needs no parentheses. */
+  /** SPEC §6: whether the name that starts at `start` is constructed there: `new C(1)`, or `new ns.C`, which is a call without parentheses. */
   const newAt = (file: string, line: number, start: number) => !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(lineOf(file, line).slice(0, start));
-  /** SPEC §6: whether column `col` tells which of the references `refs` of a line a link stands at: it is the first character of one.
-   * Not where that name starts a chain and a later one is called on a result (`add(1).add(2)`): a tool may give every link of a chain
-   * the column the chain starts at. */
-  const placedAt = (file: string, line: number, col: number | null, refs: { start: number }[]) => {
-    const before = (at: number) => lineOf(file, line).slice(0, at);
-    return refs.some((r) => r.start === col)
-      && (/(?:\.|::)\s*$/.test(before(col!)) || !refs.some((r) => r.start > col! && /[)\]}]\s*(?:\?|!!?)?\.\s*$/.test(before(r.start))));
+  /** SPEC §6: whether a link whose column is the name that starts at `start` stands at that name. Not where the name starts an expression
+   * and the line has the name again, later and as a member (`add(1).add(2)`, `put(q).next.put(1)`): a tool may give every link of a
+   * chain the column where the chain starts. Worked out once for each line, from its last reference to its first. */
+  const placed = new Map<string, Set<number>>();
+  const placesLink = (file: string, line: number, start: number) => {
+    const key = `${file}:${line}`; let names = placed.get(key);
+    if (!names) {
+      placed.set(key, names = new Set());
+      const text = lineOf(file, line); const members = new Set<string>();
+      for (const r of [...(refsAt.get(key) ?? [])].sort((x, y) => y.start - x.start)) {
+        let at = r.start; while (at > 0 && /\s/.test(text[at - 1])) at--;
+        const member = text[at - 1] === '.' ? text[at - 2] !== '.' : text.slice(Math.max(0, at - 2), at) === '::'; // the last dot of `...` is no access
+        const is = [`name ${text.slice(r.start, r.end)}`, unctor(r.symbol)]; // an import can give one of the two another name
+        if (member || !is.some((n) => members.has(n))) names.add(r.start);
+        if (member) for (const n of is) members.add(n);
+      }
+    }
+    return names.has(start);
   };
   const pastTypeArguments = (file: string, line: number, r: { end: number; symbol: string }) =>
     (opts.lang === 'go' && on('go-type-arguments') && scipKind(r.symbol) === 'method' ? go.pastTypeArgs(file, line, r.end) : null);
@@ -739,7 +750,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, newAt, placedAt, decoratorAt, conversionAt, conversionEdge, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, newAt, placesLink, decoratorAt, conversionAt, conversionEdge, lex, valueUse,
   };
 }
 

@@ -35,7 +35,7 @@ export const byId = (a: unknown, b: unknown): number => {
 };
 
 export function missing(ctx: Context): Tally {
-  const { on, rust, callAt, newAt, placedAt, refsAt, decoratorAt, conversionAt, columnOf, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
+  const { on, rust, callAt, newAt, placesLink, refsAt, decoratorAt, conversionAt, columnOf, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const nodesByFile = new Map();
   for (const n of snap.nodes) {
@@ -170,11 +170,13 @@ export function missing(ctx: Context): Tally {
     ...(u.decorator ? (decoratesAt.get(`${u.file}:${u.line + k}`) ?? []).filter((e) => holds(u, e) || holds(u, asSource(e))) : []),
   ];
   const take = (u, k) => {
-    const e = hits(u, k).find((x) => x.prov == null && !used.has(x));
+    const all = hits(u, k); const e = all.find((x) => x.prov == null && !used.has(x));
     if (e && on('one-edge-per-unit')) used.add(e);
     // SPEC §6: links at one name of one call are one link, so the others carry no second call (`A(), A()`), whichever call this is.
-    const names = e && on('one-unit-per-call') ? (refsAt.get(`${u.file}:${e.line}`) ?? []).filter((r) => unctor(r.symbol) === u.sym) : [];
-    if (e && placedAt(u.file, e.line, columnOf(e), names)) for (const x of hits(u, k)) if (x.prov == null && x.col === e.col) used.add(x);
+    const at = e && on('one-unit-per-call') ? columnOf(e) : null;
+    if (e && at != null && placesLink(u.file, e.line, at) && refsAt.get(`${u.file}:${e.line}`)!.some((r) => r.start === at && unctor(r.symbol) === u.sym)) {
+      for (const x of all) if (x.prov == null && x.col === e.col) used.add(x);
+    }
     return e;
   };
   for (const u of units) u.found = take(u, 0);

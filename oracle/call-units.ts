@@ -20,11 +20,12 @@ const UNANSWERED = new Set(['no-scip-ref', 'outside-scip', 'scip-local-undefined
 const HOLDS = new Set(['ok', 'ok-other-column', 'ok-overload-set', 'ok-undefined-class', 'local-module-alias', 'wrong-value-use']);
 
 export function callUnits(ctx: Context) {
-  const { on, rust, defs, refsAt, lineOf, columnOf, classAround, inTarget, firstStub, valueUse, callAt, newAt, placedAt } = ctx;
+  const { on, rust, defs, refsAt, lineOf, columnOf, classAround, inTarget, firstStub, valueUse, callAt, newAt, placesLink } = ctx;
   const defsOf = (r) => defs.get(unctor(r.symbol)) ?? defs.get(r.symbol);
   const isCall = (e, r) => (rust ? rust.calledAt(e.sfile, e.line, r) : callAt(e.sfile, e.line, r) || newAt(e.sfile, e.line, r.start));
   const isValue = (e, r) => (rust ? !rust.calledAt(e.sfile, e.line, r) : valueUse(e.sfile, e.line, r, defsOf(r)));
 
+  const rooms = new Map<string, number>();
   /** The unit of edge `e`, whose verdict was read at the reference `r`. `t` and `want` are the target and the name it was compared by.
    * `elsewhere`: its column is the name `r`, which does not hold the target, where another reference on the line does. Null when the
    * rule is off or the link has no oracle answer: such a link is never a repeat. */
@@ -34,14 +35,14 @@ export function callUnits(ctx: Context) {
     const onLine = refsAt.get(`${e.sfile}:${e.line}`) ?? [];
     const site = `${e.sfile}:${e.line}`; const col = columnOf(e);
     const asValue = verdict === 'wrong-value-use';
-    let group: string; let refs;
+    let group: string; let refs; let room: number | undefined;
     // A link whose column is another call's name claims that other call: there it is a link to something else.
     if (HOLDS.has(verdict) && !elsewhere) {
       // One unit for each call of what the compiler names, whatever node the link ends at (a class or its constructor, a stub or
       // the implementation, `X.d.ts` or its `X.js`).
       const symbol = unctor(r.symbol);
-      group = `holds|${site}|${symbol}|${asValue}`;
-      refs = onLine.filter((x) => unctor(x.symbol) === symbol);
+      group = `holds|${site}|${symbol}|${asValue}`; room = rooms.get(group);
+      refs = room === undefined ? onLine.filter((x) => unctor(x.symbol) === symbol) : [];
     } else {
       // One unit for each definition claimed, for each call of the name that does not hold it. SPEC §4: a constructor is its class,
       // and a Python `@overload` set is one definition.
@@ -51,9 +52,10 @@ export function callUnits(ctx: Context) {
     }
     // The line's calls by recall's own test, or its mentions of the name when it has none. Several references at one place are one.
     const places = (list) => new Set(list.map((x) => x.start)).size;
-    const room = Math.max(1, places(refs.filter((x) => (asValue ? isValue(e, x) : isCall(e, x)))) || places(refs));
+    room ??= Math.max(1, places(refs.filter((x) => (asValue ? isValue(e, x) : isCall(e, x)))) || places(refs));
+    if (group.startsWith('holds|')) rooms.set(group, room); // the same for every link of such a group
     const own = segs(e.ref ?? e.tname).at(-1) === word ? 0 : 1;
-    return { group, room, at: col === r.start && placedAt(e.sfile, e.line, col, refs) ? col : null,
+    return { group, room, at: col === r.start && placesLink(e.sfile, e.line, col) ? col : null,
       order: [own, verdict === 'ok' ? 0 : 1, key, `${e.tfile}:${e.tqname}:${e.tstart}`, col ?? Infinity] };
   };
 

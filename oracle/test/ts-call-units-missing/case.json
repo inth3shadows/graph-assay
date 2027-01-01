@@ -6,15 +6,15 @@
  "patch": [
   {
    "op": "drop",
-   "at": "main.ts:24"
+   "at": "main.ts:26"
   },
   {
    "op": "drop",
-   "at": "main.ts:28"
+   "at": "main.ts:30"
   },
   {
    "op": "drop",
-   "at": "main.ts:36"
+   "at": "main.ts:38"
   },
   {
    "op": "add",
@@ -25,7 +25,7 @@
     "name": "Foo",
     "kind": "class"
    },
-   "line": 24,
+   "line": 26,
    "times": 2
   },
   {
@@ -37,7 +37,7 @@
     "name": "Foo",
     "kind": "class"
    },
-   "line": 28,
+   "line": 30,
    "times": 2
   },
   {
@@ -48,26 +48,70 @@
    "to": {
     "name": "again"
    },
-   "line": 36,
+   "line": 38,
+   "col": 9,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:42"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:46"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "spread"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 42,
+   "col": 13,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "throughMember"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 46,
    "col": 9,
    "times": 2
   }
  ],
  "expect": [
   {
-   "at": "main.ts:24",
+   "at": "main.ts:26",
    "name": "Foo",
    "key": "missing|found|",
    "times": 2
   },
   {
-   "at": "main.ts:28",
+   "at": "main.ts:30",
    "name": "Foo",
    "key": "missing|found|",
    "times": 1
   },
   {
-   "at": "main.ts:36",
+   "at": "main.ts:38",
+   "name": "again",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:42",
+   "name": "again",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:46",
    "name": "again",
    "key": "missing|found|",
    "times": 2

@@ -1,15 +1,15 @@
 {
  "lang": "ts",
  "mode": "forward",
- "note": "SPEC §6 one-unit-per-call (#414): links to the declarations and the implementation of an overloaded function are one unit, and two constructor calls on a line stay two. `new C` without parentheses is a call, as it is for recall, and the mention in `const a: C` is none. In `again(1).again(2)` both links have the column of the first name, where the chain starts: that column places neither, so both stay.",
+ "note": "SPEC §6 one-unit-per-call (#414): links to the declarations and the implementation of an overloaded function are one unit, and two constructor calls on a line stay two. `new C` without parentheses is a call, as it is for recall, and the mention in `const a: C` is none. In `again(1).again(2)` both links have the column of the first name, where the chain starts: that column places neither, so both stay. The same after a spread, and with a member between the two calls.",
  "patch": [
   {
    "op": "span",
    "node": {
     "name": "first"
    },
-   "start": 3,
-   "end": 3,
+   "start": 5,
+   "end": 5,
    "name": "over"
   },
   {
@@ -17,8 +17,8 @@
    "node": {
     "name": "second"
    },
-   "start": 4,
-   "end": 4,
+   "start": 6,
+   "end": 6,
    "name": "over"
   },
   {
@@ -28,9 +28,9 @@
    },
    "to": {
     "name": "over",
-    "start": 3
+    "start": 5
    },
-   "line": 14
+   "line": 16
   },
   {
    "op": "add",
@@ -39,21 +39,21 @@
    },
    "to": {
     "name": "over",
-    "start": 4
+    "start": 6
    },
-   "line": 14
+   "line": 16
   },
   {
    "op": "drop",
-   "at": "main.ts:24"
+   "at": "main.ts:26"
   },
   {
    "op": "drop",
-   "at": "main.ts:28"
+   "at": "main.ts:30"
   },
   {
    "op": "drop",
-   "at": "main.ts:36"
+   "at": "main.ts:38"
   },
   {
    "op": "add",
@@ -64,7 +64,7 @@
     "name": "Foo",
     "kind": "class"
    },
-   "line": 24,
+   "line": 26,
    "times": 2
   },
   {
@@ -76,7 +76,7 @@
     "name": "Foo",
     "kind": "class"
    },
-   "line": 28,
+   "line": 30,
    "times": 2
   },
   {
@@ -87,38 +87,82 @@
    "to": {
     "name": "again"
    },
-   "line": 36,
+   "line": 38,
+   "col": 9,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:42"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:46"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "spread"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 42,
+   "col": 13,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "throughMember"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 46,
    "col": 9,
    "times": 2
   }
  ],
  "expect": [
   {
-   "at": "main.ts:14",
+   "at": "main.ts:16",
    "name": "over",
    "key": "ok",
    "times": 1
   },
   {
-   "at": "main.ts:18",
+   "at": "main.ts:20",
    "name": "Box",
    "key": "ok|",
    "times": 2
   },
   {
-   "at": "main.ts:24",
+   "at": "main.ts:26",
    "name": "Foo",
    "key": "ok|",
    "times": 2
   },
   {
-   "at": "main.ts:28",
+   "at": "main.ts:30",
    "name": "Foo",
    "key": "ok|",
    "times": 1
   },
   {
-   "at": "main.ts:36",
+   "at": "main.ts:38",
+   "name": "again",
+   "key": "ok|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:42",
+   "name": "again",
+   "key": "ok|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:46",
    "name": "again",
    "key": "ok|",
    "times": 2

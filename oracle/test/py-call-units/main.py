@@ -162,3 +162,7 @@ def chained_names(q: A):
 
 def chain_in_another_order(q: A):
     q.put(1).put(2).put(3)
+
+
+def chained_and_called(q: A, r: A):
+    return put(q).put(1), put(r)
