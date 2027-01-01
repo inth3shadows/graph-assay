@@ -278,7 +278,7 @@ try {
       const [, ping, list] = says(shut); for (const [a, b] of [['/_ping"', '/_ping\\"'], ['/_ping"', '/_ping'], ['"http', 'http'], ['/_ping', '/_ping\x01'], ['Head', 'Post'], [/dial unix \S+:/, `dial unix ${open}:`], [/connect: permission denied$/, 'read: connection reset by peer'], [/: dial/, `: dial unix ${open}: read: connection reset by peer: dial`]] as const) assert.equal(ask(ping.replace(a, b)), 'unclear', ping.replace(a, b));
       assert.equal(ask(list.replace('sandbox', 'other')), 'unclear');
       for (const p of [`${shut} `, spaced, unreadable, open, file, `${room}/x.sock`, '/nonexistent/x.sock']) for (const line of says(p)) assert.equal(ask(line), 'unclear', line);
-    } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    } finally { if (fs.existsSync(`${d}/shut-room`)) fs.chmodSync(`${d}/shut-room`, 0o700); fs.rmSync(d, { recursive: true, force: true }); } // Node 24 cannot delete a folder that it may not read
   });
   check('each refusal to make a sandbox is known in full; the same answer of the kernel to another step is no refusal', () => {
     const ask = (name: 'unshare' | 'bwrap', line: string, code = 1, out = '') => withEnv({ PATH: `${standIns({ [name]: `printf '%s' '${out}'\ncat >&2 <<'E'\n${line}\nE\nexit ${code}` })}:${process.env.PATH}` }, () => sandbox.tryNamespaces(name, ['--tmpfs', '/tmp', '--proc', '/proc', '--unshare-net', '--', 'echo', '--tmp-overlay', '--tmpfs', '/other'], []).is);
