@@ -123,5 +123,18 @@ if(how==='lock'){const d=path.join(path.dirname(out),'left/x');fs.mkdirSync(d,{r
     assert.equal(spawnSync('bash', [path.join(here, 'run.sh'), 't', src, 'cobol'], { env }).status, 2);
     const r = spawnSync('bash', [path.join(here, 'run.sh'), 't', bare, 'python'], { env, encoding: 'utf8' }); assert(![0, 3].includes(r.status!), `${r.status}: ${r.stderr}`);
   });
+  check('nor does a machine that cannot tell whether bubblewrap works: exit 1 for each language, unless the reference is in the cache or only Go modules are fetched', () => {
+    const asked = path.join(tmp, 'bwrap-asked'); put('no-answer/bwrap', `#!/bin/sh\necho x >> '${asked}'\necho 'bwrap: Creating new namespace failed: Resource temporarily unavailable' >&2\nexit 1\n`, 0o755); put('no-answer/unshare', '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
+    put('no-answer/go', `#!/bin/sh\necho ${tmp}\n`, 0o755); put(`${tree}/@sourcegraph/scip-typescript/package.json`, '{"version":"0.0.0"}');
+    const go = (repo: string, lang: string, extra: Record<string, string> = {}) => { fs.rmSync(asked, { force: true }); return spawnSync('bash', [path.join(here, 'run.sh'), 'n', repo, lang], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_INDEX_ISOLATION: '', PATH: `${path.join(tmp, 'no-answer')}:${process.env.PATH}`,
+      CGQA_SUBJECT: 'none', CGQA_GO_MODULES: 'cached', ORACLE_WORK: path.join(tmp, 'work'), ORACLE_SCIP_CACHE: path.join(tmp, 'cache-n'), ORACLE_GOMODCACHE: path.join(tmp, 'gomod'), ORACLE_TOOLS: path.join(tmp, 'tools'), SCIP_BIN: scip, ORACLE_REDACT: '', ORACLE_SHOW: '0', ...extra } }); };
+    put('how', 'ok'); const goRepo = path.join(tmp, 'gosrc');
+    for (const [repo, lang, modules] of [[src, 'python', 'cached'], [src, 'ts', 'cached'], [src, 'ts', 'fetch'], [goRepo, 'go', 'cached']]) { const r = go(repo, lang, { CGQA_GO_MODULES: modules });
+      assert.equal(r.status, 1, `${lang} ${modules}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, /n: no reference: cannot tell whether bwrap can isolate here/); assert.equal(fs.readFileSync(asked, 'utf8'), 'x\n', 'asked once'); assert(!/FAILED/.test(r.stdout), r.stdout); }
+    const fetched = go(goRepo, 'go', { CGQA_GO_MODULES: 'fetch' }); assert.equal(fetched.status, 0, fetched.stdout + fetched.stderr); assert(!fs.existsSync(asked), 'fetching needs no indexer');
+    const told = go(src, 'python', { ORACLE_NO_INDEX_ISOLATION: 'the caller asked' }); assert.equal(told.status, 1); assert.match(told.stderr, /n: no reference: the caller asked/); assert(!fs.existsSync(asked), 'the caller asked already');
+    assert.equal(go(src, 'python', { GRAPH_ASSAY_INDEX_ISOLATION: 'none' }).status, 0); const cached = go(src, 'python'); assert.equal(cached.status, 0, cached.stdout + cached.stderr); assert.match(cached.stdout, /SCIP cache hit/);
+    assert.equal(go(src, 'python', { GRAPH_ASSAY_INDEX_ISOLATION: 'chroot' }).status, 1, 'a setting that names no kind ends the run, also with the reference in the cache');
+  });
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`${n}/${n} reference-only checks`);

@@ -39,6 +39,7 @@
 #   ORACLE_SCORE_SECONDS, ORACLE_SCORE_HEAP  a time limit (seconds) and a heap limit (MB) for each run of the oracle, one graph and one
 #                      half of the scoring at a time (#388). A graph on which it passes one is a failure of the tool, when it finishes
 #                      on an empty graph. Unset: none
+#   ORACLE_NO_INDEX_ISOLATION  why the caller could not tell how an indexer is isolated here (tools/reference.ts asked): it is not asked again, and none starts
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
@@ -97,6 +98,21 @@ take_scip() {
 [ "$subject" = none ] || [ "$step" = score ] || [ -f "$build" ] || { echo "$name: no build at $build" >&2; exit 1; }
 case $lang in ts|python|go|jvm|rust) ;; *) echo "$name: language must be ts, python, go, jvm or rust" >&2; exit 2;; esac
 case $lang in ts|python) [ -d "$npm_tools" ] || { echo "$name: no oracle tools for this checkout's docker/package-lock.json at $npm_tools: run tools/setup-oracle-tools.sh" >&2; exit 1; };; esac
+# How the tool and the indexer are isolated is asked once, before anything starts or is removed, and told to all that this run starts. Without a usable answer
+# the tool does not run, and that is no result about it. For the indexer it matters only when the reference is not in the cache (below); tools/reference.ts asks before
+# its time limit starts, and passes on the reason why there is no answer.
+if [ "$subject" != none ] && [ "$step" != score ]; then
+  GRAPH_ASSAY_ISOLATION=$(node "$qa/lib/subjects/index.ts" "$subject" isolation) || { echo "$name: $subject was not run" >&2; exit 1; }
+  export GRAPH_ASSAY_ISOLATION; echo "$name: $subject isolation: $GRAPH_ASSAY_ISOLATION"
+fi
+no_indexer=
+if [ -z "$step" ] && [ "$lang" != jvm ] && [ "$lang$modules" != gofetch ]; then
+  no_indexer=${ORACLE_NO_INDEX_ISOLATION:-}
+  if [ -z "$no_indexer" ]; then
+    asked=0; said=$(node "$qa/oracle/sandboxed.ts" --isolation) || asked=$?
+    case $asked in 0) export GRAPH_ASSAY_INDEX_ISOLATION=$said;; 4) no_indexer=$said;; *) exit 1;; esac
+  fi
+fi
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
 # the reference failed on this repository: say how, show the end of log $2, exit 3
 reference_failed() { echo "$name: $1 FAILED"; [ -z "${2:-}" ] || logtail "$2"; exit 3; }
@@ -321,6 +337,7 @@ if [ -s "$scip" ]; then
   [ "$modules" != fetch ] || exit 0
 elif [ "$step" = score ]; then
   echo "$name: the reference's index is not in $scip_cache (${sha:0:12}, $lang $tool_ver): run it first (CGQA_SUBJECT=none)" >&2; exit 1
+elif [ -n "$no_indexer" ]; then echo "$name: no reference: $no_indexer" >&2; exit 1
 elif [ "$lang" = ts ]; then
   # A project with no tsconfig / jsconfig (e.g. express) gets the tsconfig.json scip-typescript's
   # --infer-tsconfig would write, except that oracle/ts-infer.ts always allows JS: the inferred one is `{}` as

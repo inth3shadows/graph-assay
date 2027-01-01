@@ -25,7 +25,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import '../lib/sandbox.ts'; // no relative entry of PATH: a labeller starts with a repository as its folder
+import { PROBE_MS } from '../lib/sandbox.ts'; // no relative entry of PATH: a labeller starts with a repository as its folder
 import { bindable, bwrapArgs } from '../oracle/sandboxed.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -71,7 +71,7 @@ export function sandboxWorks(): 'bwrap' | 'host' {
   if (forced === 'none') return 'host';
   if (forced && forced !== 'bwrap') throw new Error(`GRAPH_ASSAY_LABEL_ISOLATION must be bwrap or none; got ${forced}`);
   if (forced === 'bwrap') return 'bwrap';
-  const r = spawnSync('bwrap', boxedArgs(['/bin/true'], '/usr', [], []), { stdio: 'ignore', timeout: 10_000 });
+  const r = spawnSync('bwrap', boxedArgs(['/bin/true'], '/usr', [], []), { stdio: 'ignore', timeout: PROBE_MS, killSignal: 'SIGKILL' });
   return r.status === 0 ? 'bwrap' : 'host';
 }
 /** The first `cmd` on PATH as found (onPath) or as its real path (exe): inside the sandbox nothing under $HOME

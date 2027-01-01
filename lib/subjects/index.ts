@@ -7,6 +7,7 @@ import * as cbm from './codebase-memory-mcp.ts';
 import * as crg from './code-review-graph.ts';
 import * as cgc from './codegraphcontext.ts';
 import { isMain } from '../main.ts';
+import { backend } from '../sandbox.ts';
 
 export const SUBJECTS = { codegraph, 'code-graph-rag': cgr, 'codebase-memory-mcp': cbm, 'code-review-graph': crg, codegraphcontext: cgc };
 
@@ -28,6 +29,9 @@ if (isMain(import.meta.url)) {
   const [name, cmd, dir, a, b] = process.argv.slice(2);
   const s = subject(name);
   if (cmd === 'default-build') console.log(s.defaultBuild());
+  else if (cmd === 'isolation') {
+    try { console.log(backend()); } catch (e) { console.error(`[graph-assay] ${(e as Error).message}`); process.exit(1); }
+  }
   else if (cmd === 'index' && dir && a) {
     const r = s.index(dir, a, { nice: process.env.CGQA_NICE === '1' });
     process.stdout.write(r.output);
@@ -36,7 +40,7 @@ if (isMain(import.meta.url)) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, s.snapshot(dir, { build: b ?? null }));
   } else {
-    console.error('usage: index.ts <subject> default-build | index <dir> <build> | snapshot <dir> <out.json> [build]');
+    console.error('usage: index.ts <subject> default-build | isolation | index <dir> <build> | snapshot <dir> <out.json> [build]');
     process.exit(2);
   }
 }

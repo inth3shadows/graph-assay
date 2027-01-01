@@ -20,13 +20,12 @@ const withEnv = (vars, fn) => {
 };
 const plan = (argv, o, name = 'n') => { const p = sandbox.dockerPlan(argv, o, name); assert.ok(!('error' in p), JSON.stringify(p)); return p as { args: string[]; clientEnv: Record<string, string>; name: string }; };
 const mounts = (args: string[]) => args.flatMap((a, i) => (args[i - 1] === '--mount' ? [a] : []));
-/** A stub docker that logs each call's argv and DOCKER_HOST, and sleeps on `run` / `image inspect` when asked. */
+/** A stub docker that logs each call's argv and DOCKER_HOST, and sleeps on `run` when asked. */
 function stubDocker(dir) {
   const bin = path.join(dir, 'bin'); fs.mkdirSync(bin, { recursive: true }); const log = path.join(dir, 'docker.log');
   fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh
 echo "host=\${DOCKER_HOST:-} secret=\${GA_SECRET:-} $*" >> ${log}
 [ "$1" = run ] && [ -n "\${DOCKER_STUB_SLEEP_RUN:-}" ] && sleep "$DOCKER_STUB_SLEEP_RUN"
-[ "$1" = image ] && [ -n "\${DOCKER_STUB_SLEEP_INSPECT:-}" ] && sleep "$DOCKER_STUB_SLEEP_INSPECT"
 exit 0
 `, { mode: 0o755 });
   return { bin, log, lines: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []) };
@@ -217,15 +216,119 @@ try {
     assert.ok(run.startsWith('host=unix:///tmp/other.sock secret=v '), 'the env value reaches the client, not its argv');
   });
 
-  check('auto: a hung docker daemon falls back to none within the probe timeout, with a warning (A4)', () => {
-    if (spawnSync('unshare', ['-rn', 'true']).status === 0) return; // unshare wins here; the docker probe is never reached
-    const s = stubDocker(path.join(tmp, 'stub2'));
-    withEnv({ GRAPH_ASSAY_ISOLATION: undefined, PATH: `${s.bin}:${process.env.PATH}`, DOCKER_STUB_SLEEP_INSPECT: '30' }, () => {
-      const t0 = Date.now(); const err = console.error; const said = []; console.error = (m) => said.push(m);
-      try { assert.equal(sandbox.backend(), 'none'); } finally { console.error = err; }
-      assert.ok(Date.now() - t0 < 15_000, `probe took ${Date.now() - t0} ms`);
-      assert.match(said.join('\n'), /no isolation: .*network access/);
-    });
+  // Stand-ins for the programs that isolate, first on PATH: `says` is what each prints on stderr (or, for docker, on stdout) and how it ends.
+  const REFUSED = `echo 'unshare: unshare failed: Operation not permitted' >&2; exit 1`;
+  const NO_IMAGE = `echo 'IMAGE ID'`; // the heading alone
+  let sets = 0;
+  const standIns = (progs: Record<string, string>) => { const d = path.join(tmp, `stand-ins-${++sets}`); fs.mkdirSync(d);
+    for (const [name, sh] of Object.entries(progs)) fs.writeFileSync(path.join(d, name), `#!/bin/sh\n${sh}\n`, { mode: 0o755 }); return d; };
+  const choice = (progs: Record<string, string>, ms = 20_000) => withEnv({ GRAPH_ASSAY_ISOLATION: undefined, PATH: `${standIns(progs)}:${process.env.PATH}` }, () => {
+    const err = console.error; const said: string[] = []; console.error = (m) => said.push(m); const t0 = Date.now();
+    try { return { how: sandbox.backend(ms), said, ms: Date.now() - t0 }; } catch (e) { assert.throws(() => sandbox.backend(ms), (again) => again === e, 'the error is kept'); return { error: e as Error, said, ms: Date.now() - t0 }; } finally { console.error = err; } });
+  check('auto: a docker that gives no usable answer stops the choice within its time limit, and never means no isolation', () => {
+    for (const [what, docker, why, ms] of [
+      ['deaf to SIGTERM', 'trap "" TERM; sleep 12 & wait; sleep 12', /docker gave no answer in 1 s/, 1000],
+      ['a child holds its output open', 'sleep 12 & exit 1', /docker gave no answer in 1 s/, 1000],
+      ['killed', 'kill -KILL $$', /docker was ended by SIGKILL/, 20_000], ...(process.platform === 'linux' ? [['killed by a signal without a name', 'kill -42 $$', /docker was ended by a signal/, 20_000] as const] : []),
+      ['no daemon', `echo 'failed to connect to the docker API at unix:///x.sock' >&2; exit 1`, /docker ended with 1: failed to connect to the docker API/, 20_000],
+      ['no daemon, and a warning about a file', `echo 'WARNING: Error loading config file: open /x/config.json: permission denied' >&2; echo 'failed to connect to the docker API at unix:///x.sock' >&2; exit 1`, /docker ended with 1: WARNING/, 20_000],
+      ['a refusal, and then another reason', `echo 'permission denied while trying to connect to the docker API at unix:///x.sock' >&2; echo 'failed to connect to the docker API at unix:///x.sock' >&2; exit 1`, /docker ended with 1: permission denied/, 20_000],
+      ['cannot run', 'exit 126', /docker ended with 126/, 20_000],
+      ['a socket with a name like a refusal', `echo 'failed to connect to the docker API at unix:///permission denied while trying to connect to the docker.sock' >&2; exit 1`, /docker ended with 1: failed/, 20_000],
+      ['a file that was cut short', '', /docker ended with 0: it said nothing/, 20_000], ['no heading', 'echo 0123456789ab', /docker ended with 0: 0123456789ab/, 20_000],
+      ['no ID', `${NO_IMAGE}; echo hello`, /docker ended with 0: IMAGE ID \| hello/, 20_000], ['a row that cannot be read', `${NO_IMAGE}; printf '\\302\\240\\n'`, /docker ended with 0: IMAGE ID/, 20_000], ['a table that was cut short', `printf 'IMAGE ID'`, /docker ended with 0: IMAGE ID/, 20_000]] as const) {
+      const r = choice({ unshare: REFUSED, docker }, ms); assert.ok(r.error instanceof sandbox.NoAnswer, `${what}: ${r.how}`); assert.match(r.error.message, why, what);
+      assert.match(r.error.message, /no tool was started.*GRAPH_ASSAY_ISOLATION=none/, what); assert.ok(r.ms < ms + 9_000, `${what}: ${r.ms} ms`); assert.deepEqual(r.said, [], what);
+    }
+  });
+  check('auto: an unshare that gives no usable answer stops the choice too, also where docker works', () => {
+    const docker = 'echo "IMAGE ID"; echo 0123456789ab';
+    for (const [what, unshare] of [['another text', `echo 'unshare: unshare failed: Resource temporarily unavailable' >&2; exit 1`], ['the words of another program', `echo 'sh: x: Operation not permitted' >&2; exit 1`], ['the words of a shell about it', `echo '/bin/sh: 1: /usr/bin/unshare: Permission denied' >&2; exit 1`],
+      ['cannot run', `echo 'unshare: failed to execute true: No such file or directory' >&2; exit 127`], ['may not run it', `echo 'unshare: failed to execute true: Permission denied' >&2; exit 126`],
+      ['may not run it, another exit code', `echo 'unshare: failed to execute echo: Permission denied' >&2; exit 1`], ['a refusal, and then the error of another program', `echo 'unshare: unshare failed: Operation not permitted' >&2; echo 'I/O error' >&2; exit 1`],
+      ['a wrapper script that may not write', `echo "$0: line 3: /x/log: Permission denied" >&2; exit 1`], ['a file that was cut short', ''], ['another word', 'echo hello'], ['a warning, and then another reason', `echo "unshare: invalid option -- 'r'" >&2; echo 'unshare: unshare failed: Resource temporarily unavailable' >&2; exit 1`]])
+      assert.match(choice({ unshare, docker }).error?.message ?? '', /cannot tell whether unshare can isolate here/, what);
+    assert.equal(choice({ unshare: REFUSED, docker }).how, 'docker'); assert.equal(choice({ unshare: 'echo graph-assay', docker: 'exit 126' }).how, 'unshare', 'the first that works is taken');
+  });
+  check('auto: a sandbox that is certainly not there is passed over, with one warning when none is left', () => {
+    for (const [what, unshare, docker] of [['no image', REFUSED, NO_IMAGE], ['no image, and a warning of the client', REFUSED, `echo 'WARNING: Error parsing config file' >&2; ${NO_IMAGE}`],
+      // getopt names the program by the path that it was started with
+      ['an old unshare', `echo "$0: invalid option -- 'r'" >&2; echo "Try 'unshare --help' for more information." >&2; exit 1`, NO_IMAGE], ['an old unshare of BusyBox', `echo "$0: unrecognized option: r" >&2; exit 1`, NO_IMAGE],
+      ['Ubuntu 24.04', `echo 'unshare: write failed /proc/self/uid_map: Operation not permitted' >&2; exit 1`, NO_IMAGE]]) {
+      const r = choice({ unshare, docker }); assert.equal(r.how, 'none', `${what}: ${r.error?.message}`); assert.equal(r.said.length, 1, what); assert.match(r.said[0], /no isolation: .*network access/);
+    }
+  });
+  check('a user who may not use docker: the whole answer is one that a real client gives, and the system says the same of the socket', () => {
+    const socket = (p: string, mode: number) => { spawnSync(process.execPath, ['-e', 'require("net").createServer().listen(process.argv[1], () => process.kill(process.pid, "SIGKILL"))', p]); fs.chmodSync(p, mode); return p; }; // killed, so that its file stays
+    const d = fs.mkdtempSync('/tmp/cgqa-'); try { // a socket's path holds about 100 characters, and TMPDIR can be longer
+      const shut = socket(`${d}/shut.sock`, 0), open = socket(`${d}/open.sock`, 0o600); const file = `${d}/shut-file`; fs.writeFileSync(file, '', { mode: 0 }); const room = `${d}/shut-room`; fs.mkdirSync(room, { mode: 0 });
+      socket(`${shut} `, 0o600); const spaced = socket(`${d}/a shut.sock`, 0), unreadable = socket(`${d}/x\uFFFD.sock`, 0); // names that the text can show in more than one way
+      const ask = (said: string, { code = 1, out = '' } = {}) => withEnv({ DOCKER_CONFIG: '/c/', PATH: `${standIns({ docker: `printf '%s' '${out}'\ncat >&2 <<'E'\n${said}\nE\nexit ${code}` })}:${process.env.PATH}` }, () => sandbox.askDocker().is);
+      // as the clients 29.1.3, 28.5.2 (from 25 on), 24.0.9 (and 23), 20.10.24 and 20.10.0 print it for a closed socket
+      const says = (p: string) => { const host = `http://${p.replaceAll('/', '%2F')}`; const list = `${host}/v1.24/images/json?filters=%7B%22reference%22%3A%7B%22graph-assay-sandbox%3A1%22%3Atrue%7D%7D`;
+        const old = (request: string) => `permission denied while trying to connect to the Docker daemon socket at unix://${p}: ${request}: dial unix ${p}: connect: permission denied`;
+        return [`permission denied while trying to connect to the docker API at unix://${p}`, old(`Head "${host}/_ping"`), old(`Get "${list}"`), `Got ${old(`Get "${list}"`)}`, `Got ${old(`Get ${list}`)}`]; };
+      // from 26 on, and before; `sudo docker` leaves such a file
+      const warnings = ['WARNING: Error loading config file: open /c/config.json: permission denied', 'WARNING: Error loading config file: /c/config.json: open /c/config.json: permission denied'];
+      if (process.getuid!() !== 0) for (const line of says(shut)) {
+        for (const said of [line, line.replace(/connect: permission denied$/, 'connect: operation not permitted'), ...warnings.map((w) => `${w}\n${line}`)]) assert.equal(ask(said), 'absent', said);
+        for (const said of [`${line}\nI/O error`, `Error response from daemon: temporarily unavailable\n${line}`, `WARNING: daemon restarting\n${line}`, `WARNING: Error loading config file: daemon restarting\n${line}`, `${warnings[0]}\n${warnings[0]}\n${line}`, `${line}\uFEFF`, `${line} `, `\n${line}`, line.replace('unix', 'tcp')]) assert.equal(ask(said), 'unclear', said);
+        assert.equal(ask(line, { code: 125 }), 'unclear', line); assert.equal(ask(line, { out: 'IMAGE ID\n0123456789ab\n' }), 'unclear', line);
+      }
+      const [, ping, list] = says(shut); for (const [a, b] of [['/_ping"', '/_ping\\"'], ['/_ping"', '/_ping'], ['"http', 'http'], ['/_ping', '/_ping\x01'], ['Head', 'Post'], [/dial unix \S+:/, `dial unix ${open}:`], [/connect: permission denied$/, 'read: connection reset by peer'], [/: dial/, `: dial unix ${open}: read: connection reset by peer: dial`]] as const) assert.equal(ask(ping.replace(a, b)), 'unclear', ping.replace(a, b));
+      assert.equal(ask(list.replace('sandbox', 'other')), 'unclear');
+      for (const p of [`${shut} `, spaced, unreadable, open, file, `${room}/x.sock`, '/nonexistent/x.sock']) for (const line of says(p)) assert.equal(ask(line), 'unclear', line);
+    } finally { if (fs.existsSync(`${d}/shut-room`)) fs.chmodSync(`${d}/shut-room`, 0o700); fs.rmSync(d, { recursive: true, force: true }); } // Node 24 cannot delete a folder that it may not read
+  });
+  check('each refusal to make a sandbox is known in full; the same answer of the kernel to another step is no refusal', () => {
+    const ask = (name: 'unshare' | 'bwrap', line: string, code = 1, out = '') => withEnv({ PATH: `${standIns({ [name]: `printf '%s' '${out}'\ncat >&2 <<'E'\n${line}\nE\nexit ${code}` })}:${process.env.PATH}` }, () => sandbox.tryNamespaces(name, ['--tmpfs', '/tmp', '--proc', '/proc', '--unshare-net', '--', 'echo', '--tmp-overlay', '--tmpfs', '/other'], []).is);
+    for (const line of [ // seen: on Ubuntu 24.04, in a default container, in one without seccomp, in one without AppArmor too; the others are in the sources of 0.4.1 to 0.11.2
+      'loopback: Failed RTM_NEWADDR: Operation not permitted', "No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces. On e.g. debian this can be enabled with 'sysctl kernel.unprivileged_userns_clone=1'.",
+      'Failed to make / slave: Permission denied', "Can't mount proc on /newroot/proc: Operation not permitted", 'setting up uid map: Permission denied', 'Creating new namespace failed: Operation not permitted', 'Creating new namespace failed: Invalid argument',
+      "No permissions to creating new namespace, likely because the kernel does not allow non-privileged user namespaces. On e.g. debian this can be enabled with 'sysctl kernel.unprivileged_userns_clone=1'.",
+      'Creating new namespace failed, likely because the kernel does not support user namespaces.  bwrap must be installed setuid on such systems.', 'pivot_root: Operation not permitted', 'Failed to make old root rprivate: Permission denied', 'unmount old root: Operation not permitted', 'Creating newroot failed: Operation not permitted', 'Creating oldroot failed: Operation not permitted', 'chdir /newroot: Permission denied', 'chdir base_path: Permission denied', 'chdir / (base path): Permission denied', 'fchdir to oldroot: Permission denied', 'chdir /: Permission denied', 'umount old root: Operation not permitted', "Can't mount tmpfs on /newroot/dev: Permission denied", "Can't mount tmpfs on /newroot/tmp: Permission denied", 'The --unshare-net option is not permitted in setuid mode', 'unshare user ns: Operation not permitted', 'Unexpected capabilities but not setuid, old file caps config?', 'setuid use of bubblewrap is not supported in this build', 'Unknown option --unshare-net']) assert.equal(ask('bwrap', `bwrap: ${line}`), 'absent', line);
+    assert.equal(ask('unshare', "unshare: write failed '/proc/self/uid_map: Permission denied"), 'unclear'); assert.equal(ask('unshare', "unshare: unshare failed: Permission denied\nTry 'unshare --help' for more information."), 'unclear');
+    assert.equal(ask('unshare', 'unshare: unshare failed: Operation not permitted', 1, 'graph-assay\n'), 'unclear'); assert.equal(ask('bwrap', 'bwrap: pivot_root: Operation not permitted', 1, 'graph-assay\n'), 'unclear');
+    for (const code of [2, 125, 126, 127]) { assert.equal(ask('unshare', 'unshare: unshare failed: Operation not permitted', code), 'unclear'); assert.equal(ask('bwrap', 'bwrap: pivot_root: Operation not permitted', code), 'unclear'); }
+    for (const line of ['unshare failed: Operation not permitted', 'unshare failed: Invalid argument', 'unshare failed: Function not implemented', 'write failed /proc/self/uid_map: Operation not permitted', 'cannot open /proc/self/setgroups: Permission denied',
+      'unshare(0x50000000): Operation not permitted', "can't open '/proc/self/setgroups': Permission denied", 'write error: Operation not permitted']) // the last three: BusyBox (Alpine), the first of them in a default container
+       assert.equal(ask('unshare', `unshare: ${line}`), 'absent', line);
+    for (const line of [ // the first is what a working bwrap prints while something is unmounted
+      'bwrap: Can\'t bind mount /oldroot/ on /newroot/: Unable to apply mount flags: remount "/newroot/x": Invalid argument', "bwrap: Can't bind mount /oldroot/ on /newroot/: Unable to apply mount flags: remount \"/newroot/x\": Permission denied",
+      'bwrap: execvp echo: Permission denied', 'bwrap: execvp echo: Not a directory', 'bwrap: execvp echo: No such file or directory', "bwrap: Can't mkdir /newroot/x: Read-only file system", "bwrap: Can't chdir to /x: Permission denied",
+      'bwrap: Creating new namespace failed: Resource temporarily unavailable', "bwrap: Can't mount proc on /newroot/proc: Cannot allocate memory", 'bwrap: warning: unknown option ignored\nI/O error', 'I/O error\nbwrap: pivot_root: Operation not permitted', 'bwrap: pivot_root: Operation not permitted\uFEFF', 'bwrap: pivot_root: Operation not permitted ', 'bwrap: warning: Unknown option --x ignored', 'bwrap: Unknown option --x ignored', 'bwrap: Unknown option ignored', 'bwrap: No permissions to create a new namespace, retry later: Resource temporarily unavailable', 'bwrap: loopback: Failed to launch echo: Permission denied', "bwrap: Can't mount proc on hold: Permission denied", "bwrap: Can't mount tmpfs on /newroot/other: Permission denied", "bwrap: Can't mount tmpfs on /newroot/proc: Permission denied", "bwrap: Can't mount proc on /newroot/proc while launching echo: Permission denied", "bwrap: pivot_root: Operation not permitted\nTry 'bwrap --help' for more information.", 'bwrap: Unknown option --tmp-overlay', 'Operation not permitted', 'x: bwrap: pivot_root: Operation not permitted']) assert.equal(ask('bwrap', line), 'unclear', line);
+  });
+  check('an option that unshare does not know is a refusal in the words of getopt only, and only its own hint may follow', () => {
+    const ask = (...lines: string[]) => withEnv({ PATH: `${standIns({ unshare: `cat >&2 <<E\n${lines.join('\n')}\nE\nexit 1` })}:${process.env.PATH}` }, () => sandbox.tryNamespaces('unshare', [], []).is);
+    const hint = "Try 'unshare --help' for more information.";
+    for (const line of ["$0: invalid option -- 'r'", "$0: invalid option -- 'n'", '$0: unrecognized option: r']) { assert.equal(ask(line), 'absent', line); assert.equal(ask(line, hint), 'absent', line); }
+    for (const lines of [['$0: unrecognized option ignored'], ["$0: invalid option -- 'r' ignored"], ['$0: unrecognized option: ignored'], ["$0: invalid option -- 'r"], ["$0: unrecognized option '--other'"], ["$0: invalid option -- 'r'", "Try 'echo --help' for more information."], ["/other/unshare: invalid option -- 'r'"], ['unshare: unshare(0x0): Operation not permitted'], ["$0: invalid option -- 'r'", "Try 'reload' failed: Input/output error"], ["$0: invalid option -- 'r'", `${hint} x`], [hint]]) assert.equal(ask(...lines), 'unclear', lines.join(' | '));
+  });
+  check('a full table of namespaces is a lasting no only while the limit of a kind that the probe asks for is 0', () => {
+    const limits = path.join(tmp, 'limits'); fs.mkdirSync(limits); const at = (o: Record<string, string>) => { for (const k of ['user', 'net', 'mnt', 'pid', 'ipc']) fs.writeFileSync(path.join(limits, `max_${k}_namespaces`), `${o[k] ?? 100}\n`); };
+    const full = (name: string, line: string) => standIns({ [name]: `echo '${line}' >&2; exit 1` });
+    const ask = (name: 'unshare' | 'bwrap', dir: string, asks: Parameters<typeof sandbox.tryNamespaces>[2]) => withEnv({ PATH: `${dir}:${process.env.PATH}` }, () => sandbox.tryNamespaces(name, [], asks, { limits }).is);
+    const u = full('unshare', 'unshare: unshare failed: No space left on device'); const b = full('bwrap', 'bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)');
+    const box = full('unshare', 'unshare: unshare(0x50000000): No space left on device'); const old = full('bwrap', 'bwrap: Creating new namespace failed: No space left on device');
+    for (const [o, un, bw] of [[{}, 'unclear', 'unclear'], [{ user: '0' }, 'absent', 'absent'], [{ net: '0' }, 'absent', 'absent'], [{ pid: '0' }, 'unclear', 'absent'], [{ user: '10' }, 'unclear', 'unclear']] as const) {
+      at(o); assert.equal(ask('unshare', u, ['user', 'net']), un, JSON.stringify(o)); assert.equal(ask('bwrap', b, ['user', 'mnt', 'net', 'pid', 'ipc']), bw, JSON.stringify(o));
+      assert.equal(ask('unshare', box, ['user', 'net']), un, JSON.stringify(o)); assert.equal(ask('bwrap', old, ['user', 'mnt', 'net', 'pid', 'ipc']), bw, JSON.stringify(o)); }
+  });
+  check('a program that isolates: a link that leads nowhere, or a loop, is no answer; no file, or one that this user may not run, means that it is not there', () => {
+    const at = (f: (d: string) => void, more = '') => { const d = path.join(tmp, `lookup-${++sets}`); fs.mkdirSync(d); f(d); return withEnv({ PATH: `${d}${more}` }, () => sandbox.question('bwrap', [], {}, 5000)); };
+    const is = (r: ReturnType<typeof at>) => ('is' in r ? r.is : r.status); const bw = (d: string) => path.join(d, 'bwrap');
+    assert.equal(is(at((d) => fs.symlinkSync('/nonexistent/bwrap', bw(d)))), 'unclear'); assert.equal(is(at((d) => fs.symlinkSync(bw(d), bw(d)))), 'unclear');
+    assert.equal(is(at((d) => { fs.writeFileSync(path.join(d, 'file'), ''); fs.symlinkSync('file/bwrap', bw(d)); })), 'unclear'); assert.equal(is(at((d) => fs.writeFileSync(path.join(d, 'file'), ''), `/file:/nonexistent`)), 'absent', 'an entry that is a file');
+    for (const bytes of ['', '\0'.repeat(4096)]) { // the system hands such a file to a shell, which does nothing
+      const dir = standIns({}); for (const n of ['unshare', 'docker']) fs.writeFileSync(path.join(dir, n), bytes, { mode: 0o755 });
+      withEnv({ PATH: `${dir}:${process.env.PATH}` }, () => { assert.equal(sandbox.tryNamespaces('unshare', [], []).is, 'unclear'); assert.equal(sandbox.askDocker().is, 'unclear'); }); }
+    withEnv({ PATH: `${standIns({ unshare: 'echo hello; echo graph-assay', bwrap: 'exit 0' })}:${process.env.PATH}` }, () => { // it did start, so the reason names what came back
+      assert.deepEqual(sandbox.tryNamespaces('unshare', [], []), { is: 'unclear', why: 'unshare ended with 0, but echo graph-assay in it printed something else: hello | graph-assay' });
+      assert.deepEqual(sandbox.tryNamespaces('bwrap', [], []), { is: 'unclear', why: 'bwrap ended with 0, but echo graph-assay in it printed nothing' }); });
+    assert.throws(() => sandbox.choose([['bwrap', () => ({ is: 'unclear', why: 'x'.repeat(9000) })]], 'tool', 'THE_SETTING'), /THE_SETTING=none/, 'a long reason leaves room for the way on');
+    assert.equal(is(at(() => {}, ':/nonexistent')), 'absent'); assert.equal(is(at((d) => fs.mkdirSync(bw(d)))), 'absent');
+    if (process.getuid!() !== 0) assert.equal(is(at((d) => fs.writeFileSync(bw(d), '#!/bin/sh\n', { mode: 0o644 }))), 'absent');
+    assert.equal(is(at((d) => fs.symlinkSync('/nonexistent/bwrap', bw(d)), `:${standIns({ bwrap: 'exit 7' })}`)), 7, 'a later entry has it');
   });
 
   check('require: no isolation is a failed run, never a run with network', () => {
@@ -605,7 +708,7 @@ sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'
     assert.match((sandbox.dockerPlan([exe], { ...opts, rw: [cr] }, 'n') as any).error, /line break/);
   });
 
-  const built = spawnSync('docker', ['image', 'inspect', sandbox.SANDBOX_IMAGE], { stdio: 'ignore', env: sandbox.dockerEnv() }).status === 0;
+  const built = sandbox.askDocker().is === 'works';
   if (!built) console.log(`note: ${sandbox.SANDBOX_IMAGE} not built; real-container checks skipped`);
   else {
     check('docker (real): only loopback, none of the host home outside the mounts, repo writable, tool read-only', () => {

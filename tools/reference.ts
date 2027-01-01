@@ -11,7 +11,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fetchRepos } from '../differential/builds.ts';
-import { SAFE_GIT } from '../lib/sandbox.ts';
+import { NoAnswer, SAFE_GIT } from '../lib/sandbox.ts';
+import { backend } from '../oracle/sandboxed.ts';
 import { sliceScores } from '../lib/scores.ts';
 import { excludedPaths } from '../lib/vendored.ts';
 import { DRAW, LIST, loadDraw, order, sha256, type Language, type Side } from './corpus-draw.ts';
@@ -102,9 +103,14 @@ export function excludeEnv(out: string, row: Row): Record<string, string> {
   const file = path.join(out, 'exclude', `${row.name}.txt`); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, list);
   return { ORACLE_EXCLUDE: '', ORACLE_EXCLUDE_FILE: file };
 }
+/** How the indexers are isolated, asked in this process and only once, so that no attempt's time limit can end the question and count against the repository.
+ * oracle/run.sh gets the kind, or why nobody can tell: it then stops, unless the reference is in the cache. */
+function isolation(): Record<string, string> {
+  try { return { GRAPH_ASSAY_INDEX_ISOLATION: backend() }; } catch (e) { if (!(e instanceof NoAnswer)) throw e; return { ORACLE_NO_INDEX_ISOLATION: e.message }; }
+}
 /** One call of oracle/run.sh. It reads Go modules from the cache alone; with `CGQA_GO_MODULES=fetch` it only fetches them. */
 const reference = (run: Run, name: string, dir: string, lang: string, label: string, extra: Record<string, string>, seconds = run.seconds) =>
-  run.step('timeout', ['-k', '30', String(seconds), 'bash', 'oracle/run.sh', name, dir, lang], label, { extra: { CGQA_SUBJECT: 'none', CGQA_GO_MODULES: 'cached', ...extra }, allowedExitCodes: [0, FAILED, TIMED_OUT, KILLED] });
+  run.step('timeout', ['-k', '30', String(seconds), 'bash', 'oracle/run.sh', name, dir, lang], label, { extra: { CGQA_SUBJECT: 'none', CGQA_GO_MODULES: 'cached', ...(extra.CGQA_GO_MODULES === 'fetch' ? {} : isolation()), ...extra }, allowedExitCodes: [0, FAILED, TIMED_OUT, KILLED] });
 
 /** One call between two functions, per language. The number keeps the index of an earlier one from being reused. */
 const CONTROL: Record<string, (n: number) => Record<string, string>> = {
@@ -172,6 +178,7 @@ function attempt(run: Run, row: Row, dir: string, attempts: Attempt[]): string |
     const label = `reference-${row.name}${again ? '-again' : ''}`; log = path.join(run.out, 'logs', `${label}.log`);
     // the index of the first try would give the second a head start
     if (again) for (const f of fs.readdirSync(run.caches.scip)) if (f.startsWith(`${row.name}-${row.sha.slice(0, 12)}-`)) fs.rmSync(path.join(run.caches.scip, f));
+    isolation(); // asked before the time starts, and kept
     const load = Number(os.loadavg()[0].toFixed(1)); const start = Date.now();
     const status = reference(run, row.name, dir, LANG[row.language], label, excludeEnv(run.out, row));
     const took = Date.now() - start;

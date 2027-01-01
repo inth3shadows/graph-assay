@@ -10,8 +10,9 @@
 //            (~/.ssh, other repos, credentials) out of reach.
 //   none     no isolation (macOS, or nothing above works): the subject runs with network access.
 // GRAPH_ASSAY_ISOLATION=unshare|docker|none picks one; otherwise the first that works, in that order
-// (docker only once the image is built: tools/setup.sh), with a warning when that is none. A caller
-// that needs isolation passes `require: true` and gets a failed result instead of a run with network.
+// (docker only once the image is built: tools/setup.sh), with a warning when none of them is there. When the
+// system gives no usable answer about one (a docker daemon that hangs), nothing starts: backend() throws. A
+// caller that needs isolation passes `require: true` and gets a failed result instead of a run with network.
 // GRAPH_ASSAY_SANDBOX_RO=<path>[:<path>...] adds read-only mounts to the docker backend (a toolchain the
 // image lacks, such as the prefix of a venv's Python).
 import { spawnSync } from 'node:child_process';
@@ -29,13 +30,21 @@ if (process.env.LD_LIBRARY_PATH !== undefined) {
   process.env.LD_LIBRARY_PATH = rooted(process.env.LD_LIBRARY_PATH, /[:;]/); // ld.so takes both
   if (!process.env.LD_LIBRARY_PATH) delete process.env.LD_LIBRARY_PATH;
 }
-/** Where graph-assay's own PATH has the program `name`, or null. Never the PATH that a tool gets, which can start with the tool's own folder. */
-function own(name: string): string | null {
+const isLink = (p: string) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
+/** Where graph-assay's own PATH has the program `name`. Never the PATH that a tool gets, which can start with the tool's own folder. Without `at`,
+ * `unclear` names an entry that could not be read, so that nobody can say that the program is not there. */
+export function own(name: string): { at?: string; unclear?: string } {
+  let unclear: string | undefined;
   for (const d of rooted(process.env.PATH ?? '', ':').split(':')) {
     const p = `${d}/${name}`; // not path.join: it would shorten `link/../bin` to another folder than the one that the system opens
-    try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* the next one */ }
+    try { if (!fs.statSync(p).isFile()) continue; fs.accessSync(p, fs.constants.X_OK); return { at: p }; } catch (e) {
+      const { code } = e as NodeJS.ErrnoException;
+      // a link that leads nowhere is not "no such program": an upgrade replaces such links
+      if (code === 'EACCES' || ((code === 'ENOENT' || code === 'ENOTDIR') && !isLink(p))) continue;
+      unclear ??= `${p}: ${code}`;
+    }
   }
-  return null;
+  return { unclear };
 }
 
 export const SANDBOX_IMAGE = 'graph-assay-sandbox:1';
@@ -43,8 +52,8 @@ export const BACKENDS = ['unshare', 'docker', 'none'] as const;
 export type Backend = (typeof BACKENDS)[number];
 /** The image's Python, the only interpreter a venv may use under docker (unless mounted). */
 export const IMAGE_PYTHON = '/usr/bin/python3.12';
-/** How long the docker probe may take: a hung or unreachable daemon must not stall every index. */
-const PROBE_MS = 5_000;
+/** How long a question to the system about its isolation may take. No answer by then ends the run, so it is long; it must end, so that nothing waits for a hung daemon. */
+export const PROBE_MS = 30_000;
 /** Host dirs the image has its own copy of: mounting one would replace the image's. */
 const SYSTEM = new Set(['/', '/bin', '/sbin', '/lib', '/lib64', '/usr', '/usr/bin', '/usr/sbin', '/usr/lib', '/usr/lib64', '/etc', '/tmp']);
 
@@ -56,17 +65,111 @@ export function dockerEnv(): Record<string, string> {
   return env;
 }
 
-let chosen: Backend | undefined;
-/** The isolation in use, chosen once per process (GRAPH_ASSAY_ISOLATION, else the first that works). */
-export function backend(): Backend {
+/** What the system says about one kind of isolation. `absent`: it is certainly not there. `unclear`: there was no answer that can be used, so nobody knows. */
+export type Probe = { is: 'works' } | { is: 'absent' | 'unclear'; why: string };
+/** The namespaces that a probe asks for, by the names of their limits in LIMITS. */
+type Namespace = 'user' | 'net' | 'mnt' | 'pid' | 'ipc';
+const LIMITS = '/proc/sys/user';
+const DENIED = ['Operation not permitted', 'Permission denied', 'Function not implemented'];
+const answers = (steps: string[], and: string[] = []) => steps.flatMap((s) => [...DENIED, ...and].map((a) => `${s}: ${a}`));
+/** Every text that means: this machine does not let the program make a sandbox. Whole texts, compared as they are, with the step that was refused: the same answer of the kernel
+ * to another step (a mount that goes away, a program that cannot be started inside) says nothing about the sandbox. A real one that is missing here stops the run and shows
+ * itself. `full`: no more namespaces, which is a no only while a limit is 0. `at` is the program's path, by which getopt names it, and `args` what it was given. */
+const REFUSALS: Record<'unshare' | 'bwrap', (at: string, args: string[]) => { no: string[]; full: string[] }> = {
+  // util-linux 2.34 to 2.42, and BusyBox 1.31 to 1.36 (Alpine), whose number stands for -r and -n
+  unshare: (at) => {
+    const make = ['unshare: unshare failed', 'unshare: unshare(0x50000000)']; const files = ['uid_map', 'gid_map', 'setgroups'].map((f) => `/proc/self/${f}`);
+    const option = ['r', 'n'].flatMap((o) => [`${at}: invalid option -- '${o}'`, `${at}: unrecognized option: ${o}`]);
+    return { no: [...answers(make, ['Invalid argument']), ...answers(['unshare: write error', ...files.flatMap((f) => [`unshare: write failed ${f}`, `unshare: cannot open ${f}`, `unshare: can't open '${f}'`])]),
+      ...option, ...option.map((o) => `${o}\nTry 'unshare --help' for more information.`)], full: make.map((m) => `${m}: No space left on device`) };
+  },
+  // bubblewrap 0.4.1 to 0.11.2
+  bwrap: (_, args) => { const given = args.slice(0, args.indexOf('--')); return {
+    no: [...['create a', 'creating'].map((c) => `No permissions to ${c} new namespace, likely because the kernel does not allow non-privileged user namespaces. On e.g. debian this can be enabled with 'sysctl kernel.unprivileged_userns_clone=1'.`),
+      'Creating new namespace failed, likely because the kernel does not support user namespaces.  bwrap must be installed setuid on such systems.', ...answers(['Creating new namespace failed'], ['Invalid argument']),
+      ...answers(['setting up uid map', 'setting up gid map', 'error writing to setgroups', 'unshare user ns', ...['to look up lo', 'to create NETLINK_ROUTE socket', 'to bind NETLINK_ROUTE socket', 'RTM_NEWADDR', 'RTM_NEWLINK'].map((l) => `loopback: Failed ${l}`),
+        'Failed to make / slave', 'Failed to mount tmpfs', 'Creating newroot failed', 'Creating oldroot failed', 'chdir /newroot', 'chdir base_path', 'chdir / (base path)', 'fchdir to oldroot', 'chdir /', 'setting up newroot bind', 'pivot_root', 'pivot_root(/newroot)', 'Failed to make old root rprivate', 'unmount old root', 'umount old root', "Can't mount proc on /newroot/proc", ...['/dev', ...given.filter((_, i) => given[i - 1] === '--tmpfs')].map((d) => `Can't mount tmpfs on /newroot${d}`), "Can't mount devpts on /newroot/dev/pts"]),
+      'Unexpected capabilities but not setuid, old file caps config?', 'setuid use of bubblewrap is not supported in this build',
+      ...given.filter((a) => a.startsWith('--')).flatMap((a) => [`Unknown option ${a}`, `The ${a} option is not permitted in setuid mode`])].map((l) => `bwrap: ${l}`),
+    full: ['No space left on device', 'nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)'].map((l) => `bwrap: Creating new namespace failed: ${l}`) }; },
+};
+const tail = (s: string) => s.trim().split('\n').slice(-3).join(' | ').slice(0, 600);
+
+/** Start graph-assay's own `name` with `args`, once and with a time limit that holds: SIGKILL, and an error or a signal is looked at before the exit code. */
+export function question(name: string, args: string[], env: NodeJS.ProcessEnv, ms = PROBE_MS): { status: number; stdout: string; stderr: string } | { is: 'absent' | 'unclear'; why: string } {
+  const p = own(name);
+  if (!p.at) return p.unclear ? { is: 'unclear', why: `${name} cannot be looked up (${p.unclear})` } : { is: 'absent', why: `${name} is not on PATH` };
+  const r = spawnSync(p.at, args, { env: { ...env, LC_ALL: 'C' }, encoding: 'utf8', timeout: ms, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+  const said = tail(r.stderr ?? ''); const why = (what: string) => ({ is: 'unclear' as const, why: `${p.at} ${what}${said ? `: ${said}` : ''}` });
+  const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ETIMEDOUT') return why(`gave no answer in ${ms / 1000} s`);
+  if (r.error) return why(`could not be asked (${code ?? r.error.message})`);
+  if (r.signal || r.status === null) return why(`was ended by ${r.signal || 'a signal'}`);
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+/** What a probe has started inside. Its word on stdout proves that it ran: a program file that an install left empty or cut short also ends with 0, in silence. When it cannot be started there, nobody knows. */
+export const HELLO = ['echo', 'graph-assay'];
+/** Try a program that isolates with `args`, which make it start HELLO. Only one of its REFUSALS, and nothing else with it, is a no. A full table of namespaces is one
+ * only while the limit of a kind that this probe asks for is 0. */
+export function tryNamespaces(name: keyof typeof REFUSALS, args: string[], asks: Namespace[], o: { env?: NodeJS.ProcessEnv; ms?: number; limits?: string } = {}): Probe {
+  const r = question(name, args, o.env ?? process.env, o.ms); if ('is' in r) return r;
+  if (r.status === 0) return r.stdout.trim() === HELLO[1] ? { is: 'works' } : { is: 'unclear', why: `${name} ended with 0, but ${HELLO.join(' ')} in it printed ${r.stdout.trim() ? `something else: ${tail(r.stdout)}` : 'nothing'}` };
+  const { no, full } = REFUSALS[name](own(name).at ?? name, args); const is = (texts: string[]) => !r.stdout && texts.some((l) => r.stderr === `${l}\n`);
+  const zero = () => asks.some((n) => { try { return fs.readFileSync(path.join(o.limits ?? LIMITS, `max_${n}_namespaces`), 'utf8').trim() === '0'; } catch { return false; } });
+  const lasting = r.status === 1 && (is(no) || (is(full) && zero()));
+  return { is: lasting ? 'absent' : 'unclear', why: `${name} ended with ${r.status}${r.stderr.trim() ? `: ${tail(r.stderr)}` : ''}` };
+}
+/** Every answer by which Docker says that this user may not use the socket `p`, as the real clients give it: 29; 25 to 28, which send a ping first; 20.10 to 24. The client's
+ * own warning may come first, about a settings file that it may not read (`sudo docker` leaves one): in two forms, from 26 on and before. */
+const shutAnswers = (p: string, settings: string) => {
+  const host = `http://${encodeURIComponent(p)}`; const list = `${host}/v1.24/images/json?filters=${encodeURIComponent(JSON.stringify({ reference: { [SANDBOX_IMAGE]: true } }))}`;
+  const old = [`Head "${host}/_ping"`, `Get "${list}"`, `Get ${list}`].flatMap((request) => DENIED.slice(0, 2).map((d) => `permission denied while trying to connect to the Docker daemon socket at unix://${p}: ${request}: dial unix ${p}: connect: ${d.toLowerCase()}\n`));
+  const first = ['', ...['', `${settings}: `].map((f) => `WARNING: Error loading config file: ${f}open ${settings}: permission denied\n`)];
+  return [`permission denied while trying to connect to the docker API at unix://${p}\n`, ...old, ...old.map((l) => `Got ${l}`)].flatMap((l) => first.map((w) => w + l));
+};
+/** Whether `said` is such an answer, and true: the system is asked about the socket that it names. Only a name of plain characters counts, which Go and encodeURIComponent() write in the same way. */
+const shut = (said: string, env: Record<string, string>) => {
+  const p = / at unix:\/\/(\/[\w./-]+)(?=[:\n])/.exec(said)?.[1]; if (!p || !shutAnswers(p, path.join(env.DOCKER_CONFIG, 'config.json')).includes(said)) return false;
+  try { if (!fs.statSync(p).isSocket()) return false; } catch { return false; }
+  try { fs.accessSync(p, fs.constants.W_OK); return false; } catch (e) { return ['EACCES', 'EPERM'].includes((e as NodeJS.ErrnoException).code!); }
+};
+/** Ask Docker for the sandbox image. `image ls` tells an image that is not there (exit 0) from a daemon that does not answer; `image inspect` does not. As a table
+ * it has a heading, also without an image, so silence is no answer. */
+export function askDocker(ms?: number): Probe {
+  const env = dockerEnv(); const r = question('docker', ['image', 'ls', '--format', 'table {{.ID}}', SANDBOX_IMAGE], env, ms); if ('is' in r) return r;
+  if (r.status === 0 && /^IMAGE ID\n[0-9a-f]{12,}\n/.test(r.stdout)) return { is: 'works' };
+  if (r.status === 0 && r.stdout === 'IMAGE ID\n') return { is: 'absent', why: `docker has no image ${SANDBOX_IMAGE} (tools/setup.sh)` };
+  if (r.status === 1 && !r.stdout && shut(r.stderr, env)) return { is: 'absent', why: 'this user may not use docker' };
+  return { is: 'unclear', why: `docker ended with ${r.status}: ${tail(r.stderr) || tail(r.stdout) || 'it said nothing'}` };
+}
+/** The first kind that works, asked in this order. One that is certainly not there is passed over. One without a usable answer ends the choice: a weaker kind is
+ * never taken because a question had no answer (SECURITY.md). Null when none is there. */
+export function choose<K extends string>(kinds: [K, () => Probe][], what: 'tool' | 'indexer', setting: string): { kind: K | null; without: string[] } {
+  const without: string[] = [];
+  for (const [kind, ask] of kinds) {
+    const p = ask(); if (p.is === 'works') return { kind, without };
+    if (p.is === 'unclear') throw new NoAnswer(`cannot tell whether ${kind} can isolate here, so no ${what} was started: ${p.why.slice(0, 1500)}. Repair it, or choose a kind yourself: ${setting}=none runs without isolation (SECURITY.md)`);
+    without.push(p.why);
+  }
+  return { kind: null, without };
+}
+/** The system gave no usable answer about its isolation. Not a fault of a tool or of a repository. The text fits into a variable of the environment. */
+export class NoAnswer extends Error { constructor(why: string) { super(why.replaceAll('\0', '').slice(0, 4000)); } }
+
+let chosen: Backend | Error | undefined;
+/** The isolation in use, chosen once per process (GRAPH_ASSAY_ISOLATION, else the first that works). Throws, each time, when that cannot be told. */
+export function backend(ms?: number): Backend {
+  if (chosen instanceof Error) throw chosen;
   if (chosen) return chosen;
   const forced = process.env.GRAPH_ASSAY_ISOLATION;
   if (forced) {
     if (!(BACKENDS as readonly string[]).includes(forced)) throw new Error(`GRAPH_ASSAY_ISOLATION must be one of ${BACKENDS.join(', ')}; got ${forced}`);
     return (chosen = forced as Backend);
   }
-  if (spawnSync('unshare', ['-rn', 'true'], { stdio: 'ignore', timeout: PROBE_MS }).status === 0) return (chosen = 'unshare');
-  if (spawnSync('docker', ['image', 'inspect', SANDBOX_IMAGE], { stdio: 'ignore', env: dockerEnv(), timeout: PROBE_MS }).status === 0) return (chosen = 'docker');
+  try {
+    const { kind } = choose<Backend>([['unshare', () => tryNamespaces('unshare', ['-rn', ...HELLO], ['user', 'net'], { ms })], ['docker', () => askDocker(ms)]], 'tool', 'GRAPH_ASSAY_ISOLATION');
+    if (kind) return (chosen = kind);
+  } catch (e) { throw (chosen = e as Error); }
   console.error(`[graph-assay] no isolation: unshare -rn does not work here and the ${SANDBOX_IMAGE} image is not usable (tools/setup.sh); subjects index with network access (SECURITY.md)`);
   return (chosen = 'none');
 }
@@ -155,7 +258,7 @@ export function prepareHome(home: string | undefined, rw: string[]): string | nu
 /** Run `argv` (absolute executable first) under the chosen isolation. */
 export function run(argv: string[], o: RunOptions): RunResult {
   const how = backend();
-  const at = Object.fromEntries([...(o.nice && how !== 'docker' ? ['nice'] : []), ...(how === 'none' ? [] : [how])].map((n) => [n, own(n)]));
+  const at = Object.fromEntries([...(o.nice && how !== 'docker' ? ['nice'] : []), ...(how === 'none' ? [] : [how])].map((n) => [n, own(n).at]));
   const lost = Object.keys(at).find((n) => !at[n]); if (lost) return failed(how, `${lost} is not on PATH`);
   const nice = at.nice ? [at.nice, '-n', '10'] : [];
   if (how === 'none' && o.require) return failed(how, 'refusing to run without isolation: unshare -rn does not work here and the sandbox image is not built (tools/setup.sh); see SECURITY.md');

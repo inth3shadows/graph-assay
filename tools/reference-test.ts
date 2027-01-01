@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { fetchRepos } from '../differential/builds.ts';
 import { optionsFromEnv } from '../oracle/context.ts';
 import { gitEnv } from './corpus-draw.ts';
+import { resetBackend } from '../oracle/sandboxed.ts';
 import { MODULES, checkRow, download, excludeEnv, timeLimit, type Outcome, type Row, type Run } from './reference.ts';
 
 const clean = gitEnv();
@@ -48,6 +49,22 @@ try {
       } };
     return { run, seen, steps, go: (r: Partial<Row> = {}) => checkRow(run, row({ sha: 'abcdefabcdef0000', ...r }), tmp) };
   };
+  // the machine's own isolation is not asked, except where a check does
+  process.env.GRAPH_ASSAY_INDEX_ISOLATION = 'none';
+  check('how the indexers are isolated is asked here, once and outside the time limit; without a usable answer the run stops, and that is no outcome', () => {
+    const told = (x: ReturnType<typeof script>) => x.steps.map((s) => [s.extra.GRAPH_ASSAY_INDEX_ISOLATION ?? null, s.extra.ORACLE_NO_INDEX_ISOLATION ?? null]);
+    const named = script([{ status: 0 }]); assert(named.go({ language: 'go' })); assert.deepEqual(told(named), [[null, null], ['none', null]], 'fetching modules needs no indexer');
+    const bin = path.join(tmp, 'no-answer'); const asked = path.join(bin, 'asked'); fs.mkdirSync(bin); const PATH = process.env.PATH;
+    const bwrap = (sh: string) => { fs.writeFileSync(path.join(bin, 'bwrap'), `#!/bin/sh\necho x >> '${asked}'\n${sh}\n`, { mode: 0o755 }); fs.rmSync(asked, { force: true }); resetBackend(); };
+    process.env.PATH = `${bin}:${PATH}`; process.env.GRAPH_ASSAY_INDEX_ISOLATION = '';
+    try {
+      bwrap('sleep 1.5; echo graph-assay'); const works = script([{ status: 3 }, { status: 0 }]); assert(works.go()); assert.deepEqual(works.seen[0].attempts.map((a) => a.seconds), [0, 0], 'the question is not in the time of an attempt'); assert.deepEqual(told(works), [['bwrap', null], ['bwrap', null]]); assert.equal(fs.readFileSync(asked, 'utf8'), 'x\n', 'asked once');
+      bwrap('exit 126'); const x = script([{ status: 1 }]); assert.throws(() => x.go(), /exit 1/); assert.deepEqual(x.seen.map((o) => o.outcome), ['stopped']); assert.equal(x.steps.length, 1, 'no second try');
+      assert.match(told(x)[0][1]!, /^cannot tell whether bwrap can isolate here/); assert.equal(told(x)[0][0], null);
+      const cached = script([{ status: 0 }]); assert(cached.go(), 'a reference in the cache needs no indexer');
+      process.env.GRAPH_ASSAY_INDEX_ISOLATION = 'chroot'; const bad = script([]); assert.throws(() => bad.go(), /must be one of/); assert.deepEqual(bad.seen.map((o) => o.outcome), ['stopped']);
+    } finally { process.env.PATH = PATH; process.env.GRAPH_ASSAY_INDEX_ISOLATION = 'none'; resetBackend(); }
+  });
   const labels = (x: { steps: { label: string }[] }) => x.steps.map((s) => s.label.replace(/^reference-/, '').replace(/-\d+$/, ''));
   const tries = (x: { seen: Outcome[] }) => x.seen[0].attempts.map((a) => a.outcome);
   process.env.CGQA_FETCH_WAIT_MS = '1';
