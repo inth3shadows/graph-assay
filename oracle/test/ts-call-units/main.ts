@@ -46,6 +46,10 @@ export function throughMember() {
   return again(1).next.again(2);
 }
 
+export function pastComment() {
+  return again(1)./* c */again(2);
+}
+
 // The test moves the nodes of these two to the first two declarations of `over`.
 export function first() {}
 export function second() {}

@@ -166,3 +166,11 @@ def chain_in_another_order(q: A):
 
 def chained_and_called(q: A, r: A):
     return put(q).put(1), put(r)
+
+
+def chained_twice(q: A):
+    return put(q).put(1).put(2)
+
+
+def chained_and_wrong(q: A, r: A):
+    return put(q).put(1), put(r)

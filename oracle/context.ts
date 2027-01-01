@@ -618,21 +618,23 @@ export function createContext(opts: Options) {
   };
   /** SPEC §6: whether the name that starts at `start` is constructed there: `new C(1)`, or `new ns.C`, which is a call without parentheses. */
   const newAt = (file: string, line: number, start: number) => !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(lineOf(file, line).slice(0, start));
-  /** SPEC §6: whether a link whose column is the name that starts at `start` stands at that name. Not where the name starts an expression
-   * and the line has the name again, later and as a member (`add(1).add(2)`, `put(q).next.put(1)`): a tool may give every link of a
-   * chain the column where the chain starts. Worked out once for each line, from its last reference to its first. */
+  /** SPEC §6: whether a link whose column is the name that starts at `start` stands at that name. A tool may give every link of a chain
+   * the column where the chain starts, so the column of a name that starts an expression says nothing when the line has the name again
+   * behind a `.` (`add(1).add(2)`). Every chain has one there, whatever else stands between, so no chain has to be read. Worked out once
+   * for each line, from its last reference to its first. */
   const placed = new Map<string, Set<number>>();
   const placesLink = (file: string, line: number, start: number) => {
     const key = `${file}:${line}`; let names = placed.get(key);
     if (!names) {
       placed.set(key, names = new Set());
-      const text = lineOf(file, line); const members = new Set<string>();
+      const text = lineOf(file, line); const last = new Map<string, number>(); // where the line has each name, and each symbol, last
       for (const r of [...(refsAt.get(key) ?? [])].sort((x, y) => y.start - x.start)) {
         let at = r.start; while (at > 0 && /\s/.test(text[at - 1])) at--;
         const member = text[at - 1] === '.' ? text[at - 2] !== '.' : text.slice(Math.max(0, at - 2), at) === '::'; // the last dot of `...` is no access
         const is = [`name ${text.slice(r.start, r.end)}`, unctor(r.symbol)]; // an import can give one of the two another name
-        if (member || !is.some((n) => members.has(n))) names.add(r.start);
-        if (member) for (const n of is) members.add(n);
+        const again = Math.max(-1, ...is.map((n) => last.get(n) ?? -1)); const dot = again < 0 ? -1 : text.indexOf('.', r.end);
+        if (member || dot < 0 || dot > again) names.add(r.start);
+        for (const n of is) if (!last.has(n)) last.set(n, r.start);
       }
     }
     return names.has(start);

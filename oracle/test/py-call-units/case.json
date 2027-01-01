@@ -596,6 +596,67 @@
    "col": 11,
    "ref": "put",
    "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:172"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_twice"
+   },
+   "to": {
+    "name": "put",
+    "kind": "function"
+   },
+   "line": 172,
+   "col": 11
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_twice"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 172,
+   "col": 11,
+   "ref": "put",
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:176"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_and_wrong"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 176,
+   "col": 11,
+   "ref": "put",
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_and_wrong"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 176,
+   "col": 26,
+   "ref": "put"
   }
  ],
  "skipped": {
@@ -778,6 +839,24 @@
    "name": "put",
    "key": "ok-other-column|",
    "times": 2
+  },
+  {
+   "at": "main.py:172",
+   "name": "put",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:172",
+   "name": "put",
+   "key": "ok-other-column|",
+   "times": 2
+  },
+  {
+   "at": "main.py:176",
+   "name": "put",
+   "key": "ok-other-column|",
+   "times": 3
   },
   {
    "at": "main.py:96",

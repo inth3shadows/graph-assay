@@ -44,11 +44,12 @@ export function callUnits(ctx: Context) {
       group = `holds|${site}|${symbol}|${asValue}`; room = rooms.get(group);
       refs = room === undefined ? onLine.filter((x) => unctor(x.symbol) === symbol) : [];
     } else {
-      // One unit for each definition claimed, for each call of the name that does not hold it. SPEC §4: a constructor is its class,
+      // One unit for each definition claimed, for each call of the name. A call that holds it counts too: a link at the start of
+      // `put(q).put(1).put(2)` can be one to the method. Where a column places the link, that alone limits it. SPEC §4: a constructor is its class,
       // and a Python `@overload` set is one definition.
       const cls = !rust && CTOR.has(e.tname) ? classAround(e.tfile, e.tstart) : null;
       group = `claims|${site}|${word}|${e.tfile}:${cls ? `${cls.start}:${cls.name}` : `${firstStub(e)}:${e.tname}`}`;
-      refs = onLine.filter((x) => text.slice(x.start, x.end) === word && !inTarget(defsOf(x), t, want, unctor(x.symbol)));
+      refs = onLine.filter((x) => text.slice(x.start, x.end) === word);
     }
     // The line's calls by recall's own test, or its mentions of the name when it has none. Several references at one place are one.
     const places = (list) => new Set(list.map((x) => x.start)).size;
