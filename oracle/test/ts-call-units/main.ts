@@ -1,3 +1,5 @@
+import * as self from './main';
+
 export function over(x: number): number;
 export function over(x: string): string;
 export function over(x: any): any {
@@ -14,6 +16,24 @@ export function useOver() {
 
 export function useBox() {
   return [new Box(1), new Box(2)];
+}
+
+export class Foo {}
+
+export function bareNew() {
+  return [new Foo, new Foo()];
+}
+
+export function typed() {
+  const a: Foo = new Foo; return a;
+}
+
+export function again(x: number): typeof self {
+  return self;
+}
+
+export function chained() {
+  return again(1).again(2);
 }
 
 // The test moves the nodes of these two to the first two declarations of `over`.

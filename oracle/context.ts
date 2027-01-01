@@ -616,6 +616,16 @@ export function createContext(opts: Options) {
     const past = pastTypeArguments(file, line, r);
     return past !== null && /^\s*\(/.test(text.slice(past));
   };
+  /** SPEC §1: whether the name that starts at `start` is constructed there: `new C(1)`, `new ns.C`, which needs no parentheses. */
+  const newAt = (file: string, line: number, start: number) => !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(lineOf(file, line).slice(0, start));
+  /** SPEC §6: whether column `col` tells which of the references `refs` of a line a link stands at: it is the first character of one.
+   * Not where that name starts a chain and a later one is called on a result (`add(1).add(2)`): a tool may give every link of a chain
+   * the column the chain starts at. */
+  const placedAt = (file: string, line: number, col: number | null, refs: { start: number }[]) => {
+    const before = (at: number) => lineOf(file, line).slice(0, at);
+    return refs.some((r) => r.start === col)
+      && (/(?:\.|::)\s*$/.test(before(col!)) || !refs.some((r) => r.start > col! && /[)\]}]\s*(?:\?|!!?)?\.\s*$/.test(before(r.start))));
+  };
   const pastTypeArguments = (file: string, line: number, r: { end: number; symbol: string }) =>
     (opts.lang === 'go' && on('go-type-arguments') && scipKind(r.symbol) === 'method' ? go.pastTypeArgs(file, line, r.end) : null);
   /** SPEC §4: whether the name that starts at `start` is applied as a decorator (`@d`, `@d(...)`). Python's `@` opens one only at the
@@ -729,7 +739,7 @@ export function createContext(opts: Options) {
 
   return {
     opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, decoratorAt, conversionAt, conversionEdge, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, newAt, placedAt, decoratorAt, conversionAt, conversionEdge, lex, valueUse,
   };
 }
 

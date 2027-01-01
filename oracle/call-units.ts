@@ -9,7 +9,7 @@ export interface CallUnit {
   group: string;
   /** How many links of the group are units: the line's calls of it. */
   room: number;
-  /** The link's column when it is the name's own first character, else null: then only `room` limits it. */
+  /** The link's column when it tells which call the link stands at, else null: then only `room` limits it. */
   at: number | null;
   /** Which link stays: compared from the first value to the last, so the graph's order never decides. */
   order: (string | number)[];
@@ -20,9 +20,9 @@ const UNANSWERED = new Set(['no-scip-ref', 'outside-scip', 'scip-local-undefined
 const HOLDS = new Set(['ok', 'ok-other-column', 'ok-overload-set', 'ok-undefined-class', 'local-module-alias', 'wrong-value-use']);
 
 export function callUnits(ctx: Context) {
-  const { on, rust, defs, refsAt, lineOf, columnOf, classAround, inTarget, firstStub, valueUse, callAt } = ctx;
+  const { on, rust, defs, refsAt, lineOf, columnOf, classAround, inTarget, firstStub, valueUse, callAt, newAt, placedAt } = ctx;
   const defsOf = (r) => defs.get(unctor(r.symbol)) ?? defs.get(r.symbol);
-  const isCall = (e, r) => (rust ? rust.calledAt(e.sfile, e.line, r) : callAt(e.sfile, e.line, r));
+  const isCall = (e, r) => (rust ? rust.calledAt(e.sfile, e.line, r) : callAt(e.sfile, e.line, r) || newAt(e.sfile, e.line, r.start));
   const isValue = (e, r) => (rust ? !rust.calledAt(e.sfile, e.line, r) : valueUse(e.sfile, e.line, r, defsOf(r)));
 
   /** The unit of edge `e`, whose verdict was read at the reference `r`. `t` and `want` are the target and the name it was compared by.
@@ -53,7 +53,7 @@ export function callUnits(ctx: Context) {
     const places = (list) => new Set(list.map((x) => x.start)).size;
     const room = Math.max(1, places(refs.filter((x) => (asValue ? isValue(e, x) : isCall(e, x)))) || places(refs));
     const own = segs(e.ref ?? e.tname).at(-1) === word ? 0 : 1;
-    return { group, room, at: col === r.start ? col : null,
+    return { group, room, at: col === r.start && placedAt(e.sfile, e.line, col, refs) ? col : null,
       order: [own, verdict === 'ok' ? 0 : 1, key, `${e.tfile}:${e.tqname}:${e.tstart}`, col ?? Infinity] };
   };
 

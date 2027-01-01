@@ -88,8 +88,6 @@ export function forward(ctx: Context): Tally {
         cands = cands.sort((x, y) => Math.abs(x.start - col) - Math.abs(y.start - col));
       }
       const r = meant = cands[0];
-      // SPEC §4: a decorator application is no call of the headline. With no column, only when the line has the name nowhere else.
-      if (!rust && on('skip-decorator') && (col != null ? [r] : cands).every((c) => decoratorAt(e.sfile, e.line, c.start)) && skip('skip-decorator')) continue;
       scip = unctor(r.symbol);
       const d = defs.get(scip) ?? defs.get(r.symbol);
       // SPEC §5: the oracle's symbol names another definition than the token it sits on: no answer.
@@ -105,6 +103,10 @@ export function forward(ctx: Context): Tally {
         const bound = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => lineOf(d[0].file, d[0].line + k)).join(' ');
         verdict = on('local-module-alias') && (on('local-module-alias-binding') ? bindsModule(r.symbol) : /^[^;]*\b(import|require)\(/.test(bound)) ? 'local-module-alias' : 'local-shadow';
       } else verdict = 'wrong-target';
+      // SPEC §4: a decorator application is no call of the headline. With no column, only when the line has the name nowhere else.
+      // A link without an oracle answer stays unaligned there, as anywhere.
+      if (!rust && on('skip-decorator') && verdict !== 'scip-name-mismatch' && verdict !== 'scip-local-undefined'
+        && (col != null ? [r] : cands).every((c) => decoratorAt(e.sfile, e.line, c.start)) && skip('skip-decorator')) continue;
       // SPEC §5 `wrong-value-use`: the edge holds the right definition, but the name there is plainly a value,
       // not a call. With no column, only when every reference to the target on the line is one
       // (`apply(double, 2), double(2)` keeps `ok`).

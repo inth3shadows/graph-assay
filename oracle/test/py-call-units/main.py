@@ -146,3 +146,19 @@ def listed(a: A, b: B):
 
 def nested(p):
     return A.run(A.put(p, 1))
+
+
+def second_constructed():
+    return A(), A()
+
+
+def put(q: A):
+    return q
+
+
+def chained_names(q: A):
+    return put(q).put(1)
+
+
+def chain_in_another_order(q: A):
+    q.put(1).put(2).put(3)

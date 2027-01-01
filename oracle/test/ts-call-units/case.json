@@ -1,15 +1,15 @@
 {
  "lang": "ts",
  "mode": "forward",
- "note": "SPEC §6 one-unit-per-call (#414): links to the declarations and the implementation of an overloaded function are one unit, and two constructor calls on a line stay two.",
+ "note": "SPEC §6 one-unit-per-call (#414): links to the declarations and the implementation of an overloaded function are one unit, and two constructor calls on a line stay two. `new C` without parentheses is a call, as it is for recall, and the mention in `const a: C` is none. In `again(1).again(2)` both links have the column of the first name, where the chain starts: that column places neither, so both stay.",
  "patch": [
   {
    "op": "span",
    "node": {
     "name": "first"
    },
-   "start": 1,
-   "end": 1,
+   "start": 3,
+   "end": 3,
    "name": "over"
   },
   {
@@ -17,8 +17,8 @@
    "node": {
     "name": "second"
    },
-   "start": 2,
-   "end": 2,
+   "start": 4,
+   "end": 4,
    "name": "over"
   },
   {
@@ -28,9 +28,9 @@
    },
    "to": {
     "name": "over",
-    "start": 1
+    "start": 3
    },
-   "line": 12
+   "line": 14
   },
   {
    "op": "add",
@@ -39,21 +39,87 @@
    },
    "to": {
     "name": "over",
-    "start": 2
+    "start": 4
    },
-   "line": 12
+   "line": 14
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:24"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:28"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:36"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "bareNew"
+   },
+   "to": {
+    "name": "Foo",
+    "kind": "class"
+   },
+   "line": 24,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "typed"
+   },
+   "to": {
+    "name": "Foo",
+    "kind": "class"
+   },
+   "line": 28,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 36,
+   "col": 9,
+   "times": 2
   }
  ],
  "expect": [
   {
-   "at": "main.ts:12",
+   "at": "main.ts:14",
    "name": "over",
    "key": "ok",
    "times": 1
   },
   {
-   "at": "main.ts:16",
+   "at": "main.ts:18",
    "name": "Box",
+   "key": "ok|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:24",
+   "name": "Foo",
+   "key": "ok|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:28",
+   "name": "Foo",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.ts:36",
+   "name": "again",
    "key": "ok|",
    "times": 2
   }

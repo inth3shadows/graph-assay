@@ -32,3 +32,8 @@ def exists(p):
 def stdlib_named():
     import os
     return os.path.exists("x"), exists("y")
+
+
+@pkg.build
+def decorated_by_build():
+    return 1

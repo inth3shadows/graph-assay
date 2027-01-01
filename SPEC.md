@@ -575,7 +575,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `skip-external-module-binding` | missing, not Python | the definition is a binding of an installed package's `require` (TS/JS only in practice) |
 | `skip-module-member-alias` | missing, not Python | the definition is a binding to a member of a required module, where the oracle stops (TS/JS only in practice) |
 | `decorator-column` | missing, not Rust | decorator sites are scored in the decorators column (§4), out of the headline |
-| `skip-decorator` | forward, not Rust | §4: an edge at a decorator is skipped, whether it is right or wrong; with no column, only when every reference of its name on the line is a decorator |
+| `skip-decorator` | forward, not Rust | §4: an edge at a decorator is skipped, whether it is right or wrong; with no column, only when every reference of its name on the line is a decorator. An edge without an oracle answer there stays unaligned |
 | `rust-not-a-call` | forward and function pairs, Rust | §1: an edge is skipped when the reference of its name nearest to its column is to a type, a variant or a macro, or, where the column does not compare, when all of them on the line are. On the function-pair track such an edge forms no pair where the oracle lacks that pair; where the oracle has it, the caller calls the function elsewhere, and a subject can keep one edge for both. An edge whose target is neither a function nor a closure with a name forms no pair; where the target's node holds a function and something else of its name (a field), it is the function |
 | `rust-raw-name` | every track, Rust | names and paths are compared as plain names, however the subject writes them: `r#async` is `async`, as the index has it, and `P::<i32>::f`, `P::f::<i32>`, `<P>::f` and `<P as T>::f` are `P::f` |
 | `rust-callable` | forward, Rust | a field, a variable, a parameter or a module that is not itself called is left out of the references of the name on the line, unless it is all there is: in `depth: opts.depth()` the edge is compared with the method |
@@ -607,8 +607,9 @@ only to the tolerant variant. The labelled oracle-noise sample (§9) measures ho
     call are five units.
   - A call is one by recall's test. Where the line has none, the mentions of the name count, and for `wrong-value-use` the values do. There
     is always at least one unit.
-  - Edges of one group whose column is the same name's first character are one unit. A column anywhere else, such as the start of a chain,
-    says nothing. An edge whose column is another call's name claims that other call, also where its verdict is `ok-other-column`.
+  - Edges of one group whose column is the same name's first character are one unit. A column anywhere else says nothing, and neither does
+    the start of a chain, also where the chain starts with the name itself and calls it again on a result (`add(1).add(2)`). An edge whose
+    column is another call's name claims that other call, also where its verdict is `ok-other-column`.
   - Which edge stays does not depend on the order of the graph: the one recorded under the name in the source, then `ok`, then the
     smallest bucket key, target and column. The others are skipped as `skip-repeated-link`. An unaligned edge is never one of them.
   - Known limits. A call over several lines whose edges all carry its first line counts as the calls of the name on that line. Without

@@ -35,7 +35,7 @@ export const byId = (a: unknown, b: unknown): number => {
 };
 
 export function missing(ctx: Context): Tally {
-  const { on, rust, callAt, decoratorAt, conversionAt, columnOf, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
+  const { on, rust, callAt, newAt, placedAt, refsAt, decoratorAt, conversionAt, columnOf, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const nodesByFile = new Map();
   for (const n of snap.nodes) {
@@ -120,7 +120,7 @@ export function missing(ctx: Context): Tally {
       const name = text.slice(start, a);
       const before = text.slice(0, start);
       const after = text.slice(a);
-      const isNew = !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(before);
+      const isNew = newAt(file, line, start);
       // A Go conversion in any form (`(*T)(x)`) is read as one here, so that `skip-type-without-new` takes it out of both tracks.
       const at = { start, end: a, symbol: sym };
       const isCall = rust ? rust.called(file, o) : callAt(file, line, at) || conversionAt(file, line, at);
@@ -172,8 +172,9 @@ export function missing(ctx: Context): Tally {
   const take = (u, k) => {
     const e = hits(u, k).find((x) => x.prov == null && !used.has(x));
     if (e && on('one-edge-per-unit')) used.add(e);
-    // SPEC §6: links at one name of one call are one link, so the others carry no second call (`A(), A()`).
-    if (e && on('one-unit-per-call') && e.col != null && columnOf(e) === u.start) for (const x of hits(u, k)) if (x.prov == null && x.line === e.line && x.col === e.col) used.add(x);
+    // SPEC §6: links at one name of one call are one link, so the others carry no second call (`A(), A()`), whichever call this is.
+    const names = e && on('one-unit-per-call') ? (refsAt.get(`${u.file}:${e.line}`) ?? []).filter((r) => unctor(r.symbol) === u.sym) : [];
+    if (e && placedAt(u.file, e.line, columnOf(e), names)) for (const x of hits(u, k)) if (x.prov == null && x.col === e.col) used.add(x);
     return e;
   };
   for (const u of units) u.found = take(u, 0);

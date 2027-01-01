@@ -1,0 +1,76 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "inputs": "ts-call-units",
+ "note": "The same links in recall (#414): each call without parentheses is found once, and so is each call of the chain.",
+ "patch": [
+  {
+   "op": "drop",
+   "at": "main.ts:24"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:28"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:36"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "bareNew"
+   },
+   "to": {
+    "name": "Foo",
+    "kind": "class"
+   },
+   "line": 24,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "typed"
+   },
+   "to": {
+    "name": "Foo",
+    "kind": "class"
+   },
+   "line": 28,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 36,
+   "col": 9,
+   "times": 2
+  }
+ ],
+ "expect": [
+  {
+   "at": "main.ts:24",
+   "name": "Foo",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:28",
+   "name": "Foo",
+   "key": "missing|found|",
+   "times": 1
+  },
+  {
+   "at": "main.ts:36",
+   "name": "again",
+   "key": "missing|found|",
+   "times": 2
+  }
+ ]
+}
