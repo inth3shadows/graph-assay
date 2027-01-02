@@ -403,7 +403,7 @@ function main(): void {
     pass(++n, passed.length * record.subjects.length, `index ${r.name} with ${s}`); const trees = fetches.get(r.name)!.trees!; const x = excluded(r); const modules = s === 'code-graph-rag' && trees['modules-cgr'];
     make({ step: 'index', repo: r, subject: s, reference: referenceSha, inputs: { source: trees.source, ...(modules ? { 'modules-cgr': trees['modules-cgr'] } : {}) }, prepare: place(r),
       mounts: [sourceAt(r), ...x.mounts, ...(modules ? [[at('fetched', r.name, 'modules/cgr'), CGR_MODULES] as [string, string]] : [])],
-      env: { ...common, ...x.env, ORACLE_STEP: 'index', CGQA_SUBJECT: s, ORACLE_SCIP_CACHE: `${OUT}/scip` }, command: ['bash', 'oracle/run.sh', r.name, `${OUT}/repos/${r.name}`, LANG[r.language]],
+      env: { ...common, ...x.env, ORACLE_STEP: 'index', GRAPH_ASSAY_ONE_CONTAINER: '1', CGQA_SUBJECT: s, ORACLE_SCIP_CACHE: `${OUT}/scip` }, command: ['bash', 'oracle/run.sh', r.name, `${OUT}/repos/${r.name}`, LANG[r.language]],
       take: (dir, e) => {
         // the tool could have put a link or a file where its work directory was: then an empty directory of the host's, which no container had
         const w = path.join(dir, 'work', `w-${r.name}${workSuffix(s)}`); let real = ''; try { real = fs.realpathSync(w); } catch { /* not there */ }

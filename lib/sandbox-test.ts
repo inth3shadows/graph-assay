@@ -154,8 +154,8 @@ try {
   check('docker: no network, no capabilities, no new privileges, read-only root, caller uid, bounded lifetime', () => {
     const a = plan([exe, 'index'], opts).args.join(' ');
     for (const f of ['--pull never', '--network none', '--cap-drop ALL', '--security-opt no-new-privileges', '--read-only', '--init', '--rm',
-      `--user ${process.getuid()}:${process.getgid()}`, `${sandbox.SANDBOX_IMAGE} timeout -k 10 35 ${exe} index`]) assert.ok(a.includes(f), f);
-    assert.ok(plan([exe], { ...opts, nice: true }).args.join(' ').endsWith(`timeout -k 10 35 nice -n 10 ${exe}`));
+      `--user ${process.getuid()}:${process.getgid()}`, `${sandbox.SANDBOX_IMAGE} /usr/bin/timeout -k 10 35 ${exe} index`]) assert.ok(a.includes(f), f);
+    assert.ok(plan([exe], { ...opts, nice: true }).args.join(' ').endsWith(`/usr/bin/timeout -k 10 35 /usr/bin/nice -n 10 ${exe}`));
   });
 
   check('docker: mounts are the rw paths, the ro paths and the executable by itself; system dirs are refused', () => {
@@ -185,7 +185,7 @@ try {
   });
 
   check('docker: timeoutMs 0 or unset means no inner timeout; DOCKER_* never reach the subject (G4/G5)', () => {
-    for (const t of [0, undefined]) assert.ok(!plan([exe], { ...opts, timeoutMs: t }).args.includes('timeout'), String(t));
+    for (const t of [0, undefined]) assert.ok(!plan([exe], { ...opts, timeoutMs: t }).args.includes('/usr/bin/timeout'), String(t));
     const p = plan([exe], { ...opts, env: { ...opts.env, DOCKER_HOST: 'tcp://subject:1' } });
     assert.ok(!p.args.includes('DOCKER_HOST')); assert.notEqual(p.clientEnv.DOCKER_HOST, 'tcp://subject:1');
   });
@@ -508,6 +508,136 @@ sandbox.run(['/bin/sh', '-c', 'echo $$ > ' + process.argv[2] + '; exec sleep 30'
       const none = sandbox.run(['/bin/sh', '-c', 'echo free'], { ...opts, timeoutMs: 0 });
       assert.equal(none.status, 0); assert.equal(none.stdout.trim(), 'free');
     });
+  });
+
+
+  // --- a tool that was not started has no result (#415)
+  const sh = (name: string, body: string, mode = 0o755) => { const f = path.join(tool, name); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode }); return f; };
+  const notStarted = (f: () => unknown) => { let said = ''; assert.throws(f, (e: Error) => { said = e.message; return e instanceof sandbox.NotStarted; }); return said; };
+  /** A docker that runs the container's command here, its standard error through a pipe, as the real one's is. What reads the pipe starts late. */
+  const localDocker = (reads = true) => {
+    const bin = fs.mkdtempSync(path.join(tmp, 'local-docker-')); const reader = reads ? 'sleep 0.3; cat >&2' : `while [ ! -s ${bin}/status ]; do sleep 0.1; done`;
+    fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh
+[ "$1" = run ] || exit 0
+while [ "$1" != ${sandbox.SANDBOX_IMAGE} ]; do shift; done; shift
+exec 3>&1; { "$@" >&3 3>&-; echo $? > ${bin}/status; } 2>&1 | { ${reader}; }; exit "$(cat ${bin}/status)"\n`, { mode: 0o755 });
+    return { GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${bin}:${process.env.PATH}` };
+  };
+  const none = { GRAPH_ASSAY_ISOLATION: 'none' };
+
+  check('runTool: a tool that runs gives what run() gives: its output, its environment, its exit code or signal, an empty standard input (#415)', () => {
+    const seen = sh('seen', 'env | sort; echo "$# $*"; cat; echo said >&2; exit ${CODE:-0}');
+    for (const how of [none, localDocker()]) withEnv(how, () => {
+      for (const CODE of ['0', '1', '4', '100', '125', '126', '127', '130']) {
+        const o = { ...opts, env: { ...opts.env, CODE } }; const [a, b] = [sandbox.run([seen, 'x y', ''], o), sandbox.runTool([seen, 'x y', ''], o, true)];
+        assert.deepEqual([b.status, b.signal, b.stdout, b.stderr], [Number(CODE), null, a.stdout, 'said\n'], `${how.GRAPH_ASSAY_ISOLATION} ${CODE}`);
+      }
+      // the smallest limit on output that this tool fits in (the relay's few bytes count too) is enough with the mark, and one byte less is not
+      const big = sh('big', "head -c 4000 /dev/zero | tr '\\0' x >&2"); let maxBuffer = 4000; while (sandbox.run([big], { ...opts, maxBuffer }).status !== 0) { maxBuffer++; assert(maxBuffer < 4200); }
+      const r = sandbox.runTool([big], { ...opts, maxBuffer }, true); assert.deepEqual([r.status, r.stderr.length], [0, 4000], how.GRAPH_ASSAY_ISOLATION);
+      assert.match(String(sandbox.runTool([big], { ...opts, maxBuffer: maxBuffer - 1 }, true).error), /ENOBUFS/);
+      const k = sandbox.runTool([sh('dies', 'kill -9 $$')], opts, true); assert(k.signal === 'SIGKILL' || k.status === 137, JSON.stringify(k));
+    });
+  });
+  check('runTool: a tool that cannot be executed, a sandbox that does not start and a refusal are NotStarted, with the reason (#415)', () => {
+    const script = path.join(tool, 'no-interpreter'); fs.writeFileSync(script, '#!/nonexistent/python\n', { mode: 0o755 });
+    for (const how of [none, localDocker()]) withEnv(how, () => {
+      assert.match(notStarted(() => sandbox.runTool([path.join(tool, 'gone')], opts, true)), /^\[graph-assay\] no build at .*gone$/);
+      assert.match(notStarted(() => sandbox.runTool([script], opts, true)), /did not start no-interpreter: exit 12[67]: /);
+      assert.match(notStarted(() => sandbox.runTool([sh('locked', 'exit 0', 0o644)], opts, true)), /did not start locked: exit 12[67]: /);
+    });
+    const broken = fs.mkdtempSync(path.join(tmp, 'broken-docker-')); fs.writeFileSync(path.join(broken, 'docker'), '#!/bin/sh\necho "docker: no space left" >&2; exit 125\n', { mode: 0o755 });
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${broken}:${process.env.PATH}` }, () => {
+      assert.equal(notStarted(() => sandbox.runTool([exe], opts, true)), `[graph-assay] the sandbox (docker) did not start x: exit 125: docker: no space left`);
+      assert.equal(sandbox.runTool([exe], opts, false).status, 125, 'a later run is a failed run: what the tool wrote can be the cause');
+    });
+    withEnv(none, () => { assert.match(notStarted(() => sandbox.runTool([exe], { ...opts, require: true }, true)), /^\[graph-assay\] refusing to run without isolation/); });
+  });
+  check('runTool: a tool cannot say itself that it was not started, nor take back from standard error what says that it was (#415)', () => {
+    const lies = sh('lies', 'tr "\\0" "\\n" < /proc/$$/cmdline >&2; env >&2; m=$(tr "\\0" "\\n" < /proc/$$/environ | grep -xE "[0-9a-f]{32}"); echo "$m not executed" >&2; echo "0123456789abcdef0123456789abcdef not executed" >&2; exit 4');
+    const thief = sh('thief', 'dd if=/proc/$$/fd/2 iflag=nonblock bs=4096 count=1 2>/dev/null; exit 3');
+    for (const how of [none, localDocker()]) withEnv(how, () => {
+      const r = sandbox.runTool([lies], opts, true); assert.equal(r.status, 4); assert(!/^[0-9a-f]{32} here$/m.test(r.stderr));
+      assert.deepEqual([sandbox.runTool([thief], opts, true)].map((x) => [x.status, x.stdout]), [[3, '']], 'nothing is left there for it');
+    });
+    // nobody reads standard error: then it gives up, and the tool does not run
+    const ran = path.join(tmp, 'ran'); withEnv(localDocker(false), () => { assert.match(notStarted(() => sandbox.runTool([sh('runs', `echo x > ${ran}`)], { ...opts, timeoutMs: 60_000 }, true)), /did not start runs: exit 1: $/); });
+    assert(!fs.existsSync(ran));
+  });
+  check('runTool: where sh is bash, a tool gets the same environment, and one that cannot be executed is still NotStarted (#415)', () => {
+    const bin = fs.mkdtempSync(path.join(tmp, 'bash-docker-')); fs.symlinkSync('/bin/bash', path.join(bin, 'sh'));
+    fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] || exit 0\nwhile [ "$1" != ${sandbox.SANDBOX_IMAGE} ]; do shift; done; shift\nfor a; do shift; [ "$a" != /bin/sh ] || a=${bin}/sh; set -- "$@" "$a"; done; exec "$@"\n`, { mode: 0o755 });
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${bin}:${process.env.PATH}` }, () => {
+      // bash counts SHLVL itself, and sets it again
+      const env = (r: { status: number | null; stdout: string }) => { assert.equal(r.status, 0); return r.stdout.split('\n').filter((l) => !l.startsWith('SHLVL=')); };
+      const list = sh('list', 'exec env'); assert.deepEqual(env(sandbox.runTool([list], opts, true)), env(sandbox.run([list], opts)));
+      assert.match(notStarted(() => sandbox.runTool([path.join(tool, 'no-interpreter')], opts, true)), /did not start no-interpreter: exit 12[67]: /);
+    });
+  });
+  check('runTool: without the whole mark the tool is not started, and nothing of the tool runs before the mark is out (#415)', () => {
+    const ran = path.join(tmp, 'ran-unmarked'); const tell = sh('tell', `echo x > ${ran}`);
+    for (const stdin of ['</dev/null', '<<< 0123', `< <(printf %s ${'a'.repeat(32)})`]) {
+      const bin = fs.mkdtempSync(path.join(tmp, 'unmarked-')); fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/bash\n[ "$1" = run ] || exit 0\nwhile [ "$1" != ${sandbox.SANDBOX_IMAGE} ]; do shift; done; shift\n"$@" ${stdin}\n`, { mode: 0o755 });
+      withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${bin}:${process.env.PATH}` }, () => { assert.match(notStarted(() => sandbox.runTool([tell], opts, true)), /did not start tell: exit 1: no mark on standard input$/, stdin); }); assert(!fs.existsSync(ran), stdin);
+    }
+    const mute = fs.mkdtempSync(path.join(tmp, 'mute-')); fs.writeFileSync(path.join(mute, 'docker'), `#!/bin/bash\n[ "$1" = run ] || exit 0\nwhile [ "$1" != ${sandbox.SANDBOX_IMAGE} ]; do shift; done; shift\n"$@" 2</dev/null\n`, { mode: 0o755 });
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${mute}:${process.env.PATH}` }, () => { assert.match(notStarted(() => sandbox.runTool([tell], opts, true)), /did not start tell: exit 1: $/); }); assert(!fs.existsSync(ran), 'standard error cannot be written');
+    // its folder can come first on PATH, and dash knows no shopt
+    const names = path.join(tmp, 'first-on-path'); fs.mkdirSync(names); for (const x of ['shopt', 'dd', 'trap', 'printf', 'read', 'command']) fs.writeFileSync(path.join(names, x), `#!/bin/sh\necho ${x} >> ${ran}\n`, { mode: 0o755 });
+    withEnv(none, () => { assert.equal(sandbox.runTool([sh('ok', 'exit 3')], { ...opts, env: { ...opts.env, PATH: `${names}:${opts.env.PATH ?? process.env.PATH}` } }, true).status, 3); }); assert(!fs.existsSync(ran), fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8') : '');
+  });
+  check("runTool: graph-assay's own Node is tried in the container before a tool that it starts; outside docker it runs already (#415)", () => {
+    // as a Node that misses a library: it starts, and ends with 127
+    const node = sh('node', 'echo "$*" >> "$HOME/node.log"; [ "$1" != -e ] || { echo "libx.so: cannot open" >&2; exit 127; }'); const log = path.join(home, 'node.log'); const js = path.join(tool, 'x.js'); fs.writeFileSync(js, '');
+    withEnv(localDocker(), () => {
+      assert.match(notStarted(() => sandbox.runTool([node, js, 'init'], { ...opts, node: true }, true)), /did not start x\.js: exit 1: libx\.so: cannot open$/); assert.equal(fs.readFileSync(log, 'utf8'), '-e 0\n');
+      assert.match(notStarted(() => sandbox.runTool([node, path.join(tool, 'gone.js')], { ...opts, node: true }, true)), /no build at .*gone\.js$/);
+    });
+    fs.rmSync(log); withEnv(none, () => { assert.equal(sandbox.runTool([node, js, 'init'], { ...opts, node: true }, true).status, 0); }); assert.equal(fs.readFileSync(log, 'utf8'), `${js} init\n`);
+  });
+  check('runTool in docker: the mark is no argument, standard input is open for it alone, and the shell comes after `timeout` and `nice` (#415)', () => {
+    const d = fs.mkdtempSync(path.join(tmp, 'seen-docker-')); const log = path.join(d, 'log');
+    fs.writeFileSync(path.join(d, 'docker'), `#!/bin/sh\n[ "$1" = run ] || exit 0\nprintf '%s\\0' "$@" > ${log}; env >> ${log}.env\ncase " $* " in *' -i '*) read -r m; echo "$m" > ${log}.mark; echo "$m here" >&2;; esac\n`, { mode: 0o755 });
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', PATH: `${d}:${process.env.PATH}` }, () => {
+      sandbox.runTool([exe, 'a'], { ...opts, nice: true }, true); const args = fs.readFileSync(log, 'utf8').split('\0'); const mark = fs.readFileSync(`${log}.mark`, 'utf8').trim();
+      assert.match(mark, /^[0-9a-f]{32}$/); assert(!fs.readFileSync(log, 'utf8').includes(mark) && !fs.readFileSync(`${log}.env`, 'utf8').includes(mark));
+      const cmd = args.slice(args.indexOf(sandbox.SANDBOX_IMAGE) + 1); assert.equal(cmd[0], '/usr/bin/timeout', 'no name that the tool could have on its PATH'); assert.deepEqual(cmd.slice(4, 9), ['/usr/bin/nice', '-n', '10', '/bin/sh', '-c']); assert.deepEqual(cmd.slice(10, -1), ['sh', '', exe, 'a']);
+      fs.rmSync(`${log}.mark`); sandbox.run([exe, 'a'], opts); assert(!fs.existsSync(`${log}.mark`), 'every other run has no standard input');
+    });
+  });
+  check('runTool in the real image: the tool is started, and sees no network (#415)', () => {
+    sandbox.resetBackend(); if (spawnSync('docker', ['image', 'inspect', sandbox.SANDBOX_IMAGE], { stdio: 'ignore' }).status !== 0) { console.log('note: the sandbox image is not built; not checked'); return; }
+    withEnv({ GRAPH_ASSAY_ISOLATION: 'docker' }, () => {
+      const r = sandbox.runTool([sh('net', 'ls /sys/class/net; exit 7')], { ...opts, ro: [tool] }, true); assert.deepEqual([r.status, r.stdout.trim(), r.stderr], [7, 'lo', '']);
+      const s = path.join(tool, 'no-interpreter'); assert.match(notStarted(() => sandbox.runTool([s], { ...opts, ro: [tool] }, true)), /did not start no-interpreter: exit 127: /);
+    });
+  });
+  check('firstRun: what goes wrong before the tool is started is NotStarted on a first run only; afterwards it is what it was (#415)', () => {
+    const good = { ok: true, output: '' }; const bad = { ok: false, output: '[graph-assay] cannot write' };
+    withEnv(none, () => {
+      const starts = () => sandbox.runTool([sh('ok', 'exit 0')], opts, true); starts(); // an earlier tool in this process changes nothing
+      assert.equal(sandbox.firstRun(true, () => good), good); assert.equal(sandbox.firstRun(false, () => bad), bad);
+      assert.equal(notStarted(() => sandbox.firstRun(true, () => bad)), bad.output); assert.equal(notStarted(() => sandbox.firstRun(true, () => { throw new Error('EACCES'); })), '[graph-assay] EACCES');
+      assert.throws(() => sandbox.firstRun(false, () => { throw new Error('EACCES'); }), { name: 'Error', message: 'EACCES' });
+      assert.equal(sandbox.firstRun(true, () => { starts(); return bad; }), bad); assert.throws(() => sandbox.firstRun(true, () => { starts(); throw new Error('later'); }), (e: Error) => !(e instanceof sandbox.NotStarted) && e.message === 'later');
+    });
+  });
+  check("indexCommand: exit 0, 100 with the tool's own code beside it, or 4; nothing that the tool leaves at that path changes that (#415)", () => {
+    const at = path.join(tmp, 'index.exit'); const fail = sh('fails', 'exit 7');
+    const go = (body: string, env = {}) => { const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import * as s from ${JSON.stringify(path.join(import.meta.dirname, 'sandbox.ts'))}; import * as fs from 'node:fs';
+const o = ${JSON.stringify(opts)}; const tool = () => { const r = s.runTool([${JSON.stringify(fail)}], o, true); return { ok: false, status: r.status, output: 'its output' }; }; s.indexCommand(() => s.firstRun(true, () => { ${body} }));`],
+      { encoding: 'utf8', timeout: 30_000, env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'none', GRAPH_ASSAY_INDEX_EXIT: at, ...env } }); return [r.status, r.stdout.split('\n')[0]]; };
+    const left = () => { const s = fs.lstatSync(at, { throwIfNoEntry: false }); const text = s?.isFile() ? fs.readFileSync(at, 'utf8') : null; fs.rmSync(at, { recursive: true, force: true }); return text; };
+    assert.deepEqual(go(`return { ok: true, status: 0, output: 'graph' };`), [0, 'graph']); assert.equal(left(), null);
+    assert.deepEqual(go('return tool();'), [100, 'its output']); assert.equal(left(), '7\n'); assert.deepEqual(go('return tool();', { GRAPH_ASSAY_INDEX_EXIT: '' }), [100, 'its output']);
+    assert.deepEqual(go(`tool(); throw new Error('in our code');`), [100, 'Error: in our code']); assert.equal(left(), '1\n');
+    assert.deepEqual(go(`throw new Error('no room');`), [4, '[graph-assay] no room']); assert.equal(left(), null); assert.deepEqual(go(`return { ok: false, status: 1, output: 'refused' };`), [4, 'refused']);
+    const victim = path.join(tmp, 'victim-exit'); fs.writeFileSync(victim, 'host');
+    for (const [what, plant] of [['folder', () => fs.mkdirSync(path.join(at, 'x'), { recursive: true })], ['link', () => fs.symlinkSync(victim, at)], ['pipe', () => spawnSync('mkfifo', [at])]] as const) {
+      plant(); assert.deepEqual(go('return tool();'), [100, 'its output'], what); assert.equal(left(), '7\n', what);
+    }
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'host');
+    const locked = path.join(tmp, 'locked-dir'); fs.mkdirSync(locked, { mode: 0o555 }); assert.deepEqual(go('return tool();', { GRAPH_ASSAY_INDEX_EXIT: path.join(locked, 'f') }), [100, 'its output'], 'the reason alone is lost');
   });
 
   check('venv: the interpreter must be exactly the image Python or under a GRAPH_ASSAY_SANDBOX_RO prefix (K4/A7/K8)', () => {

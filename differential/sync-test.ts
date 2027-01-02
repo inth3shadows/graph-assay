@@ -697,6 +697,22 @@ const cbmCopy = (dir: string, ids: number[], names: string[] = ids.map((i) => `f
   db.close();
 };
 const cbmSays = (v: object, output = ''): Run => { const stdout = `${JSON.stringify({ project: 'graph-assay', status: 'indexed', ...v })}\n`; return { ok: true, status: 0, stdout, output: `${stdout}${output}`, ms: 1 }; };
+check('a fresh index is the first run of its tool, which can be "not started"; an update is not, though two tools get the same call for both (#415)', () => {
+  const old = process.env.GRAPH_ASSAY_ISOLATION; process.env.GRAPH_ASSAY_ISOLATION = 'none'; sandbox.resetBackend();
+  try {
+    // without isolation code-graph-rag is refused, and the other one has no build
+    for (const [name, subj] of [['cgr', subjects.cgrSubject('/bin/true', 'x')], ['cbm', subjects.cbmSubject('/no/such/cbm', 'x')]] as const) {
+      const dir = path.join(tmp, `first-${name}`); const home = path.join(tmp, `first-${name}-home`); fs.mkdirSync(dir); fs.mkdirSync(home);
+      assert.throws(() => subj.fresh(dir, home), sandbox.NotStarted, name); assert.equal(subj.update(dir, home).ok, false, name);
+    }
+  } finally { if (old === undefined) delete process.env.GRAPH_ASSAY_ISOLATION; else process.env.GRAPH_ASSAY_ISOLATION = old; sandbox.resetBackend(); }
+});
+check('a tool that was not started ends the replay: no FAILED row, and nothing is left (#415)', () => {
+  const none = () => { throw new sandbox.NotStarted('no sandbox'); }; let n = 0;
+  assert.throws(() => run({ ...stub(), fresh: none }, twoStep()), sandbox.NotStarted, 'the first index');
+  const s = stub(); assert.throws(() => run({ ...s, fresh: (d, h) => (n++ ? none() : s.fresh(d, h)) }, twoStep()), sandbox.NotStarted, 'the fresh index that an update is compared with'); assert.equal(n, 2);
+});
+
 /** The tool as it was measured: an index of `def NAME` lines that numbers its nodes 1 to n, keeps them when only the rest of a file changed (the changed
  * file's nodes get new ids), and makes all of them again when a definition or a file came or went. */
 function fakeCbm(mode: { gap?: boolean; stale?: boolean; version?: string | null } = {}): SyncSubject {

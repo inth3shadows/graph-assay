@@ -32,6 +32,15 @@ try {
     assert.equal(r.status, 2, r.stdout + r.stderr);
   });
 
+  check('run-all.sh goes on after a repository that failed, and stops where a signal ended one (#420)', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'stop-')); const ran = path.join(dir, 'ran');
+    fs.copyFileSync(path.join(qa, 'oracle/run-all.sh'), path.join(dir, 'run-all.sh')); fs.writeFileSync(path.join(dir, 't.txt'), 'a x ts\nb x ts\n');
+    for (const logs of ['', dir]) for (const [code, stops] of [[1, false], [3, false], [137, false], [129, true], [130, true], [131, true], [143, true]] as const) {
+      fs.writeFileSync(path.join(dir, 'run.sh'), `#!/bin/sh\necho "$1" >> ${ran}\nexit ${code}\n`, { mode: 0o755 }); fs.rmSync(ran, { force: true });
+      const r = spawnSync('bash', [path.join(dir, 'run-all.sh'), path.join(dir, 't.txt')], { encoding: 'utf8', env: { ...process.env, ORACLE_LOG_DIR: logs } });
+      assert.deepEqual([r.status, fs.readFileSync(ran, 'utf8'), /^DONE, 2 failed$/m.test(r.stdout)], stops ? [code, 'a\n', false] : [1, 'a\nb\n', true], `${code}: ${r.stdout}${r.stderr}`);
+    }
+  });
   check('run-all.sh runs a last line with no trailing newline', () => {
     const dir = path.join(tmp, 'runall'); fs.mkdirSync(dir);
     fs.copyFileSync(path.join(qa, 'oracle/run-all.sh'), path.join(dir, 'run-all.sh'));

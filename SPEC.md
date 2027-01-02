@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v16.0)
+# Code-graph accuracy: scoring semantics (SPEC v17.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2027-01-01. Results produced under it record `SPEC v16.0`. Results
-produced under SPEC v15.0 (in force from 2027-01-01), v14.0 (in force from 2026-12-31), v13.0 (in force from 2026-12-30), v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2027-01-01. Results produced under it record `SPEC v17.0`. Results
+produced under SPEC v16.0 (in force from 2027-01-01), v15.0 (in force from 2027-01-01), v14.0 (in force from 2026-12-31), v13.0 (in force from 2026-12-30), v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -207,6 +207,11 @@ repositories the averages move by less than one point; on dev, code-graph-rag's 
 (§3). `go-type-arguments` has no case on the dev split, so by the maintainer's ruling of 2027-01-01 it rests on small programs and on
 held-out repositories whose results are published (`corpus/ERRATA.md`). It is a major step because it adds rules and moves published
 numbers (§12).
+
+v17.0 (§8, #415, #420): a subject gets 0 on a repository only when graph-assay's sandbox shows that it was started and then failed. Before, a sandbox
+that could not start, a missing file of the subject, a run that graph-assay refused, or Ctrl-C while the subject indexed counted as the subject's
+failure. Now such a repository has no result. No published number comes from this: the published results of codegraph and code-graph-rag list no failed
+repository. It is a major step because it changes the failure policy (§12).
 
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
@@ -678,6 +683,15 @@ calls without a certain answer are published by reason (`noAnswer`, §5).
   - precision is undefined and left out of precision averages;
   - the repository stays in the recall averages at 0;
   - the failure is listed with the averages it affects.
+- **A subject that was not started has no result** (v17.0). graph-assay starts a program of its own in the sandbox, which says that it is there
+  and then turns into the subject. An index counts as a failure of the subject when this shows that it was started. Otherwise the repository,
+  fixture or snippet has no result for that subject, and its run ends with an error. That covers a sandbox that did not start, a file or a named
+  interpreter of the subject that is missing, and a run that graph-assay refused or could not prepare. Two cases stay failures, because the
+  subject can be their cause: a later run of it on the same repository that does not start, such as a question, and an end of graph-assay's own
+  process by a kill, a crash or a lack of memory.
+- **A run that is stopped from outside has no result** (v17.0). This applies when SIGINT, SIGQUIT, SIGTERM or SIGHUP ends graph-assay's own process
+  while the subject indexes or its snapshot is taken. A subject that ends with such an exit code by itself has failed. In the reproduction such
+  an end stays a failure, because there the subject runs beside graph-assay's processes and could send the signal.
 - **A graph the scorer fails on is a subject failure** (v11.2), when the scorer finishes on an empty graph with the same oracle
   index. If it fails there too, that is an oracle failure. A scorer that was stopped from outside (by a signal such as KILL or
   TERM, whoever sent it) is neither: it gives no result. One that ends itself, also because its own heap is full, has failed. The
@@ -688,8 +702,8 @@ calls without a certain answer are published by reason (`noAnswer`, §5).
   it is held to the 1 GiB too. A snapshot that is then taken in a process of its own from what was read has the same 120 s and 2 GB of heap.
   The limits are fixed in the adapter, whose sha256 every result records. The process that reads is first tried on a store of graph-assay's
   own, before the subject starts, whichever track asks. If it fails there, the subject is not run, and that is not a failure of the subject.
-  Once the subject has run, a reading process that ends in any other way fails the subject too, also when something outside stopped it: the
-  two cannot be told apart, and a subject could otherwise turn its failure into no result.
+  Once the subject has run, a reading process that ends in any other way fails the subject too (codegraphcontext as well), also when something
+  outside stopped only that process: the two cannot be told apart, and a subject could otherwise turn its failure into no result.
 - **An oracle failure stops that repository's run.** No subject is scored on it, it is listed as
   not run, and every subject's averages leave it out, so subjects are always averaged over the same
   repositories. A canonical table with an oracle failure is invalid, as for any run not made, unless a registered

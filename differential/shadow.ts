@@ -8,10 +8,11 @@
 //   questions.json defaults to differential/questions.json.
 // Each question is asked twice per build; an answer that differs between the two asks is UNSTABLE
 // (reported, never diffed). Verdicts: SAME, CHANGED (diff printed, N lines, default 40), UNSTABLE,
-// FAILED. Exit 0 = all SAME, 1 = anything else, 2 = usage.
+// FAILED. Exit 0 = all SAME, 1 = anything else, 2 = usage, or a build that was not started (no result).
 import { fileURLToPath } from 'node:url';
 import * as fs from 'node:fs';
 import { adapterHash } from '../lib/provenance.ts';
+import { stopIfNotStarted } from '../lib/reader.ts';
 import { copyRepo } from '../lib/fixture-install.ts';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -62,13 +63,14 @@ function hunks(diff, ctx = 2) {
   return out;
 }
 
-/** Index `src` with `build` in a fresh copy; returns {ask(q) -> text, done()} or {error}. */
+/** Index `src` with `build` in a fresh copy; returns {ask(q) -> text, done()} or {error}. Throws, with nothing left behind, when the tool was not started. */
 function open(build, src) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-shadow-'));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-'));
   const done = () => { for (const d of [work, home]) sandbox.remove(d); };
   try { copyRepo(src, work); } catch (e) { done(); return { error: `copy failed: ${e.message}` }; }
-  const r = codegraph.index(work, build, { home, env: QUERY_ENV });
+  let r: ReturnType<typeof codegraph.index>;
+  try { r = codegraph.index(work, build, { home, env: QUERY_ENV }); } catch (e) { done(); throw e; }
   if (!r.ok) { done(); return { error: `index failed (status ${r.status}): ${r.output.trim().split('\n').slice(-2).join(' | ')}` }; }
   const ask = (q) => {
     const a = codegraph.index(work, build, { home, env: QUERY_ENV, args: q, timeoutMs: 120_000 });
@@ -97,8 +99,9 @@ if (isMain(import.meta.url)) {
   const tally: Record<string, any> = {};
   for (const [repo, qs] of byRepo) {
     const src = resolveRepo(repo);
-    const sides = [open(oldB, src), open(newB, src)];
+    const sides: ReturnType<typeof open>[] = []; const close = () => { for (const s of sides) s.done?.(); };
     try {
+      for (const b of [oldB, newB]) sides.push(open(b, src));
       for (const q of qs) {
         const row: Record<string, any> = { repo, q };
         const err = sides.find((s) => s.error)?.error;
@@ -116,9 +119,7 @@ if (isMain(import.meta.url)) {
         for (const l of (row.diff ?? []).slice(0, show)) console.log(`    ${l}`);
         if ((row.diff ?? []).length > show) console.log(`    ... ${row.diff.length - show} more diff lines (--show N)`);
       }
-    } finally {
-      for (const s of sides) s.done?.();
-    }
+    } catch (e) { stopIfNotStarted(e, close); throw e; } finally { close(); }
   }
   if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ old: oldB, new: newB, adapterSha256: adapterHash('codegraph'), results }, null, 1));
   console.log(`\n${Object.entries<any>(tally).map(([k, v]) => `${k} ${v}`).join(', ')}`);

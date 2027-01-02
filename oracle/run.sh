@@ -42,12 +42,15 @@
 #   GRAPH_ASSAY_INDEX_RO  folders outside the checkout (`:` between them) that the indexers may read under bwrap. What an install leads to elsewhere
 #                      is not opened to them: the run names it, and the results record it (notOpened)
 #   ORACLE_NO_INDEX_ISOLATION  why the caller could not tell how an indexer is isolated here (tools/reference.ts asked): it is not asked again, and none starts
+#   GRAPH_ASSAY_ONE_CONTAINER=1  set by the reproduction's scripts alone: the tool runs beside us as the same user, so a signal that ends our process
+#                      while it indexes counts against it (SPEC §8)
 #   ORACLE_SHOW        top groups to print per candidate bucket (default 3)
 #   ORACLE_REDACT=1    for code that must not leave this machine: the oracle prints only
 #                      bucket counts, and a failure names its log instead of printing it
 # Exit: 0 done (a subject that failed is scored as misses, SPEC §8); 3 the reference failed on this repository (its indexer, or
 # the oracle on an empty graph too); 2 usage; 4 an index step (ORACLE_STEP) that ended
-# before its tool was started, for usage too; anything else is no result about the repository.
+# before its tool was started, for usage too; 129, 130, 131 or 143 a signal stopped it while the tool indexed;
+# anything else is no result about the repository, also 1 for a tool that was not started.
 set -euo pipefail
 # An entry of PATH or LD_LIBRARY_PATH that does not start at the root names the folder that a program stands in, below the repository's clone:
 # none is used, as in lib/sandbox.ts. With builtins alone, before any program is looked up.
@@ -130,7 +133,7 @@ sandboxed=(node "$qa/oracle/sandboxed.ts" --nice --memory "${ORACLE_INDEX_MEMORY
 export CODEGRAPH_KERNEL=${CODEGRAPH_KERNEL:-0} CODEGRAPH_NO_TELEMETRY=1 NODE_NO_WARNINGS=1
 # the reference failed on this repository: say how, show the end of log $2, exit 3
 reference_failed() { echo "$name: $1 FAILED"; [ -z "${2:-}" ] || logtail "$2"; exit 3; }
-logtail() { if [ "${ORACLE_REDACT:-}" = 1 ]; then echo "  (log withheld: $1)"; else tail -5 "$1"; fi; }
+logtail() { if [ "${ORACLE_REDACT:-}" = 1 ]; then echo "  (log withheld: $1)"; elif [ -f "$1" ]; then tail -5 "$1" || true; else echo "  (no log: $1)"; fi; }
 
 # a tool may have left a dir it made unreadable in its output dir: give the owner bits back first. Dirs only, and no link
 # followed: a file there can be a hard link to one elsewhere (as lib/sandbox.ts remove())
@@ -165,13 +168,19 @@ for d in . "$@"; do
   if [ -d "$src/$d/node_modules" ] && [ ! -e "$d/node_modules" ]; then ln -s "$src/$d/node_modules" "$d/node_modules"; fi
 done
 
+# A process of ours that a signal ended while the subject ran ($1: its exit code): that came from outside, so there is no result and oracle/run-all.sh stops
+# (SPEC §8). Except in the reproduction (GRAPH_ASSAY_ONE_CONTAINER, which its scripts set): there the subject runs beside us as the same user and could send it.
+stopped() {
+  [ "${GRAPH_ASSAY_ONE_CONTAINER:-}" != 1 ] || return 0
+  echo "$name: stopped from outside (exit $1) while $subject was indexing: no result" >&2; exit "$1"
+}
 # index.time: wall seconds and peak RSS (KB) of the subject's index, for the resource columns (SPEC §7), and for some tools a third number (below)
 # GNU time only (BSD time, as on macOS, rejects -f, which would fail every index).
 timer=(); /usr/bin/time -f '' true 2>/dev/null && timer=(/usr/bin/time -f '%e %M' -o "$w/index.time")
 # SPEC §8: a subject that times out, crashes, exits non-zero or writes an invalid snapshot fails this
 # repository. That is a result, not a harness error: the oracle still runs, against an empty snapshot,
 # so every SCIP call site is a miss with the oracle's own denominator, and both outputs record
-# `subjectFailed`. Only an oracle (SCIP) failure stops the run. A graph the oracle fails on is a failure of the
+# `subjectFailed`. An oracle (SCIP) failure stops the run, and so does a tool that was not started or that was stopped from outside (below). A graph the oracle fails on is a failure of the
 # subject too, when it finishes on the empty one (below).
 failed=""
 if [ "$step" = score ]; then
@@ -190,9 +199,20 @@ elif [ "$subject" != none ]; then
     own_reader=1; entry=("$qa/lib/subjects/$subject.ts" index . "$build" "$w/reader.time")
     node "$qa/lib/subjects/$subject.ts" check-reader >&2 || { echo "$name: graph-assay cannot read a store of $subject here, so it was not run" >&2; exit 1; };;
   esac
-  # what ends the index step before this is no failure of the tool (lib/part.ts)
-  trap - EXIT
-  CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "${entry[@]}" > "$w/init.log" 2>&1 || failed="index exited $?"
+  export GRAPH_ASSAY_INDEX_EXIT=$w/index.exit
+  CGQA_NICE=1 ${timer[@]+"${timer[@]}"} node "${entry[@]}" > "$w/init.log" 2>&1 || {
+    s=$?
+    # a failure counts against the subject only where its adapter says that it was started (indexCommand in lib/sandbox.ts)
+    case $s in
+      100) own=; [ -L "$w/index.exit" ] || [ ! -f "$w/index.exit" ] || own=$(head -c 4 "$w/index.exit" | tr -d '\0') || true
+        # the whole file is that number and the end of its line, or the code is not known
+        { [[ $own =~ ^[0-9]{1,3}$ ]] && printf '%s\n' "$own" | cmp -s - "$w/index.exit"; } || own=1; failed="index exited $own";;
+      129|130|131|143) stopped "$s"; failed="index exited $s";;
+      12[89]|1[3-9]?|2??) failed="index exited $s";; # the adapter was killed, crashed or had no memory left: the subject can cause that
+      *) logtail "$w/init.log"; echo "$name: $subject was not started: no result" >&2; exit 1;; # the index step: 4 (not_begun)
+    esac
+  }
+  trap - EXIT # what ended the index step up to here is no failure of the tool (lib/part.ts)
   unlock # a directory that the tool left locked where something is removed below
   # A third number on the last line of index.time: the seconds of graph-assay's own process that read the tool's store (the adapter
   # writes them). bench/tables.ts takes them off. A new file, never through a link that the tool left there. A time that cannot be read, as after
@@ -212,7 +232,9 @@ if [ -z "$failed" ] && [ "$step" != score ] && [ "$subject" != none ] && [ "$sub
   take=("$qa/lib/subjects/index.ts" "$subject" snapshot)
   # what the process of these two adapters copied out of the tool's store is read within the same limits (SPEC §8)
   case $subject in codebase-memory-mcp|code-review-graph) take=("$qa/lib/subjects/$subject.ts" limited-snapshot);; esac
-  node "${take[@]}" . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || failed="snapshot failed"
+  node "${take[@]}" . "$w/snapshot.json" "$build" > "$w/snapshot.log" 2>&1 || {
+    s=$?; case $s in 129|130|131|143) stopped "$s";; esac; failed="snapshot failed"
+  }
 fi
 if [ -n "$failed" ]; then
   echo "$name: $subject FAILED ($failed); scored as misses (SPEC §8)"; [ "$step" = score ] || logtail "$w/init.log"

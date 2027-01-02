@@ -181,6 +181,7 @@ const real = (p: string) => { try { return fs.realpathSync(p); } catch { return 
 export const extraRo = () => (process.env.GRAPH_ASSAY_SANDBOX_RO ?? '').split(':').filter(Boolean).map((p) => path.resolve(p));
 
 export type RunOptions = {
+  /** For runTool(): argv[0] is graph-assay's own Node and argv[1] the tool's file. */ node?: boolean;
   cwd: string; env: Record<string, string>; timeoutMs: number; nice?: boolean; maxBuffer?: number;
   /** Paths the process may write (its HOME, its own output dirs): nested inside an `ro` path is fine. */ rw: string[];
   /** Paths it must read besides the executable (mounted by itself): the indexed dir, the subject's install. */ ro: string[];
@@ -189,12 +190,81 @@ export type RunOptions = {
 };
 type ProcessResult = { status: number | null; signal: ReturnType<typeof spawnSync>['signal']; stdout: string; stderr: string; error?: Error; timedOut?: boolean };
 export type RunResult = ProcessResult & { isolation: Backend };
+/** A tool was not started: no sandbox, a refusal of ours, or an install that cannot be executed. That says nothing about the tool (SPEC §8). */
+export class NotStarted extends Error {}
 const failed = (how: Backend, stderr: string): RunResult => ({ status: 1, signal: null, stdout: '', stderr: `[graph-assay] ${stderr}`, isolation: how });
 
+/** What runs first in the sandbox: it reads a random mark, says that it is there, and turns into the tool, or says that it could not. The mark comes on
+ * standard input. As an argument or in the environment the tool could read it, and claim itself that it was never started.
+ * - without the whole mark, or where it cannot print the line, it does not start the tool.
+ * - shopt: bash needs it to come back from a failed exec. In another shell that name could be a program of the tool's, on its PATH.
+ * - $1: graph-assay's own Node, when it is what starts the tool there. One that misses a library in the image would start, and only then end.
+ * - the loop: in Docker standard error is a pipe, which the tool could open again and take the mark out of. It takes its own line back until Docker has
+ *   read it. Without a sandbox it is a socket, which cannot be opened again.
+ * - the tool's standard input is /dev/null, and its environment has nothing that this shell added. */
+const STARTER = `
+IFS= read -r mark && [ \${#mark} = 32 ] || { echo 'no mark on standard input' >&2; exit 1; }
+node=$1; shift
+trap 'printf "%s not executed\\n" "$mark" >&2' EXIT; case $(command -v shopt) in shopt) shopt -s execfail;; esac
+[ -z "$node" ] || "$node" -e 0 < /dev/null > /dev/null || exit 1
+tries=0
+while printf '%s here\\n' "$mark" >&2 || exit 1; [ -p /proc/$$/fd/2 ] && [ -n "$(/bin/dd if=/proc/$$/fd/2 iflag=nonblock bs=64 count=1 2>/dev/null)" ]; do
+  tries=$((tries+1)); [ $tries -lt 5000 ] || exit 1
+done
+unset PWD OLDPWD SHLVL; exec "$@" < /dev/null; exit`;
+const starter = (argv: string[], node: boolean) => ['/bin/sh', '-c', STARTER, 'sh', node ? argv[0] : '', ...argv];
+let starts = 0; // how many tools runTool() has seen start in this process
+
+/** run() for a tool's `first` run on a repository: throws NotStarted unless the sandbox shows that the tool was started. A later run is run() alone: the
+ * tool has written its HOME and its output by then, so it can be the cause when that one does not start. */
+export function runTool(argv: string[], o: RunOptions, first: boolean): RunResult {
+  if (!first) return run(argv, o);
+  const file = argv[o.node ? 1 : 0]; if (!fs.existsSync(file)) throw new NotStarted(`[graph-assay] no build at ${file}`);
+  const mark = randomBytes(16).toString('hex'); const here = `${mark} here\n`; const not = `${mark} not executed\n`;
+  const r = run(argv, { ...o, maxBuffer: (o.maxBuffer ?? MAX_BUFFER) + here.length }, mark);
+  const stderr = r.stderr.replace(here, '').replace(not, '');
+  if (!r.stderr.includes(here) || r.stderr.includes(not)) {
+    const end = r.status !== null ? `exit ${r.status}` : r.error?.message ?? `ended by ${r.signal}`;
+    throw new NotStarted(stderr.startsWith('[graph-assay] ') ? stderr : `[graph-assay] the sandbox (${r.isolation}) did not start ${path.basename(file)}: ${end}: ${stderr.trim().slice(-600)}`);
+  }
+  starts++;
+  return { ...r, stderr };
+}
+
+/** An adapter's index(): on a `first` run, a failure or an exception before the tool was started is NotStarted. */
+export function firstRun<T extends { ok: boolean; output: string }>(first: boolean, index: () => T): T {
+  const before = starts; const none = () => first && starts === before;
+  let r: T;
+  try { r = index(); } catch (e) {
+    if (!none() || e instanceof NotStarted) throw e;
+    const { message } = e as Error; throw new NotStarted(message.startsWith('[graph-assay] ') ? message : `[graph-assay] ${message}`);
+  }
+  if (!r.ok && none()) throw new NotStarted(r.output);
+  return r;
+}
+
+/** The exit code of an adapter's `index` command when the tool was started and failed. Nothing else ends with it by itself: Node has 1 to 14, GNU time
+ * and docker 125 to 127. */
+export const TOOL_FAILED = 100;
+/** An adapter's `index` command, for oracle/run.sh. Exit 0: a graph. TOOL_FAILED: the tool's failure, whatever went wrong here after its start; its own exit
+ * code goes into the file that GRAPH_ASSAY_INDEX_EXIT names, for the reason alone. 4: the tool was not started. */
+export function indexCommand(index: () => { ok: boolean; status: number | null; output: string }): never {
+  let code = 0; let own = 1; let said: string;
+  try { const r = index(); said = r.output; if (!r.ok) { code = TOOL_FAILED; own = r.status || 1; } } catch (e) {
+    code = starts ? TOOL_FAILED : 4; said = `${(starts && (e as Error).stack) || (e as Error).message}\n`;
+  }
+  try { process.stdout.write(said); } catch { /* the log alone */ }
+  const file = process.env.GRAPH_ASSAY_INDEX_EXIT;
+  // the tool may have put a link, a folder or a pipe there
+  if (code === TOOL_FAILED && file) try { fs.rmSync(file, { recursive: true, force: true }); fs.writeFileSync(file, `${own}\n`, { flag: 'wx' }); } catch { /* the reason alone */ }
+  process.exit(code);
+}
+
 const RELAY = path.join(import.meta.dirname, 'sandbox-relay.ts');
-type ProcessOptions = Pick<RunOptions, 'cwd' | 'env' | 'timeoutMs' | 'maxBuffer'>;
+const MAX_BUFFER = 64 << 20;
+type ProcessOptions = Pick<RunOptions, 'cwd' | 'env' | 'timeoutMs' | 'maxBuffer'> & { input?: string };
 const spawn = (argv: string[], o: ProcessOptions): ProcessResult => {
-  const r = spawnSync(argv[0], argv.slice(1), { cwd: o.cwd, env: o.env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs });
+  const r = spawnSync(argv[0], argv.slice(1), { cwd: o.cwd, env: o.env, encoding: 'utf8', maxBuffer: o.maxBuffer ?? MAX_BUFFER, timeout: o.timeoutMs, input: o.input });
   return { status: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error };
 };
 
@@ -205,7 +275,7 @@ export function runBounded(argv: string[], o: ProcessOptions): ProcessResult {
   // NODE_* variables are for the command. They must not affect the relay.
   const relayEnv = { ...Object.fromEntries(Object.entries(o.env).filter(([k]) => !k.startsWith('NODE_'))), NODE_NO_WARNINGS: '1' };
   const r = spawnSync(process.execPath, [RELAY, String(o.timeoutMs), ...argv],
-    { cwd: o.cwd, env: { ...relayEnv, GRAPH_ASSAY_RELAY_ENV: JSON.stringify(o.env) }, encoding: 'utf8', maxBuffer: o.maxBuffer ?? 64 << 20, timeout: o.timeoutMs + 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+    { cwd: o.cwd, env: { ...relayEnv, GRAPH_ASSAY_RELAY_ENV: JSON.stringify(o.env) }, encoding: 'utf8', maxBuffer: o.maxBuffer ?? MAX_BUFFER, timeout: o.timeoutMs + 15_000, input: o.input, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
   let res: { code?: number | null; signal?: ProcessResult['signal']; error?: string; errno?: string | null; timedOut?: boolean } | null = null;
   try { res = JSON.parse(String(r.output?.[3] ?? '')); } catch { /* the relay itself died: report it */ }
   const base = { stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
@@ -255,8 +325,8 @@ export function prepareHome(home: string | undefined, rw: string[]): string | nu
   } catch (e) { return `cannot write ${file} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`; }
 }
 
-/** Run `argv` (absolute executable first) under the chosen isolation. */
-export function run(argv: string[], o: RunOptions): RunResult {
+/** Run `argv` (absolute executable first) under the chosen isolation. With a `mark`, STARTER comes first (runTool). */
+export function run(argv: string[], o: RunOptions, mark: string | null = null): RunResult {
   const how = backend();
   const at = Object.fromEntries([...(o.nice && how !== 'docker' ? ['nice'] : []), ...(how === 'none' ? [] : [how])].map((n) => [n, own(n).at]));
   const lost = Object.keys(at).find((n) => !at[n]); if (lost) return failed(how, `${lost} is not on PATH`);
@@ -266,11 +336,13 @@ export function run(argv: string[], o: RunOptions): RunResult {
   if (o.env.HOME) o = { ...o, env: { ...o.env, HOME: path.resolve(o.env.HOME) } };
   const home = prepareHome(o.env.HOME, o.rw);
   if (home) return failed(how, home);
-  if (how === 'unshare') return { ...runBounded([...nice, at.unshare!, '-rn', ...argv], o), isolation: how };
-  if (how === 'none') return { ...runBounded([...nice, ...argv], o), isolation: how };
-  const plan = dockerPlan(argv, o, `graph-assay-${process.pid}-${randomBytes(4).toString('hex')}`);
+  const input = mark === null ? undefined : `${mark}\n`;
+  const cmd = mark === null ? argv : starter(argv, false); // outside Docker this process runs on that Node already
+  if (how === 'unshare') return { ...runBounded([...nice, at.unshare!, '-rn', ...cmd], { ...o, input }), isolation: how };
+  if (how === 'none') return { ...runBounded([...nice, ...cmd], { ...o, input }), isolation: how };
+  const plan = dockerPlan(argv, o, `graph-assay-${process.pid}-${randomBytes(4).toString('hex')}`, mark !== null);
   if ('error' in plan) return failed(how, plan.error);
-  const r = spawn([at.docker!, ...plan.args], { ...o, env: plan.clientEnv });
+  const r = spawn([at.docker!, ...plan.args], { ...o, env: plan.clientEnv, input });
   // A timeout kills the docker client, not the container: remove it (the inner timeout bounds it anyway).
   if (r.signal || r.error) spawnSync(at.docker!, ['rm', '-f', plan.name], { stdio: 'ignore', env: dockerEnv(), timeout: 30_000 });
   return { ...r, isolation: how };
@@ -284,7 +356,7 @@ export function run(argv: string[], o: RunOptions): RunResult {
  * The subject's environment travels by name (`--env K`), its values in the client's environment, so
  * they are not on the docker command line.
  */
-export function dockerPlan(argv: string[], o: RunOptions, name: string): { args: string[]; clientEnv: Record<string, string>; name: string } | { error: string } {
+export function dockerPlan(argv: string[], o: RunOptions, name: string, marked = false): { args: string[]; clientEnv: Record<string, string>; name: string } | { error: string } {
   const uid = process.getuid?.() ?? 0; const gid = process.getgid?.() ?? 0;
   const exe = real(argv[0]);
   const ro = [...o.ro, ...extraRo()];
@@ -333,18 +405,19 @@ export function dockerPlan(argv: string[], o: RunOptions, name: string): { args:
     if (env.TMPDIR !== '/tmp') fs.mkdirSync(env.TMPDIR, { recursive: true });
   }
   // after the caller's own timeout, which removes it first; none when the caller sets none (0 or unset)
-  const bound = o.timeoutMs > 0 ? ['timeout', '-k', '10', String(Math.ceil(o.timeoutMs / 1000) + 5)] : [];
+  // by their full path, as the tool's folder can come first on the container's PATH
+  const bound = o.timeoutMs > 0 ? ['/usr/bin/timeout', '-k', '10', String(Math.ceil(o.timeoutMs / 1000) + 5)] : [];
   // DOCKER_* configure the client (dockerEnv), never the subject
   const passed = Object.keys(env).filter((k) => k !== 'PATH' && !/^DOCKER_/.test(k));
   return {
     name,
     clientEnv: { ...Object.fromEntries(passed.map((k) => [k, env[k]])), ...dockerEnv() },
-    args: ['run', '--rm', '--init', '--pull', 'never', '--name', name, '--label', 'graph-assay.sandbox=1', '--network', 'none', '--cap-drop', 'ALL',
+    args: ['run', '--rm', ...(marked ? ['-i'] : []), '--init', '--pull', 'never', '--name', name, '--label', 'graph-assay.sandbox=1', '--network', 'none', '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp', '--pids-limit', '4096', '--user', `${uid}:${gid}`,
       '--workdir', path.resolve(o.cwd),
       ...ordered.flatMap(([dst, b]) => ['--mount', `type=bind,source=${b.src},target=${dst}${b.ro ? ',readonly' : ''}`]),
       ...(env.PATH ? ['--env', `PATH=${env.PATH}`] : []), ...passed.flatMap((k) => ['--env', k]),
-      SANDBOX_IMAGE, ...bound, ...(o.nice ? ['nice', '-n', '10'] : []), exe, ...argv.slice(1)],
+      SANDBOX_IMAGE, ...bound, ...(o.nice ? ['/usr/bin/nice', '-n', '10'] : []), ...(marked ? starter([exe, ...argv.slice(1)], o.node === true) : [exe, ...argv.slice(1)])],
   };
 }
 

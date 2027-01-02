@@ -39,7 +39,7 @@ import { crashDelay, disturbUpdate, isDisturbance, type Concurrent, type Crash, 
 import { SYNC_OUTPUT_DIRS, SYNC_SUBJECTS, disturbRefusal, type Run, type SyncSubject } from './sync-subjects.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
-import { needReader } from '../lib/reader.ts';
+import { needReader, stopIfNotStarted } from '../lib/reader.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import { isMain } from '../lib/main.ts';
 
@@ -276,7 +276,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
         const c = subj.complete(dir, home, r);
         if (!c.ok) return fail(`fresh index ${side} did not finish: ${c.why}`);
         canon.push(canonical(snap, { names: true }));
-      } catch (e) { return fail(`fresh index ${side}: ${errLine(e)}`); } finally { if (!keep) { sandbox.remove(dir); sandbox.remove(home); } }
+      } catch (e) { if (e instanceof sandbox.NotStarted) throw e; return fail(`fresh index ${side}: ${errLine(e)}`); } finally { if (!keep) { sandbox.remove(dir); sandbox.remove(home); } }
     }
     const diff = diffCanonical(canon[0], canon[1]);
     const t: Truth = Object.keys(diff).length ? { diff } : { canon: canon[0] };
@@ -301,7 +301,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
       const c0 = subj.complete(work, home, r0);
       if (!c0.ok) { failAll(1, `first index did not finish: ${c0.why}`); return done(); }
       before = canonical(subj.snapshot(work), { names: true });
-    } catch (e) { failAll(1, `first index: ${errLine(e)}`); return done(); } finally { last = now(); }
+    } catch (e) { if (e instanceof sandbox.NotStarted) throw e; failAll(1, `first index: ${errLine(e)}`); return done(); } finally { last = now(); }
     for (let k = 1; k <= seed.steps.length; k++) {
       waitPastSecond(last, now, sleep);
       let written: string[];
@@ -394,6 +394,7 @@ export function runSeed(subj: SyncSubject, seedDir: string, { backend = sandbox.
           else if (again.why) { row.verdict = 'INCOMPLETE'; row.why = again.why; }
         }
       } catch (e) {
+        if (e instanceof sandbox.NotStarted) throw e;
         row.verdict = 'FAILED';
         row.error = [row.error, errLine(e)].filter(Boolean).join(' | ');
       } finally {
@@ -461,10 +462,11 @@ export function exitCode(results: { steps: StepResult[] }[]): number {
   return all.some((s) => FINDINGS.has(s.verdict)) ? 1 : 0;
 }
 
-/** Every seed in turn; a seed that cannot be loaded or run is one FAILED row (step 0), and the rest still run. */
+/** Every seed in turn; a seed that cannot be loaded or run is one FAILED row (step 0), and the rest still run. A tool that
+ * was not started ends the run with exit 2 and no result. */
 export function runAll(subj: SyncSubject, seeds: string[], opts: RunOptions = {}) {
   return seeds.map((s) => {
-    try { return runSeed(subj, s, opts); } catch (e) { return { seed: path.basename(s), steps: [{ step: 0, verdict: 'FAILED' as const, error: errLine(e) }] }; }
+    try { return runSeed(subj, s, opts); } catch (e) { stopIfNotStarted(e, () => {}); return { seed: path.basename(s), steps: [{ step: 0, verdict: 'FAILED' as const, error: errLine(e) }] }; }
   });
 }
 

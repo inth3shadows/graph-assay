@@ -39,6 +39,7 @@ try {
         const argv = args.slice(args.indexOf('graph-assay-sandbox:1') + 1);
         process.exit(spawnSync(argv[0], argv.slice(1), { stdio: 'inherit', cwd: args[args.indexOf('--workdir') + 1] }).status ?? 1);
       }
+      if (mode === 'mark') fs.appendFileSync(forwarded, fs.readFileSync(0, 'utf8'));
       if (mode === 'preload') fs.writeFileSync(forwarded, process.env.FAKE_DOCKER_TOOL_NODE_OPTIONS);
       const id = createHash('sha256').update(name()).digest('hex');
       const file = path.join(states, id);
@@ -173,6 +174,11 @@ exec "${process.execPath}" "${path.join(bin, 'docker.cjs')}" "$@"
   });
   assert.equal(probe.status, 1);
   assert.equal(probe.stderr.trim(), 'unexpected Docker sandbox invocation');
+
+  // The mark that lib/sandbox.ts gives a tool's starter on standard input reaches both containers (#415).
+  fs.writeFileSync(testMode, 'mark'); fs.writeFileSync(path.join(control, 'request.json'), '{"mode":"concurrent","subject":"codegraph"}');
+  const marked = spawnSync(process.execPath, [path.join(import.meta.dirname, 'sync-disturb.ts'), 'docker', control, 'run', '-i', '--name', `graph-assay-${process.pid}-0123abcd`, '--label', 'graph-assay.sandbox=1'], { encoding: 'utf8', input: 'a mark\n' });
+  assert.equal(marked.status, 0, marked.stderr); assert.equal(fs.readFileSync(forwarded, 'utf8'), 'a mark\na mark\n'); fs.rmSync(forwarded);
 
   // A relative preload resolves inside the tool's tree only. The host children must never load it.
   const loaded = path.join(tmp, 'preload-executed-on-host');

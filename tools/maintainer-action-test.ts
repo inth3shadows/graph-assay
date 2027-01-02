@@ -232,17 +232,14 @@ db.close();`);
     assert.ok(none.md.indexOf('- isolation:') < none.md.indexOf('- replayed the merge base'), 'written once the first replay ends, so a later timeout leaves it');
   });
 
-  check('#243: a bad GRAPH_ASSAY_ISOLATION still reaches the table as each fixture\'s error', () => {
+  check('a bad GRAPH_ASSAY_ISOLATION is no error of the fixtures: the summary says why nothing was compared (#243, #415)', () => {
     const r = go(baseB, headB, 'none', [], { GRAPH_ASSAY_ISOLATION: 'bogus' });
     assert.equal(r.status, 2, r.stderr);
-    assert.match(r.md, /^- isolation: not recorded$/m);
-    assert.match(r.md, /the merge base failed to index every fixture/);
+    assert.match(r.md, /\*\*graph-assay: could not compare: replay of .* failed \(exit 2\): .*GRAPH_ASSAY_ISOLATION must be one of/);
+    assert.doesNotMatch(r.md, /^- isolation: |failed to index/m);
     const out = path.join(tmp, 'bogus.json');
     const p = spawnSync(process.execPath, [path.join(fake, 'fixtures/replay.mts'), '--root', path.join(fake, 'fixtures/tiny'), baseB, 'ok', '--json', out], { encoding: 'utf8', env: { ...process.env, GRAPH_ASSAY_ISOLATION: 'bogus' } });
-    assert.equal(p.status, 1, p.stderr);
-    const j = JSON.parse(fs.readFileSync(out, 'utf8'));
-    assert.equal(j.isolation, null);
-    assert.match(j.results[0].detail, /GRAPH_ASSAY_ISOLATION must be one of/);
+    assert.equal(p.status, 2, p.stderr); assert.match(p.stderr, /GRAPH_ASSAY_ISOLATION must be one of/); assert(!fs.existsSync(out), 'no result');
   });
 
   // The stub replay: a copy of the checkout whose fixtures/replay.mts reads plan.json beside the build. A plan

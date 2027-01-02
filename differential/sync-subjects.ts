@@ -139,12 +139,12 @@ export const cgrArgs = (dir: string) => {
     '--no-start-stack', '--no-embeddings', '--exclude', CGR_OUTPUT_DIR];
 };
 
-type CgrIndex = (dir: string, home: string, args: string[]) => Run;
+type CgrIndex = (dir: string, home: string, args: string[], first?: boolean) => Run;
 
 /** One cgr run over `dir`. Given args, the adapter keeps its output dir and does not ask for the export, so the
  * export an earlier run left is removed first and this run must write a new one. A link or special file in the
  * output dir (the tool can write it) stops the run before anything there is removed. */
-export function cgrRun(dir: string, home: string, index: CgrIndex, args = cgrArgs(dir)): Run {
+export function cgrRun(dir: string, home: string, index: CgrIndex, args = cgrArgs(dir), first = false): Run {
   const out = path.join(path.resolve(dir), CGR_OUTPUT_DIR);
   const exp = path.join(out, 'export.json');
   const bad = sandbox.vet(out);
@@ -152,7 +152,7 @@ export function cgrRun(dir: string, home: string, index: CgrIndex, args = cgrArg
   sandbox.remove(exp);
   // remove() reports what it could not remove instead of throwing: an export still there would be read as this run's
   if (fs.lstatSync(exp, { throwIfNoEntry: false })) return { ok: false, status: null, output: `[graph-assay] could not remove the last export ${exp}`, ms: 0 };
-  const r = index(dir, home, args);
+  const r = index(dir, home, args, first);
   if (!r.ok) return r;
   if (fs.lstatSync(exp, { throwIfNoEntry: false })?.isFile()) return r;
   return { ...r, ok: false, output: `${r.output}\n[graph-assay] code-graph-rag exited 0 but wrote no export` };
@@ -233,11 +233,11 @@ function cgrConcurrentArgs(dir: string) {
 }
 
 export function cgrSubject(build: string, version = cgr.version(build)): SyncSubject {
-  const index: CgrIndex = (dir, home, args) => cgr.index(dir, build, { home, args });
+  const index: CgrIndex = (dir, home, args, first = false) => cgr.index(dir, build, { home, args, first });
   return {
     name: cgr.name,
     outputDir: CGR_OUTPUT_DIR,
-    fresh: (dir, home) => cgrRun(dir, home, index),
+    fresh: (dir, home) => cgrRun(dir, home, index, undefined, true),
     update: (dir, home) => cgrRun(dir, home, index),
     snapshot: (dir) => cgr.snapshot(dir, { build }),
     updateConcurrent: (dir, home) => index(dir, home, cgrConcurrentArgs(dir)),
@@ -285,12 +285,12 @@ function cbmIds(dir: string): { rows: number; highest: number } {
   try { return db.prepare('SELECT count(*) AS rows, coalesce(max(id), 0) AS highest FROM nodes').get() as { rows: number; highest: number }; } finally { db.close(); }
 }
 
-type CbmIndex = (dir: string, home: string) => Run;
+type CbmIndex = (dir: string, home: string, first: boolean) => Run;
 
 /** A fresh index. It numbers its nodes 1 to n; one that does not is refused, whatever the version: how that tool numbers has to be measured
  * before anything about its updates is said (the guard for other versions in #405). */
 export function cbmFresh(dir: string, home: string, index: CbmIndex): Run {
-  const r = index(dir, home); if (!r.ok) return r;
+  const r = index(dir, home, true); if (!r.ok) return r;
   const { rows, highest } = cbmIds(path.resolve(dir)); if (rows === highest) return r;
   return { ...r, ok: false, output: `${r.output}\n[graph-assay] a fresh index has ${rows} nodes and the highest id ${highest}: this version does not number them 1 to n, so an update in place cannot be told from a rebuild (measured on ${CBM_MEASURED}, #405)` };
 }
@@ -298,7 +298,7 @@ export function cbmFresh(dir: string, home: string, index: CbmIndex): Run {
 /** An update, with how it ran as the last line of its output. The tool does not say. A rebuild numbers the nodes 1 to n, as a fresh index
  * does; an update in place leaves gaps. The copy is read here, before the next run replaces it. */
 export function cbmUpdate(dir: string, home: string, index: CbmIndex, version: string | null): Run {
-  const r = index(dir, home); if (!r.ok) return r;
+  const r = index(dir, home, false); if (!r.ok) return r;
   const { rows, highest } = cbmIds(path.resolve(dir)); const changed = cbmResult(r)?.expected_nodes !== undefined;
   const how = version !== CBM_MEASURED ? `${version ?? 'of an unknown version'}: how it ran is not known, as the signs were measured on ${CBM_MEASURED}` : !changed ? 'took in no change' : highest > rows ? 'updated in place' : 'rebuilt its graph';
   return { ...r, output: `${r.output}\n[graph-assay] ${cbm.name} ${how} (${rows} nodes, highest id ${highest})` };
@@ -307,7 +307,7 @@ export function cbmUpdate(dir: string, home: string, index: CbmIndex, version: s
 /** Read from the end: only cbmUpdate writes the last line, whatever the tool printed before it. */
 export const cbmIncremental = (r: Run) => /\n\[graph-assay\] codebase-memory-mcp updated in place \([^\n]*\)$/.test(r.output);
 
-export function cbmSubject(build: string, version = cbm.version(build), index: CbmIndex = (dir, home) => cbm.index(dir, build, { home })): SyncSubject {
+export function cbmSubject(build: string, version = cbm.version(build), index: CbmIndex = (dir, home, first) => cbm.index(dir, build, { home, first })): SyncSubject {
   return {
     name: cbm.name,
     outputDir: CBM_OUTPUT_DIR,

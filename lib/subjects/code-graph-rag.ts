@@ -62,7 +62,7 @@ export const goFrontendSetting = (raw = process.env.CGQA_CGR_GO_FRONTEND) => (['
  * repository's own `.env` must not set it (#168). A query names the repository itself (`--repo-path`).
  * Returns {ok, status, signal, output, stdout, ms}.
  */
-export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
+function indexOnce(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, first = true } = {}) {
   dir = path.resolve(dir); // the tool gets it absolute: it runs from its HOME, not from dir (#168)
   const ownHome = !home;
   const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
@@ -83,7 +83,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     const prep = sandbox.isolated() ? sandbox.outputDir(out, args === null) : null;
     if (prep) return { ok: false, status: null, signal: null, output: prep, stdout: '', ms: Date.now() - t0 };
     // Fail closed: code-graph-rag never indexes with network access (lib/sandbox.ts `require`).
-    const r = sandbox.run([path.resolve(build), ...argv], { cwd: h, env, timeoutMs, nice, maxBuffer: 256 << 20, rw: [out, h], ro: [dir, ...go.ro], venv: true, require: true });
+    const r = sandbox.runTool([path.resolve(build), ...argv], { cwd: h, env, timeoutMs, nice, maxBuffer: 256 << 20, rw: [out, h], ro: [dir, ...go.ro], venv: true, require: true }, first);
     let output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     // the tool could write its output dir: nothing in it may be a link or a special file
     const bad = sandbox.vet(out);
@@ -94,6 +94,8 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     if (ownHome) sandbox.remove(h);
   }
 }
+/** indexOnce(), which takes the same. `first`: whether this is the tool's first run on the repository (lib/sandbox.ts runTool). Without it, a run with no `args` is. */
+export const index: typeof indexOnce = (dir, build, o = {}) => { const first = o.first ?? (o.args == null); return sandbox.firstRun(first, () => indexOnce(dir, build, { ...o, first })); };
 
 /** The release version the program reports, asked in the sandbox and, like an index, never without isolation; or null. */
 export function versionInfo(build = defaultBuild()): VersionInfo {
@@ -177,9 +179,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir) {
-    const r = index(dir, a ?? defaultBuild());
-    process.stdout.write(r.output);
-    process.exit(r.ok ? 0 : (r.status || 1));
+    sandbox.indexCommand(() => index(dir, a ?? defaultBuild()));
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, snapshot(dir, { build: b ?? defaultBuild() }));

@@ -221,14 +221,15 @@ exceptions.
 
 ## Project status
 
-SPEC v16.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
+SPEC v17.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
 function-pair scores of Python repositories. v11.0 no longer scores a correct link to a class named like a Python
 builtin as wrong, so it can raise their precision. v12.0 no longer reads a package whose name ends in "local" as local
 variables; no index kept from a measured repository has one. v13.0 counts a store that cannot be read within fixed
 limits as that tool's failure; no store we measured comes near one. v14.0 adds Rust as a diagnostic language, shown and in no
 average, and changes nothing for the others. v15.0 keeps folders outside a checkout closed to the reference's indexers unless you name
 them; no checkout of a recorded run has an install that leads outside. v16.0 corrects five counting errors and would move the averages above
-by less than one point (see "Before you quote a number"). The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
+by less than one point (see "Before you quote a number"). v17.0 gives a tool no result, instead of 0%, where graph-assay could not
+start it or the run was stopped; no published score comes from such a case. The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
 repros (145 name the upstream issue or PR they reproduce, 128 distinct), plus 7 for code-graph-rag.
 codebase-memory-mcp also has 5 repros of its own; code-review-graph 12 repros. One codegraph fixture is a decoy: it guards
 against a wrong guess instead of reproducing a bug.
