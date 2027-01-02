@@ -139,8 +139,9 @@ is also a method of `Router`, and each of its calls is on a `Router`.
   where it was wrong. The oracle's own pairs do not change, so the draw, its commit above and the truth sets stay as they are. No
   sample had been drawn when this was written.
 
-- **2026-12-28, another commit for the draw (SPEC v12.0, #412).** `5c4d7bcefb3ec511a9b9d3fd83446dc60da63af2` on `main` replaces the
-  commit named on 2026-12-25. Everything else that entry says holds for the new commit.
+- **2026-12-28, another commit for the draw (SPEC v12.0, #412).** Replaced by the entry of 2027-01-01.
+  `5c4d7bcefb3ec511a9b9d3fd83446dc60da63af2` on `main` replaces the commit named on 2026-12-25. Everything else that entry says
+  holds for the new commit.
   - **Reason:** at the old commit the oracle takes any symbol with the text `local ` in it for a local variable: every symbol of a package
     whose name or version ends in "local", and those of a file or folder such as `local tools.py`. The sampler then finds no function there
     and asks nothing about it, without a warning. On the small package of `oracle/test/py-package-local`, the old commit finds 0 functions
@@ -152,6 +153,25 @@ is also a method of `Router`, and each of its calls is on a `Router`.
     `answers/sample-v5.ts` is unchanged, and `pins.env` names the same `scip` with the same checksum.
   - **Checked:** a clean checkout of the new commit draws the 26 dev functions described above again, byte for byte the sample that the old
     commit draws, also inside a reproduction image.
+  - No sample had been drawn when this was written, and the second random value of #108 was not fixed yet.
+
+- **2027-01-01, another commit for the draw (SPEC v16.0, #414).** `1d6ac79b62e2a7fc3362a79bc718b81f46c88c39` on `main` replaces the
+  commit named on 2026-12-28. Everything else that the entry of 2026-12-25 says holds for the new commit.
+  - **Reason:** at the old commit the oracle does not read a Go call with type arguments, `Conv[int](1)`, as a call (rule
+    `go-type-arguments`). So a function can stand in the wrong group, and its list of callers or callees can miss some.
+  - **Measured** on the held-out repositories of corpus v4, whose results are published, with their recorded indexes: both commits draw 56
+    functions, and 46 are the same, with the same callers and callees. The other 10 are in echo (5), resty (1) and urfave-cli (4), the
+    three Go repositories. All of it comes from that rule: with it switched off, and also with the commit before #434, the sample is byte
+    for byte the old commit's.
+  - **What else differs in the code that the sampler imports:** the SPEC versions 13 to 15 and the other rules of v16.0. They change what is
+    read from a tool's store, Rust, which folders an indexer may read, how the sandbox starts a program, and how links are counted at call
+    sites. None of them moved a function in the two draws here. `answers/sample-v5.ts` and `pins.env` are unchanged.
+  - **Judging:** two rules of v16.0 reach the function pairs: the one above, and `skip-conversion`, which takes every form of a Go conversion
+    out of them and moves no function in the two draws here. The sampler and `answers/score.ts` both apply them to this sample, so the
+    sample's callers and the scorer's are the same under v16.0. If a later SPEC changes that, "The sample" above holds: the answers are
+    scored with the `oracle/` of this commit. Both rules are off only for a sample drawn by `answers/sample.ts`, corpus v4's.
+  - **Checked:** a clean copy of the new commit draws the 26 dev functions described above again, byte for byte the sample that the old commit
+    draws. It was not drawn inside a reproduction image this time.
   - No sample had been drawn when this was written, and the second random value of #108 was not fixed yet.
 
 ## Frozen files (sha256)
