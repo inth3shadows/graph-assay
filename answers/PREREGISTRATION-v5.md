@@ -166,8 +166,10 @@ is also a method of `Router`, and each of its calls is on a `Router`.
   - **What else differs in the code that the sampler imports:** the SPEC versions 13 to 15 and the other rules of v16.0. They change what is
     read from a tool's store, Rust, which folders an indexer may read, how the sandbox starts a program, and how links are counted at call
     sites. None of them moved a function in the two draws here. `answers/sample-v5.ts` and `pins.env` are unchanged.
-  - **Judging:** the answers are scored with the SPEC in force, which holds the same rule, so the sample's callers and the scorer's are the
-    same. `answers/score.ts` switches the rule off only for a sample drawn by `answers/sample.ts`, corpus v4's.
+  - **Judging:** two rules of v16.0 reach the function pairs: the one above, and `skip-conversion`, which takes every form of a Go conversion
+    out of them and moves no function in the two draws here. The sampler and `answers/score.ts` both apply them to this sample, so the
+    sample's callers and the scorer's are the same under v16.0. If a later SPEC changes that, "The sample" above holds: the answers are
+    scored with the `oracle/` of this commit. Both rules are off only for a sample drawn by `answers/sample.ts`, corpus v4's.
   - **Checked:** a clean copy of the new commit draws the 26 dev functions described above again, byte for byte the sample that the old commit
     draws. It was not drawn inside a reproduction image this time.
   - No sample had been drawn when this was written, and the second random value of #108 was not fixed yet.
