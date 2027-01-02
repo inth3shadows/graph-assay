@@ -303,6 +303,309 @@
   {
    "op": "add",
    "from": {
+    "name": "raise_ten_lines_above"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 145,
+   "col": 20
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raise_eleven_lines_above"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 160,
+   "col": 20
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raise_item"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 164,
+   "col": 17
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raise_from_a_dict"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 168,
+   "col": 19
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "before_a_longer_word"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 172,
+   "col": 13
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "called_reraise"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 178,
+   "col": 31
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "called_raise_"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 183,
+   "col": 21
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "metaclass_in_a_longer_word"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 187,
+   "col": 29
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "inside_a_word"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 191,
+   "col": 17
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "behind_a_metaclass"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 195,
+   "col": 38
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "beside_a_metaclass"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 200,
+   "col": 35
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "multiplied"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 206,
+   "col": 15
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "grouped_in_a_call"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 210,
+   "col": 31
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raise_called_group"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 214,
+   "col": 39
+  },
+  {
+   "op": "drop",
+   "at": "app.py:218"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "decorator_argument"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 218,
+   "col": 17
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "decorator_in_brackets"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 225,
+   "col": 11
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "group_goes_on"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 232,
+   "col": 18
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raised_in_a_group"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 236,
+   "col": 28
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raised_behind_a_call"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 242,
+   "col": 9
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raised_from_far_below"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 258,
+   "col": 11
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "raised_from_a_group"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 262,
+   "col": 39
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "metaclass_either"
+   },
+   "to": {
+    "name": "Meta",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 266,
+   "col": 27
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "metaclass_on_the_next_line"
+   },
+   "to": {
+    "name": "Meta",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 273,
+   "col": 12
+  },
+  {
+   "op": "add",
+   "from": {
     "name": "raised"
    },
    "to": {
@@ -310,7 +613,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 135,
+   "line": 279,
    "col": 16
   },
   {
@@ -323,7 +626,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 139,
+   "line": 283,
    "col": 16
   },
   {
@@ -336,7 +639,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 143,
+   "line": 287,
    "col": 23
   },
   {
@@ -349,7 +652,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 150,
+   "line": 294,
    "col": 13
   },
   {
@@ -362,7 +665,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 156,
+   "line": 300,
    "col": 20
   },
   {
@@ -375,7 +678,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 160,
+   "line": 304,
    "col": 26
   },
   {
@@ -388,7 +691,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 166,
+   "line": 310,
    "col": 11
   },
   {
@@ -401,12 +704,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 170,
+   "line": 314,
    "col": 22
   },
   {
    "op": "drop",
-   "at": "app.py:176"
+   "at": "app.py:320"
   },
   {
    "op": "add",
@@ -418,7 +721,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 176,
+   "line": 320,
    "col": 4
   },
   {
@@ -431,7 +734,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 180,
+   "line": 324,
    "col": 11
   },
   {
@@ -444,7 +747,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 184,
+   "line": 328,
    "col": 12
   },
   {
@@ -457,7 +760,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 188,
+   "line": 332,
    "col": 12
   },
   {
@@ -470,7 +773,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 192,
+   "line": 336,
    "col": 12
   },
   {
@@ -483,12 +786,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 200,
+   "line": 344,
    "col": 17
   },
   {
    "op": "drop",
-   "at": "app.py:206"
+   "at": "app.py:350"
   },
   {
    "op": "add",
@@ -500,12 +803,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 206,
+   "line": 350,
    "col": 11
   },
   {
    "op": "drop",
-   "at": "app.py:211"
+   "at": "app.py:355"
   },
   {
    "op": "add",
@@ -517,12 +820,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 211,
+   "line": 355,
    "col": 21
   },
   {
    "op": "drop",
-   "at": "app.py:215"
+   "at": "app.py:359"
   },
   {
    "op": "add",
@@ -534,12 +837,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 215,
+   "line": 359,
    "col": 13
   },
   {
    "op": "drop",
-   "at": "app.py:220"
+   "at": "app.py:364"
   },
   {
    "op": "add",
@@ -551,11 +854,11 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 220
+   "line": 364
   },
   {
    "op": "drop",
-   "at": "app.py:225"
+   "at": "app.py:369"
   },
   {
    "op": "add",
@@ -567,7 +870,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 225,
+   "line": 369,
    "col": 7
   },
   {
@@ -580,7 +883,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 230,
+   "line": 374,
    "col": 16
   },
   {
@@ -593,11 +896,11 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 235
+   "line": 379
   },
   {
    "op": "drop",
-   "at": "app.py:240"
+   "at": "app.py:384"
   },
   {
    "op": "add",
@@ -609,12 +912,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 240,
+   "line": 384,
    "col": 40
   },
   {
    "op": "drop",
-   "at": "app.py:244"
+   "at": "app.py:388"
   },
   {
    "op": "add",
@@ -626,11 +929,11 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 244
+   "line": 388
   },
   {
    "op": "drop",
-   "at": "app.py:248"
+   "at": "app.py:392"
   },
   {
    "op": "add",
@@ -642,12 +945,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 248,
+   "line": 392,
    "col": 30
   },
   {
    "op": "drop",
-   "at": "app.py:252"
+   "at": "app.py:396"
   },
   {
    "op": "add",
@@ -659,7 +962,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 252,
+   "line": 396,
    "col": 47
   },
   {
@@ -672,7 +975,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 256,
+   "line": 400,
    "col": 14
   },
   {
@@ -685,7 +988,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 262
+   "line": 406
   },
   {
    "op": "add",
@@ -697,7 +1000,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 268
+   "line": 412
   },
   {
    "op": "add",
@@ -709,7 +1012,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 273,
+   "line": 417,
    "col": 7
   },
   {
@@ -722,7 +1025,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 279
+   "line": 423
   },
   {
    "op": "add",
@@ -734,7 +1037,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 284,
+   "line": 428,
    "col": 22
   },
   {
@@ -747,7 +1050,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 288,
+   "line": 432,
    "col": 25
   },
   {
@@ -760,7 +1063,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 288,
+   "line": 432,
    "col": 48
   },
   {
@@ -773,7 +1076,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 292,
+   "line": 436,
    "col": 12
   },
   {
@@ -786,12 +1089,12 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 292,
+   "line": 436,
    "col": 22
   },
   {
    "op": "drop",
-   "at": "app.py:296"
+   "at": "app.py:440"
   },
   {
    "op": "add",
@@ -803,7 +1106,7 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 296,
+   "line": 440,
    "col": 30
   },
   {
@@ -816,8 +1119,21 @@
     "kind": "class",
     "file": "models.py"
    },
-   "line": 296,
+   "line": 440,
    "col": 40
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "at_the_end_of_the_file"
+   },
+   "to": {
+    "name": "Cfg",
+    "kind": "class",
+    "file": "models.py"
+   },
+   "line": 444,
+   "col": 16
   }
  ],
  "expect": [
@@ -948,31 +1264,7 @@
    "all": true
   },
   {
-   "at": "app.py:135",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:139",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:143",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:150",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:156",
+   "at": "app.py:145",
    "name": "Cfg",
    "key": "ok|",
    "all": true
@@ -980,125 +1272,113 @@
   {
    "at": "app.py:160",
    "name": "Cfg",
-   "key": "ok|",
+   "key": "wrong-value-use|",
    "all": true
   },
   {
-   "at": "app.py:166",
+   "at": "app.py:164",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:168",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:172",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:178",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:183",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:187",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:191",
    "name": "Cfg",
    "key": "ok|",
    "all": true
   },
   {
-   "at": "app.py:170",
-   "name": "Meta",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:176",
+   "at": "app.py:195",
    "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:180",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:184",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:188",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:192",
-   "name": "Cfg",
-   "key": "ok|",
+   "key": "wrong-value-use|",
    "all": true
   },
   {
    "at": "app.py:200",
    "name": "Cfg",
-   "key": "ok|",
+   "key": "wrong-value-use|",
    "all": true
   },
   {
    "at": "app.py:206",
    "name": "Cfg",
-   "key": "ok|",
+   "key": "wrong-value-use|",
    "all": true
   },
   {
-   "at": "app.py:211",
+   "at": "app.py:210",
    "name": "Cfg",
-   "key": "ok|",
+   "key": "wrong-value-use|",
    "all": true
   },
   {
-   "at": "app.py:215",
+   "at": "app.py:214",
    "name": "Cfg",
-   "key": "ok|",
+   "key": "wrong-value-use|",
    "all": true
   },
   {
-   "at": "app.py:220",
+   "at": "app.py:218",
    "name": "Cfg",
-   "key": "ok|",
+   "key": "wrong-value-use|",
    "all": true
   },
   {
    "at": "app.py:225",
    "name": "Cfg",
-   "key": "wrong-value-use|",
+   "key": "ok|",
    "all": true
   },
   {
-   "at": "app.py:230",
+   "at": "app.py:232",
    "name": "Cfg",
    "key": "ok|",
    "all": true
   },
   {
-   "at": "app.py:235",
+   "at": "app.py:236",
    "name": "Cfg",
    "key": "ok|",
    "all": true
   },
   {
-   "at": "app.py:240",
+   "at": "app.py:242",
    "name": "Cfg",
    "key": "ok|",
    "all": true
   },
   {
-   "at": "app.py:244",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:248",
-   "name": "Cfg",
-   "key": "wrong-value-use|",
-   "all": true
-  },
-  {
-   "at": "app.py:252",
-   "name": "Cfg",
-   "key": "ok|",
-   "all": true
-  },
-  {
-   "at": "app.py:256",
+   "at": "app.py:258",
    "name": "Cfg",
    "key": "ok|",
    "all": true
@@ -1110,14 +1390,14 @@
    "all": true
   },
   {
-   "at": "app.py:268",
-   "name": "Cfg",
+   "at": "app.py:266",
+   "name": "Meta",
    "key": "ok|",
    "all": true
   },
   {
    "at": "app.py:273",
-   "name": "Cfg",
+   "name": "Meta",
    "key": "ok|",
    "all": true
   },
@@ -1128,34 +1408,214 @@
    "all": true
   },
   {
-   "at": "app.py:284",
+   "at": "app.py:283",
    "name": "Cfg",
    "key": "ok|",
    "all": true
   },
   {
-   "at": "app.py:288",
+   "at": "app.py:287",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:294",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:300",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:304",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:310",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:314",
+   "name": "Meta",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:320",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:324",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:328",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:332",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:336",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:344",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:350",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:355",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:359",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:364",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:369",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:374",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:379",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:384",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:388",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:392",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
+  },
+  {
+   "at": "app.py:396",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:400",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:406",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:412",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:417",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:423",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:428",
+   "name": "Cfg",
+   "key": "ok|",
+   "all": true
+  },
+  {
+   "at": "app.py:432",
    "name": "Cfg",
    "key": "wrong-value-use|",
    "times": 2
   },
   {
-   "at": "app.py:292",
+   "at": "app.py:436",
    "name": "Cfg",
    "key": "wrong-value-use|",
    "times": 2
   },
   {
-   "at": "app.py:296",
+   "at": "app.py:440",
    "name": "Cfg",
    "key": "wrong-value-use|",
    "times": 1
   },
   {
-   "at": "app.py:296",
+   "at": "app.py:440",
    "name": "Cfg",
    "key": "ok|",
    "times": 1
+  },
+  {
+   "at": "app.py:444",
+   "name": "Cfg",
+   "key": "wrong-value-use|",
+   "all": true
   }
  ]
 }

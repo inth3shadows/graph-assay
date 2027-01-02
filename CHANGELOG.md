@@ -22,12 +22,14 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 - **A Python class or function that is only passed along is no right call any more, wherever its line ends** (SPEC v18.0, a major step, #433). A link to
-  `A` in `return isinstance(x, A)` was wrong already, but in `if isinstance(x, A):` or `with pytest.raises(A):` it counted as right.
-  - On corpus v4's recorded runs only code-graph-rag changes: 253 links. Its call-site precision falls from 95.8 to 94.7 on the held-out repositories
+  `A` in `return isinstance(x, A)` was wrong already, but in `if isinstance(x, A):` or `with pytest.raises(A):` it counted as right. SPEC §5
+  (`py-value-use`) lists the forms that keep their verdict.
+  - On corpus v4's recorded runs only code-graph-rag changes: 253 links, and one more that no longer counts as a repeat. Its call-site precision falls from 95.8 to 94.7 on the held-out repositories
     and from 90.2 to 89.8 on the development split. The published table says 96.7, from SPEC v9.0.
   - graph-assay's maintainer contributes to codegraph, which gains: its lead over code-graph-rag in that column grows from 1.1 points, with an interval
     that holds zero (-1.1 to 3.1), to 2.2 points, with one that does not (0.1 to 4.4). code-graph-rag's lead over code-review-graph falls from
-    17.2 to 16.0 points.
+    17.2 to 16.0 points. On Python alone, where the published call-site precision of the two is level (code-graph-rag 94.9, codegraph 94.8), it would be
+    90.9 against 94.6.
   - The rule reaches only links whose column says which name they mean. Without its columns code-graph-rag would keep 95.8, and nothing in
     graph-assay notices a tool that stops giving them. Today it gives one on 74,423 of its 74,459 recorded call links.
   - Published tables are unchanged, and canonical tables refuse v17.x results until they are scored again.

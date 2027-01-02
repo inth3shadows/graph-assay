@@ -58,7 +58,7 @@ Before you quote a number:
   own rules were not blind: SPEC v9.0 came after that reading and was checked on development repositories. It lowered
   code-graph-rag's call-site precision from 98.8 to 96.7 and changed no other score in the first table
   ([errata](corpus/ERRATA.md)).
-- **Newer versions of the scoring rules would move these averages, by up to two points.** SPEC v16.0 (2027-01-01) corrects five counting
+- **Newer versions of the scoring rules would move these averages,** code-graph-rag's call-site precision by two points. SPEC v16.0 (2027-01-01) corrects five counting
   errors. SPEC v18.0 (2027-01-02) no longer counts a link to a Python class that is only passed along as a right call. On the same recorded run,
   code-graph-rag's call-site precision would fall from 96.7 to 95.8 by the first and to 94.7 by the second. codegraph's pair precision would
   rise from 96.7 to 97.3, the largest gain of the four tools. The intervals of two more differences between these two would then

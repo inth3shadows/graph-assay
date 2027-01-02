@@ -131,6 +131,150 @@ def condition_in_raise(x, factory):
     )
 
 
+def raise_ten_lines_above(x, factory):
+    raise (
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        x if x else Cfg)
+
+
+def raise_eleven_lines_above(x, factory):
+    raise (
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        x if x else Cfg)
+
+
+def raise_item(x, factory):
+    raise x[x or Cfg]
+
+
+def raise_from_a_dict(x, factory):
+    raise {1: x or Cfg}[1]
+
+
+def before_a_longer_word(x, factory):
+    y = x or Cfg
+    iffy = y
+    return iffy
+
+
+def called_reraise(x, factory):
+    return reraise(x if x else Cfg)
+
+
+def called_raise_(x, factory):
+    raise_ = x
+    return raise_ or Cfg
+
+
+def metaclass_in_a_longer_word(x, factory):
+    return build(a_metaclass=Cfg) == x
+
+
+def inside_a_word(x, factory):
+    return repr(models.Cfg) == x
+
+
+def behind_a_metaclass(x, factory):
+    class C(metaclass=Meta): y = x or Cfg
+    return C
+
+
+def beside_a_metaclass(x, factory):
+    class C(metaclass=Meta, a=x or Cfg):
+        pass
+    return C
+
+
+def multiplied(x, factory):
+    return x @ Cfg == 1
+
+
+def grouped_in_a_call(x, factory):
+    return isinstance(x, (x or Cfg)) and x
+
+
+def raise_called_group(x, factory):
+    raise (KeyError if x else OSError)(Cfg == x)
+
+
+def decorator_argument(x, factory):
+    @invoke(x or Cfg)
+    def g():
+        return x
+    return g
+
+
+def decorator_in_brackets(x, factory):
+    @(x or Cfg)
+    def g():
+        return x
+    return g
+
+
+def group_goes_on(x, factory):
+    return ((x or Cfg) if x else x)(1)
+
+
+def raised_in_a_group(x, factory):
+    raise x if x else (x or Cfg)
+
+
+def raised_behind_a_call(x, factory):
+    raise x.get(
+        1,
+    ) or Cfg
+
+
+def raised_from_far_below(x, factory):
+    raise KeyError(
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+    ) from models.Cfg
+
+
+def raised_from_a_group(x, factory):
+    raise KeyError() from (x if x else Cfg)
+
+
+def metaclass_either(x, factory):
+    class C(metaclass=x or Meta):
+        pass
+    return C
+
+
+def metaclass_on_the_next_line(x, factory):
+    class C(x, metaclass=
+            Meta):
+        pass
+    return C
+
+
 def raised(x, factory):
     if x: raise Cfg
 
@@ -294,3 +438,7 @@ def two_kinds_of_value(x, factory):
 
 def value_and_call(x, factory):
     return x if isinstance(x, Cfg) else Cfg(x)
+
+
+def at_the_end_of_the_file(x, factory):
+    return x or Cfg

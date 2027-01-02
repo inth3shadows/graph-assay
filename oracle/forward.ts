@@ -114,7 +114,7 @@ export function forward(ctx: Context): Tally {
       const asValue = (c) => on('wrong-value-use') && (rust ? !rust.calledAt(e.sfile, e.line, c) : valueUse(e.sfile, e.line, c, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol)));
       // SPEC §5 `py-value-use`: only a link that stands at a name says which one it means: its column is the first character of the name, or of
       // the dotted name that ends in it (`errors.A`). Any other can be one to a call further on, also by another name (`made: A = factory(x)`).
-      const meantAt = !PY || col == null || !on('wrong-value-use') || !on('py-value-use') ? undefined
+      const meantAt = !PY || col == null || !on('py-value-use') || /[\p{L}\p{N}_]$/u.test(text.slice(0, col)) ? undefined
         : cands.find((c) => target(c) && col <= c.start && /^(?:[\p{L}\p{N}_]+\s*\.\s*)*$/u.test(text.slice(col, c.start)));
       if (verdict === 'ok' && ((meantAt && pyPassed(e.sfile, e.line, meantAt)) || (col != null ? [r] : cands.filter(target)).every(asValue))) verdict = 'wrong-value-use';
       // SPEC §5, Rust: with no column, a call of that name without an answer on the line can be the edge's.

@@ -720,6 +720,8 @@ export function createContext(opts: Options) {
     for (let i = 0; i < text.length; i++) out += m[at + i] === 2 ? ' ' : text[i];
     return out;
   };
+  // Python's keywords that a `(` can follow: it is no call's then
+  const PY_WORDS = new Set('and as assert await del elif else except for from if in is lambda not or raise return while with yield'.split(' '));
   const COMMENT = PY ? '#' : '\\/\\/|\\/\\*';
   const ENDS = new RegExp(`^\\s*(?:$|[,\\]};]|${COMMENT})`);
   const valueUse = (file: string, line: number, r: { start: number; end: number; symbol: string }, defsOf: { file: string; line: number }[] | undefined) => {
@@ -751,29 +753,34 @@ export function createContext(opts: Options) {
     return true;
   };
 
-  /** SPEC §5 `py-value-use`: whether Python plainly does not call the name at `r`, which stands behind no `@`. Only a `(` calls the name before it,
-   * past `)`s, line ends, a backslash and comments. What can be a call in another form is none of this rule's: `Box[int](1)`, `Base.__init__(self)`,
-   * `(f or g)(1)`, `metaclass=M`, and `raise A` or `raise X from A`, which make an instance without a `(`. */
+  /** SPEC §5 `py-value-use`: the brackets that are open behind `left` on its line, read from ten lines above, outermost first: true for one that
+   * only groups, false for a call's, an index's, a list's or a dict's. `made`: what stands there is called without a `(` of its own, as the value
+   * behind `raise`, `from`, `@` or `metaclass=`, in no bracket but those that group. */
+  const pyPlace = (file: string, line: number, left: string) => {
+    let text = ''; for (let l = Math.max(1, line - 10); l < line; l++) text += `${pyLine(file, l)}\n`;
+    const open: boolean[] = []; let from = -1, prev = '\n';
+    for (const [t] of (text + left).replace(/\\[^\S\n]*\n/g, ' ').matchAll(/[\p{L}\p{N}_]+|\n|\S/gu)) {
+      if ('([{'.includes(t)) open.push(t === '(' && (PY_WORDS.has(prev) || !/[\p{L}\p{N}_)\]}]/u.test(prev)));
+      else if (')]}'.includes(t)) { open.pop(); if (open.length < from) from = -1; }
+      else if (t === 'raise' || t === 'from' || (t === '@' && prev === '\n') || (t === '=' && prev === 'metaclass')) from = open.length;
+      else if (t === ';' || (t === '\n' && !open.length) || (t === ',' && open.length === from)) from = -1;
+      prev = t;
+    }
+    return { open, made: from >= 0 && open.slice(from).every(Boolean) };
+  };
+  /** SPEC §5 `py-value-use`: whether Python plainly does not call the name at `r`. Only a `(` calls the name before it, past `)`s, line ends, a
+   * backslash and comments. What can be a call in another form is none of this rule's: `Box[int](1)`, `Base.__init__(self)`, `(f or g)(1)`. */
   const pyPassed = (file: string, line: number, r: { start: number; end: number }) => {
-    const code = pyLine(file, line), left = code.slice(0, r.start);
+    const code = pyLine(file, line);
     if (code.slice(r.start, r.end) !== lineOf(file, line).slice(r.start, r.end)) return false; // in a string or a comment
-    if (/(?<![\p{L}\p{N}_.])(?:from\s+|metaclass\s*=\s*)(?:[\p{L}\p{N}_]+\s*\.\s*)*$/u.test(left) || pyRaised(file, line, left)) return false;
-    for (let l = line, rest = code.slice(r.end), closed = false; ; rest = pyLine(file, l)) {
-      const past = /^[\s)]*(?:\\\s*$)?/.exec(rest)![0]; closed ||= past.includes(')'); rest = rest.slice(past.length);
-      if (rest) return rest[0] !== '(' && (closed || !/^(?:[[.]|(?:if|and|or)(?![\p{L}\p{N}_]))/u.test(rest));
+    const { open, made } = pyPlace(file, line, code.slice(0, r.start));
+    if (made) return false;
+    for (let l = line, rest = code.slice(r.end), passed = false; ; rest = pyLine(file, l)) {
+      const past = /^[\s)]*(?:\\\s*$)?/.exec(rest)![0]; rest = rest.slice(past.length);
+      for (const c of past) if (c === ')' && open.pop() === false) passed = true;
+      if (rest) return rest[0] !== '(' && (passed || !/^(?:[[.]|(?:if|and|or)(?![\p{L}\p{N}_]))/u.test(rest));
       if (++l > lex.lineStarts(file).length) return true;
     }
-  };
-  /** Whether what follows `left` on its line is what a `raise` raises: in the same statement, and in no bracket but those that open right behind the
-   * `raise`. That can stand up to ten lines above, as long as one of those brackets has not closed. */
-  const pyRaised = (file: string, line: number, left: string) => {
-    const above = []; for (let l = Math.max(1, line - 10); l < line; l++) above.push(pyLine(file, l));
-    const before = [...above, left].join('\n').replace(/\\\s*\n/g, ' ').split(/(?<![\p{L}\p{N}_.])raise(?![\p{L}\p{N}_])/u);
-    const m = before.length > 1 && /^([\s(]*)([^;]*)$/.exec(before.at(-1)!);
-    if (!m) return false;
-    let depth = 0, least = 0;
-    for (const c of m[2]) { depth += '([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0; least = Math.min(least, depth); }
-    return depth <= 0 && (!/\n/.test(m[1] + m[2]) || m[1].split('(').length - 1 + least > 0);
   };
   return {
     opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
