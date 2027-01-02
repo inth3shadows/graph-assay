@@ -1,8 +1,18 @@
 {
  "lang": "python",
  "mode": "forward",
- "note": "scip-python 0.6.8 resolves a name re-exported by a star import to another definition (pkg.Headers -> Response#, pkg.build -> Response#, as httpx.Response -> Request#). The oracle's symbol names something other than the token it sits on, so it gives no answer there (rule scip-name-mismatch). Controls: a correctly resolved re-export, an `import ... as` alias, a plain import. A name renamed twice (`RealCls as Chain1`, then `Chain1 as Chain2`) is still an alias.",
+ "note": "scip-python 0.6.8 resolves a name re-exported by a star import to another definition (pkg.Headers -> Response#, pkg.build -> Response#, as httpx.Response -> Request#). The oracle's symbol names something other than the token it sits on, so it gives no answer there (rule scip-name-mismatch). Controls: a correctly resolved re-export, an `import ... as` alias, a plain import. A name renamed twice (`RealCls as Chain1`, then `Chain1 as Chain2`) is still an alias. At a decorator such a link stays unaligned too, so `skip-decorator` leaves it alone (#414).",
+ "patch": [
+  { "op": "add", "from": { "name": "decorated_by_build" }, "to": { "name": "build" }, "line": 37, "col": 5 },
+  { "op": "add", "from": { "name": "decorated_by_build" }, "to": { "name": "build" }, "line": 37 }
+ ],
  "expect": [
+  {
+   "at": "main.py:37",
+   "name": "build",
+   "key": "scip-name-mismatch|",
+   "times": 2
+  },
   {
    "at": "main.py:8",
    "name": "Headers",

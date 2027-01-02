@@ -98,7 +98,7 @@
   { "at": "src/lib.rs:111", "name": "aliased", "key": "scip-local-undefined|calls", "all": true },
   { "at": "src/lib.rs:114", "name": "written", "key": "ok|calls", "all": true },
   { "at": "src/lib.rs:167", "name": "make", "key": "scip-local-undefined|calls" },
-  { "at": "src/lib.rs:48", "name": "another_name", "key": "ok|calls" },
+  { "at": "src/lib.rs:48", "name": "another_name", "absent": true },
   { "at": "src/lib.rs:167", "name": "make", "key": "wrong-value-use|calls" }
  ]
 }

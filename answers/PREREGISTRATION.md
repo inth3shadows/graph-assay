@@ -147,12 +147,23 @@ no dev repository holds one.
   left as frozen and still leaves out the functions of such a package, and `pairs-full.ts` still takes a symbol with `#local ` in a file or
   folder name for a local one. No index of corpus v4 holds either, so the sample, its truth sets and
   every answer score stay as they are. This entry merges before any run it affects.
+- **2027-01-01, `answers/oracle-dump.ts` turns off two rules that are newer than the sample (SPEC v16.0, #414).**
+  `go-type-arguments` reads `Conv[int](1)` as a call, and `skip-conversion` takes every form of a Go conversion out of the
+  function pairs. With them, a dump of a Go repository would hold pairs that the sample was not drawn from, and a question
+  could change its group or its right answers. So the dump switches both off by name, and `answers/score.ts` does the same for
+  every sample that names `answers/sample.ts`'s rule. The switch follows the rule a sample was drawn by, not the corpus.
+  Nothing else in the file changes, and the other rules of SPEC v16.0 do not reach the function pairs. oracle-dump.ts before:
+  `c2175511be7b1c99db3b39533a7565948aebcdeaf5e21b713a3dcf44f800a88c`. Measured before this entry merged, on corpus v4's
+  recorded runs, on `main` at `cb6b940` and with the change: the dumps of all 14 repositories are byte for byte the same, made from the
+  graphs of code-graph-rag, codebase-memory-mcp and code-review-graph, and so is every score of the held-out answers of 2026-12-13, for all
+  four tools.
+  This entry merges before any run it affects.
 
 ## Frozen files (sha256)
 `answers/sample-test.ts` checks each line below against the file.
 
 526a0c494bda19b6a79b82c6169f93d7baaa7c57e952a0abbcf1d732f672f83c  answers/sample.ts
-c2175511be7b1c99db3b39533a7565948aebcdeaf5e21b713a3dcf44f800a88c  answers/oracle-dump.ts
+ba760f31d63b303388f555011e2bde55b0ea10ac0a1c2767b1f696f502dcf0c1  answers/oracle-dump.ts
 1a142ea9fa018845915733a2d5ff90ca8c6ce2c1bb42dd40c158a1b91f32373d  answers/pairs-full.ts
 553ba21a6d367a326997363ae215655f3368154c9ffc086088aa272e7c59fe48  answers/index.ts
 9146c1668d10df20c6b3547ee5bfedb0a4e198889b2f1fb85a561cc842d68e96  answers/ask.ts

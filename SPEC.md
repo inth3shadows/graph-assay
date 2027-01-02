@@ -1,12 +1,12 @@
-# Code-graph accuracy: scoring semantics (SPEC v15.0)
+# Code-graph accuracy: scoring semantics (SPEC v16.0)
 
 This document defines the unit being compared, when a subject and the reference agree, how
 failures count, and how scores are aggregated and versioned. Every scorer must follow it: the
 SCIP oracle, fixture replay, PyCG, the metamorphic relations and the tables. Every adapter must
 emit what it requires.
 
-**Status: in force** from 2027-01-01. Results produced under it record `SPEC v15.0`. Results
-produced under SPEC v14.0 (in force from 2026-12-31), v13.0 (in force from 2026-12-30), v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
+**Status: in force** from 2027-01-01. Results produced under it record `SPEC v16.0`. Results
+produced under SPEC v15.0 (in force from 2027-01-01), v14.0 (in force from 2026-12-31), v13.0 (in force from 2026-12-30), v12.0 (in force from 2026-12-28), v11.3 (in force from 2026-12-28), v11.2 (in force from 2026-12-26), v11.1 (in force from 2026-12-26), v11.0 (in force from 2026-12-25), v10.3 (in force from 2026-12-25), v10.2 (in force from 2026-12-24), v10.1 (in force from 2026-12-24), v10.0 (in force from 2026-12-23), v9.6 (in force from 2026-12-23), v9.5 (in force from 2026-12-22), v9.4 (in force from 2026-12-22), v9.3 (in force from 2026-12-22), v9.2 (in force from 2026-12-22), v9.1 (in force from 2026-12-22), v9.0 (in force from 2026-12-21), v8.8 (in force from 2026-12-21), v8.7 (in force from 2026-12-13), v8.6 (in force from 2026-12-10), v8.5 (in force from 2026-12-09), v8.4 (in force from 2026-12-09), v8.3 (in force from 2026-12-09), v8.2 (in force from 2026-12-06), v8.1 (in force from 2026-12-05), v8.0 (in force from 2026-12-04), v7.0 (in force from 2026-12-01; the 2026-12 published results), v6.0 (in force from 2026-11-24), v5.0, v4.0, v3.0, v2.0 (all in force from 2026-11-16) and v1.0 (in force from
 2026-11-11) keep their labels, and results from before v1.0 stay labelled SPEC v0 (§12). v2.0 added
 `scip-name-mismatch` and v3.0 `skip-composite-literal` (§5), each prompted by a held-out result and
 re-validated on the dev split (§9). v4.0 changes `skip-composite-literal`: signatures are read from
@@ -197,6 +197,17 @@ it. Before, it also read what a Python environment, a path file in one or a link
 checkouts kept from recorded runs, 26 have a `node_modules`, none has a `.venv`, and no install leads outside its checkout. It is a major step because
 the reference can lose types, and so move a number, wherever an install does (§12).
 
+v16.0 (§1, §3, §4, §5, §6, §9, #414): five counting errors of the scorer. One call is one unit of call-site precision, however many links a
+subject draws for it (`one-unit-per-call`): before, a constructor call linked to the class and to its `__init__` counted as two right
+answers. A Go call with type arguments, `Conv[int](1)`, is a call for recall and for the function pairs, as it was for precision
+(`go-type-arguments`). A link at a decorator is out of headline precision, as the decorator is out of recall (`skip-decorator`), and a link
+at a Go conversion is out of both tracks (`skip-conversion`). In T3, a run whose graph has no links and gets none is shown apart, outside
+the rate. A wrong link that a subject records without the call's text can still go unjudged; §5 states that limit. On corpus v4's held-out
+repositories the averages move by less than one point; on dev, code-graph-rag's call-site precision falls from 92.5 to 90.2. The answer track keeps the earlier calls for corpus v4, whose questions were drawn from them
+(§3). `go-type-arguments` has no case on the dev split, so by the maintainer's ruling of 2027-01-01 it rests on small programs and on
+held-out repositories whose results are published (`corpus/ERRATA.md`). It is a major step because it adds rules and moves published
+numbers (§12).
+
 "Must" marks a requirement. A result conforms to this version only if every "must" holds for it. Operational
 details (command-line flags, file names, exit codes, the build-vs-build gate, history) are in
 TECHNICAL.md and are not part of this specification.
@@ -235,8 +246,9 @@ TECHNICAL.md and are not part of this specification.
 
 - **In scope:** call relations between definitions in the project. These are a function or method
   call, a constructor call (`new X()`, Python `X()`), and a call through a member (`a.b.m()`).
-  A Go composite literal (`T{...}`, `&T{...}`, `pkg.T{...}`, `G[int]{...}`) is not a call, as a Go
-  conversion `T(x)` is not: it is in neither track (§5, `skip-composite-literal`). A function or
+  In Go the type arguments of a function may stand before the `(` (`Conv[int](1)`; §5, `go-type-arguments`).
+  A Go composite literal (`T{...}`, `&T{...}`, `pkg.T{...}`, `G[int]{...}`) is not a call, and a Go
+  conversion (`T(x)`, `(*T)(x)`, `T[int](x)`) is not either: both are in neither track (§5, `skip-composite-literal`, `skip-conversion`). A function or
   class used as a value (`invoke(handler)`, `[f, g]`, `{ fetch: f }`, `cb = f`) is not a call
   either: an edge there is a non-match on the call-site track (§5, `wrong-value-use`), as its pair is a
   disagreement on the function-pair track.
@@ -346,7 +358,7 @@ TECHNICAL.md and are not part of this specification.
 - Function-pair recall is the number of oracle pairs that some non-guessed subject edge maps to
   (source mapped to `C`, target holding `D`), divided by the number of oracle pairs.
 - An edge recorded at its target's own declaration (`skip-framework-self-site`) forms no pair, as
-  on the call-site track, and so do a Go composite literal (`skip-composite-literal`), a Python property read (`skip-property-read`) and, in Rust, an edge at or to what is no
+  on the call-site track, and so do a Go composite literal (`skip-composite-literal`), a Go conversion (`skip-conversion`), a Python property read (`skip-property-read`) and, in Rust, an edge at or to what is no
   function (`rust-not-a-call`), as §5 says. Edges with an endpoint the oracle never indexed form no pair. Both are
   counted and shown.
 - Pairs carried only by decorator sites go to the decorators column (§4), pairs carried only by
@@ -368,7 +380,8 @@ is reported in its own tables and never combined with them.
   A default row limit, or a default that leaves out test code, is part of the answer and is never corrected for.
 - **Unit.** A question's oracle answer is the set of definitions on the other end of `F`'s oracle function pairs. For
   the sample drawn for corpus v4 those pairs are made without `py-signature-scope` (§2, v10.0), by the frozen code that drew it. A
-  sample drawn by the next preregistration takes the rule, whichever corpus it is drawn from. Every result scored from v10.0 on names its rule (`callerRule`). The
+  sample drawn by the next preregistration takes the rule, whichever corpus it is drawn from. The same goes for `go-type-arguments` and
+  `skip-conversion` (§5, v16.0). Every result scored from v10.0 on names its rule (`callerRule`). The
   subject's answer is the set of definitions its rows map to, by the function-pair mapping. Several rows for one
   definition are one unit.
 - **Verdicts.** A returned definition in the oracle answer is correct. Any other is wrong when the oracle answers for
@@ -436,7 +449,7 @@ is reported in its own tables and never combined with them.
 | Overloads | When the oracle defines a callee at several places (TypeScript overload signatures, Python `@overload` stubs), an edge to any of them, or to the implementation, matches (`ok-overload-set` for the Python stub case). In Python the implementation is the first `def` of the name after the stub, at the stub's indentation and in its block, with no `@overload` decorator; a stub with none (a `Protocol`) has no implementation. On the function-pair track it is the same definition as its stubs. Known limit: a function defined in several branches of a conditional (`if ...: def f` / `else: def f`) is no overload set; the oracle's callee is the definition scip-python picks (a reachable branch), and an edge to another branch's is not credited. |
 | Declaration sibling | When the oracle resolves a call into a declaration file `X.d.ts` (`X.d.mts`, `X.d.cts`) and indexes, in the same directory, `X.js` (`X.mjs`, `X.cjs`) with a definition at the same descriptor path (`add()` for `add()`, `Calc#sum()` for `Calc#sum()`), the callee is that implementation, on every track (rule `dts-sibling-impl`): an edge to it, or to the declaration, holds it, and the unit is not tagged `@decl`. A JS file's `require('../')` resolves to the package's `index.d.ts`, while the code that runs is `index.js`. A constructor the declaration declares and the implementation does not (`new X()`) is the implementation's class. Without such a sibling definition nothing changes. |
 | Declaration target | An edge that resolves to a bodiless declaration (a `.d.ts` file, a type-literal or interface member; in Rust a trait's method whose definition ends in `;`) is tagged `@decl`. It counts in the headline and is also reported in its own column. |
-| Decorator | A decorator application `@d` matches an edge from `C` (the definition or file enclosing the decorator line) to `d`, or a `decorates` edge in either direction between `d` and the decorated definition. Decorator sites are scored only in their own **decorators** column, never in the headline. |
+| Decorator | A decorator application `@d` matches an edge from `C` (the definition or file enclosing the decorator line) to `d`, or a `decorates` edge in either direction between `d` and the decorated definition. Decorator sites are scored only in their own **decorators** column, never in the headline: recall leaves them out (`decorator-column`), and precision skips an edge there (`skip-decorator`). On the function-pair track an edge that names another definition there is still a disagreement. |
 | Multi-line call | Strict: the site line must match. Tolerant: in recall, a subject edge to `D` within `W` = 3 lines of `S` matches (`found-other-line`). In precision, another occurrence of the callee on the same line agrees (`ok-other-column`). |
 | Receiver fallback | An edge to the receiver (`db.insert()` → `db`) is **not** a match. It is its own verdict (§5). |
 | Guessed edges | Guessed edges never count toward a headline score in any tier. They are reported in their own **guessed** column: how many there are, the units found only by a guess (`found-heuristic-only`), and for T1 the expectations satisfied only by a guess. |
@@ -477,6 +490,11 @@ tables is in error, and must fail the run rather than leave the unit out.
 
 Headline precision = match ÷ (match + non-match). Unaligned units, guessed edges and `skipped` edges are never
 in either count, but are always shown.
+
+Known limit: where a subject records no text for a call (code-graph-rag), the name is taken from the edge's target. A wrong edge whose
+target's name is not on the line is then `no-scip-ref`, unaligned, where the same edge with its text would be `wrong-target`. Judging it by
+its column instead would make right edges wrong, such as `B()` linked to the constructor that `B` inherits. The judged share (§7) shows how
+many edges have no answer.
 
 **Missing direction (recall)**, one verdict per oracle call site (§1), with the denominator fixed by
 the oracle:
@@ -528,6 +546,8 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `callee-name` | both | §2 name condition |
 | `def-slack-own-node` | both | §2 `DEF_SLACK`: no slack when another subject node of the callee's name and a definition kind holds `D` (starts at or below `D`'s line above the target, or spans it from above); also on the function-pair track |
 | `one-edge-per-unit` | missing | §6 assignment |
+| `one-unit-per-call` | both | §6: one call is one unit. Forward, an edge that repeats another one's unit is skipped and counted as `skip-repeated-link`. Missing, other edges to the callee at the same name of the same line are used up with the one that is assigned |
+| `go-type-arguments` | both and function pairs, Go | §1: a function or method is called when its `(` follows its type arguments (`Conv[int](1)`, `arg[[]string](x)`), and is a value when they end in a value position (`Map(xs, Conv[int])`, `wrong-value-use`). `table[i](1)`, the index of a variable, is none. Known limits: type arguments over several lines, and `(Conv[int])(1)`, keep the verdict they had: such an edge is `ok`, and the call is no unit of recall |
 | `nested-callable` | missing and function pairs | §1: a call to a function nested in another or bound to a local (scip-typescript and scip-go `local N`), or to an object literal's function property (`name0:`), is a unit and a pair target, as forward scores it. Every definition line of the symbol must define a callable of its name: a function, class or method declaration, or a variable, object literal property or class field (a quoted or private name too) initialised with a function, func literal or arrow (Go `:=`), or with one bound by `.bind(...)`; in Rust with a closure (`|x| …`, `move |x| …`, `&|x| …`), also one that starts up to six lines below the name. In TS/JS this is read from the file's syntax tree. A type annotation binds nothing, and a parameter is never a unit: a function-typed or defaulted parameter (`(fn: () => T, cb = () => 1) =>`), a `let f: () => T;` with no initializer, a local that binds another value (`const max = Math.max`), and a Go local bound to a func literal called on the spot (`h := func() T {...}()`, which binds its result) are no units. On the function-pair track the target's name is its source token, without quotes (`sha256`, not the symbol's `sha2560`; `q` for `'q': () => 1`) |
 | `matmul-not-decorator` | missing, Python | §4 decorator: `@` opens a decorator only at the start of a line; elsewhere (`w @ proj(x)`) it is matrix multiplication and the call after it is in the headline. An `@` inside a string, comment or docstring opens none |
 | `py-signature-scope` | function pairs, Python | §2 caller: a call in a parameter's default value, a class's base or a class keyword's value belongs to the innermost definition around the `def` or `class` statement, else the file. Found by line and column; annotations and type parameters are not covered. The range of the definition itself stays as it is, for a subject's nodes and for whether the oracle answers |
@@ -536,7 +556,7 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `dts-sibling-impl` | both and function pairs, TS/JS | §4 declaration sibling: a reference into `X.d.ts` is read as one to the definition at the same path in the indexed sibling `X.js`, whose sites include the declaration's |
 | `ok-overload-set`, `ok-other-column`, `local-module-alias`, `cross-file-unimported`, `found-other-line`, `decl-tag` | as in the verdict tables | produce the verdict or tag of the same name |
 | `receiver-fallback` | forward | produces the forward verdict; the missing-direction cause of that name is a plain verdict, not a rule |
-| `wrong-value-use` | forward | an `ok` edge whose name is plainly a value is `wrong-value-use`. The test reads the site's raw line and fires only when all hold: the name is outside strings, comments, f-strings and template literals; after an optional dotted chain, the text before it ends with `(` `[` `{` `,` `:`, an assignment `=`, `return` or `yield`, or is empty; it is not `new (X)`; after it, past any `)`s and comments (outside Python, also a block comment that runs over lines), come only `,` `]` `}` `;`, a comment or the line's end (so `if isinstance(x, C):` keeps its verdict); when nothing but those `)`s, spaces or a comment follow, the next line that holds code (blank and comment-only lines are passed over) does not start with `(`, `.`, `?.`, `<` or a backtick (after any `)`s); and the target is not a TS/JS getter (`get name(`). With no column (§2), every reference to the target on the line must pass. An edge that would be `ok-other-column` is `wrong-value-use` when every other reference to its target on the line passes. Anything else keeps its verdict. In Rust a name is a value when no `(` follows it, after its type arguments if it has any |
+| `wrong-value-use` | forward | an `ok` edge whose name is plainly a value is `wrong-value-use`. The test reads the site's raw line and fires only when all hold: the name is outside strings, comments, f-strings and template literals; after an optional dotted chain, the text before it ends with `(` `[` `{` `,` `:`, an assignment `=`, `return` or `yield`, or is empty; it is not `new (X)`; after it, past any `)`s and comments (outside Python, also a block comment that runs over lines), come only `,` `]` `}` `;`, a comment or the line's end (so `if isinstance(x, C):` keeps its verdict); when nothing but those `)`s, spaces or a comment follow, the next line that holds code (blank and comment-only lines are passed over) does not start with `(`, `.`, `?.`, `<` or a backtick (after any `)`s); and the target is not a TS/JS getter (`get name(`). With no column (§2), every reference to the target on the line must pass. An edge that would be `ok-other-column` is `wrong-value-use` when every other reference to its target on the line passes. Anything else keeps its verdict. In Rust a name is a value when no `(` follows it, after its type arguments if it has any, and in Go the test reads on after a function's type arguments (`go-type-arguments`) |
 | `corpus-exclude` | both | a unit from or to a path the corpus entry excludes (§1) is skipped |
 | `scip-name-mismatch` | both, Python | the oracle's symbol for a function, method or class the project defines names another definition than the identifier it sits on, and no `import A as B` rename (directly or through a chain of them) explains it: the oracle has no answer there. Forward, the verdict is unaligned; missing, the site is skipped; on the function-pair track the reference does not count as an oracle answer for the pair |
 | `ok-undefined-class` | forward and function-pair, Python | the oracle's symbol at a called name is a class `N` of a module `M` that the index defines, and the index defines no `N`: an edge to the unindented `class N` in the file of `M` (or to its `__init__`, by `ctor-init`) holds the oracle's callee. An edge to anything else stays `external`: scip-python also files library classes under the project's package (`asyncio.locks/Event#`), whose module the index does not define. On the function-pair track the oracle has no such pair: where the caller itself makes a call that names the class, its pair with the class is unaligned, whatever else its lines hold. A call of a nested function, or in a default value, belongs to another caller (§3) and leaves the pair of the function around it as it was. Known limits. A correct edge keeps the verdict it had before the rule in these cases: a class inside `if`, `try` or another class, or on the first line of a file with a byte order mark, stays `external`; so does a call on a line that also names the class otherwise (`e: N = N()`) where the subject records no columns; a class reached through another file's import stays `cross-file-unimported`; and where scip-python gives the builtin's symbol, as at a call through the module (`errs.N()`), the edge stays `external` and its pair a disagreement. A wrong edge matches where the caller's file, or `M` itself, binds the name twice and the oracle names the class Python does not use, as for every other class |
@@ -548,12 +568,14 @@ the spec version. Adding, removing or changing a rule is a major change (§12).
 | `skip-framework-self-site` | forward, not Rust | an edge recorded at its target's own declaration (a framework route) is skipped. Rust has no such edges, and a function on one line can call itself there |
 | `skip-def-name` | missing, Python | a name right after `def` is a definition, not a call (scip-python gives each later `def` of an overloaded function as a reference to its first stub) |
 | `skip-property-read` | forward and pairs, Python | an edge to a property (`@property`, `@cached_property`, or a `.getter` / `.setter` / `.deleter`) at a line that never calls its name is skipped; without a site line, an edge to a property forms a pair only where the oracle has that pair |
-| `skip-type-without-new` | missing, not Python | a type followed by `(` without `new` is not a call (a TS type position, a Go conversion `T(x)`) |
+| `skip-type-without-new` | missing, not Python | a type followed by `(` without `new` is not a call (a TS type position, a Go conversion `T(x)`; with `skip-conversion`, in every form of one) |
+| `skip-conversion` | both and function pairs, Go | a Go conversion is no call: `T(x)`, `T[int](x)`, `(T)(x)`, `(*pkg.T)(x)`, where the oracle's reference is to a type, a function-local one included. Not one: a type assertion (`v.(T)(x)` calls the value), a parameter list (`func(T) (int)`) and a type in a signature. An edge to what is no function or method is skipped when the reference it means is at a conversion. Its text chooses that reference (`u.ID` in `ID(u.ID())` is the method, so an edge from it to the type `ID` is wrong), then its column; without one, a single conversion among those left is enough. On the function-pair track such an edge forms no pair, unless the oracle has the pair from a call elsewhere |
 | `skip-composite-literal` | forward and function pairs, Go | a Go composite literal is no call: a subject `instantiates` edge to a type (not a function or method) whose own site reference, nearest its column where columns compare, is a type (a function-local type included) inside the type expression of a literal, read as a Go type over as many lines as it spans and followed by the literal's `{` (`T{`, `&T{`, `pkg.T{`, `G[map[K]V]{`, `[]T{`, `map[T]struct{}{`, `[]func() T{`, `map[string]func(T) error{`, `[]struct{ a T }{`, `[](func() T){`; an array length is not part of it; a conversion `T(x)` is not one), and is not in a signature: between a function declaration's or func literal's `func` and its body's `{`, read from the source file, lexed whole, never from the subject's caller. A func type inside another type (`[]func() T`, `chan func() T`, `chan<- func() T`) and one without a body (`var f func() T = g`) have no signature span. Forward, the edge is skipped (counted in the waterfall); on the function-pair track it makes no pair, so it is neither subject-only nor an oracle disagreement. A guessed edge stays counted as guessed. The missing direction takes only `name(` sites and needs no rule |
 | `skip-method-shorthand` | missing, not Python or Rust | an object literal's method shorthand opening is not a call (the pattern occurs only in TS/JS) |
 | `skip-external-module-binding` | missing, not Python | the definition is a binding of an installed package's `require` (TS/JS only in practice) |
 | `skip-module-member-alias` | missing, not Python | the definition is a binding to a member of a required module, where the oracle stops (TS/JS only in practice) |
 | `decorator-column` | missing, not Rust | decorator sites are scored in the decorators column (§4), out of the headline |
+| `skip-decorator` | forward, not Rust | §4: an edge at a decorator is skipped, whether it is right or wrong; with no column, only when every reference of its name on the line is a decorator. An edge without an oracle answer there stays unaligned |
 | `rust-not-a-call` | forward and function pairs, Rust | §1: an edge is skipped when the reference of its name nearest to its column is to a type, a variant or a macro, or, where the column does not compare, when all of them on the line are. On the function-pair track such an edge forms no pair where the oracle lacks that pair; where the oracle has it, the caller calls the function elsewhere, and a subject can keep one edge for both. An edge whose target is neither a function nor a closure with a name forms no pair; where the target's node holds a function and something else of its name (a field), it is the function |
 | `rust-raw-name` | every track, Rust | names and paths are compared as plain names, however the subject writes them: `r#async` is `async`, as the index has it, and `P::<i32>::f`, `P::f::<i32>`, `<P>::f` and `<P as T>::f` are `P::f` |
 | `rust-callable` | forward, Rust | a field, a variable, a parameter or a module that is not itself called is left out of the references of the name on the line, unless it is all there is: in `depth: opts.depth()` the edge is compared with the method |
@@ -576,7 +598,28 @@ only to the tolerant variant. The labelled oracle-noise sample (§9) measures ho
   not a maximum matching.
 - Guessed edges are never assigned. One guessed edge can therefore mark several units
   `found-heuristic-only`.
-- In the forward direction each subject edge is already one unit.
+- In the forward direction one call is one unit, however many edges a subject draws for it (`one-unit-per-call`, v16.0). Each edge gets its
+  verdict first. Then the edges on a line are put in groups, and a group holds no more units than the line has calls for it:
+  - Edges that hold what the oracle names (every match of §5 in either variant, and `wrong-value-use`): one unit for each call of that
+    definition on the line, whatever nodes the edges end at. A class and its constructor are one, and so are the definitions of an overload.
+  - Edges to something else: one unit for each definition claimed, for each call of that name on the line. A class and its constructor are
+    one definition here too, and so is a Python `@overload` set. One right edge and four wrong ones at one call are five units.
+  - A call is one by recall's test, which takes `new X` without parentheses too. Where the line has none, the mentions of the name count,
+    and for `wrong-value-use` the values do. There is always at least one unit.
+  - Edges of one group whose column is the same name's first character are one unit. A column anywhere else says nothing, such as the
+    start of a chain. So neither does the column of a name that starts an expression, where the line has the name again behind a `.`
+    (`add(1).add(2)`). An edge whose column is another call's name claims that other call, also where its verdict is
+    `ok-other-column`.
+  - Which edge stays does not depend on the order of the graph: the one recorded under the name in the source, then `ok`, then the
+    smallest bucket key, target and column. The others are skipped as `skip-repeated-link`. An unaligned edge is never one of them.
+  - Known limits. A call over several lines whose edges all carry its first line counts as the calls of the name on that line. Without
+    columns, two edges for the first of two equal calls on a line count as both. So do two whose column is that first call's name, where
+    the line has the name again behind a `.`.
+  - Known limits at the start of a chain. In `put(q).put(1)`, where the first `put` is another definition, edges to the second one can
+    count both by that first name and by their own: two at the start of the chain and one at the call itself are three units on two calls.
+    And where a subject gives every edge of a chain the column of its start, a right edge is skipped as a repeat in two forms: Kotlin's
+    infix calls of one name, which have no `.` between them (`add(1) add (2)`), and a chain that is the step of a Python slice
+    (`xs[::put(1).put(2).put(3)]`), where the `::` reads as member access.
 - Function-pair units are sets: a pair is counted once, however many edges or sites carry it.
 
 ## 7. Coverage waterfall (published with every score)
@@ -770,8 +813,9 @@ calls without a certain answer are published by reason (`noAnswer`, §5).
 
 **T3.**
 - The unit is one seed × relation run. It is reported as clean ÷ eligible, with changed graphs,
-  execution errors, not-applicable transformations and unverified evidence shown separately.
-- Errors stay in the eligible denominator. Not-applicable and unverified runs are excluded.
+  execution errors, runs without links, not-applicable transformations and unverified evidence shown separately.
+- Errors stay in the eligible denominator. Not-applicable and unverified runs are excluded, and so is a run without links (v16.0): the
+  subject's graph of the seed has no links and the transformation added none, so there was nothing it could have moved.
 - Missing evidence is `NOT RUN`, never a passing rate.
 - T3 is a **reference-implementation tier.** The transformations (`decoy`, `shift`, `repeat`) are
   defined by the pinned implementation, identified by its hash and by each run's challenge

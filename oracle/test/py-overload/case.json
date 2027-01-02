@@ -15,8 +15,13 @@
   },
   {
    "at": "use.py:7",
-   "name": "__init__",
+   "name": "Box",
    "key": "ok|"
+  },
+  {
+   "at": "use.py:7",
+   "name": "__init__",
+   "absent": true
   }
  ]
 }

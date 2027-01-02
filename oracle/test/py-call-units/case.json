@@ -1,0 +1,869 @@
+{
+ "lang": "python",
+ "mode": "forward",
+ "note": "SPEC §6 one-unit-per-call and §5 skip-decorator (#414). The links of each function are replaced, so every count below is of links a subject could draw: one call linked to the class and its constructor or repeated, two calls with and without columns, right and wrong links side by side, a chain whose links all carry its first column, and overload sets as the right and the wrong target.",
+ "patch": [
+  {
+   "op": "drop",
+   "at": "main.py:56"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "once"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 56,
+   "col": 11
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "once"
+   },
+   "to": {
+    "name": "__init__",
+    "start": 5
+   },
+   "line": 56,
+   "col": 11
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "repeated"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 60,
+   "times": 8
+  },
+  {
+   "op": "drop",
+   "at": "main.py:64"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "two_calls"
+   },
+   "to": {
+    "name": "f"
+   },
+   "line": 64,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:68"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "five_links"
+   },
+   "to": {
+    "name": "f"
+   },
+   "line": 68,
+   "times": 5
+  },
+  {
+   "op": "drop",
+   "at": "main.py:72"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "no_columns"
+   },
+   "to": {
+    "name": "run",
+    "start": 8
+   },
+   "line": 72,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:76"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "columns"
+   },
+   "to": {
+    "name": "run",
+    "start": 8
+   },
+   "line": 76,
+   "col": 6
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "columns"
+   },
+   "to": {
+    "name": "run",
+    "start": 8
+   },
+   "line": 76,
+   "col": 15
+  },
+  {
+   "op": "drop",
+   "at": "main.py:80"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "both_wrong"
+   },
+   "to": {
+    "name": "run",
+    "start": 27
+   },
+   "line": 80,
+   "times": 4
+  },
+  {
+   "op": "drop",
+   "at": "main.py:84"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "one_right_four_wrong"
+   },
+   "to": {
+    "name": "run",
+    "start": 8
+   },
+   "line": 84
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "one_right_four_wrong"
+   },
+   "to": {
+    "name": "run",
+    "start": 19
+   },
+   "line": 84
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "one_right_four_wrong"
+   },
+   "to": {
+    "name": "run",
+    "start": 27
+   },
+   "line": 84
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "one_right_four_wrong"
+   },
+   "to": {
+    "name": "f"
+   },
+   "line": 84,
+   "ref": "run"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "one_right_four_wrong"
+   },
+   "to": {
+    "name": "deco"
+   },
+   "line": 84,
+   "ref": "run"
+  },
+  {
+   "op": "drop",
+   "at": "main.py:88"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain"
+   },
+   "to": {
+    "name": "put",
+    "start": 22
+   },
+   "line": 88,
+   "col": 4,
+   "ref": "q.put",
+   "times": 3
+  },
+  {
+   "op": "drop",
+   "at": "main.py:92"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "overloaded"
+   },
+   "to": {
+    "name": "g",
+    "start": 36
+   },
+   "line": 92
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "overloaded"
+   },
+   "to": {
+    "name": "g",
+    "start": 38
+   },
+   "line": 92
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "overloaded"
+   },
+   "to": {
+    "name": "g",
+    "start": 39
+   },
+   "line": 92
+  },
+  {
+   "op": "drop",
+   "at": "main.py:96"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "wrong_overload"
+   },
+   "to": {
+    "name": "h",
+    "start": 44
+   },
+   "line": 96,
+   "ref": "f"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "wrong_overload"
+   },
+   "to": {
+    "name": "h",
+    "start": 46
+   },
+   "line": 96,
+   "ref": "f"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "wrong_overload"
+   },
+   "to": {
+    "name": "h",
+    "start": 47
+   },
+   "line": 96,
+   "ref": "f"
+  },
+  {
+   "op": "drop",
+   "at": "main.py:100"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "same_column"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 100,
+   "col": 11,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:104"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "annotated"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 104,
+   "times": 9
+  },
+  {
+   "op": "drop",
+   "at": "main.py:109"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "handed_over"
+   },
+   "to": {
+    "name": "f"
+   },
+   "line": 109,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:113"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "item"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 113,
+   "ref": "__getitem__",
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:116"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "decorated"
+   },
+   "to": {
+    "name": "deco"
+   },
+   "line": 116,
+   "col": 1
+  },
+  {
+   "op": "drop",
+   "at": "main.py:121"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "decorated_no_column"
+   },
+   "to": {
+    "name": "deco"
+   },
+   "line": 121
+  },
+  {
+   "op": "drop",
+   "at": "main.py:126"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "decorated_wrong"
+   },
+   "to": {
+    "name": "f"
+   },
+   "line": 126,
+   "col": 1,
+   "ref": "deco"
+  },
+  {
+   "op": "drop",
+   "at": "main.py:132"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "wrong_constructor"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 132,
+   "ref": "B"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "wrong_constructor"
+   },
+   "to": {
+    "name": "__init__",
+    "start": 5
+   },
+   "line": 132,
+   "ref": "B"
+  },
+  {
+   "op": "drop",
+   "at": "main.py:136"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "other_column"
+   },
+   "to": {
+    "name": "run",
+    "start": 8
+   },
+   "line": 136,
+   "col": 13
+  },
+  {
+   "op": "drop",
+   "at": "main.py:140"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "constructed"
+   },
+   "to": {
+    "name": "__init__",
+    "start": 5
+   },
+   "line": 140,
+   "col": 11
+  },
+  {
+   "op": "drop",
+   "at": "main.py:144"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "listed"
+   },
+   "to": {
+    "name": "run",
+    "start": 8
+   },
+   "line": 144,
+   "col": 14
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "listed"
+   },
+   "to": {
+    "name": "run",
+    "start": 19
+   },
+   "line": 144,
+   "col": 21
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "listed"
+   },
+   "to": {
+    "name": "run",
+    "start": 8
+   },
+   "line": 144,
+   "col": 21
+  },
+  {
+   "op": "drop",
+   "at": "main.py:148"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "nested"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 148,
+   "col": 11,
+   "ref": "A.run"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "nested"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 148,
+   "col": 17,
+   "ref": "A.put"
+  },
+  {
+   "op": "drop",
+   "at": "main.py:152"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "second_constructed"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 152,
+   "col": 16,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:160"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_names"
+   },
+   "to": {
+    "name": "put",
+    "start": 22
+   },
+   "line": 160,
+   "col": 11,
+   "ref": "put",
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:164"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain_in_another_order"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 164,
+   "col": 6,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:168"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_and_called"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 168,
+   "col": 11,
+   "ref": "put",
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:172"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_twice"
+   },
+   "to": {
+    "name": "put",
+    "kind": "function"
+   },
+   "line": 172,
+   "col": 11
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_twice"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 172,
+   "col": 11,
+   "ref": "put",
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:176"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_and_wrong"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 176,
+   "col": 11,
+   "ref": "put",
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained_and_wrong"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 176,
+   "col": 26,
+   "ref": "put"
+  }
+ ],
+ "skipped": {
+  "skip-decorator": 3
+ },
+ "expect": [
+  {
+   "at": "main.py:56",
+   "name": "A",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:56",
+   "name": "__init__",
+   "absent": true
+  },
+  {
+   "at": "main.py:60",
+   "name": "A",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:64",
+   "name": "f",
+   "key": "ok|",
+   "times": 2
+  },
+  {
+   "at": "main.py:68",
+   "name": "f",
+   "key": "ok|",
+   "times": 2
+  },
+  {
+   "at": "main.py:72",
+   "name": "run",
+   "key": "ok",
+   "times": 1
+  },
+  {
+   "at": "main.py:76",
+   "name": "run",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:76",
+   "name": "run",
+   "key": "ok-other-column|",
+   "times": 1
+  },
+  {
+   "at": "main.py:80",
+   "name": "run",
+   "key": "wrong-target|",
+   "times": 2
+  },
+  {
+   "at": "main.py:84",
+   "name": "run",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:84",
+   "name": "run",
+   "key": "wrong-target|",
+   "times": 4
+  },
+  {
+   "at": "main.py:88",
+   "name": "put",
+   "key": "wrong-target|",
+   "times": 3
+  },
+  {
+   "at": "main.py:92",
+   "name": "g",
+   "key": "ok",
+   "times": 1
+  },
+  {
+   "at": "main.py:100",
+   "name": "A",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:104",
+   "name": "A",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:109",
+   "name": "f",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:113",
+   "name": "__getitem__",
+   "key": "no-scip-ref",
+   "times": 2
+  },
+  {
+   "at": "main.py:116",
+   "name": "deco",
+   "absent": true
+  },
+  {
+   "at": "main.py:121",
+   "name": "deco",
+   "absent": true
+  },
+  {
+   "at": "main.py:126",
+   "name": "deco",
+   "absent": true
+  },
+  {
+   "at": "main.py:132",
+   "name": "B",
+   "key": "wrong-target|",
+   "times": 1
+  },
+  {
+   "at": "main.py:136",
+   "name": "run",
+   "key": "ok-other-column|",
+   "times": 1,
+   "scip": "scip-python python repo 0 main/A#run()."
+  },
+  {
+   "at": "main.py:140",
+   "name": "__init__",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:144",
+   "name": "run",
+   "key": "wrong-value-use|",
+   "times": 3
+  },
+  {
+   "at": "main.py:148",
+   "name": "run",
+   "key": "receiver-fallback|",
+   "times": 1
+  },
+  {
+   "at": "main.py:148",
+   "name": "put",
+   "key": "receiver-fallback|",
+   "times": 1
+  },
+  {
+   "at": "main.py:152",
+   "name": "A",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:160",
+   "name": "put",
+   "key": "wrong-target|",
+   "times": 2
+  },
+  {
+   "at": "main.py:164",
+   "name": "put",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:168",
+   "name": "put",
+   "key": "ok-other-column|",
+   "times": 2
+  },
+  {
+   "at": "main.py:172",
+   "name": "put",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.py:172",
+   "name": "put",
+   "key": "ok-other-column|",
+   "times": 2
+  },
+  {
+   "at": "main.py:176",
+   "name": "put",
+   "key": "ok-other-column|",
+   "times": 3
+  },
+  {
+   "at": "main.py:96",
+   "name": "f",
+   "key": "wrong-target|",
+   "times": 1
+  }
+ ],
+ "shuffle": 3
+}

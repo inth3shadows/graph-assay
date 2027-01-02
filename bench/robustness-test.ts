@@ -32,6 +32,19 @@ try {
     assert.equal(out.total, 5); assert.equal(out.eligible, 3); assert.equal(out.clean, 1); assert.equal(out.changed, 1); assert.equal(out.errors, 1);
     assert.equal(out.notApplicable, 1); assert.equal(out.unverified, 1); assert.equal(out.passRate, 1/3);
   });
+  check('a graph without links that nothing changed shows nothing: outside the rate, for every relation (#414)', () => {
+    for (const relation of ['decoy', 'shift', 'repeat']) {
+      const byteIdentical = relation === 'repeat' ? true : undefined;
+      const summary = summarizeRobustness([row({ relation, edges: 3, byteIdentical }), row({ seed: 'empty', relation, edges: 0, byteIdentical }),
+        row({ seed: 'gained', relation, edges: 0, diffs: { GAINED: ['x'] } }), row({ seed: 'error', relation, edges: 0, error: 'index failure', diffs: undefined })], 'codegraph');
+      const out = summary.relations[relation];
+      assert.equal(out.noLinks, 1); assert.equal(out.total, 4); assert.equal(out.eligible, 3); assert.equal(out.clean, 1); assert.equal(out.changed, 1); assert.equal(out.errors, 1);
+      if (relation === 'repeat') assert.equal(out.byteIdentical, 1);
+      assert.match(robustnessMarkdown({ codegraph: summary }, compareAll([summary])).join('\n'), new RegExp(`\\| codegraph \\| ${relation} \\| 1/3 \\| 1 \\| 1 \\| 1 \\|`));
+    }
+    assert.equal(summarizeRobustness([row({ edges: 0, challengeSha256: undefined })], 'codegraph').relations.decoy.unverified, 1);
+    for (const edges of ['0', -1, null]) assert.throws(() => summarizeRobustness([row({ edges })], 'codegraph'), /edge count/);
+  });
   check('legacy empty decoys are N/A, not clean', () => {
     const out = summarizeRobustness([row({ decoys: 0, challengeSha256: undefined })], 'codegraph').relations.decoy;
     assert.equal(out.clean, 0); assert.equal(out.notApplicable, 1); assert.equal(out.eligible, 0);

@@ -2,7 +2,7 @@
 import { recordedAdapterHash } from '../lib/provenance.ts';
 
 export const T3_RELATIONS = ['decoy', 'shift', 'repeat'];
-const empty = () => ({ total: 0, clean: 0, changed: 0, errors: 0, notApplicable: 0, unverified: 0, eligible: 0,
+const empty = () => ({ total: 0, clean: 0, changed: 0, errors: 0, notApplicable: 0, unverified: 0, noLinks: 0, eligible: 0,
   byteIdentical: 0, graphOnly: 0, rawUnknown: 0, passRate: null });
 const isHash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -26,6 +26,7 @@ export function summarizeRobustness(rows, subject) {
     hashes.add(hash); result.challenges[key] = row.challengeSha256 ?? null;
     if (row.notApplicable !== undefined && typeof row.notApplicable !== 'boolean') throw new Error('invalid T3 precondition flag');
     if (row.byteIdentical !== undefined && typeof row.byteIdentical !== 'boolean') throw new Error('invalid T3 raw identity flag');
+    if (row.edges !== undefined && !(Number.isInteger(row.edges) && row.edges >= 0)) throw new Error('invalid T3 edge count');
     const counts = result.relations[relation] ??= empty(); counts.total++;
     if (row.error !== undefined) { if (typeof row.error !== 'string' || !row.error) throw new Error('invalid T3 error evidence'); counts.errors++; continue; }
     if (row.notApplicable === true || (relation === 'decoy' && row.decoys === 0)) {
@@ -36,6 +37,8 @@ export function summarizeRobustness(rows, subject) {
     const changed = Object.values<any>(row.diffs).some((v) => v.length);
     if (changed && row.byteIdentical === true) throw new Error('byte-identical T3 result has graph differences');
     if (!row.challengeSha256) { counts.unverified++; continue; }
+    // SPEC §9: a graph that had no links and got none has nothing that the change could move, so it shows nothing.
+    if (row.edges === 0 && !changed) { counts.noLinks++; continue; }
     counts[changed ? 'changed' : 'clean']++;
     if (relation === 'repeat' && !changed) {
       if (row.byteIdentical === true) counts.byteIdentical++;
@@ -44,7 +47,7 @@ export function summarizeRobustness(rows, subject) {
     }
   }
   for (const counts of Object.values<any>(result.relations)) {
-    counts.eligible = counts.total - counts.notApplicable - counts.unverified;
+    counts.eligible = counts.total - counts.notApplicable - counts.unverified - counts.noLinks;
     counts.passRate = counts.eligible ? counts.clean / counts.eligible : null;
   }
   const seeds = new Set(rows.map((r) => r.seed));
@@ -85,15 +88,15 @@ export function compareAll(summaries) {
 
 export function robustnessMarkdown(subjects, comparison) {
   const md = ['## T3 robustness (seed runs)', '',
-    '| subject | relation | clean / eligible | changed | errors | not applicable | unverified | repeat: raw identical / graph-only / unknown |',
-    '|---|---|---|---|---|---|---|---|'];
+    '| subject | relation | clean / eligible | changed | errors | no links | not applicable | unverified | repeat: raw identical / graph-only / unknown |',
+    '|---|---|---|---|---|---|---|---|---|'];
   for (const [name, summary] of Object.entries<any>(subjects)) {
     for (const [relation, c] of Object.entries<any>(summary.relations)) {
       const score = c.eligible ? `${c.clean}/${c.eligible}` : c.total ? 'N/A' : 'NOT RUN';
-      md.push(`| ${name} | ${relation} | ${score} | ${c.changed} | ${c.errors} | ${c.notApplicable} | ${c.unverified} | ${relation === 'repeat' ? `${c.byteIdentical} / ${c.graphOnly} / ${c.rawUnknown}` : '-'} |`);
+      md.push(`| ${name} | ${relation} | ${score} | ${c.changed} | ${c.errors} | ${c.noLinks} | ${c.notApplicable} | ${c.unverified} | ${relation === 'repeat' ? `${c.byteIdentical} / ${c.graphOnly} / ${c.rawUnknown}` : '-'} |`);
     }
   }
-  md.push('', 'Errors remain in the eligible denominator; unsupported or empty transformations are not applicable. Legacy evidence without challenge fingerprints is unverified and excluded from eligible counts. Clean repeat runs have the same canonical graph; raw id/order drift is reported separately.',
+  md.push('', 'Errors remain in the eligible denominator; unsupported or empty transformations are not applicable. A run is under `no links`, outside the rate, when the tool drew no link in the seed and the change added none. Legacy evidence without challenge fingerprints is unverified and excluded from eligible counts. Clean repeat runs have the same canonical graph; raw id/order drift is reported separately.',
     comparison.single ? 'Shared challenge fingerprints: fewer than two subjects with a T3 run, nothing compared.'
       : `Shared challenge fingerprints: ${comparison.matched.length} matched, ${comparison.mismatched.length} mismatched, ${comparison.unknown.length} unknown, ${comparison.unpaired.length} unpaired. Unknown or unmatched evidence does not establish a paired subject comparison.`);
   for (const [name, summary] of Object.entries<any>(subjects)) md.push(`${name} T3 adapter hashes: ${summary.adapterHashes.length ? summary.adapterHashes.map((h) => h ?? 'unknown (legacy)').join(', ') : 'no inputs'}.`);

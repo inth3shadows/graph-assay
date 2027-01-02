@@ -1,0 +1,160 @@
+{
+ "lang": "python",
+ "mode": "missing",
+ "inputs": "py-call-units",
+ "note": "SPEC §6 one-unit-per-call (#414): two links at one name of one call are one link, so the other A() of the line stays missing, whether the links are at the first or at the second. Three links at two names of a chain find two of its three calls, whatever their order.",
+ "patch": [
+  {
+   "op": "drop",
+   "at": "main.py:100"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "same_column"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 100,
+   "col": 11,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:152"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "second_constructed"
+   },
+   "to": {
+    "name": "A",
+    "kind": "class"
+   },
+   "line": 152,
+   "col": 16,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.py:88"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 88,
+   "col": 6
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 88,
+   "col": 6
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 88,
+   "col": 13
+  },
+  {
+   "op": "drop",
+   "at": "main.py:164"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain_in_another_order"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 164,
+   "col": 13
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain_in_another_order"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 164,
+   "col": 6
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chain_in_another_order"
+   },
+   "to": {
+    "name": "put",
+    "start": 11
+   },
+   "line": 164,
+   "col": 6
+  }
+ ],
+ "expect": [
+  {
+   "at": "main.py:100",
+   "name": "A",
+   "key": "missing|found|",
+   "times": 1
+  },
+  {
+   "at": "main.py:100",
+   "name": "A",
+   "key": "missing|no-ref|",
+   "times": 1
+  },
+  {
+   "at": "main.py:152",
+   "name": "A",
+   "key": "missing|found|",
+   "times": 1
+  },
+  {
+   "at": "main.py:152",
+   "name": "A",
+   "key": "missing|no-ref|",
+   "times": 1
+  },
+  {
+   "at": "main.py:88",
+   "name": "put",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.py:164",
+   "name": "put",
+   "key": "missing|found|",
+   "times": 2
+  }
+ ]
+}

@@ -2,6 +2,7 @@
 // refinements are listed in oracle.ts's header).
 import type { Context } from './context.ts';
 import type { Tally } from './report.ts';
+import { callUnits, type CallUnit } from './call-units.ts';
 import { isLocal, reLit, scipKind, segs, unctor } from './symbols.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -9,7 +10,7 @@ import { repoPath } from '../lib/scip.ts';
 
 export function forward(ctx: Context): Tally {
   const { on, rust, allEdges, classAround, defs, refsAt, scipFiles, columnOf, fileText, lineOf, LANGS, PY,
-    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, undefinedClass, compositeLiteral, rustPlace, bindsModule, valueUse } = ctx;
+    CALL_KINDS, excluded, skip, allSites, inTarget, holdsOverloadImpl, propertyRead, nameMismatch, undefinedClass, compositeLiteral, conversionEdge, decoratorAt, rustPlace, bindsModule, valueUse } = ctx;
   const ALLSITES = ctx.opts.allSites;
   for (const e of allEdges) {
     if (!CALL_KINDS.has(e.kind) || !LANGS.has(e.slang)) continue;
@@ -20,21 +21,24 @@ export function forward(ctx: Context): Tally {
   // `overload`) marks a guess, which SPEC §4 scores outside the main tables.
   const edges = allEdges.filter((e) => CALL_KINDS.has(e.kind) && e.prov == null && e.line != null && LANGS.has(e.slang));
   const { pyImportsFile, isPytestFixture } = python(ctx);
+  const { unitOf, repeats } = callUnits(ctx);
 
   const buckets: Record<string, number> = {};
   const samples: Record<string, any[]> = {};
+  const compared: { site: any; sample: any; unit: CallUnit | null }[] = [];
   for (const e of edges) {
     if ((excluded(e.sfile) || excluded(e.tfile)) && skip('corpus-exclude')) continue;
     // A framework edge recorded at the target's own declaration (Next.js route -> page).
     if (!rust && on('skip-framework-self-site') && e.sfile === e.tfile && e.line === e.tstart && skip('skip-framework-self-site')) continue;
     // SPEC §5: a Go composite literal `T{...}` is not a call.
     if (compositeLiteral(e) && skip('skip-composite-literal')) continue;
+    // SPEC §5: nor is a Go conversion `T(x)`.
+    if (conversionEdge(e) && skip('skip-conversion')) continue;
     // SPEC §5: a read of a Python property is no call site of the oracle's.
     if (propertyRead(e) && skip('skip-property-read')) continue;
     // A file the SCIP index didn't cover (outside the tsconfig's include).
     if (!scipFiles.has(e.sfile)) {
-      buckets['outside-scip'] = (buckets['outside-scip'] ?? 0) + 1;
-      if (ALLSITES) allSites.push({ site: `${e.sfile}:${e.line}`, name: e.tname, key: 'outside-scip', target: `${e.tfile}:${e.tqname}:${e.tstart}` });
+      compared.push({ site: { site: `${e.sfile}:${e.line}`, name: e.tname, key: 'outside-scip', target: `${e.tfile}:${e.tqname}:${e.tstart}` }, sample: null, unit: null });
       continue;
     }
     const parts = segs(e.ref ?? e.tname);
@@ -72,6 +76,8 @@ export function forward(ctx: Context): Tally {
     }
     let verdict;
     let scip = null;
+    let meant = null; // the reference the verdict was read at
+    let elsewhere = false; // the edge's column is the name of a reference that does not hold the target, and another one does
     if (cands.length === 0) {
       verdict = 'no-scip-ref';
     } else {
@@ -81,7 +87,7 @@ export function forward(ctx: Context): Tally {
       if (col != null) {
         cands = cands.sort((x, y) => Math.abs(x.start - col) - Math.abs(y.start - col));
       }
-      const r = cands[0];
+      const r = meant = cands[0];
       scip = unctor(r.symbol);
       const d = defs.get(scip) ?? defs.get(r.symbol);
       // SPEC §5: the oracle's symbol names another definition than the token it sits on: no answer.
@@ -97,11 +103,15 @@ export function forward(ctx: Context): Tally {
         const bound = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => lineOf(d[0].file, d[0].line + k)).join(' ');
         verdict = on('local-module-alias') && (on('local-module-alias-binding') ? bindsModule(r.symbol) : /^[^;]*\b(import|require)\(/.test(bound)) ? 'local-module-alias' : 'local-shadow';
       } else verdict = 'wrong-target';
+      // SPEC §4: a decorator application is no call of the headline. With no column, only when the line has the name nowhere else.
+      // A link without an oracle answer stays unaligned there, as anywhere.
+      if (!rust && on('skip-decorator') && verdict !== 'scip-name-mismatch' && verdict !== 'scip-local-undefined'
+        && (col != null ? [r] : cands).every((c) => decoratorAt(e.sfile, e.line, c.start)) && skip('skip-decorator')) continue;
       // SPEC §5 `wrong-value-use`: the edge holds the right definition, but the name there is plainly a value,
       // not a call. With no column, only when every reference to the target on the line is one
       // (`apply(double, 2), double(2)` keeps `ok`).
       const target = (c) => inTarget(defs.get(unctor(c.symbol)) ?? defs.get(c.symbol), t, want, unctor(c.symbol));
-      const asValue = (c) => on('wrong-value-use') && (rust ? !rust.calledAt(e.sfile, e.line, c) : valueUse(e.sfile, e.line, c.start, c.end, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol)));
+      const asValue = (c) => on('wrong-value-use') && (rust ? !rust.calledAt(e.sfile, e.line, c) : valueUse(e.sfile, e.line, c, defs.get(unctor(c.symbol)) ?? defs.get(c.symbol)));
       if (verdict === 'ok' && (col != null ? [r] : cands.filter(target)).every(asValue)) verdict = 'wrong-value-use';
       // SPEC §5, Rust: with no column, a call of that name without an answer on the line can be the edge's.
       if (rust && on('rust-no-answer') && verdict !== 'ok' && col == null && cands.some(rust.noAnswer)) verdict = 'scip-local-undefined';
@@ -111,9 +121,11 @@ export function forward(ctx: Context): Tally {
         // Another reference on the line holds the target. When every such reference is a value use, the edge is
         // `wrong-value-use` (it refines what would be `ok-other-column`, so the site keeps its stratum, SPEC §9; review F1).
         const others = on('ok-other-column') ? cands.slice(1).filter(target) : [];
-        const other = others.find((c) => !asValue(c));
-        if (other) { verdict = 'ok-other-column'; scip = unctor(other.symbol); }
-        else if (others.length > 0) { verdict = 'wrong-value-use'; scip = unctor(others[0].symbol); }
+        const other = others.find((c) => !asValue(c)) ?? others[0];
+        if (other) {
+          verdict = asValue(other) ? 'wrong-value-use' : 'ok-other-column'; scip = unctor(other.symbol);
+          elsewhere = col === r.start; if (!elsewhere) meant = other;
+        }
         // SPEC §4 overload set, Python: the target is a later stub or the implementation of the `@overload` stubs SCIP defines.
         else if (holdsOverloadImpl(d, e, member)) verdict = 'ok-overload-set';
         else if (on('noise:scip-shorthand-property') && scipKind(scip) === 'meta' && d && d.some((x) => new RegExp(`^\\s*[{,]?\\s*${reLit(member)}\\s*[,}]?\\s*$`).test(lineOf(x.file, x.line)))) verdict = 'noise:scip-shorthand-property';
@@ -129,14 +141,22 @@ export function forward(ctx: Context): Tally {
     }
     const plain = verdict === 'ok' || verdict === 'ok-other-column' || verdict === 'outside-scip';
     const key = plain ? `${verdict}|${e.kind}|${e.by ?? '-'}` : `${verdict}|${e.kind}|${e.by ?? '-'}|${e.tkind}>${scipKind(scip)}`;
-    buckets[key] = (buckets[key] ?? 0) + 1;
-    if (ALLSITES) allSites.push({ site: `${e.sfile}:${e.line}`, name: member, key, target: `${e.tfile}:${e.tqname}:${e.tstart}`, scip });
-    if (!plain) {
-      (samples[key] ??= []).push({
+    compared.push({
+      site: { site: `${e.sfile}:${e.line}`, name: member, key, target: `${e.tfile}:${e.tqname}:${e.tstart}`, scip },
+      sample: plain ? null : {
         site: `${e.sfile}:${e.line}:${e.col}`, code: text.trim().slice(0, 140), ref: e.ref,
         codegraph: `${e.tkind} ${e.tfile}:${e.tqname}:${e.tstart}`, scip, scipDef: scip ? defs.get(scip)?.[0] ?? null : null,
-      });
-    }
+      },
+      unit: unitOf(e, { verdict, key, r: meant, elsewhere, t, want }),
+    });
+  }
+  // SPEC §6: one call is one unit, so a link that repeats another one's is skipped, whatever its verdict.
+  const repeated = repeats(compared.map((x) => x.unit));
+  for (const [i, { site, sample }] of compared.entries()) {
+    if (repeated.has(i) && skip('skip-repeated-link')) continue;
+    buckets[site.key] = (buckets[site.key] ?? 0) + 1;
+    if (ALLSITES) allSites.push(site);
+    if (sample) (samples[site.key] ??= []).push(sample);
   }
   return { buckets, samples, total: edges.length, unit: 'edges', extra: { waterfall: ctx.waterfall() } };
 }

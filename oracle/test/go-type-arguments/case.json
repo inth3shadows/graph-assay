@@ -1,0 +1,267 @@
+{
+ "lang": "go",
+ "mode": "forward",
+ "note": "SPEC §5 go-type-arguments and skip-conversion (#414). Type arguments may stand between a function's name and its `(` on one line (over several lines the call keeps the verdict it had); after the index of a variable (`table[i](1)`) they do not. A conversion is no call in any form; the text `u.ID` names the method in `ID(u.ID())`, so a link from it to the type stays wrong; `v.(H)(1)` asserts a type and `func(ID) (int, error)` lists one, so neither is a conversion.",
+ "patch": [
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 22
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "arg"
+   },
+   "line": 23
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 24
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 27,
+   "col": 8
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "calls"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 27,
+   "col": 22
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "value"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 31
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "parenthesised"
+   },
+   "to": {
+    "name": "Conv"
+   },
+   "line": 35
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "indexed"
+   },
+   "to": {
+    "name": "table"
+   },
+   "line": 39
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "indexedValue"
+   },
+   "to": {
+    "name": "table"
+   },
+   "line": 43
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "converts"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 47
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsPointer"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 51
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsGeneric"
+   },
+   "to": {
+    "name": "List"
+   },
+   "line": 55
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsCall"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 59,
+   "ref": "u.ID"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "convertsCall"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 59
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "asserts"
+   },
+   "to": {
+    "name": "H"
+   },
+   "line": 63
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "declares"
+   },
+   "to": {
+    "name": "ID",
+    "kind": "type_alias"
+   },
+   "line": 69
+  }
+ ],
+ "skipped": {
+  "skip-conversion": 4
+ },
+ "expect": [
+  {
+   "at": "main.go:22",
+   "name": "Conv",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:23",
+   "name": "arg",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:24",
+   "name": "Conv",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:27",
+   "name": "Conv",
+   "key": "ok|",
+   "times": 2
+  },
+  {
+   "at": "main.go:31",
+   "name": "Conv",
+   "key": "wrong-value-use|",
+   "times": 1
+  },
+  {
+   "at": "main.go:35",
+   "name": "Conv",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:39",
+   "name": "table",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:43",
+   "name": "table",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:47",
+   "name": "ID",
+   "absent": true
+  },
+  {
+   "at": "main.go:51",
+   "name": "ID",
+   "absent": true
+  },
+  {
+   "at": "main.go:55",
+   "name": "List",
+   "absent": true
+  },
+  {
+   "at": "main.go:59",
+   "name": "ID",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:59",
+   "name": "ID",
+   "key": "wrong-target|",
+   "times": 1
+  },
+  {
+   "at": "main.go:63",
+   "name": "H",
+   "key": "ok|",
+   "times": 1
+  },
+  {
+   "at": "main.go:69",
+   "name": "ID",
+   "key": "ok|",
+   "times": 1
+  }
+ ]
+}

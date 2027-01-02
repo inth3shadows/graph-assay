@@ -1,0 +1,142 @@
+{
+ "lang": "ts",
+ "mode": "missing",
+ "inputs": "ts-call-units",
+ "note": "The same links in recall (#414): each call without parentheses is found once, and so is each call of the chain.",
+ "patch": [
+  {
+   "op": "drop",
+   "at": "main.ts:26"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:30"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:38"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "bareNew"
+   },
+   "to": {
+    "name": "Foo",
+    "kind": "class"
+   },
+   "line": 26,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "typed"
+   },
+   "to": {
+    "name": "Foo",
+    "kind": "class"
+   },
+   "line": 30,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "chained"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 38,
+   "col": 9,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:42"
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:46"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "spread"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 42,
+   "col": 13,
+   "times": 2
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "throughMember"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 46,
+   "col": 9,
+   "times": 2
+  },
+  {
+   "op": "drop",
+   "at": "main.ts:50"
+  },
+  {
+   "op": "add",
+   "from": {
+    "name": "pastComment"
+   },
+   "to": {
+    "name": "again"
+   },
+   "line": 50,
+   "col": 9,
+   "times": 2
+  }
+ ],
+ "expect": [
+  {
+   "at": "main.ts:26",
+   "name": "Foo",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:30",
+   "name": "Foo",
+   "key": "missing|found|",
+   "times": 1
+  },
+  {
+   "at": "main.ts:38",
+   "name": "again",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:42",
+   "name": "again",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:46",
+   "name": "again",
+   "key": "missing|found|",
+   "times": 2
+  },
+  {
+   "at": "main.ts:50",
+   "name": "again",
+   "key": "missing|found|",
+   "times": 2
+  }
+ ]
+}

@@ -28,7 +28,7 @@ export interface Unit { file: string; line: number; start: number; sym: string; 
 export type PairMaps = ReturnType<typeof pairTrack>['maps'];
 
 export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
-  const { on, rust, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, namesUndefined, compositeLiteral, rustPlace, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
+  const { on, rust, range16, index, defs, refsAt, scipFiles, fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, excluded, allEdges, nameMismatch, namesUndefined, conversionEdge, compositeLiteral, rustPlace, slackHeldElsewhere, overloadSet, propertyRead, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const name = (sym) => {
     // a nested callable's name is its source token (`sha256` for `sha2560:`), never the symbol's with digits cut
@@ -188,6 +188,8 @@ export function pairTrack(ctx: Context, units: Unit[], skippedUnits: Unit[]) {
     if (rust && on('rust-not-a-call') && (!isFunction(d) || (!oracle.has(key(c, d)) && rustPlace(e).noCall))) { skippedEdges['rust-not-a-call'] = (skippedEdges['rust-not-a-call'] ?? 0) + 1; continue; }
     // SPEC §5: a read of a Python property is no pair. Without a site line, a pair the oracle has is a call.
     if (propertyRead(e) && (e.line != null || !oracle.has(key(c, d)))) { skippedEdges['skip-property-read'] = (skippedEdges['skip-property-read'] ?? 0) + 1; continue; }
+    // SPEC §5: a Go conversion is no call. Where the oracle has the pair, the caller calls it elsewhere.
+    if (conversionEdge(e) && !oracle.has(key(c, d))) { skippedEdges['skip-conversion'] = (skippedEdges['skip-conversion'] ?? 0) + 1; continue; }
     subject.set(key(c, d), [c, d]);
     if (!voiced.has(key(c, d)) && answers(c, d, e.tname)) voiced.add(key(c, d));
   }

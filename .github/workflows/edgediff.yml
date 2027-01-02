@@ -73,6 +73,7 @@ on:
       - lib/subjects/codegraphcontext.ts
       - lib/subjects/names.ts
       - oracle/braces.ts
+      - oracle/call-units.ts
       - oracle/container.sh
       - oracle/context.ts
       - oracle/forward.ts

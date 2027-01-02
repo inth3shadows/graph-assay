@@ -35,7 +35,7 @@ export const byId = (a: unknown, b: unknown): number => {
 };
 
 export function missing(ctx: Context): Tally {
-  const { on, rust, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
+  const { on, rust, callAt, newAt, placesLink, refsAt, decoratorAt, conversionAt, columnOf, range16, index, snap, allEdges, defs, fileText, lineOf, LANGS, PY, CALL_KINDS, DEF_KINDS, excluded, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, nameMismatch, nestedCallable } = ctx;
   const ALLSITES = ctx.opts.allSites;
   const nodesByFile = new Map();
   for (const n of snap.nodes) {
@@ -120,12 +120,12 @@ export function missing(ctx: Context): Tally {
       const name = text.slice(start, a);
       const before = text.slice(0, start);
       const after = text.slice(a);
-      const isNew = !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(before);
-      const isCall = rust ? rust.called(file, o) : PY ? /^\s*\(/.test(after) : /^\s*!?\s*(?:\?\.)?\s*(?:<[^()]*>)?\s*\(/.test(after);
+      const isNew = newAt(file, line, start);
+      // A Go conversion in any form (`(*T)(x)`) is read as one here, so that `skip-type-without-new` takes it out of both tracks.
+      const at = { start, end: a, symbol: sym };
+      const isCall = rust ? rust.called(file, o) : callAt(file, line, at) || conversionAt(file, line, at);
       // SPEC §4: a decorator application (`@d`, `@d(...)`) is scored in its own column, never the headline.
-      // Python's `@` opens a decorator only at the start of a line; elsewhere it is matrix multiplication
-      // (`w @ proj(x)`: `proj(x)` is an ordinary call). TS/JS decorators may sit inline (`(@Inject(X) x`).
-      const decorator = !rust && on('decorator-column') && (PY && on('matmul-not-decorator') ? /^\s*@\s*(?:[\w$]+\s*\.\s*)*$/ : /@\s*(?:[\w$]+\s*\.\s*)*$/).test(before);
+      const decorator = !rust && on('decorator-column') && decoratorAt(file, line, start);
       if (!isNew && !isCall && !decorator) continue;
       // SPEC §5: scip-python gives each later `def` of an `@overload`ed function as a reference to its first
       // stub. `def get(` names a definition, so it is no call and no unit of either track.
@@ -170,8 +170,13 @@ export function missing(ctx: Context): Tally {
     ...(u.decorator ? (decoratesAt.get(`${u.file}:${u.line + k}`) ?? []).filter((e) => holds(u, e) || holds(u, asSource(e))) : []),
   ];
   const take = (u, k) => {
-    const e = hits(u, k).find((x) => x.prov == null && !used.has(x));
+    const all = hits(u, k); const e = all.find((x) => x.prov == null && !used.has(x));
     if (e && on('one-edge-per-unit')) used.add(e);
+    // SPEC §6: links at one name of one call are one link, so the others carry no second call (`A(), A()`), whichever call this is.
+    const at = e && on('one-unit-per-call') ? columnOf(e) : null;
+    if (e && at != null && placesLink(u.file, e.line, at) && refsAt.get(`${u.file}:${e.line}`)!.some((r) => r.start === at && unctor(r.symbol) === u.sym)) {
+      for (const x of all) if (x.prov == null && x.col === e.col) used.add(x);
+    }
     return e;
   };
   for (const u of units) u.found = take(u, 0);

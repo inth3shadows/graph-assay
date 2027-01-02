@@ -112,3 +112,12 @@ The headers of `v1.txt`, `v3.txt` and `v4.txt` say that `heldout` repositories a
 From SPEC v9.3 (§9) that holds until the results of every tool on the repository are published. After that it may be used
 for a rule, a fixture or a sample, and each use gets an entry here and in `corpus/errata.json`. The corpus files stay as
 registered.
+
+## 2027-01-01: six published held-out repositories were used to settle counting rules
+
+SPEC v16.0's rules (#414) were worked out on the recorded runs of corpus v4, both splits: dev, and the held-out rows urllib3, falcon, typer,
+resty, urfave-cli and echo. The results of all four tools on them were published on 2026-12-21, so SPEC v9.3 (§9) allows it. The rules were
+then run on dev again. One of them, `go-type-arguments`, changes nothing there: mux is the only Go repository of the split and has no call
+with type arguments. So that rule rests on small programs and on resty, urfave-cli and echo, and it is the one that raises codegraph's
+average pair precision, by 0.6 points. The maintainer accepted that on 2027-01-01, as for SPEC v10.0. `corpus/errata.json` marks the six rows for
+every tool: a table made from them is not blind for the scorer.

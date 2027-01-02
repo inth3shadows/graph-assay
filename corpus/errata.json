@@ -45,6 +45,11 @@
    "rows": [["urllib3", "90afd7d87cb348c16094cc24493971324be928a0"], ["falcon", "bd1cf94ecebfcc3ecb7427855ec4b1384f296624"], ["typer", "ee53314c1a832640a440b857f74d3f886ca521d5"], ["resty", "884689b629453cb9d5d279663c70303ed98aa8cc"], ["urfave-cli", "d5c06cb04479eeacbbb9378ea26261b6be516320"], ["echo", "59aacddc4a13904b8a80a76f1ec838c495b5feca"]],
    "subjects": ["code-review-graph"],
    "label": "reports that name these repositories were filed with code-review-graph's maintainers from 2026-12-08 on (tirth8205/code-review-graph#1259 to #1262, #1292, #1294, #1296, #1297, #1302, #1303); builds released after that are not blind here, and 2.4.0 was released before"
+  },
+  {
+   "rows": [["urllib3", "90afd7d87cb348c16094cc24493971324be928a0"], ["falcon", "bd1cf94ecebfcc3ecb7427855ec4b1384f296624"], ["typer", "ee53314c1a832640a440b857f74d3f886ca521d5"], ["resty", "884689b629453cb9d5d279663c70303ed98aa8cc"], ["urfave-cli", "d5c06cb04479eeacbbb9378ea26261b6be516320"], ["echo", "59aacddc4a13904b8a80a76f1ec838c495b5feca"]],
+   "subjects": "*",
+   "label": "used as development evidence for the counting rules of SPEC v16.0 (#414) from 2027-01-01 on, after the results of all four tools on them were published, so not blind for the scorer"
   }
  ]
 }

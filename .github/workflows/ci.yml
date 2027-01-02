@@ -10,9 +10,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    # check takes 17 to 29 minutes on a hosted runner, 21 as a median (24 runs in December 2026); at 30, a job on a slow
-    # runner was cancelled twice with no test failed (#403).
-    timeout-minutes: 45
+    # check took 22 to 42 minutes on a hosted runner in the 12 runs of 2026-12-31 and 2027-01-01, longest on Node 22.18.0; at 45,
+    # that job was cancelled twice with no test failed (#434).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
