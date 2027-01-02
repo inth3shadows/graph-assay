@@ -229,7 +229,8 @@ against a wrong guess instead of reproducing a bug.
 
 **Neutrality.** No tool is scored against itself, every tool goes through the same adapter contract, and scoring rules are
 versioned. Nothing about a tool is published until two weeks after its maintainers are sent its first results, except
-ordinary bug reports on its own tracker. Results of later runs are sent to them a shorter time before they are published.
+ordinary bug reports on its own tracker, which carry none of its results. Results of later runs are sent to them a
+shorter time before they are published.
 
 ## Get involved
 

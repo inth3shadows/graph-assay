@@ -13,4 +13,4 @@ Minimal repros of codebase-memory-mcp defects; `cbm1` and `cbm2` were found whil
 | `cbm4-local-name-call` | A call on a parameter or a local variable links to a function of the same name: an imported one in Python and TypeScript, one in the same file in Go. Found after 0.12.1, so not replayed there. | - | DeusData/codebase-memory-mcp#3694 |
 | `cbm5-java-inherited-overload` | A Java call that only an inherited overload fits links to the subclass's method. Found after 0.12.1, so not replayed there. | - | DeusData/codebase-memory-mcp#3695 |
 
-`cbm1` and `cbm2` are not filed yet: the maintainers see graph-assay's results first.
+`cbm1` and `cbm2` are not filed yet.
