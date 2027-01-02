@@ -613,7 +613,13 @@ only to the tolerant variant. The labelled oracle-noise sample (§9) measures ho
   - Which edge stays does not depend on the order of the graph: the one recorded under the name in the source, then `ok`, then the
     smallest bucket key, target and column. The others are skipped as `skip-repeated-link`. An unaligned edge is never one of them.
   - Known limits. A call over several lines whose edges all carry its first line counts as the calls of the name on that line. Without
-    columns, two edges for the first of two equal calls on a line count as both.
+    columns, two edges for the first of two equal calls on a line count as both. So do two whose column is that first call's name, where
+    the line has the name again behind a `.`.
+  - Known limits at the start of a chain. In `put(q).put(1)`, where the first `put` is another definition, edges to the second one can
+    count both by that first name and by their own: two at the start of the chain and one at the call itself are three units on two calls.
+    And where a subject gives every edge of a chain the column of its start, a right edge is skipped as a repeat in two forms: Kotlin's
+    infix calls of one name, which have no `.` between them (`add(1) add (2)`), and a chain that is the step of a Python slice
+    (`xs[::put(1).put(2).put(3)]`), where the `::` reads as member access.
 - Function-pair units are sets: a pair is counted once, however many edges or sites carry it.
 
 ## 7. Coverage waterfall (published with every score)

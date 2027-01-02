@@ -620,8 +620,9 @@ export function createContext(opts: Options) {
   const newAt = (file: string, line: number, start: number) => !PY && /\bnew\s+(?:[\w$]+\s*\.\s*)*$/.test(lineOf(file, line).slice(0, start));
   /** SPEC §6: whether a link whose column is the name that starts at `start` stands at that name. A tool may give every link of a chain
    * the column where the chain starts, so the column of a name that starts an expression says nothing when the line has the name again
-   * behind a `.` (`add(1).add(2)`). Every chain has one there, whatever else stands between, so no chain has to be read. Worked out once
-   * for each line, from its last reference to its first. */
+   * behind a `.` (`add(1).add(2)`). What else stands between them is not read. SPEC §6 names the two forms that this misses: Kotlin's
+   * infix calls, and a Python slice step, whose `::` reads as member access. Worked out once for each line, from its last reference to
+   * its first. */
   const placed = new Map<string, Set<number>>();
   const placesLink = (file: string, line: number, start: number) => {
     const key = `${file}:${line}`; let names = placed.get(key);
