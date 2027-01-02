@@ -105,7 +105,7 @@ const fixedEnv = (h: string, parsers: string, extra: Record<string, string> = {}
 });
 const parsersOf = (build: string) => path.join(path.dirname(path.dirname(path.resolve(build))), 'parsers');
 
-export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {} } = {}) {
+function indexOnce(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, first = true } = {}) {
   dir = path.resolve(dir); // the tool runs from HOME: a relative dir would name another one there
   const ownHome = !home;
   const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
@@ -132,7 +132,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     }
     // Fail closed: it never indexes with network access (lib/sandbox.ts `require`).
     const opts = { cwd: h, timeoutMs, nice, rw: [h], venv: true, require: true };
-    const r = sandbox.run([path.resolve(build), ...(args ?? ['index', dir, '--no-progress'])], { ...opts, env, ro: [dir, ...(fs.existsSync(parsers) ? [parsers] : [])] });
+    const r = sandbox.runTool([path.resolve(build), ...(args ?? ['index', dir, '--no-progress'])], { ...opts, env, ro: [dir, ...(fs.existsSync(parsers) ? [parsers] : [])] }, first);
     let output = said(r);
     if (args !== null || r.status !== 0) return done(r, r.status === 0, output);
     // docker runs the venv's python as the image's own, which does not know the venv: name its packages
@@ -160,6 +160,8 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     if (ownHome) sandbox.remove(h);
   }
 }
+/** indexOnce(), which takes the same. `first`: whether this is the tool's first run on the repository (lib/sandbox.ts runTool). Without it, a run with no `args` is. */
+export const index: typeof indexOnce = (dir, build, o = {}) => { const first = o.first ?? (o.args == null); return sandbox.firstRun(first, () => indexOnce(dir, build, { ...o, first })); };
 
 type RawNode = { key: string; label: string; name?: string | null; path?: string | null; line_number?: number | null; end_line?: number | null;
   occurrence_index?: number | null; function_line_number?: number | null; class_context?: string | null; language?: string | null; lang?: string | null };
@@ -298,9 +300,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir) {
-    const r = index(dir, a ?? defaultBuild(), { nice: process.env.CGQA_NICE === '1' });
-    process.stdout.write(r.output);
-    process.exit(r.ok ? 0 : (r.status || 1));
+    sandbox.indexCommand(() => index(dir, a ?? defaultBuild(), { nice: process.env.CGQA_NICE === '1' }));
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, snapshot(dir, { build: b ?? null }));

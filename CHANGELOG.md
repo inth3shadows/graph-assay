@@ -21,6 +21,15 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Changed
+- **A tool gets 0% on a repository only when it was started and then failed** (SPEC v17.0, a major step, #415, #420). Each of these used to count as
+  the tool's failure and now gives no result, and the run says why: a sandbox that does not start, a file or an interpreter of the tool that is
+  missing, and a tool that graph-assay refuses to start without isolation. `oracle/run.sh` exits 1 then, or 4 with `ORACLE_STEP=index`. The
+  benchmark, fixture, robustness and sync runners end without a result instead of writing a failed row.
+- **Ctrl-C while a tool indexes stops `oracle/run-all.sh`** (#420), also when it was started with `nohup` or `&`. It used to score that tool 0% and go on
+  with the next repository. In the reproduction a signal still counts against the tool, which could send it there.
+- **The reproduction refuses to start as `docker run -t` without `--init`** (#420): Ctrl-C would end the tool there, and not the run.
+- No published number moves: the published results of codegraph and code-graph-rag list no failed repository. Canonical tables refuse v16.x results
+  until they are scored again.
 - **Five counting errors of the scorer are corrected** (SPEC v16.0, a major step, #414). Averages over corpus v4's held-out repositories move by
   less than one point, most for code-graph-rag's call-site precision (96.7 to 95.8) and codegraph's pair precision (96.7 to 97.3); on the
   development split, code-graph-rag's call-site precision falls from 92.5 to 90.2.

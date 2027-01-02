@@ -161,6 +161,11 @@ try{
   assert.ok(k('lit[x].txt'),'a backslash escapes');
   assert.ok(m.mayEnter('tools')&&m.mayEnter('keep')&&!m.mayEnter('z'),'an excluded directory is entered only when an exception rule leads into it');
  });
+ check('as process 1 of a container with a terminal the run refuses to start: Ctrl-C would end the tool there, and not the run (#420)',()=>{
+  const image='graph-assay-sandbox:1';if(spawnSync('docker',['image','inspect',image],{stdio:'ignore'}).status!==0){console.log('note: no sandbox image here; not checked');return;}
+  const go=(...flags:string[])=>{const r=spawnSync('docker',['run','--rm','--network','none',...flags,'-v',`${fs.realpathSync(process.execPath)}:/node:ro`,'-v',`${path.join(import.meta.dirname,'..')}:/qa:ro`,'-w','/qa',image,'/node','tools/repro.ts','--stage','x'],{encoding:'utf8'});return r.stdout+r.stderr;};
+  assert.match(go('-t'),/Error: process 1 of a container with a terminal.*docker run --init/);for(const f of [['-t','--init'],[]])assert.match(go(...f),/Error: --stage: unknown x/,f.join(' '));
+ });
  check('no .env file is ever sent, wherever it sits (a re-include never brings one back)',()=>{
   const sent=['.env','.env.local','lib/.env','lib/test/adapters/code-graph-rag/.env','lib/test/adapters/x/sub/.env.test','oracle/test/c/.env','labels/data/.env'].filter((f)=>allowed(f));
   assert.deepEqual(sent,[],`.dockerignore sends ${sent.join(', ')}`);
@@ -367,7 +372,7 @@ try{
  shim('bash',`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);if(args[0]!=='oracle/run.sh')process.exit(9);
  // the fetch of a repository's Go modules, before the reference; 'nomodules': one never comes, and the reference finds 150 calls without it
  const given=JSON.parse(process.env.CGQA_TEST_REFERENCE||'{}')[args[1]];if(process.env.CGQA_GO_MODULES==='fetch')process.exit(given==='nomodules'?3:0);
- const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,build:process.env.CGQA_BUILD??process.env.ORACLE_STEP??process.env.ORACLE_SCORE_SECONDS??process.env.ORACLE_SCORE_HEAP??process.env.GRAPH_ASSAY_INDEX_RO??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':subject==='none'?'-reference':'-'+subject));
+ const subject=process.env.CGQA_SUBJECT;if(process.env.CGQA_TEST_BUILDLOG)fs.appendFileSync(process.env.CGQA_TEST_BUILDLOG,JSON.stringify({subject,one:process.env.GRAPH_ASSAY_ONE_CONTAINER,build:process.env.CGQA_BUILD??process.env.ORACLE_STEP??process.env.ORACLE_SCORE_SECONDS??process.env.ORACLE_SCORE_HEAP??process.env.GRAPH_ASSAY_INDEX_RO??null})+'\\n');const work=path.join(process.env.ORACLE_WORK,'w-'+args[1]+(subject==='codegraph'?'':subject==='none'?'-reference':'-'+subject));
  // CGQA_TEST_RUNLOG: each run.sh call, in order. CGQA_TEST_REFERENCE (JSON: repo -> what the reference does): 'fail' exits 3, 'hang' never ends, 'hang-once' only the first time, 'disk' exits 1, a number is how many calls outside tests it finds (#108).
  if(process.env.CGQA_TEST_RUNLOG)fs.appendFileSync(process.env.CGQA_TEST_RUNLOG,JSON.stringify({repo:args[1],subject,lang:args[3],exclude:process.env.ORACLE_EXCLUDE,modules:process.env.ORACLE_GOMODCACHE})+'\\n');
  let how=subject==='none'?given:undefined;if(how==='nomodules')how=150;const again=fs.existsSync(work);fs.mkdirSync(work,{recursive:true});
@@ -452,7 +457,7 @@ try{
   // A host run: no NODE_NO_WARNINGS (the real adapters' import warns on Node 22), a warning on stderr, and CGQA_BUILD left in the environment.
   const env={...baseEnv,PATH:`${bin}:${process.env.PATH}`,CGQA_T3_REPRO_STATUS:'0',CGQA_TEST_REAL_VERSIONS:'1',CGQA_SUBJECTS:subj,CODEGRAPH_BUILD:'/opt/codegraph/dist/bin/codegraph.js',
    NODE_NO_WARNINGS:undefined,CGQA_TEST_VERSIONS_STDERR:'(node:1) ExperimentalWarning: SQLite is an experimental feature and might change at any time',
-   CGQA_BUILD:path.join(tmp,'some-other-build'),ORACLE_STEP:'score',ORACLE_SCORE_SECONDS:'1',ORACLE_SCORE_HEAP:'1',GRAPH_ASSAY_INDEX_RO:'/opt/shared',CGQA_TEST_BUILDLOG:buildLog};
+   CGQA_BUILD:path.join(tmp,'some-other-build'),ORACLE_STEP:'score',ORACLE_SCORE_SECONDS:'1',ORACLE_SCORE_HEAP:'1',GRAPH_ASSAY_INDEX_RO:'/opt/shared',GRAPH_ASSAY_ONE_CONTAINER:'',CGQA_TEST_BUILDLOG:buildLog};
   const out=path.join(tmp,'v162');const r=spawnSync(process.execPath,[path.join(context,'tools/repro.ts'),'--repo','mux','--out',out],{cwd:context,encoding:'utf8',env});
   const m=read(path.join(out,'manifest.json'));
   assert.equal(r.status,0,`${m.error}\n${r.stdout}${r.stderr}`);assert.equal(m.status,'complete');
@@ -463,7 +468,7 @@ try{
   assert.match(r.stderr,/warning: CGQA_BUILD \(\S*some-other-build\) is ignored/);
   // run.sh indexes ${CGQA_BUILD:-default}; versions, T1 and T3 read the default build, so the run never hands run.sh another one.
   const seen=fs.readFileSync(buildLog,'utf8').trim().split('\n').map((l)=>JSON.parse(l));
-  assert.deepEqual(seen.map((x)=>x.subject),['none','codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph'],'one run.sh call for the reference (#108), then one per canonical subject');assert.deepEqual(seen.filter((x)=>x.build!==null),[],'run.sh is given no CGQA_BUILD, no ORACLE_STEP and no folder outside the checkout');
+  assert.deepEqual(seen.map((x)=>x.subject),['none','codegraph','code-graph-rag','codebase-memory-mcp','code-review-graph'],'one run.sh call for the reference (#108), then one per canonical subject');assert.deepEqual(seen.filter((x)=>x.build!==null),[],'run.sh is given no CGQA_BUILD, no ORACLE_STEP and no folder outside the checkout');assert(seen.every((x)=>x.one==='1'),'and is told that the tool runs beside it, whatever the caller has set (#420)');
   // #169: the manifest records, per repo, the tool config files run.sh removed from the clone (none here); every subject must
   // see the same tree, so subjects that removed different files fail the run.
   assert.deepEqual(m.masked,{mux:[]});

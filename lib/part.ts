@@ -52,8 +52,8 @@ const NAMES: Record<Step, { subject: boolean; repo: boolean; reference: boolean 
 
 /** The reasons that `oracle/run.sh` writes in subject-failed. A tool could have put any other text there, and a reason goes into tables. */
 const OURS = /^(index exited \d{1,3}|snapshot failed)\n$/;
-/** The exit codes of a container whose work never began: `oracle/run.sh` before it starts the tool (4), and Docker (125 to 127). A tool can
- * change neither. */
+/** The exit codes of a container whose work never began: `oracle/run.sh` where the tool was not started (4; its sandbox shows that, lib/sandbox.ts), and
+ * Docker (125 to 127). A tool can change neither. */
 const NOT_BEGUN = [4, 125, 126, 127];
 
 /** Whether a container ended in a way that nothing it was started for explains. The first process of ours never ends above 127 by itself

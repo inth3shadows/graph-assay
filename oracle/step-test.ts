@@ -28,9 +28,15 @@ const fs=require('node:fs');const a=process.argv;fs.appendFileSync(${JSON.string
       { ...occ(6, 4, 5, H, 1), enclosing_range: [6, 0, 7, 14] }, occ(7, 11, 12, F)] }] }));
   const scip = put('scip', `#!/bin/sh\ncat ${at('index.json')}\n`, 0o755);
   // HOW: ok; fail exits 1; invalid leaves an edge to a node there is not; plant and plant-fail leave links where the index step
-  // writes; lock leaves a locked directory there; time writes a reader's time of its own
+  // writes; lock leaves a locked directory there; time writes a reader's time of its own; exit-N ends with N; code-link, code-lines,
+  // code-gap, code-nul, code-end, code-x and code-none keep the adapter from writing that exit code, and leave something else in its place or nothing; no-log removes the log of the index; signal-X ends the process of ours that
+  // started it with that signal, as Ctrl-C or a kill from outside does
   const build = put('codegraph/codegraph.js', `const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');
-const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit','not-opened.json'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how==='time')fs.writeFileSync('../reader.time','0.01');if(how==='lock'){fs.mkdirSync('../snapshot.json/x',{recursive:true});fs.chmodSync('../snapshot.json',0o500);fs.mkdirSync('../reader.time/x',{recursive:true});fs.writeFileSync('../reader.time/x/f','');fs.chmodSync('../reader.time/x',0);}if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
+const how=fs.readFileSync(${JSON.stringify(at('how'))},'utf8');fs.appendFileSync(${JSON.stringify(at('tool-ran'))},'x');if(how.startsWith('code-')){if(how==='code-link')fs.symlinkSync(${JSON.stringify(at('host'))},'../index.exit');const left={'code-lines':'2\\n3\\n','code-gap':'123\\n\\n9\\n','code-nul':'2\\0003\\n','code-end':'77\\0','code-x':'77x'}[how];if(left)fs.writeFileSync('../index.exit',left);fs.chmodSync('..',0o555);process.exit(9);}
+if(how==='no-log'){fs.rmSync('../init.log');process.exit(7);}
+if(how.startsWith('exit-'))process.exit(Number(how.slice(5)));
+if(how.startsWith('signal-')){const up=(p)=>Number(require('node:child_process').execFileSync('ps',['-o','ppid=','-p',String(p)],{encoding:'utf8'}));process.kill(up(process.ppid),'SIG'+how.slice(7));Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000);process.exit(1);}
+if(how.startsWith('plant'))for(const f of ['snapshot.json','snapshot.log','subject-failed','indexed-commit','not-opened.json'])fs.symlinkSync(${JSON.stringify(at('host'))},'../'+f);if(how==='time')fs.writeFileSync('../reader.time','0.01');if(how==='lock'){fs.mkdirSync('../snapshot.json/x',{recursive:true});fs.chmodSync('../snapshot.json',0o500);fs.mkdirSync('../reader.time/x',{recursive:true});fs.writeFileSync('../reader.time/x/f','');fs.chmodSync('../reader.time/x',0);}if(how.endsWith('fail')){console.error('cannot index');process.exit(1);}
 fs.mkdirSync('.codegraph',{recursive:true});const db=new DatabaseSync('.codegraph/codegraph.db');
 db.exec(\`CREATE TABLE nodes (id,kind,name,qualified_name,file_path,language,start_line,end_line);CREATE TABLE edges (kind,source,target,line,col,provenance,metadata);
 CREATE TABLE unresolved_refs (from_node_id,file_path,line,col,reference_name,reference_kind);
@@ -103,6 +109,52 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
     const noBwrap = { ...bin('no-bwrap', { bwrap: 'exit 126' }), GRAPH_ASSAY_ISOLATION: 'none' }; const inCache = count('indexer-ran'); good(run('whole', noBwrap)); assert.equal(count('indexer-ran'), inCache, 'the reference was in the cache');
     refused(run('no-indexer', { ...noBwrap, ORACLE_SCIP_CACHE: at('empty-cache') }), 1, /t: no reference: cannot tell whether bwrap/); assert.equal(count('indexer-ran'), inCache); assert(!fs.existsSync(W('no-indexer', 'out.json')));
   });
+  // --- a repository has no result where its tool was not started, or a signal from outside stopped the run (SPEC §8; #415, #420)
+  /** Nothing is left that a table could take for a result. */
+  const noResult = (work: string, dir = 'w-t') => { for (const f of ['out.json', 'out-missing.json', 'subject-failed', 'indexed-commit']) assert(!fs.existsSync(at(work, dir, f)), f); };
+  const SWITCH = { GRAPH_ASSAY_ONE_CONTAINER: '1' };
+  check('a tool that ended by itself is scored as misses, with the exit code that it chose', () => {
+    for (const c of [4, 130]) { put('how', `exit-${c}`); assert.match(good(run('by-itself')).stdout, new RegExp(`codegraph FAILED \\(index exited ${c}\\)`)); assert.equal(results('by-itself')[1].subjectFailed, `index exited ${c}`); }
+    for (const c of [1, 100, 125, 143]) { index('by-itself-split', `exit-${c}`); assert.equal(fs.readFileSync(W('by-itself-split', 'subject-failed'), 'utf8'), `index exited ${c}\n`); }
+    // where the adapter could not write the code, it is 1: not what the tool left there
+    put('host', '77\n'); for (const how of ['code-link', 'code-lines', 'code-gap', 'code-nul', 'code-end', 'code-x', 'code-none']) { index('by-itself-split', how); assert.equal(fs.readFileSync(W('by-itself-split', 'subject-failed'), 'utf8'), 'index exited 1\n', how); }
+    // a log that is gone keeps nothing from being scored
+    put('how', 'no-log'); assert.match(good(run('by-itself')).stdout, /\(index exited 7\)[^]*no log: /); assert.equal(results('by-itself')[1].subjectFailed, 'index exited 7');
+  });
+  check('a tool that was not started has no result: exit 4 from the index step, 1 in one go', () => {
+    const refusing = { CGQA_SUBJECT: 'code-graph-rag', CGQA_BUILD: put('cgr', '', 0o755) }; const says = /was not started: no result/;
+    const r = run('refused', refusing); refused(r, 1, says); assert.match(r.stdout + r.stderr, /refusing to run without isolation/); refused(run('refused', { ...refusing, ORACLE_STEP: 'index' }), 4, says); noResult('refused', 'w-t-code-graph-rag');
+    // the adapter itself does not start, so nothing says anything
+    const ran = count('tool-ran'); const PATH = `${path.dirname(put('no-adapter/node', `#!/bin/sh\ncase "$*" in *'index.ts codegraph index '*) echo 'node: cannot allocate memory' >&2; exit 1;; esac\nexec '${process.execPath}' "$@"\n`, 0o755))}:${process.env.PATH}`;
+    put('how', 'ok'); refused(run('no-adapter', { PATH }), 1, says); refused(run('no-adapter', { PATH, ORACLE_STEP: 'index' }), 4, says); noResult('no-adapter'); assert.equal(count('tool-ran'), ran);
+    // nor does its log, or the work directory can no longer be written
+    for (const [dir, sh] of [['no-log', `*'index.ts codegraph index '*) rm -f "$ORACLE_WORK"/w-t/init.log; exit 1;;`], ['full', `*/mask.ts*) '${process.execPath}' "$@" || exit; chmod 555 "$ORACLE_WORK"/w-t; exit 0;;`]]) {
+      const PATH = `${path.dirname(put(`${dir}-bin/node`, `#!/bin/sh\ncase "$*" in ${sh} esac\nexec '${process.execPath}' "$@"\n`, 0o755))}:${process.env.PATH}`;
+      for (const step of ['index', '']) { const r = run(dir, { PATH, ORACLE_STEP: step }); assert.equal(r.status, step ? 4 : 1, `${dir} ${step}: ${r.stdout}${r.stderr}`); noResult(dir); fs.chmodSync(W(dir), 0o755); }
+    }
+    assert.equal(count('tool-ran'), ran);
+  });
+  check('a signal from outside while the tool indexes gives no result; in the reproduction, where the tool can send it, it is a failure as before', () => {
+    for (const [s, code] of [['INT', 130], ['QUIT', 131], ['HUP', 129], ['TERM', 143]] as const) {
+      const step = { ORACLE_STEP: s === 'INT' ? '' : 'index' }; put('how', `signal-${s}`);
+      refused(run('stopped', step), code, new RegExp(`t: stopped from outside \\(exit ${code}\\) while codegraph was indexing: no result`)); noResult('stopped');
+      if (s === 'QUIT') refused(run('stopped', { ...step, GRAPH_ASSAY_ONE_CONTAINER: '0' }), code, /stopped from outside/);
+      assert.match(good(run('stopped-one', { ...step, ...SWITCH })).stdout, new RegExp(`codegraph FAILED \\(index exited ${code}\\)`));
+    }
+    // a tool can cause any other end of that process everywhere
+    for (const [s, code] of [['USR2', 140], ['KILL', 137]] as const) { index('killed', `signal-${s}`); assert.equal(fs.readFileSync(W('killed', 'subject-failed'), 'utf8'), `index exited ${code}\n`); }
+  });
+  check('the same while the snapshot is taken', () => {
+    const PATH = `${path.dirname(put('no-snapshot/node', `#!/bin/sh\ncase "$*" in *'index.ts codegraph snapshot '*) kill -"$(cat '${at('how-snapshot')}')" $$;; esac\nexec '${process.execPath}' "$@"\n`, 0o755))}:${process.env.PATH}`; put('how', 'ok');
+    const go = (s: string, extra = {}) => { put('how-snapshot', s); return run('at-snapshot', { PATH, ORACLE_STEP: 'index', ...extra }); };
+    for (const [s, code] of [['INT', 130], ['TERM', 143]] as const) { refused(go(s), code, /stopped from outside/); noResult('at-snapshot'); }
+    for (const r of [() => go('INT', SWITCH), () => go('KILL')]) { good(r()); assert.equal(fs.readFileSync(W('at-snapshot', 'subject-failed'), 'utf8'), 'snapshot failed\n'); }
+  });
+  check('a loop that was started with the signal ignored, as nohup and & do, is stopped too', () => {
+    put('how', 'signal-INT'); const targets = put('targets.txt', `t ${src} python\nt ${src} python\n`); const ran = count('tool-ran');
+    const r = spawnSync('sh', ['-c', `trap '' INT; exec bash '${path.join(import.meta.dirname, 'run-all.sh')}' '${targets}'`], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_ISOLATION: 'none', CGQA_SUBJECT: 'codegraph', CODEGRAPH_BUILD: build, ORACLE_WORK: at('loop'), ORACLE_STEP: 'index', ORACLE_LOG_DIR: '' } });
+    refused(r, 130, /stopped from outside[^]*stopped at t/); assert.equal(count('tool-ran'), ran + 1, 'the second repository is not run'); noResult('loop');
+  });
   check('what the tool left beside its graph is not scored on: its checkout, a link where a result goes', () => {
     index('left'); const host = put('host', 'host');
     fs.writeFileSync(W('left', 'repo/a.py'), 'changed\n'); fs.writeFileSync(W('left', 'repo/.git/config'), 'broken');
@@ -166,7 +218,7 @@ if (fs.existsSync(${JSON.stringify(at('plant'))})) { const w = process.argv[proc
     for (const step of ['', 'index']) { const { lines } = as(`timed${step}`, { ORACLE_STEP: step }); assert.equal(lines.length, 1); three(lines[0]); }
     put('plant', 'host'); three(as('timed-links').lines[0]); assert.equal(fs.readFileSync(at('plant'), 'utf8'), 'host', 'a link the tool left there is not written through'); fs.rmSync(at('plant'));
     const bad = as('timed-bad', { PATH: `${slow}:${at('no-store')}:${process.env.PATH}` }); assert.match(bad.r.stdout, /code-review-graph FAILED \(index exited 1\)/);
-    assert.equal(bad.lines.length, 2); assert.match(bad.lines[0], /non-zero status 1$/); three(bad.lines[1]);
+    assert.equal(bad.lines.length, 2); assert.match(bad.lines[0], /non-zero status 100$/); three(bad.lines[1]);
     assert.match(fs.readFileSync(W('whole', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/, 'codegraph starts none');
     // one that the tool wrote is not taken off its time: from a tool whose adapter writes none, and from one that then failed
     index('own-time', 'time'); assert.match(fs.readFileSync(W('own-time', 'index.time'), 'utf8'), /^[\d.]+ \d+\n$/); assert(!fs.existsSync(W('own-time', 'reader.time')));

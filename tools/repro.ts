@@ -64,6 +64,8 @@ while (args.length) {
   if (!['--split', '--repo', '--out', '--subjects', '--corpus', '--passes', '--stage', '--fetched', '--parts'].includes(k) || !v || v.startsWith('--')) throw new Error(usage);
   opts[k] = v; given.add(k);
 }
+// Ctrl-C reaches every process of the terminal, but the kernel keeps it from process 1: the tool would end, and the run would go on and score it as a failure
+if (process.pid === 1 && process.stdin.isTTY) throw new Error('process 1 of a container with a terminal: Ctrl-C would end the tool and not this run. Start it with docker run --init, or without -t');
 const split = opts['--split'];
 // One stage of a run (#388). fetch and reference start no tool, so like --reference-only they may read a held-out row without
 // --publish; versions and fixtures start one tool and see no repository of the corpus.
@@ -156,7 +158,7 @@ try {
 for (const d of ['logs', 'work', 'scip', 't1', 't3']) fs.mkdirSync(path.join(out, d));
 if (settled) fs.copyFileSync(settledFile(CORPUS_FILE), path.join(out, `settled-${corpusName}.json`));
 const env = { ...process.env, ORACLE_WORK: path.join(out, 'work'), ORACLE_SCIP_CACHE: path.join(out, 'scip'),
-  PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0' };
+  PYCG_DIR: path.join(out, 'pycg'), ORACLE_SHOW: '0', CODEGRAPH_KERNEL: '0', GRAPH_ASSAY_ONE_CONTAINER: '1' };
 // A stage's Go modules for the reference are in the fetch's directory, not in this machine's cache.
 const fetched = stage === 'fetch' ? out : given.has('--fetched') ? path.resolve(opts['--fetched']) : null;
 if (fetched) Object.assign(env, { ORACLE_GOMODCACHE: path.join(fetched, 'modules', 'reference'), PYCG_DIR: path.join(fetched, 'pycg') });

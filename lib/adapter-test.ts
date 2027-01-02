@@ -21,6 +21,7 @@ import { validateSnapshot } from './snapshot.ts';
 import * as sandbox from './sandbox.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
+import { CORPUS, readRepos } from '../differential/builds.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The sandbox probes below are Node scripts: under the docker backend the container needs this Node.
@@ -366,6 +367,10 @@ const crgStore = (file: string, nodes: unknown[][], edges: unknown[][]) => {
   db.close();
 };
 
+/** For a stub docker: what the first program in the container says when it was given a mark (STARTER in lib/sandbox.ts). */
+const STARTED = `case " $* " in *' -i '*) read -r mark; echo "$mark here" >&2;; esac\n`;
+/** What an index says that ends because its tool was not started. */
+const notStarted = (index: () => unknown) => { let said = ''; assert.throws(index, (e: Error) => { said = e.message; return e instanceof sandbox.NotStarted; }); return said; };
 /** A stand-in CodeGraphContext install: `bin/cgc` records what it sees and runs `body`, `bin/python` writes `graph` where the reader would. */
 const cgcVenv = (tmp: string, { body = '', graph = { counts: { File: 0, CALLS: 0, HEURISTIC_CALLS: 0, INHERITS: 0 }, nodes: [], edges: [] } as unknown, python = '' } = {}) => {
   const bin = path.join(tmp, 'venv', 'bin'); fs.mkdirSync(bin, { recursive: true });
@@ -405,12 +410,11 @@ check('codegraphcontext sandbox: fixed env, run from a private HOME, parsers nam
     assert.deepEqual(fs.readdirSync(work).sort(), ['.graph-assay', 'a.py'], 'the repository holds something new');
     assert.deepEqual(cgc.snapshot(work).nodes, []); assert.equal(cgc.snapshot(work).subject.config!.sourceFilesNotInGraph, 1);
     // no parsers: said before anything is run
-    fs.rmSync(path.join(tmp, 'venv/parsers'), { recursive: true }); const none = cgc.index(work, build);
-    assert.equal(none.ok, false); assert.match(none.output, /no parsers at .*setup\.sh --cgc/);
+    fs.rmSync(path.join(tmp, 'venv/parsers'), { recursive: true }); assert.match(notStarted(() => cgc.index(work, build)), /no parsers at .*setup\.sh --cgc/);
   });
 });
 
-check('codegraphcontext: a plain ignore file is kept, a link or folder there fails the index, and ours is removed after a failure (#373)', () => {
+check('codegraphcontext: a plain ignore file is kept, where a link or folder is there the tool is not started, and ours is removed after a failure (#373)', () => {
   if (noIsolation("codegraphcontext's ignore file")) return;
   inTmp((tmp, work) => {
     const build = cgcVenv(tmp); const ignore = path.join(work, '.cgcignore'); const home = path.join(tmp, 'home');
@@ -418,11 +422,11 @@ check('codegraphcontext: a plain ignore file is kept, a link or folder there fai
     assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'cgc.json'), 'utf8')).ignore, 'gen/\n'); assert.equal(fs.readFileSync(ignore, 'utf8'), 'gen/\n');
     fs.rmSync(ignore); fs.rmSync(path.join(work, '.graph-assay'), { recursive: true }); const victim = path.join(tmp, 'victim');
     for (const target of [victim, path.join(tmp, 'missing')]) {
-      fs.writeFileSync(victim, 'host file'); fs.symlinkSync(target, ignore); const l = cgc.index(work, build);
-      assert.equal(l.ok, false); assert.match(l.output, /not a plain file/); assert.equal(fs.readlinkSync(ignore), target, 'the link is left as it was');
+      fs.writeFileSync(victim, 'host file'); fs.symlinkSync(target, ignore);
+      assert.match(notStarted(() => cgc.index(work, build)), /not a plain file/); assert.equal(fs.readlinkSync(ignore), target, 'the link is left as it was');
       assert.equal(fs.readFileSync(victim, 'utf8'), 'host file'); assert(!fs.existsSync(path.join(tmp, 'missing')), 'a file was made through the link'); fs.rmSync(ignore);
     }
-    fs.mkdirSync(ignore); const d = cgc.index(work, build); assert.equal(d.ok, false); assert.match(d.output, /not a plain file/); assert(fs.statSync(ignore).isDirectory()); fs.rmdirSync(ignore);
+    fs.mkdirSync(ignore); assert.match(notStarted(() => cgc.index(work, build)), /not a plain file/); assert(fs.statSync(ignore).isDirectory()); fs.rmdirSync(ignore);
     for (const broken of [{ body: 'process.exit(3);' }, { python: 'process.exit(3);' }, { python: `fs.writeFileSync(args[3], '{"counts":{},"nodes":[],"edges":[]}'); process.exit(3);` }, { graph: {} }]) {
       fs.rmSync(path.join(tmp, 'venv'), { recursive: true }); const f = cgc.index(work, cgcVenv(tmp, broken));
       assert.equal(f.ok, false, JSON.stringify(broken)); assert.deepEqual(fs.readdirSync(work), [], `files are left after a failed index (${JSON.stringify(broken)})`);
@@ -433,8 +437,8 @@ check('codegraphcontext: a plain ignore file is kept, a link or folder there fai
 check('codegraphcontext: a link the tool leaves in its HOME fails the index; a run refused for want of isolation leaves the repo as it was (#373)', () => {
   inTmp((tmp, work) => {
     withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
-      sandbox.resetBackend(); fs.mkdirSync(path.join(work, '.graph-assay')); const r = cgc.index(work, cgcVenv(tmp));
-      assert.equal(r.ok, false); assert.match(r.output, /refusing to run without isolation/); assert.deepEqual(fs.readdirSync(work), ['.graph-assay']);
+      sandbox.resetBackend(); fs.mkdirSync(path.join(work, '.graph-assay'));
+      assert.match(notStarted(() => cgc.index(work, cgcVenv(tmp))), /refusing to run without isolation/); assert.deepEqual(fs.readdirSync(work), ['.graph-assay']);
     });
     if (noIsolation('a link in its HOME')) return;
     const victim = path.join(tmp, 'victim.json'); fs.writeFileSync(victim, '{"counts":{},"nodes":[],"edges":[]}');
@@ -555,12 +559,12 @@ check('codegraphcontext: the version is read from a private HOME and directory; 
     if (process.getuid?.() === 0) return;
     const old = path.join(work, '.graph-assay'); fs.writeFileSync(path.join(old, 'x.py'), 'def stale(): pass\n'); fs.writeFileSync(path.join(work, '.cgcignore'), ''); fs.chmodSync(work, 0o500);
     const said: string[] = []; const error = console.error; console.error = (m: string) => { said.push(m); };
-    try { const r = cgc.index(work, cgcVenv(tmp)); assert.deepEqual(said, [`[graph-assay] could not remove ${old}`]); assert.equal(r.ok, false, 'an index beside old output that is still there'); assert.match(r.output, /cannot remove .*\.graph-assay/); } finally { console.error = error; fs.chmodSync(work, 0o700); }
+    try { const why = notStarted(() => cgc.index(work, cgcVenv(tmp))); assert.deepEqual(said, [`[graph-assay] could not remove ${old}`]); assert.match(why, /cannot remove .*\.graph-assay/, 'beside old output that is still there'); } finally { console.error = error; fs.chmodSync(work, 0o700); }
     // a link in its place is removed itself or fails the index: what it points to is not touched
     const target = path.join(tmp, 'target');
     const mode = () => fs.statSync(path.join(target, 'f')).mode & 0o777;
     fs.mkdirSync(target); fs.writeFileSync(path.join(target, 'f'), ''); fs.chmodSync(path.join(target, 'f'), 0o400); fs.rmSync(old, { recursive: true }); fs.symlinkSync(target, old); fs.chmodSync(work, 0o500);
-    try { const r = cgc.index(work, cgcVenv(tmp)); assert.equal(r.ok, false); assert.equal(mode(), 0o400, 'the mode of a file outside the repository changed'); } finally { fs.chmodSync(work, 0o700); }
+    try { notStarted(() => cgc.index(work, cgcVenv(tmp))); assert.equal(mode(), 0o400, 'the mode of a file outside the repository changed'); } finally { fs.chmodSync(work, 0o700); }
     const l = cgc.index(work, cgcVenv(tmp)); assert.equal(l.ok, true, l.output); assert.equal(mode(), 0o400); assert(fs.lstatSync(old).isDirectory());
     const inner = path.join(old, 'a', 'b'); fs.mkdirSync(inner, { recursive: true }); fs.linkSync(path.join(target, 'f'), path.join(inner, 'f')); fs.chmodSync(inner, 0o100); fs.chmodSync(path.dirname(inner), 0);
     const h = cgc.index(work, cgcVenv(tmp)); assert.equal(h.ok, true, h.output); assert.equal(mode(), 0o400, 'a hard link in locked old output'); assert.deepEqual(fs.readdirSync(old), ['cgc.json']);
@@ -647,7 +651,7 @@ check('every adapter mounts the indexed repo read-only and only its own output d
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-mounts-')));
   const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); const log = path.join(tmp, 'docker.log');
   // a stub docker: records one `run`'s arguments, one per line, and does nothing
-  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] && printf '%s\\n' "$@" > ${log}\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] && printf '%s\\n' "$@" > ${log}\n${STARTED}exit 0\n`, { mode: 0o755 });
   const build = path.join(tmp, 'build'); fs.writeFileSync(build, '', { mode: 0o755 });
   const work = path.join(tmp, 'repo'); fs.mkdirSync(path.join(work, '.git'), { recursive: true });
   const oldPath = process.env.PATH;
@@ -698,10 +702,10 @@ fs.mkdirSync('.codegraph', { recursive: true }); fs.writeFileSync('.codegraph/co
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-check('a repo that tracks a link or file at an output dir gets no rw mount outside it; a stale export or a missing dir is a failed index (#52 F1/F2/F4)', () => {
+check('a repo that tracks a link or file at an output dir gets no rw mount outside it; a stale export is a failed index, and in a missing dir the tool is not started (#52 F1/F2/F4)', () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-tracked-')));
   const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); const log = path.join(tmp, 'docker.log');
-  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] && printf '%s\\n' "$@" > ${log}\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] && printf '%s\\n' "$@" > ${log}\n${STARTED}exit 0\n`, { mode: 0o755 });
   const build = path.join(tmp, 'build'); fs.writeFileSync(build, '', { mode: 0o755 });
   const host = path.join(tmp, 'host'); fs.mkdirSync(host); fs.writeFileSync(path.join(host, 'f'), 'host');
   try {
@@ -727,11 +731,8 @@ check('a repo that tracks a link or file at an output dir gets no rw mount outsi
       const stale = path.join(tmp, 'repo-stale'); fs.mkdirSync(path.join(stale, '.graph-assay'), { recursive: true });
       fs.writeFileSync(path.join(stale, '.graph-assay', 'export.json'), '{"nodes":[],"relationships":[]}');
       assert.equal(cgr.index(stale, build, { home: path.join(tmp, 'home-stale') }).ok, false, 'a committed export.json was accepted');
-      // a dir that does not exist is a failed index, and is not created
-      const typo = path.join(tmp, 'no-such-repo');
-      let r2;
-      assert.doesNotThrow(() => { r2 = codegraph.index(typo, build, { home: path.join(tmp, 'home-typo') }); });
-      assert.equal(r2.ok, false); assert.equal(fs.existsSync(typo), false);
+      // a dir that does not exist is not created
+      const typo = path.join(tmp, 'no-such-repo'); notStarted(() => codegraph.index(typo, build, { home: path.join(tmp, 'home-typo') })); assert.equal(fs.existsSync(typo), false);
     });
   } finally { sandbox.resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -766,8 +767,8 @@ check('code-graph-rag: a run refused for want of isolation leaves the repo as it
     const work = path.join(tmp, 'repo'); fs.mkdirSync(work); fs.writeFileSync(path.join(work, '.graph-assay'), 'tracked');
     withEnv({ GRAPH_ASSAY_ISOLATION: 'none' }, () => {
       sandbox.resetBackend();
-      const r = cgr.index(work, path.join(tmp, 'build'));
-      assert.equal(r.ok, false); assert.match(r.output, /refusing to run without isolation/);
+      const build = path.join(tmp, 'build'); fs.writeFileSync(build, '', { mode: 0o755 });
+      assert.match(notStarted(() => cgr.index(work, build)), /refusing to run without isolation/);
     });
     assert.equal(fs.readFileSync(path.join(work, '.graph-assay'), 'utf8'), 'tracked');
   } finally { sandbox.resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
@@ -791,7 +792,7 @@ check('code-graph-rag: a query run that leaves a link in its export dir is a fai
 check('code-graph-rag: runs from its sandbox HOME with --repo-path <repo>, so a .env in the repo sets nothing (#168)', () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-dotenv-')));
   const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin); const log = path.join(tmp, 'docker.log');
-  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] && printf '%s\\n' "$@" > ${log}\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\n[ "$1" = run ] && printf '%s\\n' "$@" > ${log}\n${STARTED}exit 0\n`, { mode: 0o755 });
   const build = path.join(tmp, 'build'); fs.writeFileSync(build, '', { mode: 0o755 });
   const work = path.join(tmp, 'repo'); fs.mkdirSync(work); fs.writeFileSync(path.join(work, '.env'), 'GO_FRONTEND=treesitter\n');
   const home = path.join(tmp, 'home');
@@ -855,17 +856,21 @@ check('every adapter: a relative directory and HOME are the caller\'s, wherever 
   } finally { process.chdir(was); sandbox.resetBackend(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-check('a missing build is a failed index, not a throw, and leaves no sandbox HOME behind (K5/A5)', () => {
+check('a missing build is a tool that was not started, and no sandbox HOME is left behind (K5/A5, #415)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-missing-build-'));
   // a private TMPDIR: the adapters make their sandbox HOME there, so other graph-assay runs do not count
   const priv = path.join(tmp, 'tmpdir'); fs.mkdirSync(priv); const oldTmp = process.env.TMPDIR; process.env.TMPDIR = priv;
   const homes = () => fs.readdirSync(priv).filter((d) => d.startsWith('cgqa-home-')).length;
+  fs.writeFileSync(path.join(tmp, 'a-file'), '');
   try {
     const before = homes();
-    for (const [name, adapter] of [['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['code-graph-rag', cgr], ['codegraphcontext', cgc]] as const) {
-      const r = adapter.index(tmp, path.join(tmp, 'no-such-build'));
-      assert.equal(r.ok, false, name);
+    for (const [name, adapter] of [['codegraph', codegraph], ['codebase-memory-mcp', cbm], ['code-review-graph', crg], ['code-graph-rag', cgr], ['codegraphcontext', cgc]] as const) {
+      assert.match(notStarted(() => adapter.index(tmp, path.join(tmp, 'no-such-build'))), /no-such-build|no parsers|without isolation/, name);
+      // nor is a HOME that cannot be made a failure of the tool; a later run on the repository has an ordinary failure
+      assert.match(notStarted(() => adapter.index(tmp, path.join(tmp, 'no-such-build'), { home: path.join(tmp, 'a-file', 'home') })), /^\[graph-assay\] .*(ENOTDIR|EEXIST)/, name);
+      assert.equal(adapter.index(tmp, path.join(tmp, 'no-such-build'), { args: ['status'] }).ok, false, `${name}: a later run`);
     }
+    notStarted(() => codegraph.index(tmp, path.join(tmp, 'no-such-build'), { args: ['init', '-y'] })); // an init is a first run, also when the caller spells it out
     assert.equal(homes(), before, 'a sandbox HOME was left behind');
   } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -989,7 +994,7 @@ check('codebase-memory-mcp and code-review-graph index: whoever calls it, where 
 const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { console.log(s.index(${JSON.stringify(work)}, ${JSON.stringify(build)}, ${JSON.stringify(opts)}).ok); } catch (e) { console.log(e.message); }`],
         { encoding: 'utf8', env: { ...process.env, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'unshare' } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim().split('\n'); };
       fs.writeFileSync(broken, ''); const none = caller(); assert.equal(none.length, 2);
-      for (const l of none) assert.match(l, new RegExp(`^graph-assay cannot read a store of ${tool} here, so it was not run: .*own reader did not start: cannot start$`));
+      for (const l of none) assert.match(l, new RegExp(`^\\[graph-assay\\] graph-assay cannot read a store of ${tool} here, so it was not run: .*own reader did not start: cannot start$`));
       assert.equal(lines(ran), 0, 'the tool ran'); assert.equal(lines(log), 4, 'tried again: it may start by then'); fs.rmSync(broken);
       assert.deepEqual(caller(), ['true', 'true']); assert.equal(lines(ran), 2); assert.equal(lines(log), 6, 'one check for two indexes');
       // oracle/run.sh has asked before; a question to the tool reads no store
@@ -1006,6 +1011,51 @@ const s = subject(${JSON.stringify(tool)}); for (let i = 0; i < 2; i++) try { co
         assert.equal(r.status, status, `${file}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, new RegExp(`cannot read a store of ${tool} here`), file); assert(!fs.existsSync(out), `${file} wrote a result`); assert.equal(lines(ran), 0, file);
       }
       lines(log); fs.rmSync(broken);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check('the runners that index many items: where the sandbox does not start the tool they end without a result, and with no row that counts against it (#415)', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-runners-'))); const out = path.join(tmp, 'out.json'); const qa = path.join(here, '..');
+  try {
+    fs.writeFileSync(path.join(tmp, 'docker'), '#!/bin/sh\n[ "$1" != run ] || { echo "docker: no space left" >&2; exit 125; }\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'package.json'), '{"name":"@colbymchenry/codegraph","version":"1.2.3"}'); const build = path.join(tmp, 'codegraph.js'); fs.writeFileSync(build, '');
+    const pycg = path.join(tmp, 'pycg'); const snippet = path.join(pycg, 'micro-benchmark/snippets/x/one'); fs.mkdirSync(snippet, { recursive: true }); fs.writeFileSync(path.join(snippet, 'main.py'), 'def f():\n    pass\nf()\n'); fs.writeFileSync(path.join(snippet, 'callgraph.json'), '{"main": ["main.f"], "main.f": []}');
+    // the history runner fetches a commit of the corpus: here it gets one of a local repository
+    const local = path.join(tmp, 'local'); fs.mkdirSync(local); const git = (...a: string[]) => { const r = spawnSync('git', ['-C', local, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    git('init', '-q'); for (const x of ['1', '2', '3']) { fs.writeFileSync(path.join(local, 'a.ts'), `export const a = ${x};\n`); git('add', 'a.ts'); git('commit', '-qm', x); }
+    const { sha } = readRepos(CORPUS, 'all').find((r: { name: string }) => r.name === 'ky'); const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(tmp, 'git'), `#!/bin/sh\nfor a; do shift; case $a in https://*) a='${local}';; ${sha}*) a=${git('rev-parse', 'HEAD')}\${a#${sha}};; esac; set -- "$@" "$a"; done; exec '${real}' "$@"\n`, { mode: 0o755 });
+    const scratch = path.join(tmp, 'scratch'); fs.mkdirSync(scratch); const fixture = fs.readdirSync(path.join(qa, 'fixtures/oracle-candidates')).sort()[0];
+    for (const [file, status, ...args] of [['benchmarks/pycg.ts', 1], ['metamorphic/run.ts', 2, snippet], ['fixtures/replay.mts', 2, fixture], ['differential/sync.ts', 2, path.join(qa, 'differential/sync-seeds/fx-go-one')],
+      ['differential/sync-history.ts', 2, 'ky', '--steps', '1']] as [string, number, ...string[]][]) {
+      const r = spawnSync(process.execPath, ['--no-warnings', path.join(qa, file), '--subject', 'codegraph', build, ...args, '--json', out], { encoding: 'utf8', env: { ...process.env, TMPDIR: scratch, PYCG_DIR: pycg, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'docker', ORACLE_CACHE: path.join(tmp, 'cache') } });
+      assert.equal(r.status, status, `${file}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, /the sandbox \(docker\) did not start codegraph\.js: exit 125: docker: no space left/, file); assert(!fs.existsSync(out), `${file} wrote a result`);
+      if (status === 2) assert.deepEqual(fs.readdirSync(scratch), [], `${file} left its work folder`); else fs.rmSync(scratch, { recursive: true }); fs.mkdirSync(scratch, { recursive: true });
+    }
+    // the same when the first index works and the second does not start
+    fs.writeFileSync(build, `const fs = require('node:fs'); const { DatabaseSync } = require('node:sqlite'); fs.mkdirSync('.codegraph', { recursive: true }); const db = new DatabaseSync('.codegraph/codegraph.db');
+db.exec('CREATE TABLE nodes (id,kind,name,qualified_name,file_path,language,start_line,end_line);CREATE TABLE edges (kind,source,target,line,col,provenance,metadata);CREATE TABLE unresolved_refs (from_node_id,file_path,line,col,reference_name,reference_kind);'); db.close();\n`);
+    const once = path.join(tmp, 'once'); fs.writeFileSync(path.join(tmp, 'docker'), `#!/bin/sh\n[ "$1" = run ] || exit 0\ncase " $* " in *' -i '*) [ ! -e '${once}' ] || { echo "docker: no space left" >&2; exit 125; }; : > '${once}';; esac\nwhile [ "$1" != ${sandbox.SANDBOX_IMAGE} ]; do shift; done; shift; exec "$@"\n`, { mode: 0o755 });
+    const questions = path.join(tmp, 'questions.json'); fs.writeFileSync(questions, JSON.stringify({ questions: [{ repo: local, q: ['status'] }] })); const on = ['--subject', 'codegraph', build];
+    for (const [file, ...args] of [['metamorphic/run.ts', ...on, snippet], ['fixtures/replay.mts', ...on, fixture, '--canary'], ['differential/shadow.ts', build, build, questions]]) {
+      const r = spawnSync(process.execPath, ['--no-warnings', path.join(qa, file), ...args, '--json', out], { encoding: 'utf8', env: { ...process.env, TMPDIR: scratch, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'docker' } });
+      assert.equal(r.status, 2, `${file}: ${r.stdout}${r.stderr}`); assert.match(r.stderr, /did not start codegraph\.js: exit 125/, file); assert(fs.existsSync(once), `${file}: the first index ran`); fs.rmSync(once);
+      assert(!fs.existsSync(out), `${file} wrote a result`); assert.deepEqual(fs.readdirSync(scratch), [], `${file} left its work folder`);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+check("every adapter's own index command ends with 100 for a tool that was started and failed, with 4 for one that was not (#415)", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-command-'))); const exit = path.join(tmp, 'index.exit');
+  try {
+    // a docker that starts every tool, which then ends with 4, and runs our reader of stores here
+    fs.writeFileSync(path.join(tmp, 'docker'), `#!/bin/sh\n[ "$1" = run ] || exit 0\ncase " $* " in *' -i '*) read -r m; echo "$m here" >&2; exit 4;; esac\nwhile [ "$1" != ${sandbox.SANDBOX_IMAGE} ]; do shift; done; shift; exec "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'package.json'), '{"name":"@colbymchenry/codegraph","version":"1.2.3"}'); const build = path.join(tmp, 'build.js'); fs.writeFileSync(build, '#!/bin/sh\n', { mode: 0o755 });
+    for (const tool of ['codegraph', 'code-graph-rag', 'codebase-memory-mcp', 'code-review-graph', 'codegraphcontext']) {
+      const go = (b: string) => { const work = fs.mkdtempSync(path.join(tmp, 'work-')); const r = spawnSync(process.execPath, ['--no-warnings', path.join(here, 'subjects', `${tool}.ts`), 'index', work, b], { encoding: 'utf8', env: { ...process.env, PATH: `${tmp}:${process.env.PATH}`, GRAPH_ASSAY_ISOLATION: 'docker', GRAPH_ASSAY_INDEX_EXIT: exit } }); return [r.status, r.stdout + r.stderr] as const; };
+      const [status, out] = go(tool === 'codegraphcontext' ? cgcVenv(tmp) : build); assert.equal(status, 100, `${tool}: ${out}`); assert.equal(fs.readFileSync(exit, 'utf8'), '4\n', tool); fs.rmSync(exit);
+      const [none, said] = go(path.join(tmp, 'gone.js')); assert.equal(none, 4, `${tool}: ${said}`); assert(!fs.existsSync(exit), tool);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -1072,6 +1122,7 @@ const fs = require('node:fs'); const first = !fs.existsSync(${JSON.stringify(log
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), home: process.env.HOME }) + '\\n');
 const how = fs.existsSync(${JSON.stringify(plan)}) ? fs.readFileSync(${JSON.stringify(plan)}, 'utf8') : '';
 if (!first && !how) { console.error('docker: exec failed'); process.exit(127); }
+if (first) { const mark = Buffer.alloc(40); fs.writeSync(2, mark.toString('utf8', 0, fs.readSync(0, mark)).trim() + ' here\\n'); }
 if (!first) { console.log('[reader] started'); if (how === 'link') fs.symlinkSync('/etc/passwd', ${JSON.stringify(path.join(out, STORES[tool].graph))}); else { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); console.log('[reader] 2500'); } process.exit(0); }
 process.exit(require('node:child_process').spawnSync(${JSON.stringify(build)}, { stdio: 'inherit' }).status);\n`, { mode: 0o755 });
       const index = (opts = {}) => withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', GRAPH_ASSAY_SANDBOX_RO: '', PATH: `${bin}:${oldPath}` }, () => { sandbox.resetBackend(); return STORES[tool].adapter.index(work, build, { home, ...opts }); });
@@ -1085,7 +1136,7 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(build)}, {
       assert.deepEqual(writable, tool === 'codebase-memory-mcp' ? [out] : [out, data].sort()); assert.deepEqual(readable, (tool === 'codebase-memory-mcp' ? [...fixed, data] : fixed).sort());
       assert.equal(args[args.indexOf('--network') + 1], 'none'); assert.equal(args[args.indexOf('--workdir') + 1], out); assert.equal(seen, '/nonexistent', 'a user without a passwd entry has no other home');
       // its limits: 120 s (docker's own `timeout` ends 5 s after them), no core file, 1 GiB for a file in blocks of 512 bytes, 2 GB of heap
-      const run = args.slice(args.indexOf(sandbox.SANDBOX_IMAGE) + 1); assert.deepEqual(run.slice(0, 4), ['timeout', '-k', '10', '125']); assert.equal(run[5], '-e');
+      const run = args.slice(args.indexOf(sandbox.SANDBOX_IMAGE) + 1); assert.deepEqual(run.slice(0, 4), ['/usr/bin/timeout', '-k', '10', '125']); assert.equal(run[5], '-e');
       assert.match(run[6], /'ulimit -c 0 && ulimit -f "\$1" && shift && exec "\$@"'/); assert.equal(run[7], '2097152'); assert(run.includes('--max-old-space-size=2048'));
       assert.deepEqual(args.filter((_: string, i: number) => args[i - 1] === '--env').map((x: string) => x.split('=')[0]).sort(), ['HOME', 'PATH']);
       // whatever it leaves beside the graph, or in its place, is looked at before this process opens it
@@ -1094,7 +1145,7 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(build)}, {
       next('wait'); const t0 = performance.now(); const waited = index({ timeFile: time, nice: true }); const all = performance.now() - t0;
       assert.equal(waited.ok, true, waited.output); assert(all - waited.ms >= 2900, `${all} ${waited.ms}`);
       const own = Number(fs.readFileSync(time, 'utf8')); assert(own >= 0.4 && own <= (all - 2500) / 1000 + 0.01, `${own} ${all}`);
-      assert(fs.readFileSync(log, 'utf8').trim().split('\n').every((l) => JSON.parse(l).args.includes('nice'))); fs.rmSync(plan);
+      assert(fs.readFileSync(log, 'utf8').trim().split('\n').every((l) => JSON.parse(l).args.includes('/usr/bin/nice'))); fs.rmSync(plan);
       // the same process tried on a store of graph-assay's own, as oracle/run.sh does before the tool runs: here it does not start, below it does
       const tried = () => withEnv({ GRAPH_ASSAY_ISOLATION: 'docker', GRAPH_ASSAY_SANDBOX_RO: '', PATH: `${bin}:${oldPath}`, TMPDIR: tmp }, () => { sandbox.resetBackend(); return STORES[tool].adapter.checkReader(); });
       const before = fs.readdirSync(tmp); assert.match(tried()!, /graph-assay's own reader did not start: docker: exec failed/); assert.deepEqual(fs.readdirSync(tmp), before, 'it leaves nothing behind');

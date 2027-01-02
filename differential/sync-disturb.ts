@@ -111,14 +111,15 @@ function stopInterrupted(temp: string): string[] {
   });
 }
 
-function docker(args: string[], timeout: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv) {
+function docker(args: string[], timeout: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv, input = '') {
   const started = performance.now();
   return new Promise<Run & { stderr: string; problem?: string }>((resolve) => {
-    execFile('docker', args, { timeout, signal, env, killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT }, (error, stdout, stderr) => {
+    const c = execFile('docker', args, { timeout, signal, env, killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT }, (error, stdout, stderr) => {
       const status = error ? (typeof error.code === 'number' ? error.code : null) : 0;
       const problem = error && status === null ? String(error.code ?? error.signal ?? 'docker client stopped') : undefined;
       resolve({ ok: status === 0, status, stdout, stderr, output: [stdout, stderr, problem].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started), problem });
     });
+    c.stdin?.on('error', () => {}); c.stdin?.end(input); // the mark that lib/sandbox.ts gives its starter
   });
 }
 
@@ -138,6 +139,7 @@ async function supervise(temp: string, request: Update, args: string[], toolNode
     calls.push(second);
   }
 
+  const input = fs.readFileSync(0, 'utf8');
   const stop = new AbortController();
   const cancel = () => stop.abort();
   process.once('SIGINT', cancel);
@@ -149,7 +151,7 @@ async function supervise(temp: string, request: Update, args: string[], toolNode
   let finished = false;
   const env = { ...process.env, NODE_OPTIONS: toolNodeOptions };
   const runs = Promise.all(calls.map((call, i) => docker(
-    ['run', '--cidfile', cidFiles[i], ...call.slice(1)], DOCKER_TIMEOUT, stop.signal, env,
+    ['run', '--cidfile', cidFiles[i], ...call.slice(1)], DOCKER_TIMEOUT, stop.signal, env, input,
   ))).finally(() => { finished = true; });
   const ownId = (i: number) => readCid(cidFiles[i]);
   const observation: Observation = { landed: false, overlap: false };

@@ -17,7 +17,7 @@
 //          Edges must be identical with their lines moved by 3.
 //            MOVED     an edge that is not in the original once lines are shifted back
 //            LOST      an original edge with no shifted counterpart
-// Exit code: 0 when every seed is clean, 1 when any diff was found, 2 on usage / index errors.
+// Exit code: 0 when every seed is clean, 1 when any diff was found, 2 on usage / index errors and where the tool was not started (no result then).
 import { fileURLToPath } from 'node:url';
 import { joinedEdges } from '../lib/snapshot.ts';
 import * as sandbox from '../lib/sandbox.ts';
@@ -26,7 +26,7 @@ import { applyRelation, RELATIONS, SKIP, DECOY_DIR, SHIFT } from './relations.ts
 import { buildFor, subject } from '../lib/subjects/index.ts';
 import * as fs from 'node:fs';
 import { adapterHash } from '../lib/provenance.ts';
-import { needReader } from '../lib/reader.ts';
+import { needReader, stopIfNotStarted } from '../lib/reader.ts';
 import { copySeed } from '../lib/fixture-install.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import * as os from 'node:os';
@@ -96,7 +96,7 @@ try {
     try {
       copy(seed, orig);
       base = index(orig);
-    } catch (err) { for (const relation of relations) results.push({ seed: name, relation, error: String(err.message) }); errors++; continue; }
+    } catch (err) { stopIfNotStarted(err, () => sandbox.remove(work)); for (const relation of relations) results.push({ seed: name, relation, error: String(err.message) }); errors++; continue; }
     for (const rel of relations) {
       const dir = path.join(work, `${slot}-${rel}`);
       copy(seed, dir);
@@ -123,7 +123,7 @@ try {
           const diff = diffCanonical(canonical(base.snapshot), canonical(after));
           res.diffs.REPEAT = Object.entries<any>(diff).flatMap(([category, entries]) => entries.map((x) => `${category}: ${x.a} -> ${x.b} ${x.key}`));
         }
-      } catch (err) { res.error = String(err.message); errors++; }
+      } catch (err) { stopIfNotStarted(err, () => sandbox.remove(work)); res.error = String(err.message); errors++; }
       for (const v of Object.values<any>(res.diffs)) if (v.length) dirty = true;
       results.push(res);
     }

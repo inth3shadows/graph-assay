@@ -31,7 +31,7 @@
 import { fileURLToPath } from 'node:url';
 import { copyFixture, markerLeaks, scoreFixture } from '../lib/fixture.ts';
 import { adapterHash } from '../lib/provenance.ts';
-import { needReader } from '../lib/reader.ts';
+import { needReader, stopIfNotStarted } from '../lib/reader.ts';
 import { backend } from '../lib/sandbox.ts';
 import { SPEC_VERSION } from '../lib/spec.ts';
 import { buildFor, subject } from '../lib/subjects/index.ts';
@@ -69,6 +69,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-replay-'));
 const kernel = process.env.CODEGRAPH_KERNEL ?? '0';
 
 const results = [];
+const tidy = () => fs.rmSync(work, { recursive: true, force: true });
 const run = (dir) => {
   const r = subj.index(dir, build, { kernel });
   if (!r.ok) throw new Error(r.status === 0 && subj.name === 'codegraph' && kernel !== '0' ? 'native kernel requested but did not load (CODEGRAPH_KERNEL_DEBUG shows why)'
@@ -99,9 +100,9 @@ try {
           const leaks = markerLeaks(snap, input.marker);
           row.canary = { ...input, verdict: scored.verdict, leaks,
             status: scored.verdict === row.verdict && !leaks.length ? 'PASS' : 'FAIL' };
-        } catch (error) { row.canary = { status: 'ERROR', error: error.message }; }
+        } catch (error) { stopIfNotStarted(error, tidy); row.canary = { status: 'ERROR', error: error.message }; }
       }
-    } catch (error) { row.verdict = 'ERROR'; row.detail = error.message; }
+    } catch (error) { stopIfNotStarted(error, tidy); row.verdict = 'ERROR'; row.detail = error.message; }
   }
 } finally { fs.rmSync(work, { recursive: true, force: true }); }
 
@@ -114,7 +115,7 @@ for (const r of results) console.log(`${r.verdict.padEnd(8)} ${label(r).padEnd(i
 if (canary) for (const r of results) console.log(`CANARY ${r.canary?.status ?? 'ERROR'} ${r.name}${r.canary?.error ? `: ${r.canary.error}` : ''}`);
 const tally = results.reduce((t, r) => ({ ...t, [r.verdict]: (t[r.verdict] ?? 0) + 1 }), {});
 console.log(Object.entries<any>(tally).map(([k, v]) => `${k} ${v}`).join(', '));
-// null when GRAPH_ASSAY_ISOLATION is not a backend, or when nobody can tell which one works: every row is then an ERROR that says so.
+// null when GRAPH_ASSAY_ISOLATION is not a backend, or when nobody can tell which one works: the run has then ended with exit 2, unless every row failed before its tool was to start.
 let isolation = null;
 try { isolation = backend(); } catch {}
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ spec: SPEC_VERSION, subject: subj.name, adapterSha256, isolation, build, results,

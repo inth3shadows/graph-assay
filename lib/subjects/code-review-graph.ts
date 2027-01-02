@@ -43,7 +43,7 @@ export const canIsolateNetwork = sandbox.isolated;
  * other `args` run as `<build> <args>` in the same sandbox.
  * Returns {ok, status, signal, output, stdout, ms}.
  */
-export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, reader = {} as { ms?: number; mb?: number }, timeFile = null as string | null } = {}) {
+function indexOnce(dir, build = defaultBuild(), { timeoutMs = 600_000, home = null, args = null, nice = false, env: extra = {}, reader = {} as { ms?: number; mb?: number }, timeFile = null as string | null, first = true } = {}) {
   dir = path.resolve(dir); // the tool runs from HOME: a relative dir would name another one there
   const indexing = !args || args[0] === 'build' || args[0] === 'update';
   if (indexing && !timeFile) needReader(); // who gives a file for the time (oracle/run.sh) has asked already
@@ -69,7 +69,7 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     const marker = path.join(dir, OWN);
     const prep = sandbox.isolated() ? sandbox.outputDir(marker) : null;
     if (prep) return { ok: false, status: null, signal: null, output: prep, stdout: '', ms: Date.now() - t0 };
-    const r = sandbox.run([path.resolve(build), ...cmd], { cwd: h, env, timeoutMs, nice, rw: [marker, h], ro: [dir], venv: true });
+    const r = sandbox.runTool([path.resolve(build), ...cmd], { cwd: h, env, timeoutMs, nice, rw: [marker, h], ro: [dir], venv: true }, first);
     const ms = Date.now() - t0; writeTime(timeFile); // the tool's own time, without the reader's
     let output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     let ok = r.status === 0;
@@ -92,6 +92,8 @@ export function index(dir, build = defaultBuild(), { timeoutMs = 600_000, home =
     if (ownHome) sandbox.remove(h);
   }
 }
+/** indexOnce(), which takes the same. `first`: whether this is the tool's first run on the repository (lib/sandbox.ts runTool). Without it, a run with no `args` is. */
+export const index: typeof indexOnce = (dir, build, o = {}) => { const first = o.first ?? (o.args == null); return sandbox.firstRun(first, () => indexOnce(dir, build, { ...o, first })); };
 
 /** The limits of the process that reads a store (readStore): milliseconds, MB for each file that it writes, MB of heap. The same on every machine,
  * so that a store is read or refused alike everywhere. */
@@ -385,9 +387,7 @@ export function snapshot(dir: string, { build = null as string | null } = {}): S
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir) {
-    const r = index(dir, a ?? defaultBuild(), { nice: process.env.CGQA_NICE === '1', timeFile: b ?? null });
-    process.stdout.write(r.output);
-    process.exit(r.ok ? 0 : (r.status || 1));
+    sandbox.indexCommand(() => index(dir, a ?? defaultBuild(), { nice: process.env.CGQA_NICE === '1', timeFile: b ?? null }));
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, snapshot(dir, { build: b ?? null }));

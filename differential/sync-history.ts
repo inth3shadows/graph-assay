@@ -36,7 +36,7 @@ import { SYNC_OUTPUT_DIRS, SYNC_SUBJECTS, disturbRefusal } from './sync-subjects
 import { config } from '../lib/config.ts';
 import { adapterHash } from '../lib/provenance.ts';
 import { subject as subjectOf, buildFor } from '../lib/subjects/index.ts';
-import { needReader } from '../lib/reader.ts';
+import { needReader, stopIfNotStarted } from '../lib/reader.ts';
 import * as sandbox from '../lib/sandbox.ts';
 import { isMain } from '../lib/main.ts';
 
@@ -448,7 +448,7 @@ if (isMain(import.meta.url)) {
       windows.push(logged);
       console.error(`${w.name}: ${w.commits[0].slice(0, 7)}..${w.commits.at(-1).slice(0, 7)}, ${(w.stepCommits ?? w.commits).length - 1} steps; ${w.dropped.length} commit(s) with no plain-file change dropped; ${w.leftOut.length} path(s) left out (links, submodules)`);
       let res: { seed: string; steps: StepResult[]; kept?: string };
-      try { res = runSeed(subj, seedDir, { keep, truths, disturb: disturb ? { mode: disturb, build } : undefined }); } catch (e) { res = { seed: w.name, steps: [{ step: 0, verdict: 'FAILED', error: errLine(e) }] }; }
+      try { res = runSeed(subj, seedDir, { keep, truths, disturb: disturb ? { mode: disturb, build } : undefined }); } catch (e) { stopIfNotStarted(e, () => { if (!keep) sandbox.remove(tmp); }); res = { seed: w.name, steps: [{ step: 0, verdict: 'FAILED', error: errLine(e) }] }; }
       results.push({ ...res, lane });
       if (logFile && !logFailed) {
         try { appendLog(logFile, id, logged, { seed: res.seed, steps: res.steps }); } catch (e) { logFailed = true; console.error(`${logFile}: not written (${errLine(e)}); the run goes on, unlogged, and exits 2`); }

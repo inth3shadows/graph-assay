@@ -7,7 +7,7 @@ import * as cbm from './codebase-memory-mcp.ts';
 import * as crg from './code-review-graph.ts';
 import * as cgc from './codegraphcontext.ts';
 import { isMain } from '../main.ts';
-import { backend } from '../sandbox.ts';
+import { backend, indexCommand } from '../sandbox.ts';
 
 export const SUBJECTS = { codegraph, 'code-graph-rag': cgr, 'codebase-memory-mcp': cbm, 'code-review-graph': crg, codegraphcontext: cgc };
 
@@ -23,7 +23,7 @@ export const buildFor = (s, b) => (!b || b === 'default' ? s.defaultBuild() : b)
 
 // CLI, for shell scripts:
 //   node lib/subjects/index.ts <subject> default-build
-//   node lib/subjects/index.ts <subject> index <dir> <build>              exit status = the subject's
+//   node lib/subjects/index.ts <subject> index <dir> <build>              exit status: 0, 4 or 100 (indexCommand in lib/sandbox.ts)
 //   node lib/subjects/index.ts <subject> snapshot <dir> <out.json> <build>
 if (isMain(import.meta.url)) {
   const [name, cmd, dir, a, b] = process.argv.slice(2);
@@ -33,9 +33,7 @@ if (isMain(import.meta.url)) {
     try { console.log(backend()); } catch (e) { console.error(`[graph-assay] ${(e as Error).message}`); process.exit(1); }
   }
   else if (cmd === 'index' && dir && a) {
-    const r = s.index(dir, a, { nice: process.env.CGQA_NICE === '1' });
-    process.stdout.write(r.output);
-    process.exit(r.ok ? 0 : (r.status || 1));
+    indexCommand(() => s.index(dir, a, { nice: process.env.CGQA_NICE === '1' }));
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, s.snapshot(dir, { build: b ?? null }));

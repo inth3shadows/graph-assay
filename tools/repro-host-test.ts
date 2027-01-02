@@ -108,7 +108,7 @@ if(how==='leaves none')fs.rmSync(path.join(O,'t1'),{recursive:true});if(how==='l
     const long = fresh(); good(host({ ...long, qa: mine }, ['--image', 'img', '--subjects', subjects.join(',')], { QA: mine, NODE_OPTIONS: '--preserve-symlinks --preserve-symlinks-main' }));
     for (const [from, c] of [...calls(r).map((x) => [rows, x] as const), ...calls(long).map((x) => [listed, x] as const)].filter(([, x]) => x[0] === 'create' && x.some((y) => /^ORACLE_STEP=/.test(y)))) {
       const env = Object.fromEntries(c.flatMap((x, j) => (x === '-e' ? [[c[j + 1].slice(0, c[j + 1].indexOf('=')), c[j + 1].slice(c[j + 1].indexOf('=') + 1)]] : []))); const its = from.find((x: any) => c.includes(`/results/repos/${x.name}`))!; const what = `${its.name} ${env.ORACLE_STEP}`;
-      assert.deepEqual([env.ORACLE_WORK, env.ORACLE_SCIP_CACHE, env.CODEGRAPH_KERNEL, env.ORACLE_SHOW], ['/results/work', '/results/scip', '0', '0'], what);
+      assert.deepEqual([env.ORACLE_WORK, env.ORACLE_SCIP_CACHE, env.CODEGRAPH_KERNEL, env.ORACLE_SHOW, env.GRAPH_ASSAY_ONE_CONTAINER], ['/results/work', '/results/scip', '0', '0', env.ORACLE_STEP === 'index' ? '1' : undefined], what);
       const m = c.find((x) => x.endsWith(':/exclude.txt:ro')); if (env.ORACLE_EXCLUDE_FILE) files++; assert.equal(env.ORACLE_EXCLUDE_FILE, m && '/exclude.txt', what); assert.equal(m ? fs.readFileSync(m.split(':')[0], 'utf8') : env.ORACLE_EXCLUDE, its.exclude.join(','), what);
     }
     assert.equal(files, 3, 'two tools and the scoring of one row read the list from a file');

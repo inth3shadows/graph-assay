@@ -32,7 +32,7 @@ const PASS_ENV = /^(PATH|LANG|LC_[A-Z]+|TZ|TMPDIR|NODE_OPTIONS|CODEGRAPH_[A-Z0-9
 /** The index runs isolated (lib/sandbox.ts: unshare or docker), not with network access. */
 export const canIsolateNetwork = sandbox.isolated;
 
-export function index(dir, build, { kernel = process.env.CODEGRAPH_KERNEL ?? '0', timeoutMs = 600_000, args = ['init', '-y'], home = null, nice = false, env: extra = {} } = {}) {
+function indexOnce(dir, build, { kernel = process.env.CODEGRAPH_KERNEL ?? '0', timeoutMs = 600_000, args = ['init', '-y'], home = null, nice = false, env: extra = {}, first = true } = {}) {
   dir = path.resolve(dir); // relative dirs would resolve twice once the tool runs with cwd = dir
   const ownHome = !home;
   const h = path.resolve(home || fs.mkdtempSync(path.join(os.tmpdir(), 'cgqa-home-')));
@@ -55,7 +55,7 @@ export function index(dir, build, { kernel = process.env.CODEGRAPH_KERNEL ?? '0'
     const store = path.join(dir, '.codegraph');
     const prep = sandbox.outputDir(store, args[0] === 'init');
     if (prep) return { ok: false, status: null, signal: null, output: prep, stdout: '', ms: Date.now() - t0, kernelLoaded: false };
-    const r = sandbox.run([process.execPath, js, ...args], { cwd: dir, env, timeoutMs, nice, rw: [store, h], ro: [dir, packageRoot(js)] });
+    const r = sandbox.runTool([process.execPath, js, ...args], { cwd: dir, env, timeoutMs, nice, rw: [store, h], ro: [dir, packageRoot(js)], node: true }, first);
     const output = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n[graph-assay] spawn failed: ${r.error.message}` : ''}${r.signal ? `\n[graph-assay] killed by ${r.signal}` : ''}`;
     const kernelLoaded = /\[codegraph-kernel\] loaded /.test(output);
     // the tool could write its store: nothing in .codegraph may be a link or a special file
@@ -66,6 +66,8 @@ export function index(dir, build, { kernel = process.env.CODEGRAPH_KERNEL ?? '0'
     if (ownHome) sandbox.remove(h);
   }
 }
+/** indexOnce(), which takes the same. `first`: whether this is the tool's first run on the repository (lib/sandbox.ts runTool). Without it, an `init` is. */
+export const index: typeof indexOnce = (dir, build, o = {}) => { const first = o.first ?? (o.args === undefined || o.args[0] === 'init'); return sandbox.firstRun(first, () => indexOnce(dir, build, { ...o, first })); };
 
 /** The build's package root (its node_modules live there): the nearest dir above it with a package.json. */
 function packageRoot(build: string) {
@@ -116,14 +118,12 @@ export function snapshot(dir: string, { build = null as string | null, kernel = 
 }
 
 // CLI, for shell scripts:
-//   node lib/subjects/codegraph.ts index <dir> <codegraph.js>      exit status = codegraph's; output to stdout
+//   node lib/subjects/codegraph.ts index <dir> <codegraph.js>      exit status: 0, 4 or 100 (indexCommand in lib/sandbox.ts); output to stdout
 //   node lib/subjects/codegraph.ts snapshot <dir> <out.json> [codegraph.js]
 if (isMain(import.meta.url)) {
   const [cmd, dir, a, b] = process.argv.slice(2);
   if (cmd === 'index' && dir && a) {
-    const r = index(dir, a, { nice: process.env.CGQA_NICE === '1' });
-    process.stdout.write(r.output);
-    process.exit(r.ok ? 0 : (r.status || 1));
+    sandbox.indexCommand(() => index(dir, a, { nice: process.env.CGQA_NICE === '1' }));
   } else if (cmd === 'snapshot' && dir && a) {
     const { writeSnapshot } = await import('../snapshot.ts');
     writeSnapshot(a, snapshot(dir, { build: b ?? null }));
