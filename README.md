@@ -58,11 +58,14 @@ Before you quote a number:
   own rules were not blind: SPEC v9.0 came after that reading and was checked on development repositories. It lowered
   code-graph-rag's call-site precision from 98.8 to 96.7 and changed no other score in the first table
   ([errata](corpus/ERRATA.md)).
-- **A newer version of the scoring rules would move these averages by less than one point.** SPEC v16.0 (2027-01-01) corrects five counting
-  errors. On the same recorded run, code-graph-rag's call-site precision would fall from 96.7 to 95.8, and codegraph's pair precision would
-  rise from 96.7 to 97.3, the largest gain of the four tools. The interval of the difference in pair recall between those two would then
-  exclude zero, in codegraph's favour, and that of the difference in call-site precision between code-graph-rag and code-review-graph would no longer exclude it
-  ([changelog](CHANGELOG.md)). The table keeps the published values.
+- **Newer versions of the scoring rules would move these averages,** code-graph-rag's call-site precision by two points. SPEC v16.0 (2027-01-01) corrects five counting
+  errors. SPEC v18.0 (2027-01-02) no longer counts a link to a Python class that is only passed along as a right call. On the same recorded run,
+  code-graph-rag's call-site precision would fall from 96.7 to 95.8 by the first and to 94.7 by the second. codegraph's pair precision would
+  rise from 96.7 to 97.3, the largest gain of the four tools. The intervals of two more differences between these two would then
+  exclude zero, both in codegraph's favour: pair recall and call-site precision. That of the difference in call-site precision between
+  code-graph-rag and code-review-graph would no longer exclude it. On Python alone, where the two are level in the published call-site precision (94.9 for code-graph-rag,
+  94.8 for codegraph), it would be 90.9 against 94.6. The second change reaches only tools that give columns ([changelog](CHANGELOG.md)).
+  The table keeps the published values.
 - **The compiler reference is not perfect.** On a sample from the development repositories, labelled blind by AI models, it
   was right on 94.5% of Python calls and 96.2% of Go calls. code-graph-rag uses the same Go type checker as the reference, so
   the two are not independent on Go.
@@ -221,15 +224,16 @@ exceptions.
 
 ## Project status
 
-SPEC v17.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
+SPEC v18.0 is in force. v10.0 changed who the caller is for a call in a Python default value or class base, so it can move the
 function-pair scores of Python repositories. v11.0 no longer scores a correct link to a class named like a Python
 builtin as wrong, so it can raise their precision. v12.0 no longer reads a package whose name ends in "local" as local
 variables; no index kept from a measured repository has one. v13.0 counts a store that cannot be read within fixed
 limits as that tool's failure; no store we measured comes near one. v14.0 adds Rust as a diagnostic language, shown and in no
 average, and changes nothing for the others. v15.0 keeps folders outside a checkout closed to the reference's indexers unless you name
-them; no checkout of a recorded run has an install that leads outside. v16.0 corrects five counting errors and would move the averages above
+them; no checkout of a recorded run has an install that leads outside. v16.0 corrects five counting errors and by itself would move the averages above
 by less than one point (see "Before you quote a number"). v17.0 gives a tool no result, instead of 0%, where graph-assay could not
-start it or the run was stopped; no published score comes from such a case. The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
+start it or the run was stopped; no published score comes from such a case. v18.0 no longer counts a Python class or function that is only passed
+along as a right call; it would lower code-graph-rag's call-site precision by another 1.1 points and change no other tool's. The published scores stand under SPEC v9.0 until a rescore is published. The fixture corpus holds 148 codegraph
 repros (145 name the upstream issue or PR they reproduce, 128 distinct), plus 7 for code-graph-rag.
 codebase-memory-mcp also has 5 repros of its own; code-review-graph 12 repros. One codegraph fixture is a decoy: it guards
 against a wrong guess instead of reproducing a bug.

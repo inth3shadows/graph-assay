@@ -720,6 +720,8 @@ export function createContext(opts: Options) {
     for (let i = 0; i < text.length; i++) out += m[at + i] === 2 ? ' ' : text[i];
     return out;
   };
+  // Python's keywords that an expression can follow: a `(` there is no call's
+  const PY_WORDS = new Set('and assert await elif else except from if in is not or raise return while with yield'.split(' '));
   const COMMENT = PY ? '#' : '\\/\\/|\\/\\*';
   const ENDS = new RegExp(`^\\s*(?:$|[,\\]};]|${COMMENT})`);
   const valueUse = (file: string, line: number, r: { start: number; end: number; symbol: string }, defsOf: { file: string; line: number }[] | undefined) => {
@@ -751,9 +753,39 @@ export function createContext(opts: Options) {
     return true;
   };
 
+  /** SPEC §5 `py-value-use`: the brackets that are open behind `left` on its line, read from ten lines above, outermost first: true for one that
+   * only groups, false for a call's, an index's, a list's or a dict's. `made`: what stands there is called without a `(` of its own, as the value
+   * behind `raise`, `from`, `@` or `metaclass=`, in no bracket but those that group. */
+  const pyPlace = (file: string, line: number, left: string) => {
+    let text = ''; for (let l = Math.max(1, line - 10); l < line; l++) text += `${pyLine(file, l)}\n`;
+    const open: boolean[] = [], calls: number[] = []; let prev = '\n'; // calls: how many brackets were open at each of those words
+    for (const [t] of (text + left).replace(/\\[^\S\n]*\n/g, ' ').matchAll(/[\p{L}\p{N}_]+|\n|\S/gu)) {
+      if ('([{'.includes(t)) open.push(t === '(' && (PY_WORDS.has(prev) || !/[\p{L}\p{N}_)\]]/u.test(prev)));
+      else if (')]}'.includes(t)) { open.pop(); if (calls.at(-1)! > open.length) calls.pop(); }
+      else if (t === 'raise' || t === 'from' || (t === '@' && prev === '\n') || (t === '=' && prev === 'metaclass')) calls.push(open.length);
+      else if (t === ';' || (t === '\n' && !open.length)) calls.length = 0;
+      else if (t === ',' && calls.at(-1) === open.length) calls.pop();
+      prev = t;
+    }
+    return { open, made: calls.at(-1)! > open.lastIndexOf(false) };
+  };
+  /** SPEC §5 `py-value-use`: whether Python plainly does not call the name at `r`. Only a `(` calls the name before it, past `)`s, line ends, a
+   * backslash and comments. What can be a call in another form is none of this rule's: `Box[int](1)`, `Base.__init__(self)`, `(f or g)(1)`. */
+  const pyPassed = (file: string, line: number, r: { start: number; end: number }) => {
+    const code = pyLine(file, line);
+    if (code.slice(r.start, r.end) !== lineOf(file, line).slice(r.start, r.end)) return false; // in a string or a comment
+    const { open, made } = pyPlace(file, line, code.slice(0, r.start));
+    if (made) return false;
+    for (let l = line, rest = code.slice(r.end), passed = false; ; rest = pyLine(file, l)) {
+      const past = /^[\s)]*(?:\\\s*$)?/.exec(rest)![0]; rest = rest.slice(past.length);
+      for (const c of past) if (c === ')' && open.pop() === false) passed = true;
+      if (rest) return rest[0] !== '(' && (passed || !/^(?:[[.]|(?:if|and|or)(?![\p{L}\p{N}_]))/u.test(rest));
+      if (++l > lex.lineStarts(file).length) return true;
+    }
+  };
   return {
     opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, newAt, placesLink, decoratorAt, conversionAt, conversionEdge, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, newAt, placesLink, decoratorAt, conversionAt, conversionEdge, lex, valueUse, pyPassed,
   };
 }
 
