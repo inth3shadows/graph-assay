@@ -21,6 +21,16 @@ All notable changes to this project are recorded here. The format follows
   and a call in a Python signature is credited to the function. No rule changes here.
 
 ### Changed
+- **A Python class or function that is only passed along is no right call any more, wherever its line ends** (SPEC v18.0, a major step, #433). A link to
+  `A` in `return isinstance(x, A)` was wrong already, but in `if isinstance(x, A):` or `with pytest.raises(A):` it counted as right.
+  - On corpus v4's recorded runs only code-graph-rag changes: 253 links. Its call-site precision falls from 95.8 to 94.7 on the held-out repositories
+    and from 90.2 to 89.8 on the development split. The published table says 96.7, from SPEC v9.0.
+  - graph-assay's maintainer contributes to codegraph, which gains: its lead over code-graph-rag in that column grows from 1.1 points, with an interval
+    that holds zero (-1.1 to 3.1), to 2.2 points, with one that does not (0.1 to 4.4). code-graph-rag's lead over code-review-graph falls from
+    17.2 to 16.0 points.
+  - The rule reaches only links whose column says which name they mean. Without its columns code-graph-rag would keep 95.8, and nothing in
+    graph-assay notices a tool that stops giving them. Today it gives one on 74,423 of its 74,459 recorded call links.
+  - Published tables are unchanged, and canonical tables refuse v17.x results until they are scored again.
 - **A tool gets 0% on a repository only when it was started and then failed** (SPEC v17.0, a major step, #415, #420). Each of these used to count as
   the tool's failure and now gives no result, and the run says why: a sandbox that does not start, a file or an interpreter of the tool that is
   missing, and a tool that graph-assay refuses to start without isolation. `oracle/run.sh` exits 1 then, or 4 with `ORACLE_STEP=index`. The

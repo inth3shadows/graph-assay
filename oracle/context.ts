@@ -751,9 +751,33 @@ export function createContext(opts: Options) {
     return true;
   };
 
+  /** SPEC §5 `py-value-use`: whether Python plainly does not call the name at `r`, which stands behind no `@`. Only a `(` calls the name before it,
+   * past `)`s, line ends, a backslash and comments. What can be a call in another form is none of this rule's: `Box[int](1)`, `Base.__init__(self)`,
+   * `(f or g)(1)`, `metaclass=M`, and `raise A` or `raise X from A`, which make an instance without a `(`. */
+  const pyPassed = (file: string, line: number, r: { start: number; end: number }) => {
+    const code = pyLine(file, line), left = code.slice(0, r.start);
+    if (code.slice(r.start, r.end) !== lineOf(file, line).slice(r.start, r.end)) return false; // in a string or a comment
+    if (/(?<![\p{L}\p{N}_.])(?:from\s+|metaclass\s*=\s*)(?:[\p{L}\p{N}_]+\s*\.\s*)*$/u.test(left) || pyRaised(file, line, left)) return false;
+    for (let l = line, rest = code.slice(r.end), closed = false; ; rest = pyLine(file, l)) {
+      const past = /^[\s)]*(?:\\\s*$)?/.exec(rest)![0]; closed ||= past.includes(')'); rest = rest.slice(past.length);
+      if (rest) return rest[0] !== '(' && (closed || !/^(?:[[.]|(?:if|and|or)(?![\p{L}\p{N}_]))/u.test(rest));
+      if (++l > lex.lineStarts(file).length) return true;
+    }
+  };
+  /** Whether what follows `left` on its line is what a `raise` raises: in the same statement, and in no bracket but those that open right behind the
+   * `raise`. That can stand up to ten lines above, as long as one of those brackets has not closed. */
+  const pyRaised = (file: string, line: number, left: string) => {
+    const above = []; for (let l = Math.max(1, line - 10); l < line; l++) above.push(pyLine(file, l));
+    const before = [...above, left].join('\n').replace(/\\\s*\n/g, ' ').split(/(?<![\p{L}\p{N}_.])raise(?![\p{L}\p{N}_])/u);
+    const m = before.length > 1 && /^([\s(]*)([^;]*)$/.exec(before.at(-1)!);
+    if (!m) return false;
+    let depth = 0, least = 0;
+    for (const c of m[2]) { depth += '([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0; least = Math.min(least, depth); }
+    return depth <= 0 && (!/\n/.test(m[1] + m[2]) || m[1].split('(').length - 1 + least > 0);
+  };
   return {
     opts, on, rust, certain, range16, columnOf, index, outsideRepoDocuments: index.outsideRepoDocuments as number, loaded, snap, allEdges, classAround, defs, refsAt, scipFiles, docEncoding, subjectEncoding,
-    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, newAt, placesLink, decoratorAt, conversionAt, conversionEdge, lex, valueUse,
+    fileText, lineOf, LANGS, PY, GO_LIKE, CALL_KINDS, DEF_KINDS, excluded, waterfall, skipped, skip, allSites, skippedUnits, inTarget, holdsOverloadImpl, overloadSet, firstStub, propertyRead, slackHeldElsewhere, nameMismatch, undefinedClass, namesUndefined, nestedCallable, bindsModule, rustPlace, compositeLiteral, callAt, newAt, placesLink, decoratorAt, conversionAt, conversionEdge, lex, valueUse, pyPassed,
   };
 }
 

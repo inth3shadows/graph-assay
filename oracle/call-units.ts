@@ -20,10 +20,10 @@ const UNANSWERED = new Set(['no-scip-ref', 'outside-scip', 'scip-local-undefined
 const HOLDS = new Set(['ok', 'ok-other-column', 'ok-overload-set', 'ok-undefined-class', 'local-module-alias', 'wrong-value-use']);
 
 export function callUnits(ctx: Context) {
-  const { on, rust, defs, refsAt, lineOf, columnOf, classAround, inTarget, firstStub, valueUse, callAt, newAt, placesLink } = ctx;
+  const { on, rust, PY, defs, refsAt, lineOf, columnOf, classAround, inTarget, firstStub, valueUse, pyPassed, callAt, newAt, placesLink } = ctx;
   const defsOf = (r) => defs.get(unctor(r.symbol)) ?? defs.get(r.symbol);
   const isCall = (e, r) => (rust ? rust.calledAt(e.sfile, e.line, r) : callAt(e.sfile, e.line, r) || newAt(e.sfile, e.line, r.start));
-  const isValue = (e, r) => (rust ? !rust.calledAt(e.sfile, e.line, r) : valueUse(e.sfile, e.line, r, defsOf(r)));
+  const isValue = (e, r) => (rust ? !rust.calledAt(e.sfile, e.line, r) : valueUse(e.sfile, e.line, r, defsOf(r)) || (PY && on('py-value-use') && pyPassed(e.sfile, e.line, r)));
 
   const rooms = new Map<string, number>();
   /** The unit of edge `e`, whose verdict was read at the reference `r`. `t` and `want` are the target and the name it was compared by.

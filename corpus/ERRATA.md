@@ -121,3 +121,10 @@ then run on dev again. One of them, `go-type-arguments`, changes nothing there: 
 with type arguments. So that rule rests on small programs and on resty, urfave-cli and echo, and it is the one that raises codegraph's
 average pair precision, by 0.6 points. The maintainer accepted that on 2027-01-01, as for SPEC v10.0. `corpus/errata.json` marks the six rows for
 every tool: a table made from them is not blind for the scorer.
+
+## 2027-01-02: three published held-out repositories were used to settle a rule for Python
+
+SPEC v18.0's rule `py-value-use` (#433) was worked out and checked on the recorded runs of corpus v4, both splits: on dev, and on the held-out rows
+urllib3, falcon and typer, its Python repositories. Their results were published on 2026-12-21 (SPEC §9, v9.3). On dev the rule
+moves 36 links of code-graph-rag (click 32, requests 4), on these rows 217. It changes no other tool's. The maintainer accepted the rule and its limits on
+2027-01-02. `corpus/errata.json` marks the three rows for every tool: a table made from them is not blind for the scorer.

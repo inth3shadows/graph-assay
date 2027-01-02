@@ -187,6 +187,16 @@ let refused = '';
 try { createContext(tsOpts('java')); } catch (e) { refused = String(e?.message); }
 check('createContext refuses an unknown language', /ORACLE_LANG=java/.test(refused));
 
+// SPEC §5 `py-value-use` (#433) at two names of its case for which the index has no reference to link: the one in `(Cfg)(1)` holds the brackets
+// too, and code behind a `raise` on its line has none, since it never runs.
+{
+  const { ctx } = run('py-passed-along'); const lines = fs.readFileSync(path.join(here, 'test/py-passed-along/app.py'), 'utf8').split('\n');
+  const passed = (text: string, name = 'Cfg') => { const i = lines.findIndex((l) => l.trim() === text); const start = lines[i].indexOf(name); return ctx.pyPassed('app.py', i + 1, { start, end: start + name.length }); };
+  check('py-value-use: a name in brackets that are called is called', passed('return (Cfg)(1)') === false);
+  check('py-value-use: a statement behind a `raise` on its line is not what it raises', passed('if x: raise KeyError; y = x or Cfg') === true);
+  check('py-value-use: what stands in an f-string is not read', passed('return f"{invoke(Cfg).x}"') === false);
+}
+
 // F10 (#30 review): --mutate reads rules only from modules the oracle imports, never from other scripts.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oracle-rules-'));
 try {
@@ -197,7 +207,7 @@ try {
   const { oracleRules } = await import('./test/rules.ts');
   check('--mutate rules come from the modules the oracle imports', JSON.stringify(oracleRules(path.join(tmp, 'oracle.ts'))) === '["rule-a","rule-b"]');
   const real = oracleRules(path.join(here, 'oracle.ts'));
-  check('the real oracle has 47 rules (nine for Rust alone), corpus-exclude, def-slack-own-node, skip-framework-self-site, dts-sibling-impl, wrong-value-use and py-signature-scope among them', real.length === 47 && real.filter((r) => r.startsWith('rust-')).length === 9 && real.includes('py-signature-scope') && real.includes('wrong-value-use') && real.includes('dts-sibling-impl') && real.includes('corpus-exclude') && real.includes('def-slack-own-node') && real.includes('skip-framework-self-site'));
+  check('the real oracle has 48 rules (nine for Rust alone), corpus-exclude, def-slack-own-node, skip-framework-self-site, dts-sibling-impl, wrong-value-use, py-value-use and py-signature-scope among them', real.length === 48 && real.filter((r) => r.startsWith('rust-')).length === 9 && real.includes('py-signature-scope') && real.includes('wrong-value-use') && real.includes('py-value-use') && real.includes('dts-sibling-impl') && real.includes('corpus-exclude') && real.includes('def-slack-own-node') && real.includes('skip-framework-self-site'));
 } catch (e) {
   check(`--mutate rule discovery (${e?.message})`, false);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
