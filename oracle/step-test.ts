@@ -152,7 +152,7 @@ INSERT INTO edges VALUES ('calls','g','\${how==='invalid'?'gone':'f'}',5,11,NULL
   });
   check('a loop that was started with the signal ignored, as nohup and & do, is stopped too', () => {
     put('how', 'signal-INT'); const targets = put('targets.txt', `t ${src} python\nt ${src} python\n`); const ran = count('tool-ran');
-    const r = spawnSync('sh', ['-c', `trap '' INT; exec bash '${path.join(import.meta.dirname, 'run-all.sh')}' '${targets}'`], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_ISOLATION: 'none', CGQA_SUBJECT: 'codegraph', CODEGRAPH_BUILD: build, ORACLE_WORK: at('loop'), ORACLE_STEP: 'index', ORACLE_LOG_DIR: '' } });
+    const r = spawnSync('sh', ['-c', `trap '' INT; exec bash '${path.join(import.meta.dirname, 'run-all.sh')}' '${targets}'`], { encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', GRAPH_ASSAY_ISOLATION: 'none', CGQA_SUBJECT: 'codegraph', CODEGRAPH_BUILD: build, ORACLE_TOOLS: at('tools'), ORACLE_WORK: at('loop'), ORACLE_STEP: 'index', ORACLE_LOG_DIR: '' } });
     refused(r, 130, /stopped from outside[^]*stopped at t/); assert.equal(count('tool-ran'), ran + 1, 'the second repository is not run'); noResult('loop');
   });
   check('what the tool left beside its graph is not scored on: its checkout, a link where a result goes', () => {
