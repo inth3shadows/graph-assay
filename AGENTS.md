@@ -100,8 +100,12 @@ Publishing results, writing to a tool's maintainer and posting on another reposi
 **Notice period.** A tool's maintainers are sent its results before those are published, and a wait runs from that day.
 Results that are not sent yet are inside the period too.
 
-- **A tool's first scored results:** two weeks. Until they are over, nothing about the tool is published, fixture verdicts
-  included.
+- **Bug issues** on a tool's own tracker need no wait, and should come before its results or with them. Until the two
+  weeks for its first results are over, such an issue holds only the bug: no score, no count from a scored run, no fixture
+  or its verdict, and no mention of graph-assay. Each still needs its own go (above), and a vulnerability never goes into
+  one.
+- **A tool's first scored results:** two weeks. Until they are over, nothing else about the tool is published, fixture
+  verdicts included.
 - **Later results** (scores from a new run, or a table of verdicts per release): a shorter wait, whose length the
   maintainer of this repository sets for each publication. Until it is set and over, those results stay private. What a
   PR quotes about its own change, a fixture's verdict or scores before and after, needs no wait.
