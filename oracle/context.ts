@@ -720,8 +720,8 @@ export function createContext(opts: Options) {
     for (let i = 0; i < text.length; i++) out += m[at + i] === 2 ? ' ' : text[i];
     return out;
   };
-  // Python's keywords that a `(` can follow: it is no call's then
-  const PY_WORDS = new Set('and as assert await del elif else except for from if in is lambda not or raise return while with yield'.split(' '));
+  // Python's keywords that an expression can follow: a `(` there is no call's
+  const PY_WORDS = new Set('and assert await elif else except from if in is not or raise return while with yield'.split(' '));
   const COMMENT = PY ? '#' : '\\/\\/|\\/\\*';
   const ENDS = new RegExp(`^\\s*(?:$|[,\\]};]|${COMMENT})`);
   const valueUse = (file: string, line: number, r: { start: number; end: number; symbol: string }, defsOf: { file: string; line: number }[] | undefined) => {
@@ -758,15 +758,16 @@ export function createContext(opts: Options) {
    * behind `raise`, `from`, `@` or `metaclass=`, in no bracket but those that group. */
   const pyPlace = (file: string, line: number, left: string) => {
     let text = ''; for (let l = Math.max(1, line - 10); l < line; l++) text += `${pyLine(file, l)}\n`;
-    const open: boolean[] = []; let from = -1, prev = '\n';
+    const open: boolean[] = [], calls: number[] = []; let prev = '\n'; // calls: how many brackets were open at each of those words
     for (const [t] of (text + left).replace(/\\[^\S\n]*\n/g, ' ').matchAll(/[\p{L}\p{N}_]+|\n|\S/gu)) {
-      if ('([{'.includes(t)) open.push(t === '(' && (PY_WORDS.has(prev) || !/[\p{L}\p{N}_)\]}]/u.test(prev)));
-      else if (')]}'.includes(t)) { open.pop(); if (open.length < from) from = -1; }
-      else if (t === 'raise' || t === 'from' || (t === '@' && prev === '\n') || (t === '=' && prev === 'metaclass')) from = open.length;
-      else if (t === ';' || (t === '\n' && !open.length) || (t === ',' && open.length === from)) from = -1;
+      if ('([{'.includes(t)) open.push(t === '(' && (PY_WORDS.has(prev) || !/[\p{L}\p{N}_)\]]/u.test(prev)));
+      else if (')]}'.includes(t)) { open.pop(); if (calls.at(-1)! > open.length) calls.pop(); }
+      else if (t === 'raise' || t === 'from' || (t === '@' && prev === '\n') || (t === '=' && prev === 'metaclass')) calls.push(open.length);
+      else if (t === ';' || (t === '\n' && !open.length)) calls.length = 0;
+      else if (t === ',' && calls.at(-1) === open.length) calls.pop();
       prev = t;
     }
-    return { open, made: from >= 0 && open.slice(from).every(Boolean) };
+    return { open, made: calls.at(-1)! > open.lastIndexOf(false) };
   };
   /** SPEC §5 `py-value-use`: whether Python plainly does not call the name at `r`. Only a `(` calls the name before it, past `)`s, line ends, a
    * backslash and comments. What can be a call in another form is none of this rule's: `Box[int](1)`, `Base.__init__(self)`, `(f or g)(1)`. */

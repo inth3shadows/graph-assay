@@ -258,6 +258,49 @@ def raised_from_far_below(x, factory):
     ) from models.Cfg
 
 
+def behind_an_index(x, factory):
+    return x[0](x or Cfg) and x
+
+
+def behind_a_word_with_an_accent(x, factory):
+    éor = x
+    return éor(x or Cfg) and x
+
+
+def call_opened_far_above(x, factory):
+    return invoke(
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        # note
+        x or Cfg) and x
+
+
+def raised_behind_a_metaclass(x, factory):
+    raise x(metaclass=x) or Cfg
+
+
+def raised_behind_yield_from(x, factory):
+    raise x((yield from x)) or Cfg
+
+
+def raised_group_behind_a_metaclass(x, factory):
+    raise (x(a=1, metaclass=x, b=2) if x else Cfg)
+
+
+def two_metaclasses(x, factory):
+    class C(metaclass=x(metaclass=x) or Meta):
+        pass
+    return C
+
+
 def raised_from_a_group(x, factory):
     raise KeyError() from (x if x else Cfg)
 
@@ -430,6 +473,25 @@ def another_class(x, factory):
 
 def two_values(x, factory):
     return isinstance(x, Cfg) and issubclass(x, Cfg) and x
+
+
+def behind_each_keyword(x, factory):
+    y = x and (x or Cfg)[1](1)
+    y = x or (x or Cfg)[2](1)
+    y = not (x or Cfg)[3](1)
+    y = x in (x or Cfg)[4](1)
+    y = x is (x or Cfg)[5](1)
+    y = x if (x or Cfg)[6](1) else x
+    y = x if x else (x or Cfg)[8](1)
+    assert (x or Cfg)[9](1)
+    if (x or Cfg)[10](1): pass
+    elif (x or Cfg)[11](1): pass
+    while (x or Cfg)[12](1): pass
+    with (x or Cfg)[13](1): pass
+    try: yield (x or Cfg)[14](1)
+    except (x or Cfg)[15](1): pass
+    async def g(): await (x or Cfg)[16](1)
+    return (x or Cfg)[17](1)
 
 
 def two_kinds_of_value(x, factory):
